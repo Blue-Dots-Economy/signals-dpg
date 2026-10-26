@@ -1,0 +1,396 @@
+# Multilingual Signals — Design
+
+**Date:** 2026-10-26
+**Status:** Draft, awaiting review
+**Repos touched:** Signals-DPG (primary), signals-search, notification-service, keycloak-otp-authenticator, bluedots-allusecase-schemas, bluedots-schema-tools plugin (`schema-from-sheet`)
+
+## 1. Problem
+
+Signals is localized only at the app-shell level: i18next UI strings bundled at build time (`apps/ui/src/i18n`, `en`/`hi`/`kn`), with the language held in the browser. Everything else a user reads is English:
+
+1. **Schema/config text** — `network.json` titles, descriptions, placeholders, enum labels, form section titles, card and status labels. This is most of what a Signals screen shows.
+2. **User-entered data** — profile fields others discover on the map and list views.
+3. **Notifications** — email copy and the values substituted into it.
+
+Product wants a native experience in **Hindi, Marathi, Kannada, Telugu, Odia and English (default)**, with discovery and search working across languages.
+
+## 2. Requirements
+
+| # | Requirement |
+|---|---|
+| R1 | Supported languages: `hi`, `mr`, `kn`, `te`, `or`, `en` (default). |
+| R2 | A user's language preference persists across sessions and devices. |
+| R3 | The rendering of an item in language L is identical for every viewer in L (User A and User C see User B's profile in Hindi identically). |
+| R4 | The experience is native in the user's language across the app. |
+| R5 | The embedding model is pluggable per deployment; the design must not assume it is multilingual (BGE-M3 is one option). |
+| R6 | Proper nouns (names, addresses) are not translated. |
+
+## 3. Key decision: vocabularies, not machine translation
+
+The obvious design — machine-translate every free-text field on write and store a translation per language — was explored and rejected. Source-language detection on short, mixed-script, romanized input ("bijli ka kaam", "ITI") is unreliable, translations go stale on every profile edit, and output quality cannot be verified per profile.
+
+A field inventory showed most free text is not really free. Across the example networks:
+
+| Network | Enum fields | Free-text fields | Other |
+|---|---|---|---|
+| blue_dot | 23 | 27 | 12 |
+| purple_dot | 11 | 9 | 9 |
+| yellow_dot | 11 | 9 | 6 |
+| orange_dot | 4 | 4 | 6 |
+
+blue_dot's 27 free-text fields split into 7 proper nouns/identifiers (`name`, `phone`, `hiringManager*`, `jobProviderName`, `itiInstitute`), **16 vocabulary-shaped fields** (job roles and every `*Other` qualification escape hatch: `nameOfJobRolesInterestedIn`, `nameOfLastRoleHeld`, `role`, `itiTradeOther`, `certificationDetails`, `minQualification*`, …) and 4 prose fields that are not discoverable (event `remark`s, `message_to_candidate`).
+
+So the design uses **controlled vocabularies with verified translations**, the approach used in labour-market platforms:
+
+- **ESCO** (European Commission) — about 3,039 occupations and 13,900 skills in 28 languages. Each concept has exactly one preferred label per language (mandatory in all languages), any number of alternative labels, and *hidden terms* (misspellings and outdated terms used only for search, which redirect to the preferred label). The 2016 EURES Regulation requires member states to exchange vacancies coded in ESCO so matching works across languages; Europass profiles use ESCO terms. ESCO uses a multilingual model to *propose* mappings that experts then validate.
+- **LinkedIn** — 25,000+ standardized titles that ML maps 60M+ free-text titles onto; a skills taxonomy of about 39,000 skills in 26 languages with 374,000+ aliases, extended monthly.
+- **O\*NET** — a "Sample of Reported Titles" table of alternate titles per occupation code.
+- **NCO-2015 (India)** — aligned with ISCO-08 (as ESCO is). The National Career Service portal uses it to standardize jobseekers' preferred occupations and employers' postings, covering 3,500+ job roles. Official labels in Indian languages were not found, so we produce and verify those ourselves.
+- **Counter-evidence for machine translation:** Google Cloud Talent Solution documents that jobs are searchable when queried *in the same language*. In the TalentCLEF benchmark, ML-only job-title matching drops sharply outside English (MAP 0.51 English vs 0.32 German).
+
+Sources: [ESCO terms](https://esco.ec.europa.eu/it/node/200), [ESCO use cases](https://esco.ec.europa.eu/nb/node/20), [ESCO (Wikipedia)](https://en.wikipedia.org/wiki/European_Skills,_Competences,_Qualifications_and_Occupations), [LinkedIn titles](https://business.linkedin.com/talent-solutions/cx/18/09/insights-resources/corp/our-data), [LinkedIn skills graph](https://engineering.linkedin.com/blog/2022/building-linkedin-s-skills-graph-to-power-a-skills-first-world), [O\*NET reported titles](https://www.onetcenter.org/dictionary/28.2/oracle/sample_of_reported_titles.html), [NCO-2015](https://dge.gov.in/nco-2015), [NCS newsletter Apr 2022](https://dge.gov.in/dge/sites/default/files/2022-10/NCS-E-Newsletter_Apr-2022.pdf), [Google CTS language support](https://docs.cloud.google.com/talent-solution/docs/language-support), [TalentCLEF paper](https://ceur-ws.org/Vol-4038/paper_369.pdf).
+
+### Fit across networks
+
+| Network | Fit | Reason |
+|---|---|---|
+| blue_dot | Strong | Roles/qualifications map onto a vocabulary; NCO-2015 is a ready backbone. |
+| yellow_dot | Strong | Discovery runs on enums; free text is names, IDs and non-discoverable connect messages. |
+| purple_dot | Medium | Enum-heavy, but `looking_for_details`/`service_details` are discoverable prose; needs a hand-built services vocabulary; `service_cities` should become place codes. |
+| orange_dot | Weakest | `product_name`/`description` *are* the listing; a category vocabulary helps, but descriptions stay verbatim in v1. |
+
+## 4. Field modes
+
+Every schema field has an i18n mode, declared as `"x-i18n"` beside `vectorize` and `private`:
+
+| Mode | Stored in `item_state` | Shown to a viewer in language L | Default for |
+|---|---|---|---|
+| `enum` | enum value (today's English string, acting as the code) | label from locale file L | any field with `enum` |
+| `vocabulary` | concept ID (`job_role:electrician`) or an unmatched term (§8) | concept's verified label in L | must be declared, with `"x-vocabulary": "<id>"` |
+| `verbatim` | text as entered | text as entered, with an "original" marker when its script differs from L | any other free-text string |
+| `translate` | reserved, **not built in v1** | — | — |
+
+Unannotated networks keep working: enums are `enum`, other strings are `verbatim`.
+
+Proper nouns (R6) are `verbatim`. Administrative place names should move to Local Government Directory (LGD) codes with official local-language names — a later schema change, not part of this design.
+
+**Discoverable prose in purple and orange is `verbatim` in v1.** Converting such fields to structured or vocabulary fields is the preferred direction for product; `translate` (machine translation) is a possible later per-network opt-in.
+
+## 5. Configuration artifacts
+
+All live beside `network.json`. Signals-DPG `examples/schemas/` is the source of truth; automation copies them into the ConfigMap.
+
+```
+examples/schemas/blue_dot/
+  network.json
+  locales/{en,hi,mr,kn,te,or}.json
+  vocabularies/job_role.json
+```
+
+`ns-catalogue.json` (notification templates, now with per-locale rows, §10) stays where Plan F2 put it: per network directory in bluedots-allusecase-schemas.
+
+### 5.1 Language declaration
+
+```json
+"languages": { "default": "en", "supported": ["en", "hi", "mr", "kn", "te", "or"] }
+```
+
+A deployment may narrow this list (`VITE_ENABLED_LANGUAGES` becomes the narrowing) but cannot extend it.
+
+### 5.2 Locale files
+
+Nested to mirror `network.json`, because enum values such as `"Polytechnic / Diploma"` make flat JSON paths unreadable:
+
+```json
+{
+  "network": { "display_name": "…", "description": "…" },
+  "schemas": {
+    "profile_1.0": {
+      "title": "नौकरी चाहने वाले की प्रोफ़ाइल",
+      "sections": { "Personal Details": "व्यक्तिगत विवरण" },
+      "properties": {
+        "educationCategory": {
+          "title": "शिक्षा श्रेणी",
+          "description": "अपनी शिक्षा श्रेणी चुनें",
+          "placeholder": "…",
+          "enum": { "ITI": "आईटीआई", "Polytechnic / Diploma": "पॉलिटेक्निक / डिप्लोमा" }
+        }
+      }
+    }
+  },
+  "actions": { "<action_type>": { "label": "…", "statuses": { "<status>": "…" } } },
+  "card": { "status_rules": { "<rule>": "…" } },
+  "dashboard_buckets": { "<bucket>": "…" },
+  "_review": { "pending": ["schemas.profile_1.0.properties.educationCategory.description"] }
+}
+```
+
+`en.json` is generated from `network.json`'s own English strings, so English goes through the same lookup as every other language.
+
+### 5.3 Vocabulary files
+
+Modelled on ESCO:
+
+```json
+{
+  "id": "job_role",
+  "version": "1.0",
+  "concepts": {
+    "job_role:electrician": {
+      "status": "active",
+      "exact_match": ["nco-2015:7411.0100", "isco-08:7411"],
+      "labels":  { "en": "Electrician", "hi": "बिजली मिस्त्री", "mr": "…", "kn": "ವಿದ್ಯುತ್ ಕೆಲಸಗಾರ", "te": "…", "or": "…" },
+      "aliases": { "en": ["wireman", "electrical fitter"], "hi": ["इलेक्ट्रीशियन"], "hi-Latn": ["bijli mistri", "bijli wala"] },
+      "hidden":  { "en": ["electrision", "electrican"] }
+    }
+  },
+  "_review": { "pending": [] }
+}
+```
+
+- **IDs are ours and stable** (`^<vocabulary>:[a-z0-9_]+$`), mapped to NCO-2015/ISCO-08 through `exact_match`. NCO does not cover every informal role, and owning the IDs means NCO renumbering never affects us.
+- **Concepts are never deleted.** They become `"status": "deprecated", "replaced_by": "<id>"`.
+- Romanized aliases use script-tagged keys (`hi-Latn`, `kn-Latn`, …).
+- `labels` is required in every supported language; `aliases` and `hidden` are optional.
+
+### 5.4 App UI strings
+
+The existing `apps/ui/src/i18n/locales/*.json`, adding `mr`, `te` and `or`.
+
+### 5.5 Generation and review
+
+The `schema-from-sheet` plugin is extended to write the locale files and vocabularies from the schema workbook. Missing translations are machine-filled (the plugin is LLM-based, which uses field context — a section title vs an enum value) and listed under `_review.pending`. People review them in the PR.
+
+### 5.6 CI checks (Signals-DPG)
+
+| Check | PR into `feature` | Promotion to `main` |
+|---|---|---|
+| Every translatable string and every concept has a label in every supported language | fail | fail |
+| Orphaned locale keys (source field gone) | fail | fail |
+| Concept ID pattern; `replaced_by` points to an active concept | fail | fail |
+| Alias collides across concepts (makes automatic mapping ambiguous) | warn | warn |
+| `_review.pending` not empty | warn | **fail** |
+
+## 6. Storage
+
+### 6.1 User preference
+
+- Nullable `user.preferred_language` (Drizzle migration).
+- Set via `PATCH /api/v1/user/me`, validated against `languages.supported`, and returned in the session payload.
+- Null means: browser language, then `en`.
+- A stored value that a deployment no longer supports is treated as `en`.
+
+### 6.2 Vocabulary values
+
+Field types do not change: a vocabulary field stays `"type": "string"` (or an array of strings). A value is:
+
+- a **concept ID** when it matches `^<vocabulary>:[a-z0-9_]+$`, or
+- an **unmatched term** otherwise, stored as entered.
+
+On write, a value that matches the concept-ID pattern must name a concept in that vocabulary, otherwise `400 VALIDATION_ERROR` (with the field path).
+
+Existing consumers (aggregator, voice agent, search filters) keep seeing strings, and existing free-text data is already valid as unmatched terms.
+
+## 7. API and rendering
+
+### 7.1 Label lookup
+
+One lookup package, `packages/i18n`, used by the API and the UI:
+
+- `label(kind, key, lang)` falls back through `lang`, then `en`, then the raw key.
+- A missing label increments `i18n_missing_label_total{lang,kind}`.
+
+### 7.2 API
+
+- `item_state` is always codes and raw values.
+- With `?lang=` or `Accept-Language`, item responses add a `display` object: labels resolved for `enum` and `vocabulary` fields only, e.g. `{"educationCategory": "आईटीआई", "role": "बिजली मिस्त्री"}`. Verbatim fields are omitted (their display value is the raw value).
+- New read-only, ETag-cached endpoints:
+  - `GET /api/v1/network/locales/:lang`
+  - `GET /api/v1/network/vocabularies/:id?lang=` — IDs and labels only
+  - `GET /api/v1/network/vocabularies/:id/suggest?q=&lang=` (§8)
+- Aggregator-dpg and the voice agent use `display` rather than their own label lookup.
+
+### 7.3 UI
+
+- `localizeSchema(schema, bundle)` in `apps/ui/src/engine` runs after `resolveNetworkRefs`. It replaces `title`, `description`, `placeholder`, `enumNames` and section titles, and leaves `enum` values unchanged, so forms keep submitting codes.
+- Cards, list rows and map markers resolve values through `packages/i18n`.
+- **"Original" marker:** a verbatim value whose Unicode script differs from the viewer's language. Detected from Unicode ranges; deterministic, no model.
+
+### 7.4 Federation
+
+Labels come from the shared network contract, not from items. Every instance resolves the same code to the same label, and **no translations travel with items**. Instances must run compatible vocabulary versions; an unknown concept ID falls back to `en`, then the raw ID, and is counted.
+
+R3 holds by construction: the display is a pure function of (item version, committed locale and vocabulary files, language).
+
+## 8. Vocabulary input and unmatched terms
+
+### 8.1 Matcher
+
+An in-memory index, built at startup from the vocabulary files, holding every label, alias and hidden term in every language and script. Enum labels from the locale files are indexed too, so the same matcher serves search (§9).
+
+- **Normalization:** Unicode NFC, lowercase, punctuation stripped, whitespace collapsed, zero-width joiner/non-joiner removed.
+- **Ranking:** exact, then prefix, then trigram similarity; ties broken by concept ID.
+
+A full NCO-sized vocabulary is well under 100k entries.
+
+### 8.2 Suggest endpoint and widget
+
+- `suggest` returns the concept ID, the label in `lang`, and the alias that matched.
+- **RJSF widget for `x-i18n: vocabulary` fields:**
+  - a combobox for single values, chips for arrays;
+  - results show the label in the user's language, with the matched alias as secondary text when it differs;
+  - the last option is always **"Use '<typed text>' as entered"**, which stores an unmatched term. Users are never blocked.
+- **No transliteration model in v1.** Romanized input relies on curated `*-Latn` aliases.
+- **Precedent:** this extends the existing `x-reference-source` autocomplete (`reference-autocomplete-widget.tsx`, #433), which also stores a plain string. Reference datasets such as `colleges-ka.json` hold proper nouns and stay `verbatim`; a vocabulary differs in storing a concept ID with verified labels per language.
+
+### 8.3 Automatic mapping on write
+
+- For paths with no widget (aggregator bulk-create, voice agent): a free-text value is stored as a concept ID **only** if its normalized form exactly matches the aliases of **exactly one** concept.
+- Ambiguous matches and everything else are stored as entered.
+- Deterministic; no caller changes.
+
+### 8.4 Unmatched-term tracking
+
+Table `vocabulary_unmatched`:
+
+| Column | Notes |
+|---|---|
+| `vocabulary_id`, `normalized_term` | primary key |
+| `sample_raw` | one example of the raw input |
+| `script` | detected script |
+| `occurrence_count`, `first_seen`, `last_seen` | |
+| `status` | `open` / `mapped` / `rejected` |
+
+- **No item or user IDs**, so exports cannot link a term to a person.
+- Updated on item write, in the same code path as automatic mapping.
+- **A failed counter update never fails the item write.** It is logged and counted in `vocabulary_unmatched_write_failures_total`.
+
+### 8.5 Curation (periodic batch, never per request)
+
+1. A CLI command or admin endpoint exports unmatched terms above a count threshold.
+2. The plugin proposes, per term: an alias for an existing concept, a new concept (six labels machine-filled, marked pending), or rejection.
+3. A person approves the vocabulary PR (§5.6 checks apply).
+4. On deploy, a **re-mapping job** moves items whose unmatched values now match exactly one concept, through the system update path (§11).
+
+**If nobody curates,** unmatched terms stay verbatim, show the "original" marker, and remain keyword-searchable. Nothing breaks and nothing pages anyone (consistent with the no-ops constraint).
+
+**Out of scope, for product:** blue_dot's enum + `*Other` pairs (`itiTrade` + `itiTradeOther`) could collapse into single vocabulary fields. In v1 only the `*Other` fields are bound to vocabularies.
+
+## 9. Search and vectors (signals-search)
+
+### 9.1 Embedding text in English
+
+`serializeItemText` (`src/ingest/serialize.ts`) resolves values before embedding:
+
+- an enum value becomes its `en` label;
+- a concept ID becomes the concept's `en` label;
+- verbatim and unmatched values pass through unchanged.
+
+`job_role:electrician` embeds as `nameOfJobRolesInterestedIn: Electrician` whatever the author's language or script, so any embedding model works (R5). signals-search loads the vocabulary and `en` locale files from the same config mount as `network.json`; turning an ID into its English label is a plain lookup.
+
+### 9.2 Re-embedding on label change
+
+- New `item_search.label_version` column: a digest of the network's `en` locale file plus its vocabulary files.
+- The sweep re-indexes rows whose `label_version` differs from the current digest (the same mechanism as `model_version`).
+- DDL is owned by Signals-DPG and mirrored in signals-search per the existing rule.
+- **Rollout cost:** the serialization change alters every content hash, so the corpus is re-embedded once.
+
+### 9.3 Query normalization (instead of query translation)
+
+A free-text query is run through the §8.1 matcher: the **longest multi-word match** across all aliases and enum labels in all languages and scripts. "ITI बिजली मिस्त्री" yields enum value `ITI` and concept `job_role:electrician`, with no unmatched tokens.
+
+- **Vector:** the query is rebuilt from English labels plus any unmatched tokens, then embedded. A Hindi query becomes an English vector.
+- **Narrowing (#148):**
+  - each matched term becomes a jsonb ID match on its vocabulary or enum fields (existing `eq` / `contains_any` binding);
+  - each unmatched token stays an `ILIKE` on verbatim fields;
+  - AND across terms, OR across fields, as today.
+
+No machine translation, so query latency is unchanged.
+
+**Matcher parity:** the matcher exists in both Signals-DPG and signals-search. Both test against one shared fixture file (input → expected concepts) in bluedots-allusecase-schemas.
+
+### 9.4 Results
+
+- Structured filters are unchanged; the UI already sends codes.
+- An optional `intent.display_lang` adds a `display` block (§7.2) for callers without a UI (e.g. voice via `/v1/search/flat`). It sits inside `intent` so `cacheKey()` covers it.
+- `/v1/relevance` and the PII rules are unaffected.
+
+### 9.5 Known v1 limitations
+
+- Verbatim prose and unmatched terms are embedded in their original language. With an English-only model, cross-language matching on those fields is poor. The future `translate` mode addresses this.
+- Public proper nouns (`jobProviderName`, `organisation_name`) match only when the query uses the same script. No transliteration in v1.
+
+## 10. Notifications (notification-service)
+
+Email copy is moving to NS template rows, so `messages.<lang>.properties` is **not** introduced. NS already supports languages: templates are keyed `(network, channel, template_key, locale)`, `/v1/notify` accepts `locale`, and `resolveTemplate` walks a locale chain ending at `NS_DEFAULT_LOCALE`.
+
+1. **Per-locale templates** are rows seeded from `ns-catalogue.json`, which the plugin / `tools/ns-catalogue` generator extends with `hi`, `mr`, `kn`, `te` and `or` entries. The catalogue check (F2-8) is extended so every locale variant of a template has the same variable set.
+2. **Signals sends the recipient's `preferred_language`** as `locale` (not the actor's).
+3. **Signals translates label variables** (enum values, concept IDs) into the recipient's language with `packages/i18n` before sending. Verbatim values pass through.
+4. **New `fallback_variables`** on `/v1/notify`: the same variables in `en`. When the chosen template's locale differs from the requested one, NS renders with `fallback_variables`. If they are absent, NS renders with `variables` (today's behaviour) and increments a metric.
+5. **SMS and WhatsApp are English-only** (no per-language DLT or Meta templates). The locale chain falls back to `en`, rendered with `fallback_variables`. This is the documented exception to R4.
+6. **Keycloak login OTP:** the plugin passes Keycloak's UI locale (`ui_locales` / `kc_locale`, set by the Signals language picker) as `locale`.
+7. **Copy corrections** go through the NS admin API (the catalogue seeds absent rows only, per F1). New locales seed from git; corrected translations follow the admin and export flow.
+
+## 11. Backfill
+
+- A one-time job maps existing free-text values in vocabulary fields to concepts by exact normalized alias match, unique concept only. Fuzzy matches are never applied automatically.
+- Writes use a **system update path** that creates a new item version **without emitting `item.updated`**, so no notifications fire. The re-mapping job (§8.5) reuses it.
+- Leftovers stay as unmatched terms and enter `vocabulary_unmatched`.
+
+## 12. Error handling
+
+| Condition | Behaviour |
+|---|---|
+| Missing label | fall back through `lang` → `en` → raw key; `i18n_missing_label_total` |
+| Unknown concept ID (vocabulary version skew) | same fallback; counted |
+| Invalid vocabulary or locale file | startup fails in Signals-DPG and signals-search (CI should catch it first) |
+| Write with a non-existent concept ID | `400 VALIDATION_ERROR` naming the field path |
+| Unmatched-counter update fails | item write succeeds; logged and counted |
+| `preferred_language` no longer supported | treated as `en` |
+| NS falls back to `en` without `fallback_variables` | render with `variables`; counted |
+
+## 13. Testing
+
+- **Unit:**
+  - `packages/i18n` fallback chain;
+  - `localizeSchema` snapshot tests across all four networks;
+  - the matcher (normalization, longest multi-word match, ambiguity) against the shared fixture file, in both repos;
+  - the automatic-mapping rule (one concept only).
+- **Integration (Testcontainers / Fastify inject):**
+  - concept validation and automatic mapping on write;
+  - the `display` block;
+  - the suggest endpoint;
+  - unmatched-term counting, including the failure path;
+  - signals-search: serialized text uses English labels; a Hindi and a romanized query normalize to the same embedding text as the English query (deterministic test embedder).
+- **R3:** two different users with `hi` get byte-identical `display` blocks for the same item version.
+- **bluedots-e2e journey:** a user sets `hi`, creates a profile via the vocabulary widget, a second `hi` user sees the identical card, Mailpit receives a Hindi email, and a Hindi search finds the profile.
+
+## 14. Rollout
+
+| Plan | Scope | Repos | Depends on |
+|---|---|---|---|
+| **P1 Preference and labels** | `preferred_language`; `mr`/`te`/`or` UI locales; `languages` block; locale files; `localizeSchema`; §5.6 CI; plugin writes locale files | Signals-DPG, plugin, schemas | — |
+| **P2 Notifications** | §10 items 1–6 | Signals-DPG, NS, keycloak-otp-authenticator, schemas | NS F2/F3 merged |
+| **P3 Vocabulary core** | `x-i18n`/vocabulary format; write validation and automatic mapping; suggest; widget; `display`; `vocabulary_unmatched` | Signals-DPG | P1 |
+| **P4 Search** | §9 | signals-search, Signals-DPG (DDL), schemas | P3 |
+| **P5 Backfill and curation** | §8.5, §11 | Signals-DPG, plugin | P3 |
+
+P1 and P2 can run in parallel; P4 and P5 can run in parallel after P3.
+
+**Content work (not code), in parallel:** blue_dot locale files, and the `job_role` vocabulary seeded from NCO-2015 with verified labels in five Indian languages.
+
+## 15. Open questions
+
+1. **Translation reviewers:** who reviews translations in the five Indian languages? Promotion to `main` is blocked until `_review.pending` is empty (§5.6).
+2. **Vocabularies for other networks:** which vocabularies do purple_dot (services) and orange_dot (product categories) need, and who defines them?
+3. **Structuring discoverable prose:** does product want to convert purple/orange discoverable prose into structured or vocabulary fields (preferred), or plan for the `translate` mode?
+4. **Collapsing enum + `*Other` pairs** into single vocabulary fields (schema change, product decision).
+
+## 16. Out of scope
+
+- Machine translation of user content (`translate` mode).
+- Transliteration models.
+- LGD place codes.
+- Per-language SMS/WhatsApp templates.
+- An author-editable translation view.
