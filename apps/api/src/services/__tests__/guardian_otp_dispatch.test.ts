@@ -88,8 +88,20 @@ describe('buildGuardianOtpEvent', () => {
       variables: { parentName: 'Ravi', domain: 'yellow.example', providerOrgName: 'Acme' },
       teamName: 'X',
     });
-    expect(e.event_type).toBe('guardian.otp.action');
+    expect(e.event_type).toBe('guardian.otp.action_initiate');
     expect(e.variables).toMatchObject({ parentName: 'Ravi', domain: 'yellow.example', org: 'Acme' });
+  });
+
+  it('sends an accepted connect as guardian.otp.action_accept', () => {
+    const e = buildGuardianOtpEvent({
+      contact: '+919800000000',
+      contactType: 'phone',
+      scenario: { kind: 'action', actionType: 'connect', stage: 'accept' },
+      otp: '1',
+      variables: {},
+      teamName: 'X',
+    });
+    expect(e.event_type).toBe('guardian.otp.action_accept');
   });
 
   it('adds noun + a plain-text orgList for action_bulk', () => {

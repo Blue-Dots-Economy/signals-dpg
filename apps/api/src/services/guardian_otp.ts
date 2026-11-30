@@ -1,6 +1,6 @@
 import { randomInt, createHash } from 'node:crypto';
 import { redis } from '@api/db/secondary/redis';
-import { guardianEvent, NotifyTransportError, type NotifyEvent } from '@dpg/notification';
+import { guardianEvent, NotifyTransportError, type GuardianOtpKind, type NotifyEvent } from '@dpg/notification';
 import { normalizeE164Phone } from '@dpg/schemas';
 import { getNotificationClient } from '@/utils/notificationClient';
 import { authConfig, supportConfig } from '@/config';
@@ -25,8 +25,8 @@ export type GuardianContactType = 'phone' | 'email';
  * The parent-facing scenario a guardian OTP is issued for (#294). Its `kind`
  * selects the `guardian.otp.<kind>` event, and so the copy the guardian sees.
  * Distinct from the OTP mechanics — the code/TTL/throttles are identical across
- * scenarios. `actionType` and `stage` do not change the event: every action
- * shares the `guardian.otp.action` copy.
+ * scenarios. A single action's `stage` picks `guardian.otp.action_initiate` or
+ * `guardian.otp.action_accept`; `actionType` does not change the event.
  */
 export type GuardianOtpScenario =
   | { kind: 'account' } // ward wants to create an account (pre-auth signup)
@@ -272,7 +272,12 @@ export function buildGuardianOtpEvent(args: {
     vars.noun = scenario.jobs ? 'jobs' : 'opportunities';
     vars.orgList = formatOrgList(scenario.providerOrgNames);
   }
-  return event(guardianEvent(scenario.kind), vars);
+  return event(guardianEvent(guardianOtpKind(scenario)), vars);
+}
+
+/** The event kind for a scenario: a single action is split by whether the ward sent or accepted the request. */
+function guardianOtpKind(scenario: GuardianOtpScenario): GuardianOtpKind {
+  return scenario.kind === 'action' ? `action_${scenario.stage}` : scenario.kind;
 }
 
 /**
@@ -289,7 +294,7 @@ export function buildGuardianOtpEvent(args: {
  */
 export const defaultGuardianOtpSend: OtpSend = async ({ contact, contactType, otp, scenario, variables, log }) => {
   const logger = log ?? fallbackGuardianOtpLog;
-  const eventType = guardianEvent(scenario?.kind ?? 'generic');
+  const eventType = guardianEvent(scenario ? guardianOtpKind(scenario) : 'generic');
   const client = getNotificationClient();
   if (!client) {
     throw new GuardianOtpError('NO_OTP_PROVIDER');

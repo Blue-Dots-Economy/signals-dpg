@@ -3,6 +3,7 @@ import { ITEM_EVENT, ITEM_ONBOARDED } from '@dpg/notification';
 
 import { resolveNetworkBrandName, resolveNotifierConfig } from './notify_actions';
 import { resolveOwnerNameEmail } from './resolve_owner';
+import { smsPhone } from './sms_phone';
 import { sendBestEffort } from './send_event';
 
 /**
@@ -137,17 +138,17 @@ export async function dispatchItemLifecycleNotification(
       return;
     }
 
-    const { found, name, email } = await resolveOwnerNameEmail(event.ownerId);
+    const { found, name, email, phone: ownerPhone, phoneVerified } = await resolveOwnerNameEmail(event.ownerId);
     if (!found) {
       // Missing user row for a supposedly-valid owner id is a defect signal
       // (broken created_by / wrong threaded id), not a benign skip.
       log.warn({ ownerId: event.ownerId, op: event.op }, 'item-lifecycle: owner user row not found — email skipped');
       return;
     }
-    if (!email) {
-      // Phone-only owner — benign, but record it so a "missed email" is never
-      // fully silent. Non-PII: ownerId + op only.
-      log.info({ ownerId: event.ownerId, op: event.op }, 'item-lifecycle: owner has no email — skipped');
+    // An aggregator-onboarded owner has not signed in yet, so the number the aggregator supplied is all there is.
+    const phone = smsPhone(ownerPhone, phoneVerified || eventType === ITEM_ONBOARDED);
+    if (!email && !phone) {
+      log.info({ ownerId: event.ownerId, op: event.op }, 'item-lifecycle: owner has no email or SMS phone — skipped');
       return;
     }
 
@@ -183,7 +184,7 @@ export async function dispatchItemLifecycleNotification(
       {
         event_type: eventType,
         domain: event.domain,
-        to: { email },
+        to: { ...(email ? { email } : {}), ...(phone ? { phone } : {}) },
         variables,
         priority: 'normal',
         // The onboarding notice has no itemId but is already unique per owner.

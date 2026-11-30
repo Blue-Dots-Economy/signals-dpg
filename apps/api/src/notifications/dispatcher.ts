@@ -10,6 +10,8 @@ export interface DispatcherDeps {
   send: SendEvent;
   /** Resolves a local owner's email by user id; null when unknown/phone-only. */
   resolveEmail: (userId: string) => Promise<string | null>;
+  /** The recipient's SMS phone (verified, E.164), or undefined. */
+  resolveSmsPhone: (userId: string) => Promise<string | undefined>;
   /**
    * Resolves the counterparty's service name for `{{name}}` in seeker-facing
    * copy (the provider's Service Name); null for provider-facing copy.
@@ -49,10 +51,13 @@ export function createDirectDispatcher(deps: DispatcherDeps): DirectDispatcher {
       return;
     }
 
-    const email = await deps.resolveEmail(plan.recipientUserId);
-    if (!email) {
-      deps.onSkip('no_email');
-      deps.log('notification skipped: owner has no email', {
+    const [email, phone] = await Promise.all([
+      deps.resolveEmail(plan.recipientUserId),
+      deps.resolveSmsPhone(plan.recipientUserId),
+    ]);
+    if (!email && !phone) {
+      deps.onSkip('no_contact');
+      deps.log('notification skipped: owner has no email or SMS phone', {
         shape: plan.shape,
         actionId: plan.actionId,
       });
@@ -88,7 +93,7 @@ export function createDirectDispatcher(deps: DispatcherDeps): DirectDispatcher {
       {
         event_type,
         domain: plan.recipientDomain,
-        to: { email },
+        to: { ...(email ? { email } : {}), ...(phone ? { phone } : {}) },
         variables: {
           name: counterpartyName?.trim() || FALLBACK_SERVICE_NAME,
           ctaUrl,

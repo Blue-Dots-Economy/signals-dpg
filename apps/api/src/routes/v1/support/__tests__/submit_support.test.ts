@@ -10,6 +10,8 @@ const sendMock = vi.fn();
 const incrWithinWindowMock = vi.fn(async () => 1);
 
 function mockDeps(cfg: {
+  /** The signed-in account's phone and whether it is verified. */
+  account?: { phone: string | null; phoneVerified: boolean };
   recipients?: string;
   cc?: string;
   linkBaseUrl?: string;
@@ -45,7 +47,7 @@ function mockDeps(cfg: {
       select: () => ({
         from: () => ({
           where: () => ({
-            limit: () => Promise.resolve([{ id: 'u1' }]),
+            limit: () => Promise.resolve([{ id: 'u1', ...(cfg.account ?? { phone: null, phoneVerified: false }) }]),
           }),
         }),
       }),
@@ -101,6 +103,7 @@ describe('POST /api/v1/support', () => {
       variables: {
         reference,
         type: 'Complaint',
+        requestType: 'complaint',
         name: 'Asha',
         fromSite: ' from https://x.org',
         details: 'It broke',
@@ -113,6 +116,22 @@ describe('POST /api/v1/support', () => {
       priority: 'normal',
       idempotency_key: reference,
     });
+    await app.close();
+  });
+
+  it('adds the account phone for the SMS confirmation only when it is verified', async () => {
+    mockDeps({ recipients: 'support@org.com', account: { phone: '98765 43210', phoneVerified: true } });
+    let app = await buildApp();
+    await app.inject({ method: 'POST', url: '/api/v1/support', payload: validPayload });
+    expect(sendMock.mock.calls[0][0].to).toEqual({ email: 'support@org.com', phone: '+919876543210' });
+    await app.close();
+
+    vi.resetModules();
+    sendMock.mockClear();
+    mockDeps({ recipients: 'support@org.com', account: { phone: '+919876543210', phoneVerified: false } });
+    app = await buildApp();
+    await app.inject({ method: 'POST', url: '/api/v1/support', payload: validPayload });
+    expect(sendMock.mock.calls[0][0].to).toEqual({ email: 'support@org.com' });
     await app.close();
   });
 

@@ -50,7 +50,7 @@ export const ACTION_CANCELLED_BY_RETIRE = 'action.cancelled_by_retire';
 /** A new account was created. */
 export const USER_WELCOME = 'user.welcome';
 
-export const GUARDIAN_OTP_KINDS = ['account', 'profile', 'action', 'action_bulk'] as const;
+export const GUARDIAN_OTP_KINDS = ['account', 'profile', 'action_initiate', 'action_accept', 'action_bulk'] as const;
 export type GuardianOtpKind = (typeof GUARDIAN_OTP_KINDS)[number];
 
 /** `guardian.otp.<kind>`; `generic` gives the copy-free `guardian.otp.generic`. */

@@ -8,7 +8,7 @@ import type { NotificationEvent, NotificationPlan } from './build_notifications'
 import { createCtaUrlResolver, resolveBrandName } from './brand';
 import { createDirectDispatcher } from './dispatcher';
 import { resolveRecipientRole } from './action_copy';
-import { resolveOwnerEmail, resolveProviderServiceName } from './resolve_owner';
+import { resolveOwnerEmail, resolveOwnerSmsPhone, resolveProviderServiceName } from './resolve_owner';
 import type { SendEvent } from './send_event';
 
 export interface NotifierConfig {
@@ -97,6 +97,7 @@ export async function dispatchActionNotifications(
   const dispatcher = createDirectDispatcher({
     send: config.send,
     resolveEmail: resolveOwnerEmail,
+    resolveSmsPhone: resolveOwnerSmsPhone,
     // Seeker-facing copy uses the provider's service name; provider-facing
     // copy keeps the seeker generic. Pass the counterparty's network so the
     // item lookup can prune to its partition.

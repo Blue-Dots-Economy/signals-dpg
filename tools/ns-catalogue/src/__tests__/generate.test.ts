@@ -59,13 +59,13 @@ function minimalInput(overrides: Partial<Parameters<typeof buildCatalogue>[0]> =
 
 describe('policies', () => {
   // Per domain: 4 shapes x action types, cancelled_by_retire, 5 item events,
-  // onboarded, welcome. Domain-less: welcome, 4 guardian kinds, generic, support.
+  // onboarded, welcome. Domain-less: welcome, 5 guardian kinds, generic, support.
   const expected: Record<string, number> = {
-    blue_dot: 2 * (4 * 2 + 8) + 7,
-    purple_dot: 2 * (4 * 1 + 8) + 7,
-    'purple_dot/alimco': 2 * (4 * 1 + 8) + 7,
-    yellow_dot: 2 * (4 * 1 + 8) + 7,
-    orange_dot: 1 * (4 * 0 + 8) + 7,
+    blue_dot: 2 * (4 * 2 + 8) + 8,
+    purple_dot: 2 * (4 * 1 + 8) + 8,
+    'purple_dot/alimco': 2 * (4 * 1 + 8) + 8,
+    yellow_dot: 2 * (4 * 1 + 8) + 8,
+    orange_dot: 1 * (4 * 0 + 8) + 8,
   };
 
   for (const [dir, count] of Object.entries(expected)) {
@@ -109,13 +109,14 @@ describe('policies', () => {
       { channel: 'email', template_key: 'welcome' },
       { channel: 'whatsapp', template_key: 'welcome' },
     ]);
-    for (const kind of ['account', 'profile', 'action', 'action_bulk'] as const) {
+    for (const kind of ['account', 'profile', 'action_initiate', 'action_accept', 'action_bulk'] as const) {
+      const emailKey = kind.startsWith('action_') && kind !== 'action_bulk' ? 'guardian.action' : `guardian.${kind}`;
       expect(policy(c, null, guardianEvent(kind))).toEqual({
         domain: null,
         event_type: `guardian.otp.${kind}`,
         mode: 'first_available',
         channels: [
-          { channel: 'email', template_key: `guardian.${kind}` },
+          { channel: 'email', template_key: emailKey },
           { channel: 'sms', template_key: 'login_otp' },
         ],
       });
@@ -145,6 +146,47 @@ describe('policies', () => {
       }
     }
     expect(carried.has('sms/login_otp')).toBe(false);
+  });
+});
+
+describe('SMS channels from sms.properties', () => {
+  it('adds the brand SMS template beside the email for the cases it names', () => {
+    const { catalogue: c } = catalogueFor('purple_dot/alimco');
+    expect(policy(c, 'seeker', 'item.created')?.channels).toEqual([
+      { channel: 'email', template_key: 'profile.create' },
+      { channel: 'sms', template_key: 'profile_created_sms' },
+    ]);
+    expect(policy(c, 'provider', 'item.created')?.channels).toEqual([{ channel: 'email', template_key: 'offer.create' }]);
+    expect(policy(c, 'seeker', 'action.connect.inbound_request')?.channels).toContainEqual({
+      channel: 'sms',
+      template_key: 'connect_notify_receiver_seeker_sms',
+    });
+    expect(policy(c, null, SUPPORT_REQUEST)?.channels).toContainEqual({
+      channel: 'sms',
+      template_key: 'support_complaint_confirmation_sms',
+    });
+    expect(policy(c, 'seeker', USER_WELCOME)?.channels).toEqual([
+      { channel: 'email', template_key: 'welcome.seeker' },
+      { channel: 'sms', template_key: 'welcome_post_registration_sms' },
+      { channel: 'whatsapp', template_key: 'welcome' },
+    ]);
+  });
+
+  it('gives each guardian kind its SMS template, and the generic OTP where it has none', () => {
+    const { catalogue: c } = catalogueFor('purple_dot/alimco');
+    const smsOf = (kind: Parameters<typeof guardianEvent>[0]) =>
+      policy(c, null, guardianEvent(kind))?.channels.find((ch) => ch.channel === 'sms')?.template_key;
+    expect(smsOf('account')).toBe('guardian_otp_signup_sms');
+    expect(smsOf('profile')).toBe('guardian_otp_profile_sms');
+    expect(smsOf('action_initiate')).toBe('guardian_otp_connect_initiate_sms');
+    expect(smsOf('action_accept')).toBe('guardian_otp_connect_accept_sms');
+    expect(smsOf('action_bulk')).toBe('login_otp');
+    expect(smsOf('generic')).toBe('login_otp');
+  });
+
+  it('adds no SMS channel where the directory has no sms.properties', () => {
+    const { catalogue: c } = catalogueFor('blue_dot');
+    expect(c.policies.flatMap((p) => p.channels).filter((ch) => ch.channel === 'sms').every((ch) => ch.template_key === 'login_otp')).toBe(true);
   });
 });
 
@@ -235,7 +277,7 @@ describe('copy layering (F2-3)', () => {
 
   it('a brand directory with no network.json of its own uses its network root', () => {
     const { catalogue, warnings } = catalogueFor('blue_dot/upsdm');
-    expect(catalogue.policies).toHaveLength(2 * (4 * 2 + 8) + 7);
+    expect(catalogue.policies).toHaveLength(2 * (4 * 2 + 8) + 8);
     expect(warnings.some((w) => w.includes('blue_dot/upsdm') && w.includes('network.json'))).toBe(true);
   });
 });
@@ -398,7 +440,8 @@ describe('login_otp dependency note (R10)', () => {
       [
         guardianEvent('account'),
         guardianEvent('profile'),
-        guardianEvent('action'),
+        guardianEvent('action_initiate'),
+        guardianEvent('action_accept'),
         guardianEvent('action_bulk'),
         guardianEvent('generic'),
       ].sort(),

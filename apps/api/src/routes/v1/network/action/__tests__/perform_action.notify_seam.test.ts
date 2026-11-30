@@ -73,6 +73,7 @@ vi.mock('@/utils/notificationClient', () => ({
 // Recipient resolution stubbed so dispatch reaches send (not skipped).
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveOwnerEmail: vi.fn(async () => 'recipient@test.local'),
+  resolveOwnerSmsPhone: vi.fn(async () => undefined),
   resolveProviderServiceName: vi.fn(async () => 'Acme Services'),
 }));
 

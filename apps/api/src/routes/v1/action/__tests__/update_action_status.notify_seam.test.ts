@@ -63,6 +63,7 @@ vi.mock('@/utils/notificationClient', () => ({
 
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveOwnerEmail: vi.fn(async () => 'recipient@test.local'),
+  resolveOwnerSmsPhone: vi.fn(async () => undefined),
   resolveProviderServiceName: vi.fn(async () => 'Acme Services'),
 }));
 

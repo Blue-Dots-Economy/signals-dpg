@@ -7,6 +7,7 @@ import { user } from '@api/db/postgres/schema/auth';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { NotifyTransportError, SUPPORT_REQUEST, type NotifyEvent } from '@dpg/notification';
 import { supportConfig } from '@/config';
+import { smsPhone } from '@/notifications/sms_phone';
 import { generateSupportReference, TYPE_LABELS } from '@/support/build_support_email';
 import {
   type AcceptedSupportAttachment,
@@ -160,9 +161,9 @@ export const submit_support_handler = async (
   }
 
   // The submitted contact details are the source of truth for the email; the
-  // user row is only looked up to confirm the account still exists.
+  // account's verified phone gets the requester's SMS confirmation.
   const [row] = await db
-    .select({ id: user.id })
+    .select({ id: user.id, phone: user.phoneNumber, phoneVerified: user.phoneNumberVerified })
     .from(user)
     .where(eq(user.id, userId))
     .limit(1);
@@ -184,6 +185,7 @@ export const submit_support_handler = async (
     recipients,
     submittedEmail,
     submittedPhone,
+    requesterPhone: smsPhone(row.phone, row.phoneVerified === true),
     attachments,
     reference,
     teamName,
@@ -222,6 +224,7 @@ function buildSupportEvent(args: {
   recipients: { to: string; cc: string[] };
   submittedEmail: string | undefined;
   submittedPhone: string | undefined;
+  requesterPhone: string | undefined;
   attachments: readonly AcceptedSupportAttachment[];
   reference: string;
   teamName: string;
@@ -229,11 +232,12 @@ function buildSupportEvent(args: {
   type: Body['type'];
   details: string;
 }): NotifyEvent {
-  const { recipients, submittedEmail, submittedPhone, attachments, reference, teamName, name, type, details } = args;
+  const { recipients, submittedEmail, submittedPhone, requesterPhone, attachments, reference, teamName, name, type, details } = args;
   return {
     event_type: SUPPORT_REQUEST,
     domain: null,
-    to: { email: recipients.to },
+    // The email goes to the support desk; an SMS channel confirms receipt to the requester.
+    to: { email: recipients.to, ...(requesterPhone ? { phone: requesterPhone } : {}) },
     ...(recipients.cc.length ? { cc: recipients.cc } : {}),
     // With no submitted email, replies go to the deployment's From address.
     ...(submittedEmail ? { reply_to: submittedEmail } : {}),
@@ -250,6 +254,7 @@ function buildSupportEvent(args: {
     variables: {
       reference,
       type: TYPE_LABELS[type],
+      requestType: TYPE_LABELS[type].toLowerCase(),
       name,
       fromSite: supportConfig.linkBaseUrl ? ` from ${supportConfig.linkBaseUrl}` : '',
       details,

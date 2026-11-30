@@ -65,7 +65,7 @@ describe('defaultGuardianOtpSend', () => {
     });
     expect(send).toHaveBeenCalledTimes(1);
     expect(sentEvent()).toEqual({
-      event_type: 'guardian.otp.action',
+      event_type: 'guardian.otp.action_initiate',
       domain: null,
       to: { phone: '+919800000000' },
       variables: {

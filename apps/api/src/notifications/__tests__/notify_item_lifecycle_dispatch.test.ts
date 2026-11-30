@@ -68,14 +68,34 @@ describe('dispatchItemLifecycleNotification', () => {
     expect(resolveOwnerNameEmail).not.toHaveBeenCalled();
   });
 
-  it('no-ops for a phone-only owner (no email)', async () => {
+  it('no-ops for an owner with no email and no verified phone', async () => {
     configured();
-    resolveOwnerNameEmail.mockResolvedValue({ found: true, name: 'Asha', email: null });
+    resolveOwnerNameEmail.mockResolvedValue({ found: true, name: 'Asha', email: null, phone: '9876543210', phoneVerified: false });
     await dispatchItemLifecycleNotification(
       { op: 'create', ownerId: 'u1', domain: 'seeker', network: 'blue_dot' },
       log,
     );
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends a phone-only owner to their verified phone in E.164', async () => {
+    configured();
+    resolveOwnerNameEmail.mockResolvedValue({ found: true, name: 'Asha', email: null, phone: '98765 43210', phoneVerified: true });
+    await dispatchItemLifecycleNotification(
+      { op: 'create', ownerId: 'u1', domain: 'seeker', network: 'blue_dot' },
+      log,
+    );
+    expect(sentEvent().to).toEqual({ phone: '+919876543210' });
+  });
+
+  it('sends an aggregator-onboarded owner to the unverified phone the aggregator supplied', async () => {
+    configured();
+    resolveOwnerNameEmail.mockResolvedValue({ found: true, name: 'Asha', email: 'a@x.com', phone: '9876543210', phoneVerified: false });
+    await dispatchItemLifecycleNotification(
+      { op: 'create', ownerId: 'u1', domain: 'seeker', network: 'blue_dot', actingOrgType: 'aggregator' },
+      log,
+    );
+    expect(sentEvent().to).toEqual({ email: 'a@x.com', phone: '+919876543210' });
   });
 
   it('sends item.created for a self seeker create with the owner name', async () => {

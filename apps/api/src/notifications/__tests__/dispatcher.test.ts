@@ -43,6 +43,7 @@ function makeDeps(overrides: Partial<DispatcherDeps> = {}): {
       return ACCEPTED;
     }),
     resolveEmail: vi.fn(async (userId: string) => `${userId}@example.com`),
+    resolveSmsPhone: vi.fn(async () => undefined),
     // Default: counterparty is a seeker → no name resolved.
     resolveCounterpartyName: vi.fn(async () => null),
     teamName: 'EkStep',
@@ -149,7 +150,21 @@ describe('DirectDispatcher', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].to).toEqual({ email: 'user-source@example.com' });
-    expect(skips).toContain('no_email');
+    expect(skips).toContain('no_contact');
+  });
+
+  it('sends a phone-only recipient to their verified SMS phone', async () => {
+    const { deps, calls, skips } = makeDeps({
+      resolveEmail: vi.fn(async (userId: string) => (userId === 'user-target' ? null : `${userId}@example.com`)),
+      resolveSmsPhone: vi.fn(async (userId: string) => (userId === 'user-target' ? '+919876543210' : undefined)),
+    });
+
+    await createDirectDispatcher(deps).dispatch(createEvent());
+
+    expect(calls.map((c) => c.to)).toEqual(
+      expect.arrayContaining([{ email: 'user-source@example.com' }, { phone: '+919876543210' }]),
+    );
+    expect(skips).not.toContain('no_contact');
   });
 
   it('logs a 422 from NS as ns_rejected and still sends the other side (best effort)', async () => {

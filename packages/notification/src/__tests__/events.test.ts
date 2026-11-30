@@ -64,15 +64,16 @@ describe('guardianEvent', () => {
   it.each([
     ['account', 'guardian.otp.account'],
     ['profile', 'guardian.otp.profile'],
-    ['action', 'guardian.otp.action'],
+    ['action_initiate', 'guardian.otp.action_initiate'],
+    ['action_accept', 'guardian.otp.action_accept'],
     ['action_bulk', 'guardian.otp.action_bulk'],
     ['generic', 'guardian.otp.generic'],
   ] as const)('%s → %s', (kind, expected) => {
     expect(guardianEvent(kind)).toBe(expected);
   });
 
-  it('lists the four scenario kinds', () => {
-    expect([...GUARDIAN_OTP_KINDS]).toEqual(['account', 'profile', 'action', 'action_bulk']);
+  it('lists the five scenario kinds', () => {
+    expect([...GUARDIAN_OTP_KINDS]).toEqual(['account', 'profile', 'action_initiate', 'action_accept', 'action_bulk']);
   });
 
   it('rejects an unknown kind', () => {

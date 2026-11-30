@@ -3,9 +3,10 @@
 Signals generates, stores (sha256 in Redis) and verifies every guardian OTP.
 notification-service (NS) only carries it. Each send is one `/v1/notify` event:
 
-- `guardian.otp.account`, `guardian.otp.profile`, `guardian.otp.action` and
-  `guardian.otp.action_bulk` for the #294 scenarios, and `guardian.otp.generic`
-  for a code with no scenario.
+- `guardian.otp.account`, `guardian.otp.profile`, `guardian.otp.action_initiate`
+  (the ward sent the request), `guardian.otp.action_accept` (the ward accepted
+  it) and `guardian.otp.action_bulk` for the #294 scenarios, and
+  `guardian.otp.generic` for a code with no scenario.
 - No `domain` (the null-domain policy applies), priority `urgent`, and no
   idempotency key: every challenge is its own send.
 - `to` holds the guardian contact point Signals has: an email address, or an
@@ -15,14 +16,17 @@ notification-service (NS) only carries it. Each send is one `/v1/notify` event:
   `A, B and C`). `guardian.otp.generic` sends `message` only.
 
 The policy for each event is `first_available`: the email template
-`guardian.<kind>` (or `otp.generic`) when the contact is an email, the SMS
-`login_otp` template when it is a phone.
+`guardian.<kind>` (both connect stages use `guardian.action`; `otp.generic` for
+no scenario) when the contact is an email, and an SMS template when it is a
+phone: the network's per-scenario SMS template where its `sms.properties` names
+one (ALIMCO), else `login_otp`.
 
 - **Email** — the per-scenario copy below is an NS template, edited through the
   NS admin API (see `docs/operations/email-copy-overrides.md`).
-- **SMS** — the same DLT-registered `login_otp` template the login OTP uses,
-  carrying only the code in `message`. NS seeds it from its vendor settings.
-  The scenario context is conveyed in the email; the SMS is just the code.
+- **SMS** — a per-scenario DLT template where the network has one (its id and
+  text are deployment config, seeded by NS), otherwise the `login_otp` template
+  the login OTP uses, carrying only the code in `message`. NS seeds both from
+  its vendor settings.
 
 Every guardian policy names both templates, so NS publishes it only once
 `login_otp` is active. Every cluster that sends guardian OTP, by email or SMS,

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { mergeCopy, readDefaultCopyText, type CopyLayer } from './copy';
 import { buildCatalogue, type NsCatalogue } from './generate';
+import { parseProperties } from './legacy/parse_properties';
 import { loginOtpSignoffFor } from './login_otp_email';
 import { catalogueErrors } from './ns_rules';
 
@@ -87,6 +88,15 @@ export function generateForDir(schemasDir: string, dir: string, version: string)
   const merged = mergeCopy(readDefaultCopyText(), layers);
   warnings.push(...merged.warnings);
 
+  const smsTemplates = new Map<string, string>();
+  for (const smsDir of isBrand ? [root, dir] : [root]) {
+    const text = readIfPresent(join(schemasDir, smsDir, 'sms.properties'));
+    if (text === null) continue;
+    for (const [key, value] of parseProperties(text).entries) {
+      if (key.endsWith('.template_id') && value.trim()) smsTemplates.set(key.slice(0, -'.template_id'.length), value.trim());
+    }
+  }
+
   const { catalogue, warnings: buildWarnings } = buildCatalogue({
     networkId: network.id,
     domains: network.domains.map((d) => d.id),
@@ -94,6 +104,7 @@ export function generateForDir(schemasDir: string, dir: string, version: string)
     copy: merged.copy,
     version,
     loginOtpSignoff: loginOtpSignoffFor(dir),
+    smsTemplates,
   });
   warnings.push(...buildWarnings);
   return { dir, networkId: network.id, catalogue, warnings, errors: catalogueErrors(catalogue) };

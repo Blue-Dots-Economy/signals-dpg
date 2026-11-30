@@ -218,6 +218,7 @@ vi.mock('@/notifications/action_copy', () => ({
 }));
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveOwnerEmail,
+  resolveOwnerSmsPhone: vi.fn(async () => undefined),
   resolveProviderServiceName,
 }));
 vi.mock('@/network_schema_cache', () => ({

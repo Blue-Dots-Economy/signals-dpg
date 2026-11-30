@@ -2,6 +2,7 @@ import {
   ACTION_CANCELLED_BY_RETIRE,
   ACTION_EVENT_SHAPES,
   GUARDIAN_OTP_KINDS,
+  type GuardianOtpKind,
   ITEM_EVENT,
   ITEM_ONBOARDED,
   SUPPORT_REQUEST,
@@ -44,6 +45,8 @@ export interface CatalogueInput {
   version: string;
   /** F3-10: the directory's Keycloak theme sign-off. */
   loginOtpSignoff: string;
+  /** Case id → SMS template key, from the directory's `sms.properties` (network, then brand). */
+  smsTemplates?: Map<string, string>;
 }
 
 /**
@@ -253,37 +256,50 @@ const ITEM_CASE_SUFFIX: Record<ItemEvent, string> = {
 
 const ITEM_ENTITY: Record<RecipientRole, string> = { seeker: 'profile', provider: 'offer' };
 
-function emailPolicy(domain: string | null, eventType: string, templateKey: string): NsPolicyEntry {
-  return { domain, event_type: eventType, mode: 'all', channels: [{ channel: 'email', template_key: templateKey }] };
+type Channel = NsPolicyEntry['channels'][number];
+
+function emailChannels(emailKey: string, sms: Map<string, string>): Channel[] {
+  const smsKey = sms.get(emailKey);
+  return [{ channel: 'email', template_key: emailKey }, ...(smsKey ? [{ channel: 'sms', template_key: smsKey }] : [])];
 }
 
-function welcomePolicy(domain: string | null, emailKey: string): NsPolicyEntry {
+function emailPolicy(domain: string | null, eventType: string, templateKey: string, sms: Map<string, string>): NsPolicyEntry {
+  return { domain, event_type: eventType, mode: 'all', channels: emailChannels(templateKey, sms) };
+}
+
+function welcomePolicy(domain: string | null, emailKey: string, sms: Map<string, string>): NsPolicyEntry {
   return {
     domain,
     event_type: USER_WELCOME,
     mode: 'all',
-    channels: [
-      { channel: 'email', template_key: emailKey },
-      { channel: 'whatsapp', template_key: 'welcome' },
-    ],
+    channels: [...emailChannels(emailKey, sms), { channel: 'whatsapp', template_key: 'welcome' }],
   };
 }
 
-function otpPolicy(eventType: string, emailKey: string): NsPolicyEntry {
+function otpPolicy(eventType: string, emailKey: string, smsKey: string): NsPolicyEntry {
   return {
     domain: null,
     event_type: eventType,
     mode: 'first_available',
     channels: [
       { channel: 'email', template_key: emailKey },
-      { channel: 'sms', template_key: SMS_OTP_TEMPLATE_KEY },
+      { channel: 'sms', template_key: smsKey },
     ],
   };
+}
+
+/** The email copy and SMS case a guardian kind uses: both connect stages share the action email. */
+function guardianCases(kind: GuardianOtpKind): { emailKey: string; smsCase: string } {
+  if (kind === 'action_initiate' || kind === 'action_accept') {
+    return { emailKey: 'guardian.action', smsCase: `guardian.action.${kind.slice('action_'.length)}` };
+  }
+  return { emailKey: `guardian.${kind}`, smsCase: `guardian.${kind}` };
 }
 
 /** One policy per (domain, event) the network can produce, plus the domain-less ones. */
 function buildPolicies(input: CatalogueInput, warnings: string[]): NsPolicyEntry[] {
   const policies: NsPolicyEntry[] = [];
+  const sms = input.smsTemplates ?? new Map<string, string>();
   for (const domain of input.domains) {
     const role = resolveRecipientRole(domain);
     if (role === 'seeker' && domain !== 'seeker') {
@@ -292,20 +308,23 @@ function buildPolicies(input: CatalogueInput, warnings: string[]): NsPolicyEntry
     for (const actionType of input.actionTypes) {
       const group = resolveCopyGroup(actionType);
       for (const shape of ACTION_EVENT_SHAPES) {
-        policies.push(emailPolicy(domain, actionEvent(actionType, shape), `action.${group}.${role}.${shape}`));
+        policies.push(emailPolicy(domain, actionEvent(actionType, shape), `action.${group}.${role}.${shape}`, sms));
       }
     }
-    policies.push(emailPolicy(domain, ACTION_CANCELLED_BY_RETIRE, 'retire.cancel'));
+    policies.push(emailPolicy(domain, ACTION_CANCELLED_BY_RETIRE, 'retire.cancel', sms));
     for (const event of Object.values(ITEM_EVENT)) {
-      policies.push(emailPolicy(domain, event, `${ITEM_ENTITY[role]}.${ITEM_CASE_SUFFIX[event]}`));
+      policies.push(emailPolicy(domain, event, `${ITEM_ENTITY[role]}.${ITEM_CASE_SUFFIX[event]}`, sms));
     }
-    policies.push(emailPolicy(domain, ITEM_ONBOARDED, `account.aggregator_init.${role}`));
-    policies.push(welcomePolicy(domain, `welcome.${role}`));
+    policies.push(emailPolicy(domain, ITEM_ONBOARDED, `account.aggregator_init.${role}`, sms));
+    policies.push(welcomePolicy(domain, `welcome.${role}`, sms));
   }
-  policies.push(welcomePolicy(null, 'welcome'));
-  for (const kind of GUARDIAN_OTP_KINDS) policies.push(otpPolicy(guardianEvent(kind), `guardian.${kind}`));
-  policies.push(otpPolicy(guardianEvent('generic'), 'otp.generic'));
-  policies.push(emailPolicy(null, SUPPORT_REQUEST, 'support.request'));
+  policies.push(welcomePolicy(null, 'welcome', sms));
+  for (const kind of GUARDIAN_OTP_KINDS) {
+    const { emailKey, smsCase } = guardianCases(kind);
+    policies.push(otpPolicy(guardianEvent(kind), emailKey, sms.get(smsCase) ?? SMS_OTP_TEMPLATE_KEY));
+  }
+  policies.push(otpPolicy(guardianEvent('generic'), 'otp.generic', SMS_OTP_TEMPLATE_KEY));
+  policies.push(emailPolicy(null, SUPPORT_REQUEST, 'support.request', sms));
   return policies;
 }
 
