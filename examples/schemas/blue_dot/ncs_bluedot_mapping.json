@@ -7,7 +7,11 @@
   "fields": {
     "fullName": "name",
     "mobileNumber": "phone",
-    "gender": "gender"
+    "gender": "gender",
+    "workExperience": "workExperience",
+    "yearsOfExperience": "workExperienceYearsConditional",
+    "lastJobRole": "nameOfLastRoleHeld",
+    "educationCategory": "educationCategory"
   },
   "value_maps": {
     "gender": {
