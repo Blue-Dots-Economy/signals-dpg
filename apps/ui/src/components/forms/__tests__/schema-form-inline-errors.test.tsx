@@ -36,7 +36,7 @@ const schema = {
   required: ['name'],
   properties: {
     name: { type: 'string', title: 'Name' },
-    phone: { type: 'string', title: 'Phone', pattern: '^[0-9]{10}$' },
+    phone: { type: 'string', title: 'Phone', pattern: '^(\\+91[6-9][0-9]{9}|[6-9][0-9]{9}|\\+[1-8][0-9]{9,14}|\\+9[02-9][0-9]{8,13})$' },
   },
 } as RJSFSchema;
 
@@ -100,12 +100,12 @@ describe('SchemaForm inline errors are gated on blur', () => {
     );
     const phone = screen.getByLabelText(/Phone/);
     await user.click(phone);
-    await user.type(phone, '123');
+    await user.type(phone, '981');
     await user.tab();
     expect(await screen.findByText(/Please enter a valid Phone/i)).toBeInTheDocument();
 
     await user.click(phone);
-    await user.type(phone, '4567890');
+    await user.type(phone, '2345670');
     expect(screen.queryByText(/Please enter a valid Phone/i)).toBeNull();
   });
 
@@ -133,7 +133,7 @@ describe('SchemaForm inline errors are gated on blur', () => {
       properties: {
         name: { type: 'string', title: 'Name' },
         age: { type: 'integer', title: 'Age' },
-        phone: { type: 'string', title: 'Phone', pattern: '^[0-9]{10}$' },
+        phone: { type: 'string', title: 'Phone', pattern: '^(\\+91[6-9][0-9]{9}|[6-9][0-9]{9}|\\+[1-8][0-9]{9,14}|\\+9[02-9][0-9]{8,13})$' },
       },
     } as RJSFSchema;
     const { container } = render(
@@ -147,7 +147,8 @@ describe('SchemaForm inline errors are gated on blur', () => {
     const user = userEvent.setup();
     render(<SchemaForm schema={schema} formData={{}} onSubmit={vi.fn()} submitButtonText="Save" />);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText(/must have required property/i)).toBeInTheDocument();
+    expect(await screen.findByText('Name is required.')).toBeInTheDocument();
+    expect(screen.queryByText(/must have required property/i)).toBeNull();
   });
 
   it('still blocks submit while a value is invalid', async () => {
@@ -177,5 +178,64 @@ describe('SchemaForm onValidityChange detail', () => {
     const call = onValidityChange.mock.calls.at(-1);
     expect(call?.[0]).toBe(false);
     expect(call?.[1]).toEqual({ valid: false, missingRequired: 0, invalidValues: 1 });
+  });
+});
+
+describe('conditionally required fields (if/then), e.g. licensed → Licence Number + Licence Type', () => {
+  const conditionalSchema = {
+    type: 'object',
+    required: ['organisation_name', 'category'],
+    properties: {
+      organisation_name: { type: 'string', title: 'Organisation' },
+      category: { type: 'string', title: 'Category', enum: ['individual', 'licensed'] },
+      licence_number: {
+        type: 'string',
+        title: 'Licence Number',
+        pattern: '^$|^[0-9]+$',
+        'x-show-if': { category: ['licensed'] },
+      },
+      licence_type: {
+        type: 'string',
+        title: 'Licence Type',
+        enum: ['Clinical', 'Other'],
+        'x-show-if': { category: ['licensed'] },
+      },
+    },
+    allOf: [
+      {
+        if: { properties: { category: { const: 'licensed' } }, required: ['category'] },
+        then: { required: ['licence_number', 'licence_type'], properties: { licence_number: { minLength: 1 } } },
+      },
+    ],
+  } as unknown as RJSFSchema;
+
+  it('counts only the two missing fields — not the if summary — so the footer says "fill in"', () => {
+    const v = getSchemaFormValidity(validator, conditionalSchema, { organisation_name: 'X', category: 'licensed' });
+    expect(v).toEqual({ valid: false, missingRequired: 2, invalidValues: 0 });
+    expect(
+      getSchemaFormValidity(validator, conditionalSchema, { organisation_name: 'X', category: 'individual' }),
+    ).toEqual({ valid: true, missingRequired: 0, invalidValues: 0 });
+  });
+
+  it('marks both fields required, blocks Save, and names each missing field — never the raw if summary', async () => {
+    const submit = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <SchemaForm
+        schema={conditionalSchema}
+        formData={{ organisation_name: 'X', category: 'licensed' }}
+        onSubmit={submit}
+        submitButtonText="Save"
+      />,
+    );
+    expect(screen.getByText('Licence Number').closest('label')?.textContent).toContain('required');
+    expect(screen.getByText('Licence Type').closest('label')?.textContent).toContain('required');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(await screen.findByText('Licence Number is required.')).toBeInTheDocument();
+    expect(screen.getByText('Licence Type is required.')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/"then"/);
   });
 });

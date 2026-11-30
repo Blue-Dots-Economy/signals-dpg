@@ -145,14 +145,21 @@ chars) and is **not** yet in `.env.example` — set it before starting the API:
 INSTANCE_SHARED_SECRET="<shared 32+ char secret>"
 PEER_AUTH_MODE="permissive"      # permissive (default) | enforced
 
-# Self-signup + login. gated (default): no self-service signup via the public
-# OTP flow — onboard participants via POST /api/v1/admin/participant.
-# allowed: opens public self-registration.
-SELF_SIGNUP_MODE="gated"
+# Self-signup + login. allowed: public self-registration (local default).
+# gated (code default when unset): no self-service signup via the public OTP
+# flow — onboard participants via POST /api/v1/admin/participant.
+SELF_SIGNUP_MODE="allowed"
 LOGIN_CHANNELS="phone,email"     # ordered subset of phone,email
 
+# Bulk engagement export (POST /action/export). Optional; defaults shown.
+# Max rows per export (above it: 413), IANA zone for export timestamps, and
+# exports one user may run per hour (above it: 429 EXPORT_RATE_LIMITED).
+# EXPORT_MAX_ROWS=10000
+# EXPORT_TIMEZONE="Asia/Kolkata"
+# EXPORT_RATE_LIMIT_PER_HOUR=20
+
 # Max profiles a single user may hold (default 5). A network.json domain's
-# max_profiles_per_user overrides this per-domain.
+# profile_limits ({ live, total }) replaces this per-domain.
 MAX_PROFILES_PER_USER=5
 # XADD MAXLEN cap bounding the item-events Redis stream.
 INGEST_STREAM_MAXLEN=100000
@@ -203,18 +210,36 @@ Or use `SCHEMA_REGISTRY_URL` with either:
 - one base URL
 - comma-separated `network=url` mappings
 
-### 3. Start PostgreSQL and Redis
+### 3. Start PostgreSQL, Redis and Keycloak
 
 ```bash
 docker compose up -d db redis
 ```
+
+Keycloak is **required** — it is the only login provider (#517), and the API
+refuses to start without `KEYCLOAK_BASE_URL`. The root compose file does not
+define it; bring up Keycloak and Mailpit from the `local-setup/` compose
+(`local-setup/.env` must exist — copy it from `local-setup/.env.example`):
+
+```bash
+cd local-setup
+docker compose --profile keycloak up -d keycloak mailpit keycloak-init
+cd ..
+```
+
+Keycloak serves on http://localhost:8080 (realm `bluedots`). The login OTP is
+minted by Keycloak, not the API: email codes land in Mailpit at
+http://localhost:8025, and phone codes are logged by the Keycloak container
+(`docker compose logs keycloak | grep -i otp` from `local-setup/`).
+`CREATE_TEST_OTP` does not affect login; it only fixes the guardian/U18 OTP to
+`000000`.
 
 ### 4. Set up the database (first time only)
 
 ```bash
 pnpm db:push:api           # apply the Drizzle schema (may prompt to confirm)
 pnpm db:init:api           # create partitioned items / actions / events tables
-pnpm db:seed:services:api  # mint the service user + apikey (idempotent)
+pnpm db:seed:services:api  # service users: aggregator-dpg org, signals-search org + apikey (idempotent)
 ```
 
 See `SETUP.md` for the full walkthrough and the aggregator integration steps.
@@ -255,7 +280,7 @@ VITE_MAP_PROVIDER="leaflet"
 - `pnpm db:migrate:api`
 - `pnpm db:push:api`
 - `pnpm db:init:api` — create partitioned items / actions / events tables
-- `pnpm db:seed:services:api` — mint the service user + apikey
+- `pnpm db:seed:services:api` — seed the service users (aggregator-dpg org, signals-search org + apikey)
 - `pnpm db:seed:purple_dot:api` — seed purple_dot sample data
 - `pnpm db:backfill:consent:api` — one-off deploy backfill for the consent-gated discoverability change (#275); re-classifies existing profiles against the consent gate
 - `pnpm db:studio:api`

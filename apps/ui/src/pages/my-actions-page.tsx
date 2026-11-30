@@ -19,6 +19,8 @@ import { formatDomainLabel, pluralizeDomainLabel } from '@/lib/domain-icons';
 import { PageShell } from '@/components/layout/page-shell';
 import { ActionStatusUpdater } from '@/components/actions/action-status-updater';
 import { BulkStatusDialog } from '@/components/actions/bulk-status-dialog';
+import { MinorBulkNoteDialog } from '@/components/actions/minor-bulk-note-dialog';
+import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
 import { ProfileCardModal, type ProfileCardCounterparty } from '@/components/actions/profile-card-modal';
 import { getStatusStyle } from '@/components/actions/action-card';
 import {
@@ -65,8 +67,8 @@ function parseNetworkIds(networkEnv: string | undefined): string[] {
   return networkEnv.split(',').map((n) => n.trim()).filter(Boolean);
 }
 
-// The same localStorage key `NetworkThemeProvider` (theme-provider.tsx)
-// persists whenever a `?network=` param is seen — see the pre-revamp page.
+// The localStorage key `NetworkThemeProvider` (theme-provider.tsx) persists
+// whenever a `?network=` param is seen.
 const ACTIVE_NETWORK_STORAGE_KEY = 'dpg-active-network';
 const COLUMNS_STORAGE_KEY = 'my-actions-columns';
 
@@ -150,11 +152,6 @@ function useMyActionsNetwork(networkFromUrl: string | null) {
 }
 
 /**
- * My Actions (revamp): one table of the caller's sent and received actions
- * across their profiles — search, schema-driven filters, saved views, sort,
- * columns, pagination, bulk respond and export. Filter state lives in the URL.
- */
-/**
  * One export button per counterparty type ("Export seekers (9)") — each
  * downloads its own file. Under "select all" the per-type counts are not
  * known, so those buttons show no number.
@@ -196,6 +193,11 @@ function canSelectRows(input: {
   return input.rows.some((a) => needsResponse(a, input.pendingStatuses));
 }
 
+/**
+ * My Actions: one table of the caller's sent and received actions across
+ * their profiles, with search, schema-driven filters, saved views, sort,
+ * columns, pagination, bulk respond and export. Filter state lives in the URL.
+ */
 export function MyActionsPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -206,7 +208,6 @@ export function MyActionsPage() {
     useMyActionsNetwork(searchParams.get('network'));
   const domains = network?.domains ?? [];
 
-  // ── The caller's profiles ────────────────────────────────────────────────
   const { data: myItems, isLoading: myItemsLoading } = useMyItems(network ?? null);
   const liveItems = React.useMemo(() => myItems.filter((i) => i.lifecycle_status === 'live'), [myItems]);
   const { activeProfileId, setActiveProfile } = useActiveProfile(network ?? null, myItems);
@@ -234,14 +235,12 @@ export function MyActionsPage() {
   );
   const myDomain = liveItems[0]?.item_domain ?? null; // one domain per account
 
-  // ── Filter state (URL) ─────────────────────────────────────────────────────
   const filter = React.useMemo(() => parseFilter(searchParams), [searchParams]);
   const setFilter = React.useCallback(
     (next: MyActionsFilter) => setSearchParams((prev) => writeFilter(prev, next), { replace: true }),
     [setSearchParams],
   );
 
-  // ── Network vocabulary ─────────────────────────────────────────────────────
   const statuses = React.useMemo(() => actionStatuses(network), [network]);
   const types = React.useMemo(() => actionTypes(network), [network]);
   const pending = React.useMemo(() => {
@@ -303,7 +302,6 @@ export function MyActionsPage() {
     [domains],
   );
 
-  // ── Data ───────────────────────────────────────────────────────────────────
   const query = React.useMemo(() => toFetchQuery(filter), [filter]);
   const isBootstrapping = availableNetworkIds === null || !network || myItemsLoading;
   const actionsQuery = useOwnedActionsPage(query, !isBootstrapping && liveItems.length > 0);
@@ -317,7 +315,6 @@ export function MyActionsPage() {
     if (actionsQuery.data && filter.page > pages) setFilter({ ...filter, page: pages });
   }, [total, filter, actionsQuery.data, setFilter]);
 
-  // ── Columns ────────────────────────────────────────────────────────────────
   const [columns, setColumns] = React.useState<Record<ColumnId, boolean>>(loadColumns);
   const toggleColumn = (id: ColumnId) =>
     setColumns((prev) => {
@@ -330,8 +327,7 @@ export function MyActionsPage() {
       return next;
     });
 
-  // ── Selection ──────────────────────────────────────────────────────────────
-  // Ids picked row by row, remembered with their rows across pages; or "all
+  // Selection: ids picked row by row (remembered across pages), or "all
   // matching", which exports by filter instead of by ids.
   const [picked, setPicked] = React.useState<Map<string, Action>>(new Map());
   const [allMatching, setAllMatching] = React.useState(false);
@@ -372,14 +368,13 @@ export function MyActionsPage() {
     });
   };
 
-  // ── Status changes ─────────────────────────────────────────────────────────
   const [statusTarget, setStatusTarget] = React.useState<{ action: Action; status: string } | null>(null);
   const [bulk, setBulk] = React.useState<{ actions: Action[]; status: string } | null>(null);
+  const [minorBulkNoteOpen, setMinorBulkNoteOpen] = React.useState(false);
   const [profileOf, setProfileOf] = React.useState<{ action: Action; counterparty: ProfileCardCounterparty } | null>(
     null,
   );
 
-  // ── Export ─────────────────────────────────────────────────────────────────
   const [exporting, setExporting] = React.useState(false);
   const exportErrorMessage = (err: unknown) => exportErrorText(err, t);
   /** One file per counterparty type (see runExportRequests); then one summary toast. */
@@ -444,9 +439,10 @@ export function MyActionsPage() {
       }));
   };
 
-  // ── Bulk commands (counts reflect what each would act on) ──────────────────
+  // Bulk commands (counts reflect what each would act on).
   const pickedRows = [...picked.values()];
   const respondable = pickedRows.filter((a) => needsResponse(a, pending));
+  const minorBulkBlocked = useMinorBulkBlocked(network, respondable[0]?.target_item_domain);
   const { exportable: exportableCount, notExportable } = exportSelectionCounts({
     pickedStatuses: pickedRows.map((a) => a.action_status),
     allMatching,
@@ -485,7 +481,13 @@ export function MyActionsPage() {
       label: t('actions.btn_accept', 'Accept'),
       count: allMatching ? 0 : respondable.length,
       tone: 'accept',
-      onClick: () => setBulk({ actions: respondable, status: 'accepted' }),
+      onClick: () => {
+        if (minorBulkBlocked && respondable.length > 1) {
+          setMinorBulkNoteOpen(true);
+          return;
+        }
+        setBulk({ actions: respondable, status: 'accepted' });
+      },
     },
     {
       id: 'reject',
@@ -537,8 +539,8 @@ export function MyActionsPage() {
   const mapUrl = `/?network=${encodeURIComponent(targetNetworkId ?? '')}&view=map`;
   const handleBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate(mapUrl);
+    if (idx > 0) void navigate(-1);
+    else void navigate(mapUrl);
   };
 
   // Nothing filtered and still no rows: the caller has no actions yet, so
@@ -553,7 +555,7 @@ export function MyActionsPage() {
       }
     : undefined;
 
-  // ── Sidebar (profile switch still sets the shared active profile) ──────────
+  // Sidebar (a profile switch still sets the shared active profile).
   const handleActiveProfileChange = (id: string) => {
     setActiveProfile(id);
     setFilter({ ...filter, profiles: [id], page: 1 });
@@ -568,7 +570,7 @@ export function MyActionsPage() {
       { replace: true },
     );
   const handleProfilesChanged = () => {
-    if (network) queryClient.invalidateQueries({ queryKey: queryKeys.myItems(network.id) });
+    if (network) void queryClient.invalidateQueries({ queryKey: queryKeys.myItems(network.id) });
   };
 
   return (
@@ -657,6 +659,7 @@ export function MyActionsPage() {
         onOpenChange={(open) => !open && setStatusTarget(null)}
         suggestedStatus={statusTarget?.status ?? ''}
       />
+      <MinorBulkNoteDialog open={minorBulkNoteOpen} onOpenChange={setMinorBulkNoteOpen} />
       <BulkStatusDialog
         open={bulk !== null}
         onOpenChange={(open) => !open && setBulk(null)}

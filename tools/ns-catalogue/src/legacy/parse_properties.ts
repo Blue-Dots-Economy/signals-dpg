@@ -1,10 +1,9 @@
 // Legacy copy of apps/api/src/notifications/email/parse_properties.ts (Plan F2).
 // Frozen snapshot of the pre-cutover Signals renderer; kept only as the generator's input and the golden test's "today".
 /**
- * Minimal Java-properties-style parser for the email messages file (#529).
- * Deliberately tiny: `key=value` per line, `#`/`!` comments, split at the
- * first `=`, no escape sequences, no line continuation. Values are HTML
- * fragments and may contain further `=` characters.
+ * Minimal Java-properties-style parser: `key=value` per line, `#`/`!`
+ * comments, split at the first `=` (values are HTML and may contain `=`), no
+ * escapes, no line continuation.
  */
 export interface ParsedProperties {
   entries: Map<string, string>;

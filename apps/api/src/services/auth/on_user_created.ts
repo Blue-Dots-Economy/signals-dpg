@@ -11,14 +11,15 @@ export interface CreatedUser {
 }
 
 /**
- * Post-signup side effects for a genuinely-new user, extracted from the
- * better-auth `afterUserCreate` hook so they're unit-testable (the hook itself
- * lives in the untestable auth-config module). Both steps are best-effort — a
- * parked-guardian materialisation or a welcome message must never fail signup:
+ * Post-signup side effects for a new user. Both steps are best-effort; neither
+ * may fail signup:
  *
  *  1. Materialize a verified pre-auth signup-guardian capture onto the new id.
- *  2. Send the welcome email/WhatsApp, with role-correct copy resolved from the
- *     parked signup domain (seeker vs provider).
+ *  2. Send the welcome email/WhatsApp, with copy chosen by the parked signup
+ *     domain.
+ *
+ * Only tests call this; first-login provisioning (`provisioning.ts`) runs the
+ * same steps itself.
  */
 export async function runAfterUserCreate(user: CreatedUser): Promise<void> {
   try {

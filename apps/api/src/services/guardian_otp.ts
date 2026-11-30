@@ -32,10 +32,8 @@ export type GuardianOtpScenario =
   | { kind: 'account' } // ward wants to create an account (pre-auth signup)
   | { kind: 'profile' } // ward wants to create a profile
   | { kind: 'action'; actionType: string; stage: 'initiate' | 'accept' } // connect/apply/etc.
-  // Bulk action (#393): the ward performs many actions at once; one OTP
-  // authorises the whole batch and the email lists every provider org.
-  // `jobs` picks the copy (Bluedots "jobs" vs generic "opportunities"). SMS is
-  // unaffected — it only carries the code, so the org list is email-only.
+  // One OTP authorises a whole batch of actions; the email lists every
+  // provider org. `jobs` picks "jobs" vs "opportunities" in the copy.
   | {
       kind: 'action_bulk';
       actionType: string;
@@ -77,9 +75,9 @@ export type OtpSend = (args: {
   log?: GuardianOtpLog;
 }) => Promise<void>;
 
-export const GUARDIAN_OTP_TTL_SEC = 600; // nonce lifetime (10 min — matches template copy, #294)
-export const GUARDIAN_OTP_MAX_PER_WINDOW = 3; // sends allowed per scope per window
-export const GUARDIAN_OTP_CONTACT_MAX_PER_WINDOW = 5; // sends allowed per guardian contact per window
+export const GUARDIAN_OTP_TTL_SEC = 600; // nonce lifetime (10 min; the email copy states it)
+export const GUARDIAN_OTP_MAX_PER_WINDOW = 10; // sends allowed per scope per window
+export const GUARDIAN_OTP_CONTACT_MAX_PER_WINDOW = 10; // sends allowed per guardian contact per window
 export const GUARDIAN_OTP_WINDOW_SEC = 300; // rate-limit window (5 min)
 export const GUARDIAN_OTP_VERIFY_MAX = 5; // verify attempts per window
 export const GUARDIAN_OTP_VERIFY_WINDOW_SEC = 300;
@@ -100,10 +98,8 @@ const contactRateKey = (contact: string, contactType: GuardianContactType) => {
 };
 
 /**
- * Map a `GuardianOtpError` to its HTTP reply shape ({status, error, message}),
- * or null when `err` isn't one (caller falls back to a 500). Reused by every
- * consent route that issues/verifies a guardian OTP so the status ladder isn't
- * hand-rolled per handler.
+ * Maps a `GuardianOtpError` to its HTTP reply shape, or null when `err` isn't
+ * one (the caller falls back to a 500).
  */
 export function guardianOtpErrorReply(
   err: unknown,
@@ -119,20 +115,20 @@ export function guardianOtpErrorReply(
   }
 }
 
-/** sha256 hex of an OTP — what we persist in Redis (never the plaintext code). */
+/** sha256 hex of an OTP; Redis stores this, never the plaintext code. */
 const hashOtp = (otp: string) => createHash('sha256').update(otp).digest('hex');
 
 function generateOtp(): string {
-  // Dev/test bypass (CREATE_TEST_OTP): fixed code so the guardian flow is
-  // exercisable without a notifier. Guarded against production in config.
+  // CREATE_TEST_OTP: fixed code for dev/test; config refuses it in production.
   if (authConfig.create_test_otp) return '000000';
   return String(randomInt(0, 1_000_000)).padStart(6, '0');
 }
 
 /**
- * Issue a guardian OTP for `scope` (e.g. a user id + purpose): rate-limit,
- * store the nonce with a short TTL, dispatch via `send`. Throws
- * `GuardianOtpError('RATE_LIMITED')` before sending when the window max is hit.
+ * Issues a guardian OTP for `scope` (e.g. a user id + purpose): rate-limits,
+ * stores the hashed code with a short TTL, and dispatches via `send`. Throws
+ * `GuardianOtpError('RATE_LIMITED')` before sending when a scope or contact
+ * window max is hit.
  */
 export async function issueGuardianOtp(args: {
   scope: string;
@@ -142,7 +138,7 @@ export async function issueGuardianOtp(args: {
   variables?: GuardianOtpVariables;
   send?: OtpSend;
   log?: GuardianOtpLog;
-}): Promise<void> {
+}): Promise<{ sentTo: string }> {
   const count = await incrWithinWindow(rateKey(args.scope), GUARDIAN_OTP_WINDOW_SEC);
   if (count > GUARDIAN_OTP_MAX_PER_WINDOW) {
     throw new GuardianOtpError('RATE_LIMITED');
@@ -158,12 +154,11 @@ export async function issueGuardianOtp(args: {
   }
 
   const otp = generateOtp();
-  // Store only a hash of the code — a Redis dump / read-access then can't expose
-  // a live OTP. The plaintext code is still what gets dispatched to the guardian.
+  // Only the hash is stored, so Redis read access cannot expose a live OTP.
   await redis.set(codeKey(args.scope), hashOtp(otp), 'EX', GUARDIAN_OTP_TTL_SEC);
-  // In test-OTP mode skip the real dispatch — no notifier is required and the
-  // fixed code is already known to the tester.
-  if (authConfig.create_test_otp) return;
+  // Test-OTP mode skips dispatch; the fixed code is already known.
+  const sentTo = maskGuardianContact(args.contact, args.contactType);
+  if (authConfig.create_test_otp) return { sentTo };
   const send = args.send ?? defaultGuardianOtpSend;
   await send({
     contact: args.contact,
@@ -173,20 +168,25 @@ export async function issueGuardianOtp(args: {
     variables: args.variables,
     ...(args.log ? { log: args.log } : {}),
   });
+  return { sentTo };
 }
 
-/**
- * Verify + consume a guardian OTP. Single-use: a correct code is deleted so it
- * cannot be replayed. Returns false for wrong/expired/missing codes.
- */
-// Atomic compare-and-consume: delete the stored code ONLY if it matches the
-// submitted one, in a single round-trip. Prevents the get-then-del race where
-// two concurrent verifies of the same code both succeed (double consent/action).
-// A non-match leaves the code in place so the ward can retry within its TTL.
-// Compares HASHES — the stored value is sha256(otp), so the caller hashes the
-// submitted code before this runs.
+/** Masked guardian contact shown to the ward: `******7347`, `ab***@gmail.com`. */
+export function maskGuardianContact(contact: string, contactType: GuardianContactType): string {
+  if (contactType === 'phone') return `******${contact.replace(/\D/g, '').slice(-4)}`;
+  const at = contact.lastIndexOf('@');
+  if (at < 1) return '***';
+  return `${contact.slice(0, Math.min(2, at))}***${contact.slice(at)}`;
+}
+
+// Atomic compare-and-delete on the stored hash, so two concurrent verifies of
+// one code cannot both succeed. A non-match leaves the code for a retry.
 const CONSUME_IF_MATCH = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`;
 
+/**
+ * Verifies and consumes a guardian OTP. Single-use: a correct code is deleted.
+ * Returns false for wrong, expired or missing codes.
+ */
 export async function verifyGuardianOtp(args: {
   scope: string;
   otp: string;
@@ -196,9 +196,9 @@ export async function verifyGuardianOtp(args: {
 }
 
 /**
- * Throttle verify attempts per scope (brute-force guard — the core OTP is a
- * 6-digit space). Throws VERIFY_THROTTLED past the window max. Call before
- * verifyGuardianOtp on the HTTP boundary.
+ * Throttles verify attempts per scope against brute force of the 6-digit
+ * code. Throws VERIFY_THROTTLED past the window max. Call before
+ * verifyGuardianOtp.
  */
 export async function assertVerifyAttemptAllowed(scope: string): Promise<void> {
   const count = await incrWithinWindow(verifyRateKey(scope), GUARDIAN_OTP_VERIFY_WINDOW_SEC);

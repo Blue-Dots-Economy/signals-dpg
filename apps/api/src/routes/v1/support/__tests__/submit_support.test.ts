@@ -38,6 +38,7 @@ function mockDeps(cfg: {
       attachmentMaxFiles: cfg.attachmentMaxFiles ?? 3,
     },
     instance: { INSTANCE_NAME: 'Blue Dot' },
+    authConfig: { phone_countries: ['IN'] },
   }));
   vi.doMock('@api/db/postgres/drizzle_config', () => ({
     db: {
@@ -193,6 +194,45 @@ describe('POST /api/v1/support', () => {
       url: '/api/v1/support',
       payload: { name: 'Asha', email: 'asha@example.com', type: 'complaint', details: 'x', consent: true },
     });
+    expect(sendMock.mock.calls[0][0].variables.phone).toBe('—');
+    await app.close();
+  });
+
+  it('sends the phone to the team in E.164 form, however it was typed', async () => {
+    mockDeps({ recipients: 'support@org.com' });
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/support',
+      payload: { name: 'Asha', phone: '098765 43210', type: 'complaint', details: 'x', consent: true },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(sendMock.mock.calls[0][0].variables.phone).toBe('+919876543210');
+    await app.close();
+  });
+
+  it('returns 400 for a phone with letters in it', async () => {
+    mockDeps({ recipients: 'support@org.com' });
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/support',
+      payload: { name: 'Asha', phone: '9876543210abc', type: 'complaint', details: 'x', consent: true },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(sendMock).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('treats a blank phone as none', async () => {
+    mockDeps({ recipients: 'support@org.com' });
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/support',
+      payload: { name: 'Asha', email: 'asha@example.com', phone: '  ', type: 'complaint', details: 'x', consent: true },
+    });
+    expect(res.statusCode).toBe(201);
     expect(sendMock.mock.calls[0][0].variables.phone).toBe('—');
     await app.close();
   });

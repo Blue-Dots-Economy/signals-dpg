@@ -17,6 +17,7 @@ export * from './item_state_privacy';
 export * from './item_state_masking';
 export * from './uri_fields';
 export * from './phone';
+export * from './phone_rules';
 export {
   findMetricCategoryAsymmetries,
   getActionInteraction,
@@ -41,6 +42,7 @@ export {
   parseNetworkConfigDocument,
   type NetworkConfigDocument,
   validateAgainstJsonSchema,
+  JsonSchemaValidationError,
 } from './network_workflow';
 export {
   parseLocationFields,
@@ -57,4 +59,5 @@ export {
   type LocationPoint,
 } from './location_fields';
 export * from './u18_consent';
+export * from './geo/resolve';
 export default z;

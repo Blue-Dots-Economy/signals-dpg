@@ -8,10 +8,8 @@
 export type RecipientRole = 'seeker' | 'provider';
 
 /**
- * Domains that play the "provider" (offering / responder) archetype across
- * networks. Everything else maps to the "seeker" archetype. This classifies
- * other networks' roles into the two Phase-1 copy variants without per-network
- * copy (which is Phase 2). Extend as networks are onboarded.
+ * Domains that get "provider" copy across networks; every other domain gets
+ * "seeker" copy. Extend as networks are onboarded.
  */
 const PROVIDER_LIKE_DOMAINS = new Set([
   'provider',
