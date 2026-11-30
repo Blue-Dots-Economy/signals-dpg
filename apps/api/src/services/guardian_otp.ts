@@ -1,16 +1,20 @@
 import { randomInt, createHash } from 'node:crypto';
 import { redis } from '@api/db/secondary/redis';
+import { guardianEvent, NotifyTransportError, type GuardianOtpKind, type NotifyEvent } from '@dpg/notification';
+import { normalizeE164Phone } from '@dpg/schemas';
 import { getNotificationClient } from '@/utils/notificationClient';
-import { authConfig, supportConfig, notification } from '@/config';
-import { renderOrgList } from '@/notifications/email/shells';
-import { getDefaultEmailSender } from '@/notifications/email/dispatch_email';
-import { getDefaultSmsSender } from '@/notifications/sms/dispatch_sms';
+import { authConfig, supportConfig } from '@/config';
+// The fixed-window counter used by the send rate-limit and the verify throttle
+// below; shared with the support route since #551.
 import { incrWithinWindow } from '@/utils/rate_window';
 
 /** Codes the primitive raises; callers map these to HTTP responses. */
 export class GuardianOtpError extends Error {
-  constructor(public code: 'RATE_LIMITED' | 'NO_OTP_PROVIDER' | 'VERIFY_THROTTLED') {
-    super(code);
+  constructor(
+    public code: 'RATE_LIMITED' | 'NO_OTP_PROVIDER' | 'VERIFY_THROTTLED',
+    options?: { cause?: unknown },
+  ) {
+    super(code, options);
     this.name = 'GuardianOtpError';
   }
 }
@@ -18,11 +22,11 @@ export class GuardianOtpError extends Error {
 export type GuardianContactType = 'phone' | 'email';
 
 /**
- * The parent-facing scenario a guardian OTP is issued for. Selects the email
- * case (`guardian.<kind>`) and its copy; the code, TTL and throttles are the
- * same for every scenario. SMS uses the scenario's own template where the
- * instance maps one (`guardian.<kind>[.<stage>]`), else the generic OTP template.
- * For actions, `actionType` comes from the interaction in `network.json`.
+ * The parent-facing scenario a guardian OTP is issued for (#294). Its `kind`
+ * selects the `guardian.otp.<kind>` event, and so the copy the guardian sees.
+ * Distinct from the OTP mechanics — the code/TTL/throttles are identical across
+ * scenarios. A single action's `stage` picks `guardian.otp.action_initiate` or
+ * `guardian.otp.action_accept`; `actionType` does not change the event.
  */
 export type GuardianOtpScenario =
   | { kind: 'account' } // ward wants to create an account (pre-auth signup)
@@ -41,6 +45,26 @@ export type GuardianOtpScenario =
 /** Extra template variables per scenario (parent name, domain, provider org). */
 export type GuardianOtpVariables = Record<string, string>;
 
+/**
+ * Where a failed send is reported. `FastifyBaseLogger` satisfies it. The
+ * routes map `GuardianOtpError` to a reply without logging it, so the send
+ * logs its own failure reason here.
+ */
+export interface GuardianOtpLog {
+  error: (details: Record<string, unknown>, message: string) => void;
+}
+
+/**
+ * The fallback `GuardianOtpLog` for a call with no request logger: one
+ * pino-shaped line (level 50 = error) on stdout, beside the app's own logs.
+ * Every route passes `request.log`, so this only covers direct callers.
+ */
+const fallbackGuardianOtpLog: GuardianOtpLog = {
+  error: (details, message) => {
+    process.stdout.write(JSON.stringify({ level: 50, time: Date.now(), msg: message, ...details }) + '\n');
+  },
+};
+
 /** Dispatch seam — injected so the core is testable without the notifier. */
 export type OtpSend = (args: {
   contact: string;
@@ -48,6 +72,7 @@ export type OtpSend = (args: {
   otp: string;
   scenario?: GuardianOtpScenario;
   variables?: GuardianOtpVariables;
+  log?: GuardianOtpLog;
 }) => Promise<void>;
 
 export const GUARDIAN_OTP_TTL_SEC = 600; // nonce lifetime (10 min; the email copy states it)
@@ -60,11 +85,17 @@ export const GUARDIAN_OTP_VERIFY_WINDOW_SEC = 300;
 const codeKey = (scope: string) => `guardian_otp:code:${scope}`;
 const rateKey = (scope: string) => `guardian_otp:rl:${scope}`;
 const verifyRateKey = (scope: string) => `guardian_otp:vrl:${scope}`;
-// Per-guardian-contact send counter. The scope limit is keyed on the ward, and
-// the public signup route lets a caller rotate ward identifiers to spam one
-// contact past it. The contact is hashed so no PII lands in a Redis key.
-const contactRateKey = (contact: string, contactType: GuardianContactType) =>
-  `guardian_otp:crl:${contactType}:${createHash('sha256').update(contact).digest('hex')}`;
+// Per-guardian-CONTACT send counter. The scope rate-limit is keyed on the ward
+// (e.g. ward id / signup identifier), so on the public signup route — where the
+// caller supplies the guardian contact freely — an attacker can rotate ward
+// identifiers to spam one victim number/email past the scope cap. Hash the
+// contact so no PII lands in a Redis key.
+// A phone is hashed in its canonical E.164 form (R14), so two spellings of one
+// number share a counter.
+const contactRateKey = (contact: string, contactType: GuardianContactType) => {
+  const canonical = contactType === 'phone' ? (normalizeE164Phone(contact) ?? contact.trim()) : contact;
+  return `guardian_otp:crl:${contactType}:${createHash('sha256').update(canonical).digest('hex')}`;
+};
 
 /**
  * Maps a `GuardianOtpError` to its HTTP reply shape, or null when `err` isn't
@@ -106,6 +137,7 @@ export async function issueGuardianOtp(args: {
   scenario?: GuardianOtpScenario;
   variables?: GuardianOtpVariables;
   send?: OtpSend;
+  log?: GuardianOtpLog;
 }): Promise<{ sentTo: string }> {
   const count = await incrWithinWindow(rateKey(args.scope), GUARDIAN_OTP_WINDOW_SEC);
   if (count > GUARDIAN_OTP_MAX_PER_WINDOW) {
@@ -134,6 +166,7 @@ export async function issueGuardianOtp(args: {
     otp,
     scenario: args.scenario,
     variables: args.variables,
+    ...(args.log ? { log: args.log } : {}),
   });
   return { sentTo };
 }
@@ -174,40 +207,62 @@ export async function assertVerifyAttemptAllowed(scope: string): Promise<void> {
   }
 }
 
-// WhatsApp is not wired for guardian OTPs; do not add it here.
-const CHANNEL_BY_CONTACT_TYPE: Record<GuardianContactType, 'sms' | 'email'> = {
-  phone: 'sms',
-  email: 'email',
-};
+/** The failure reason when a stored guardian phone cannot be made E.164. */
+const GUARDIAN_PHONE_NOT_E164 = 'guardian_phone_not_e164';
 
-// SMS uses the instance's one generic DLT-approved OTP template
-// (`SMS_TEMPLATE_ID`, default `login_otp`) with `{ message: otp }`. It carries
-// only the code; parent-facing copy is email-only.
-const GENERIC_SMS_TEMPLATE_ID = 'login_otp';
+/** The R5 filler when a bulk guardian OTP names no organisation. */
+const NO_ORGS = 'the selected organisations';
 
-/** SMS case id for a scenario; bulk has no case of its own and uses the generic OTP. */
-export function guardianSmsCaseId(scenario?: GuardianOtpScenario): string | null {
-  if (!scenario || scenario.kind === 'action_bulk') return null;
-  return scenario.kind === 'action' ? `guardian.action.${scenario.stage}` : `guardian.${scenario.kind}`;
+/**
+ * The provider organisations as one plain-text phrase: `A`, `A and B`,
+ * `A, B and C` (F2-2). The notification service has no loops, so the list the
+ * email used to render as HTML is now a single text variable, escaped by NS.
+ */
+export function formatOrgList(names: string[]): string {
+  if (names.length === 0) return NO_ORGS;
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
 /**
- * Maps a guardian OTP scenario to its email case and variables. Fallbacks are
- * supplied here because the copy file has no conditionals: every placeholder
- * must get a value.
+ * Maps a guardian OTP scenario to its `/v1/notify` event. Pure.
+ *
+ * - `to` carries the one contact point the guardian gave; the policy
+ *   (`first_available`: email, then the SMS `login_otp` template) uses it.
+ * - The code travels only in `variables.message`, the name the SMS template
+ *   fixes and the email templates share (F2-8).
+ * - Fallback values are supplied here because the copy has no conditionals:
+ *   every declared placeholder always gets a value.
+ * - No idempotency key: every issue is a new challenge with a new code, so two
+ *   sends must never collapse into one (R12).
  */
-export function buildGuardianEmailDispatch(args: {
-  scenario?: GuardianOtpScenario;
+export function buildGuardianOtpEvent(args: {
+  contact: string;
+  contactType: GuardianContactType;
   otp: string;
+  scenario?: GuardianOtpScenario;
   variables: GuardianOtpVariables;
   teamName: string;
-}): { caseId: string; variables: Record<string, string> } {
-  const { scenario, otp, variables, teamName } = args;
+}): NotifyEvent {
+  const { contact, contactType, otp, scenario, variables, teamName } = args;
+  // Capture stores E.164 already; this catches a legacy row stored before it
+  // did. A phone that still is not E.164 is never sent (NS would refuse it).
+  const phone = contactType === 'phone' ? normalizeE164Phone(contact) : null;
+  if (contactType === 'phone' && !phone) {
+    throw new GuardianOtpError('NO_OTP_PROVIDER', { cause: new Error(GUARDIAN_PHONE_NOT_E164) });
+  }
+  const event = (eventType: string, vars: Record<string, string>): NotifyEvent => ({
+    event_type: eventType,
+    domain: null,
+    to: phone ? { phone } : { email: contact },
+    variables: vars,
+    priority: 'urgent',
+  });
   if (!scenario) {
-    return { caseId: 'otp.generic', variables: { otp } };
+    return event(guardianEvent('generic'), { message: otp });
   }
   const vars: Record<string, string> = {
-    otp,
+    message: otp,
     parentName: variables.parentName || 'there',
     domain: variables.domain || teamName,
     org: variables.providerOrgName || 'the organisation',
@@ -215,68 +270,75 @@ export function buildGuardianEmailDispatch(args: {
   };
   if (scenario.kind === 'action_bulk') {
     vars.noun = scenario.jobs ? 'jobs' : 'opportunities';
-    vars.orgList = renderOrgList(scenario.providerOrgNames);
+    vars.orgList = formatOrgList(scenario.providerOrgNames);
   }
-  return { caseId: `guardian.${scenario.kind}`, variables: vars };
+  return event(guardianEvent(guardianOtpKind(scenario)), vars);
+}
+
+/** The event kind for a scenario: a single action is split by whether the ward sent or accepted the request. */
+function guardianOtpKind(scenario: GuardianOtpScenario): GuardianOtpKind {
+  return scenario.kind === 'action' ? `action_${scenario.stage}` : scenario.kind;
 }
 
 /**
- * Default dispatch: picks the channel from the contact type and sends via the
- * notification client. Throws NO_OTP_PROVIDER when no provider is configured,
- * so a guardian-required domain never silently skips verification.
+ * Default dispatch: one `guardian.otp.*` event to the notification service,
+ * which picks the channel from the contact point. Hard-fails with
+ * `NO_OTP_PROVIDER` (503 at the route) when no client is configured, the
+ * service refuses the event, it cannot be reached, or a stored phone cannot be
+ * made E.164 — a guardian-required domain must not silently skip verification.
  *
- * Email goes through `dispatchEmail` with the case from
- * `buildGuardianEmailDispatch` (copy lives in the email messages file). SMS
- * sends the scenario's template if mapped, else the generic OTP template;
- * notification-service renders the body.
+ * Each failure is logged here (`log`, else a pino-shaped stdout line) with the
+ * event type and the service's status/error, the transport kind, or the
+ * reason — never the code, the contact or a variable — because the routes
+ * turn the error into a reply without logging it.
  */
-export const defaultGuardianOtpSend: OtpSend = async ({ contact, contactType, otp, scenario, variables }) => {
+export const defaultGuardianOtpSend: OtpSend = async ({ contact, contactType, otp, scenario, variables, log }) => {
+  const logger = log ?? fallbackGuardianOtpLog;
+  const eventType = guardianEvent(scenario ? guardianOtpKind(scenario) : 'generic');
   const client = getNotificationClient();
   if (!client) {
     throw new GuardianOtpError('NO_OTP_PROVIDER');
   }
-  const channel = CHANNEL_BY_CONTACT_TYPE[contactType];
-
-  if (channel === 'email') {
-    const sender = getDefaultEmailSender();
-    if (!sender) {
-      throw new GuardianOtpError('NO_OTP_PROVIDER');
-    }
-    const teamName = supportConfig.teamName ?? 'Blue Dots';
-    const dispatch = buildGuardianEmailDispatch({
-      scenario,
+  let event: NotifyEvent;
+  try {
+    event = buildGuardianOtpEvent({
+      contact,
+      contactType,
       otp,
+      scenario,
       variables: variables ?? {},
-      teamName,
+      teamName: supportConfig.teamName ?? 'Blue Dots',
     });
-    // Guardian cases are critical, so dispatchEmail rethrows on failure.
-    await sender.dispatchEmail({
-      caseId: dispatch.caseId,
-      to: contact,
-      fromName: teamName,
-      variables: dispatch.variables,
-    });
-    return;
+  } catch (err) {
+    if (err instanceof GuardianOtpError) {
+      logger.error(
+        { event_type: eventType, reason: GUARDIAN_PHONE_NOT_E164 },
+        'guardian otp: stored phone is not E.164; not sent',
+      );
+    }
+    throw err;
   }
 
-  // A scenario's own template where the instance maps one, else the generic OTP.
-  const caseId = guardianSmsCaseId(scenario);
-  if (caseId) {
-    const sent = await getDefaultSmsSender()?.dispatchSms({
-      caseId,
-      to: contact,
-      priority: 'realtime',
-      critical: true,
-      variables: { otp, org: variables?.providerOrgName || 'the organisation' },
-    });
-    if (sent?.ok) return;
+  let result;
+  try {
+    result = await client.send(event);
+  } catch (err) {
+    if (err instanceof NotifyTransportError) {
+      logger.error(
+        { event_type: event.event_type, kind: 'transport', error: err.message },
+        'guardian otp: ns_unreachable',
+      );
+      throw new GuardianOtpError('NO_OTP_PROVIDER', { cause: err });
+    }
+    throw err;
   }
-
-  await client.notify({
-    channel: 'sms',
-    template_id: notification.SMS_TEMPLATE_ID || GENERIC_SMS_TEMPLATE_ID,
-    to: contact,
-    priority: 'realtime',
-    variables: { message: otp },
-  });
+  if (!result.ok) {
+    logger.error(
+      { event_type: event.event_type, status: result.status, error: result.error },
+      'guardian otp: ns_rejected',
+    );
+    throw new GuardianOtpError('NO_OTP_PROVIDER', {
+      cause: new Error(`ns_rejected ${event.event_type}: ${result.status} ${result.error}`),
+    });
+  }
 };

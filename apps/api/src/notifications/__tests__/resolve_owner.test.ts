@@ -17,6 +17,10 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 
+vi.mock('../sms_phone', () => ({
+  smsPhone: (phone: string | null, verified: boolean) => (phone && verified ? phone : undefined),
+}));
+
 vi.mock('@api/db/postgres/schema/auth', () => ({
   user: {
     id: 'user.id',

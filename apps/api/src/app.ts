@@ -32,8 +32,6 @@ import {
   clearNetworkSchemaCache,
   refreshConsumedSchemas,
 } from '@/network_schema_cache';
-import { getEmailMessages } from '@/notifications/email/messages';
-import { getSmsTemplates } from '@/notifications/sms/templates';
 import { registerRawBodyCapture } from '@/plugins/raw_body';
 import { registerCompression } from '@/plugins/compression';
 
@@ -173,16 +171,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     await clearNetworkSchemaCache();
     await refreshConsumedSchemas();
   }
-
-  // Load email copy at boot: a defect in the required bundled defaults throws
-  // here rather than on the first send, and fallback warnings for an
-  // EMAIL_MESSAGES_PATH override land in deploy logs. Filesystem only, so it
-  // runs unconditionally.
-  await getEmailMessages();
-
-  // Loaded at boot so a bad registry shows in deploy logs. Never throws: SMS
-  // is best-effort and dispatchSms skips an unconfigured template.
-  await getSmsTemplates();
 
   // Country boundary for the supplied-coordinate check, loaded at boot so a
   // bad ConfigMap is a deploy-log warning. Never throws: an unloadable

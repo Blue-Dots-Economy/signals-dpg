@@ -1,3 +1,4 @@
+import { smsPhone } from './sms_phone';
 import { and, eq } from 'drizzle-orm';
 
 import { db } from '@api/db/postgres/drizzle_config';
@@ -59,6 +60,16 @@ export async function resolveOwnerNameEmail(userId: string): Promise<{
     phone: row?.phone ?? null,
     phoneVerified: row?.phoneVerified === true,
   };
+}
+
+/** The owner's SMS phone (verified, E.164), or undefined. */
+export async function resolveOwnerSmsPhone(userId: string): Promise<string | undefined> {
+  const rows = await db
+    .select({ phone: user.phoneNumber, phoneVerified: user.phoneNumberVerified })
+    .from(user)
+    .where(eq(user.id, userId))
+    .limit(1);
+  return smsPhone(rows[0]?.phone ?? null, rows[0]?.phoneVerified === true);
 }
 
 /** Resolves an org's display name by id; null when unknown or blank. */
