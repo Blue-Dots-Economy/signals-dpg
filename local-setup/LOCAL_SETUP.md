@@ -10,6 +10,7 @@ machine. Two tracks:
 | **A — Docker-only** | Just get signals running to explore/demo. One command.          | §1 → §2 → §3      |
 | **B — Hybrid dev**  | Write code with hot-reload; run the API/UI from source.         | §1 → §4 (2 steps) |
 | **+ search**        | Relevance-ranked discover and match scores, not recency order.  | §7 (opt-in)       |
+| **+ exchange**      | Signed messages between exchanges (Exchange Adapter, Vault, registry). | §8 (opt-in) |
 
 This tooling (`docker-compose.yml`, `.env.example`, `infra/`) lives **inside the
 signals-dpg repo at `signals-dpg/local-setup/`** and builds only this repo — no
@@ -546,3 +547,94 @@ service name.
 To run signals-search from source instead, override the image with a local
 build: `SIGNALS_SEARCH_IMAGE=signals-search:local` in `.env.search` after
 building that repo's Dockerfile.
+
+## 8. Optional — exchange layer (Blue Dots Exchange)
+
+Runs the exchange layer on the same Docker network as this stack: this
+instance's exchange (`exchange-a.local`) with its Exchange Adapter (signs
+outgoing and verifies incoming messages), front door (TLS, published documents),
+Sunbird RC registry (the exchanges it trusts) and Vault (dev mode, signing
+keys). Registries keep their data in this stack's Postgres (databases
+`registry`, `registry_b`, created on first start) and the adapters cache
+registry lookups in this stack's Redis. A second exchange (`exchange-b.local`),
+used to test the handshake between exchanges, starts with
+`--profile exchange-peer`.
+
+The services are defined in the exchange-adapter repository, which must be
+cloned next to signals-dpg:
+
+```
+<parent>/signals-dpg
+<parent>/bluedots-exchange/exchange-adapter
+```
+
+### 8.1 Bring it up
+
+```bash
+cd signals-dpg/local-setup
+docker compose -f docker-compose.exchange.yml build exchange-a-adapter   # adapter image, first time
+docker compose -f docker-compose.exchange.yml up -d
+```
+
+`docker-compose.exchange.yml` includes `docker-compose.yml` and the exchange
+stack, so every command and profile from §2–§7 works with
+`-f docker-compose.exchange.yml` added (`--build` also rebuilds signals-api and
+signals-ui from source, as in §2). With the test peer:
+
+```bash
+docker compose -f docker-compose.exchange.yml --profile exchange-peer up -d
+```
+
+| Service | Host port | Purpose |
+|---|---|---|
+| `exchange-a-adapter` | `8092` | This instance's exchange (A) |
+| `exchange-a-edge` | `8443` | A's front door, `https://exchange-a.local` |
+| `exchange-registry` | `8094` | A's registry |
+| `exchange-vault` | `8200` | Signing keys (dev mode: in memory, recreated on restart) |
+| `exchange-b-adapter`, `exchange-b-edge`, `exchange-b-registry` | `8093`, `8444`, `8095` | Test peer (B); `--profile exchange-peer` only |
+
+Override a port with `EXCHANGE_A_PORT`, `EXCHANGE_B_PORT`, `EXCHANGE_A_EDGE_PORT`,
+`EXCHANGE_B_EDGE_PORT`, `EXCHANGE_VAULT_PORT`, `EXCHANGE_REGISTRY_PORT` or
+`EXCHANGE_B_REGISTRY_PORT` in `.env`.
+
+On Apple Silicon the registry image runs under amd64 emulation and takes about a
+minute to start.
+
+### 8.2 Connect the two exchanges
+
+Exchanges trust each other only after a handshake on both sides, run with
+`handshake.py` (`exchange-a-handshake` acts for A, `exchange-b-handshake` for B):
+
+```bash
+H() { docker compose -f docker-compose.exchange.yml --profile exchange-peer run --rm "$@"; }
+H exchange-a-handshake register    # our own registry entry, from Vault; a schema pack per signals item schema
+H exchange-b-handshake register
+H exchange-a-handshake publish     # signed documents at https://exchange-a.local/.well-known/exchange, schemas under /schemas/
+H exchange-b-handshake publish
+H exchange-a-handshake admit --network-id exchange-b.local --direction source    --schema-packs all
+H exchange-a-handshake admit --network-id exchange-b.local --direction requester --schema-packs all
+H exchange-b-handshake admit --network-id exchange-a.local --direction source    --schema-packs all
+H exchange-b-handshake admit --network-id exchange-a.local --direction requester --schema-packs all
+```
+
+Both exchanges serve the same signals item schemas here, so no schema mapping
+is needed. `admit --map` (recording a mapping into our schema), `suspend`,
+`remove` and `list` are described in
+`bluedots-exchange/exchange-adapter/docs/exchange/README.md` (Handshake).
+
+### 8.3 Check it
+
+```bash
+curl -s localhost:8092/health     # "service":"bluedots-exchange-adapter"
+```
+
+The full checks (signatures, agreement, suspend, re-admit, remove) need the test
+peer and run from the exchange-adapter repository. They run the handshake
+themselves:
+
+```bash
+cd <parent>/bluedots-exchange/exchange-adapter
+./deploy/exchange/test/run.sh
+```
+
+More detail: `bluedots-exchange/exchange-adapter/docs/exchange/`.
