@@ -52,3 +52,40 @@ describe('withPiiMask', () => {
     expect(suggest).not.toHaveBeenCalled();
   });
 });
+
+describe('getGeoProvider by VITE_MAP_PROVIDER', () => {
+  const load = async (env: Record<string, string | undefined>) => {
+    vi.resetModules();
+    const rt = await import('@/lib/runtime-env');
+    vi.spyOn(rt, 'getRuntimeEnv').mockImplementation((key) => env[String(key)]);
+    return (await import('./provider')).getGeoProvider();
+  };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  it('uses Photon when unset', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ features: [] })));
+    await (await load({})).suggest('Pune');
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('photon');
+  });
+
+  it('returns no suggestions for an unknown provider', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const provider = await load({ VITE_MAP_PROVIDER: 'other', VITE_GOOGLE_MAPS_API_KEY: 'k' });
+    expect(await provider.suggest('Pune')).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it('returns no suggestions for google-maps without a key', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const provider = await load({ VITE_MAP_PROVIDER: 'google-maps' });
+    expect(await provider.suggest('Pune')).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
