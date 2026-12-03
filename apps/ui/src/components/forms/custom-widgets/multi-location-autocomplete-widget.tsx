@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import { getGeoProvider } from '@/lib/geo/provider';
+import { pickPoint } from '@/lib/geo/pick-point';
 import type { GeoSuggestion } from '@/lib/geo/types';
 
 interface LocationFormContext {
@@ -173,6 +174,11 @@ export function MultiLocationAutocompleteWidget({
     typeof schema.maxItems === 'number' ? schema.maxItems : undefined;
 
   const [rows, setRows] = React.useState<LocationRow[]>(() => rowsFromValue(incoming));
+  // Latest rows for a point that arrives after the pick.
+  const rowsRef = React.useRef(rows);
+  React.useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
 
   // Per-row suggestions and open flag, kept the same length as `rows`.
   const [searches, setSearches] = React.useState<RowSearchState[]>(() =>
@@ -250,6 +256,7 @@ export function MultiLocationAutocompleteWidget({
 
   function updateRow(index: number, patch: Partial<LocationRow>) {
     const next = rows.map((r, i) => (i === index ? { ...r, ...patch } : r));
+    rowsRef.current = next;
     setRows(next);
     emitChanges(next);
   }
@@ -295,11 +302,23 @@ export function MultiLocationAutocompleteWidget({
       window.clearTimeout(ref.debounce);
       ref.abort?.abort();
     }
-    updateRow(index, {
-      name: s.label,
-      coord: { lat: s.lat, lng: s.lng, label: s.label },
-    });
+    const rowId = rows[index]?.id;
+    updateRow(index, { name: s.label, coord: null });
     updateSearch(index, { suggestions: [], open: false });
+
+    void pickPoint(provider, s).then((point) => {
+      if (!point) return;
+      // Skip if the row was removed or edited while the point was on its way.
+      const current = rowsRef.current;
+      const at = current.findIndex((r) => r.id === rowId);
+      if (at < 0 || current[at].name !== s.label) return;
+      const next = current.map((r, i) =>
+        i === at ? { ...r, coord: { ...point, label: s.label } } : r,
+      );
+      rowsRef.current = next;
+      setRows(next);
+      emitChanges(next);
+    });
   }
 
   function addRow() {

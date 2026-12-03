@@ -17,23 +17,34 @@ export function normalizeCountry(raw: string | undefined): string | undefined {
 }
 
 /**
+ * Wraps a GeoProvider so queries that look like API-masked PII ("***",
+ * "+91-XX-XXXX-X123") return no suggestions without calling it. `resolve` is
+ * passed through.
+ */
+export function withPiiMask(base: GeoProvider): GeoProvider {
+  const masked: GeoProvider = {
+    suggest: (query, signal) =>
+      looksLikePIIMask(query) ? Promise.resolve([]) : base.suggest(query, signal),
+  };
+  if (base.resolve) masked.resolve = base.resolve.bind(base);
+  return masked;
+}
+
+/**
  * Active geo provider: Google Places when a maps key is configured, else the
- * key-less Photon fallback. Queries that look like API-masked PII ("***",
- * "+91-XX-XXXX-X123") are skipped here for every caller.
+ * key-less Photon fallback, skipping masked-PII queries for every caller.
  */
 export function getGeoProvider(): GeoProvider {
   if (cached) return cached;
   const apiKey = getRuntimeEnv('VITE_GOOGLE_MAPS_API_KEY');
   const photonUrl = getRuntimeEnv('VITE_PHOTON_URL') as string | undefined;
   const country = normalizeCountry(getRuntimeEnv('VITE_GEO_COUNTRY') as string | undefined);
-  const base = withGeoCache(
-    apiKey
-      ? createGooglePlacesProvider(apiKey, country)
-      : createPhotonProvider(photonUrl || undefined, country),
+  cached = withPiiMask(
+    withGeoCache(
+      apiKey
+        ? createGooglePlacesProvider(apiKey, country)
+        : createPhotonProvider(photonUrl || undefined, country),
+    ),
   );
-  cached = {
-    suggest: (query, signal) =>
-      looksLikePIIMask(query) ? Promise.resolve([]) : base.suggest(query, signal),
-  };
   return cached;
 }
