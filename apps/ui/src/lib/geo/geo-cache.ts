@@ -1,4 +1,4 @@
-import type { GeoProvider, GeoSuggestion } from './types';
+import type { GeoProvider, GeoSuggestion, LatLng } from './types';
 
 /** Default LRU cap for a memoized geo lookup (entries). */
 const DEFAULT_CACHE_CAP = 500;
@@ -23,6 +23,16 @@ export function memoizeGeoLookup<T>(
   shouldCache: (value: T) => boolean,
   cap: number = DEFAULT_CACHE_CAP,
 ): (query: string, signal?: AbortSignal) => Promise<T> {
+  return memoizeByKey(fn, normalizeGeoKey, shouldCache, cap);
+}
+
+/** `memoizeGeoLookup` for any input, cached under `toKey(input)`. */
+function memoizeByKey<I, T>(
+  fn: (input: I, signal?: AbortSignal) => Promise<T>,
+  toKey: (input: I) => string,
+  shouldCache: (value: T) => boolean,
+  cap: number,
+): (input: I, signal?: AbortSignal) => Promise<T> {
   const resolved = new Map<string, T>();
 
   interface InFlight {
@@ -32,8 +42,8 @@ export function memoizeGeoLookup<T>(
   }
   const inFlight = new Map<string, InFlight>();
 
-  return (query: string, signal?: AbortSignal): Promise<T> => {
-    const key = normalizeGeoKey(query);
+  return (input: I, signal?: AbortSignal): Promise<T> => {
+    const key = toKey(input);
 
     if (resolved.has(key)) {
       const value = resolved.get(key)!;
@@ -48,7 +58,7 @@ export function memoizeGeoLookup<T>(
       const created: InFlight = {
         controller,
         waiters: new Set<object>(),
-        promise: fn(query, controller.signal)
+        promise: fn(input, controller.signal)
           .then((value) => {
             if (shouldCache(value)) {
               resolved.set(key, value);
@@ -94,13 +104,25 @@ export function memoizeGeoLookup<T>(
 }
 
 /**
- * Wraps a GeoProvider so `suggest` is session-cached; only non-empty results
- * are cached.
+ * Wraps a GeoProvider so `suggest` is session-cached by query and `resolve` by
+ * the suggestion's `ref`; only non-empty results and found points are cached.
  */
 export function withGeoCache(base: GeoProvider): GeoProvider {
   const cachedSuggest = memoizeGeoLookup<GeoSuggestion[]>(
     (q, signal) => base.suggest(q, signal),
     (results) => results.length > 0,
   );
-  return { suggest: cachedSuggest };
+  if (!base.resolve) return { suggest: cachedSuggest };
+
+  const resolve = base.resolve.bind(base);
+  const cachedResolve = memoizeByKey<GeoSuggestion, LatLng | null>(
+    resolve,
+    (s) => s.ref ?? '',
+    (point) => point !== null,
+    DEFAULT_CACHE_CAP,
+  );
+  return {
+    suggest: cachedSuggest,
+    resolve: (s, signal) => (s.ref ? cachedResolve(s, signal) : resolve(s, signal)),
+  };
 }

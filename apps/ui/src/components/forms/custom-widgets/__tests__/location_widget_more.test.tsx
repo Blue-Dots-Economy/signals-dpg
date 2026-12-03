@@ -3,7 +3,7 @@
  *
  *  - `LocationAutocompleteWidget` — everything past the first keystroke: the
  *    debounced geocode, the suggestion dropdown (including the flip-upward
- *    placement), picking a suggestion (`ResolvedPlace` reporting), the
+ *    placement), picking a suggestion (`PickedPlace` reporting), the
  *    stale-response guard after the field is cleared, and the blur/refocus
  *    dance. The sibling `location-autocomplete-widget.test.tsx` covers the
  *    required-validity `onChange` contract and is deliberately untouched.
@@ -31,7 +31,11 @@ import type { U18StatusResponse } from '@/lib/consent-api';
 // the pattern used by the sibling page tests.
 
 // ── geo ─────────────────────────────────────────────────────────────────────
-const geoState: { results: GeoSuggestion[]; delayMs: number } = { results: [], delayMs: 0 };
+const geoState: {
+  results: GeoSuggestion[];
+  delayMs: number;
+  point: Promise<{ lat: number; lng: number } | null>;
+} = { results: [], delayMs: 0, point: Promise.resolve(null) };
 const suggestCalls: string[] = [];
 vi.mock('@/lib/geo/provider', () => ({
   getGeoProvider: () => ({
@@ -42,6 +46,7 @@ vi.mock('@/lib/geo/provider', () => ({
       }
       return geoState.results;
     },
+    resolve: (_s: GeoSuggestion) => geoState.point,
   }),
 }));
 
@@ -310,7 +315,7 @@ vi.mock('@/components/match-score', () => ({
 
 // Imported after the mocks so both subjects pick them up.
 import { LocationAutocompleteWidget } from '@/components/forms/custom-widgets/location-autocomplete-widget';
-import type { ResolvedPlace } from '@/components/forms/custom-widgets/location-autocomplete-widget';
+import type { PickedPlace } from '@/components/forms/custom-widgets/location-autocomplete-widget';
 import { PublicProfilePage } from '@/pages/public-profile-page';
 import { apiConfig } from '@/lib/api-config';
 import { queryKeys } from '@/lib/query-keys';
@@ -331,7 +336,7 @@ const BENGALURU_SOUTH: GeoSuggestion = {
 
 function renderWidget(
   overrides: Partial<WidgetProps> = {},
-  formContext: { onLocationResolved?: (place: ResolvedPlace | null) => void } = {},
+  formContext: { onLocationResolved?: (place: PickedPlace | null) => void } = {},
 ) {
   const onChange = vi.fn((_next: string | undefined) => {});
   const props = {
@@ -360,7 +365,37 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
     suggestCalls.length = 0;
     geoState.results = [];
     geoState.delayMs = 0;
+    geoState.point = Promise.resolve(null);
     vi.clearAllMocks();
+  });
+
+  it('resolves a suggestion without coordinates before reporting it', async () => {
+    geoState.results = [{ label: 'Pune, Maharashtra', ref: 'ELOC1' }];
+    geoState.point = Promise.resolve({ lat: 18.52, lng: 73.85 });
+    const onLocationResolved = vi.fn((_place: PickedPlace | null) => {});
+    renderWidget({}, { onLocationResolved });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByText('Pune, Maharashtra'));
+
+    await waitFor(() =>
+      expect(onLocationResolved).toHaveBeenLastCalledWith({ lat: 18.52, lng: 73.85 }),
+    );
+  });
+
+  it('ignores a late point once the user has typed again', async () => {
+    let finish: (p: { lat: number; lng: number }) => void = () => undefined;
+    geoState.results = [{ label: 'Pune, Maharashtra', ref: 'ELOC1' }];
+    geoState.point = new Promise((r) => (finish = r));
+    const onLocationResolved = vi.fn((_place: PickedPlace | null) => {});
+    renderWidget({}, { onLocationResolved });
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByText('Pune, Maharashtra'));
+    fireEvent.change(input, { target: { value: 'Nashik' } });
+
+    finish({ lat: 18.52, lng: 73.85 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onLocationResolved).toHaveBeenLastCalledWith(null);
   });
 
   it('opens the dropdown with the geocoded suggestions once the debounce fires', async () => {
@@ -387,7 +422,7 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
 
   it('reports the picked place (point + components) and closes the list', async () => {
     geoState.results = [BENGALURU, BENGALURU_SOUTH];
-    const onLocationResolved = vi.fn((_place: ResolvedPlace | null) => {});
+    const onLocationResolved = vi.fn((_place: PickedPlace | null) => {});
     const { onChange } = renderWidget({}, { onLocationResolved });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Beng' } });
     const option = await screen.findByText('Bengaluru, Karnataka, India');
@@ -399,11 +434,13 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
 
     expect(onChange).toHaveBeenLastCalledWith('Bengaluru, Karnataka, India');
     expect(screen.getByRole('combobox')).toHaveValue('Bengaluru, Karnataka, India');
-    expect(onLocationResolved).toHaveBeenLastCalledWith({
-      lat: 12.9716,
-      lng: 77.5946,
-      components: { city: 'Bengaluru', state: 'Karnataka', country: 'India' },
-    });
+    await waitFor(() =>
+      expect(onLocationResolved).toHaveBeenLastCalledWith({
+        lat: 12.9716,
+        lng: 77.5946,
+        components: { city: 'Bengaluru', state: 'Karnataka', country: 'India' },
+      }),
+    );
     expect(screen.queryByRole('listbox')).toBeNull();
     // Selecting must not kick off another geocode (which would re-open the list).
     expect(suggestCalls).toEqual(['Beng']);
@@ -411,7 +448,7 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
 
   it('never reports a resolved place for a non-primary location field', async () => {
     geoState.results = [BENGALURU];
-    const onLocationResolved = vi.fn((_place: ResolvedPlace | null) => {});
+    const onLocationResolved = vi.fn((_place: PickedPlace | null) => {});
     const { onChange } = renderWidget({ options: {} }, { onLocationResolved });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Beng' } });
     fireEvent.mouseDown(await screen.findByText('Bengaluru, Karnataka, India'));
