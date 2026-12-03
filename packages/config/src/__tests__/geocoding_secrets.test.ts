@@ -64,9 +64,18 @@ describe('GeocodingSecretsSchema cache TTLs', () => {
     expect(parsed.GEO_CACHE_NEGATIVE_TTL_SECONDS).toBe(120);
   });
 
-  it('rejects a non-positive TTL', () => {
+  it('accepts 0 (no caching)', () => {
+    const parsed = GeocodingSecretsSchema.parse({
+      GEO_CACHE_TTL_SECONDS: '0',
+      GEO_CACHE_NEGATIVE_TTL_SECONDS: '0',
+    });
+    expect(parsed.GEO_CACHE_TTL_SECONDS).toBe(0);
+    expect(parsed.GEO_CACHE_NEGATIVE_TTL_SECONDS).toBe(0);
+  });
+
+  it('rejects a negative TTL', () => {
     expect(() =>
-      GeocodingSecretsSchema.parse({ GEO_CACHE_TTL_SECONDS: '0' }),
+      GeocodingSecretsSchema.parse({ GEO_CACHE_TTL_SECONDS: '-1' }),
     ).toThrow();
   });
 });

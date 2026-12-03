@@ -407,8 +407,8 @@ export const GeocodingSecretsSchema = z
     PII_LOCATION_JITTER_MAX_METERS: z.coerce.number().min(50).max(1000).default(250),
     // Geocode cache TTLs. Hits are stable, so long; misses are cached briefly
     // so unresolvable strings don't hammer the paid API.
-    GEO_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(2592000),
-    GEO_CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+    GEO_CACHE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(2592000),
+    GEO_CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(3600),
     // Retries apply to transient provider failures only (network/HTTP error or
     // a rate-limit status such as OVER_QUERY_LIMIT), never to a not-found.
     // GEO_RETRY_ATTEMPTS is the total number of tries (2 = one retry);

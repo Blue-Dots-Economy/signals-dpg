@@ -28,7 +28,8 @@ vi.mock('@/config', () => ({
   },
 }));
 
-import { resolvePlace, resolveCoordinates } from '../geo_resolver.js';
+import { resolvePlace, resolveCoordinates, getGeocoder } from '../geo_resolver.js';
+import { geocodingConfig } from '@/config';
 
 const googleBody = (formatted = 'Dharwad, Karnataka, India') => ({
   status: 'OK',
@@ -53,7 +54,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('resolvePlace', () => {
-  it('returns found, caches under the v2 key and serves the repeat from cache', async () => {
+  it('returns found, caches under the v3 key and serves the repeat from cache', async () => {
     const fetchMock = vi.fn().mockResolvedValue(ok(googleBody()));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -68,7 +69,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad')).toEqual(expected);
     expect(await resolvePlace(' dharwad ')).toEqual(expected);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(store.has('geo:place:v2:IN:dharwad')).toBe(true);
+    expect(store.has('geo:place:v3:google-maps:IN:dharwad')).toBe(true);
   });
 
   it('uses the trimmed query as label when the provider returns none', async () => {
@@ -84,7 +85,7 @@ describe('resolvePlace', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'ZERO_RESULTS', results: [] })));
 
     expect(await resolvePlace('Nowhereville')).toEqual({ kind: 'not_found' });
-    expect(store.get('geo:place:v2:IN:nowhereville')).toBe('__no_result__');
+    expect(store.get('geo:place:v3:google-maps:IN:nowhereville')).toBe('__no_result__');
   });
 
   it('returns not_found for an empty query without any I/O', async () => {
@@ -195,7 +196,7 @@ describe('resolvePlace', () => {
       reason: 'spend_cap',
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(store.has('geo:place:v2:IN:hubli')).toBe(false);
+    expect(store.has('geo:place:v3:google-maps:IN:hubli')).toBe(false);
     expect((await resolvePlace('Dharwad', { dailyCap: 1 })).kind).toBe('found');
     expect(incr).toHaveBeenCalledTimes(2);
   });
@@ -225,5 +226,22 @@ describe('resolvePlace', () => {
 
     expect((await resolvePlace('Dharwad')).kind).toBe('found');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('getGeocoder', () => {
+  it('is Google when a geocoding key is configured', () => {
+    expect(getGeocoder().name).toBe('google-maps');
+  });
+
+  it('is Photon without a key', () => {
+    const cfg = geocodingConfig as { google_api_key?: string };
+    const key = cfg.google_api_key;
+    cfg.google_api_key = undefined;
+    try {
+      expect(getGeocoder().name).toBe('leaflet');
+    } finally {
+      cfg.google_api_key = key;
+    }
   });
 });
