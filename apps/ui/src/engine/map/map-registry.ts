@@ -1,9 +1,9 @@
 import type { MapProvider, MapProviderProps } from '../types';
 import type React from 'react';
-import { getRuntimeEnv } from '@/lib/runtime-env';
+import { activeMapProviderName } from '@/lib/map-provider-name';
 
 const providers = new Map<string, React.ComponentType<MapProviderProps>>();
-let activeProviderName = getRuntimeEnv('VITE_MAP_PROVIDER') ?? 'leaflet';
+let activeProviderName = activeMapProviderName();
 
 export function registerMapProvider(provider: MapProvider): void {
   providers.set(provider.name, provider.component);
