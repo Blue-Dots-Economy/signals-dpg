@@ -3,18 +3,19 @@ import { errorId, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { getGeoProvider } from '@/lib/geo/provider';
+import { pickPoint } from '@/lib/geo/pick-point';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import type { GeoComponents, GeoSuggestion } from '@/lib/geo/types';
 
 /** A selected place reported to the form: the exact point plus its address components. */
-export interface ResolvedPlace {
+export interface PickedPlace {
   lat: number;
   lng: number;
   components?: GeoComponents;
 }
 
 interface LocationFormContext {
-  onLocationResolved?: (place: ResolvedPlace | null) => void;
+  onLocationResolved?: (place: PickedPlace | null) => void;
 }
 
 export function LocationAutocompleteWidget({
@@ -42,6 +43,8 @@ export function LocationAutocompleteWidget({
   const debounceRef = React.useRef<number | undefined>(undefined);
   const blurRef = React.useRef<number | undefined>(undefined);
   const abortRef = React.useRef<AbortController | null>(null);
+  // Bumped on every pick and keystroke, so a late point never overwrites newer input.
+  const pickRef = React.useRef(0);
 
   // Sync the input when RJSF pushes a new value. No search here: only typing
   // searches, so selecting a suggestion never re-opens the list.
@@ -90,6 +93,7 @@ export function LocationAutocompleteWidget({
     onChange(next === '' ? undefined : next);
     // Typed text is unresolved, so drop prior coords; submit geocodes the
     // text instead. Only the primary field feeds item_locations.
+    pickRef.current += 1;
     if (isPrimary) ctx.onLocationResolved?.(null);
     runSearch(next);
   }
@@ -106,7 +110,11 @@ export function LocationAutocompleteWidget({
     // The page submits the exact point; for a private field the server
     // jitters it before storing.
     if (isPrimary) {
-      ctx.onLocationResolved?.({ lat: s.lat, lng: s.lng, components: s.components });
+      const pick = ++pickRef.current;
+      void pickPoint(provider, s).then((point) => {
+        if (pick !== pickRef.current) return;
+        ctx.onLocationResolved?.(point ? { ...point, components: s.components } : null);
+      });
     }
   }
 
