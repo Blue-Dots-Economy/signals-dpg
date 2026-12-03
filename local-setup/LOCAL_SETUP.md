@@ -638,3 +638,49 @@ cd <parent>/bluedots-exchange/exchange-adapter
 ```
 
 More detail: `bluedots-exchange/exchange-adapter/docs/exchange/`.
+
+### 8.4 Records from other exchanges (signals-search)
+
+With exchange on, signals-search serves this exchange's shareable records to
+the Adapter (`/v1/discover` with `scope.purpose: sync`), stores records copied
+from other exchanges (`/v1/publish`), deletes them on purge, and includes them in
+`/v1/discover` results. Copies are kept in `exchange_items` and
+`exchange_item_search`, created by `signals-bootstrap`.
+
+The published `develop` image predates these routes, so build signals-search
+from its `bluedots-exchange` branch:
+
+```bash
+cd <parent>/signals-search && docker build -t signals-search:exchange .
+cd <parent>/signals-dpg/local-setup
+export SIGNALS_SEARCH_IMAGE=signals-search:exchange
+```
+
+| Step | Command or action |
+|---|---|
+| 1 | Rebuild the bootstrap image, which carries the table definitions: `docker compose -f docker-compose.exchange.yml build signals-bootstrap` |
+| 2 | `docker compose -f docker-compose.exchange.yml --profile search --profile exchange-peer up -d` (search starts with exchange off) |
+| 3 | Seed the service users: `docker compose run --rm signals-bootstrap sh -lc "pnpm --filter api db:seed:services"`. Note the `exchange-adapter` `user_id`, and its `apikey`, shown on first run only. |
+| 4 | `cp .env.search.exchange.example .env.search.exchange`; set `EXCHANGE_ADAPTER_USER_ID` to that `user_id` |
+| 5 | Re-run step 2's command; Compose recreates the two search containers with the new settings |
+| 6 | For the purge on A to reach signals-search, set `EXCHANGE_A_SIGNALS_SEARCH_URL=http://signals-search-api:3100` and `EXCHANGE_A_SIGNALS_SEARCH_API_KEY=<apikey>` in the shell that runs `handshake.py` |
+
+| Setting (`.env.search.exchange`) | Default | Use |
+|---|---|---|
+| `EXCHANGE_ENABLED` | `false` | Turns on publish, sync, purge and copies in discover |
+| `EXCHANGE_ID` | - | This exchange's id; local results carry it as `exchange_id` |
+| `EXCHANGE_ADAPTER_USER_ID` | - | Only this key owner may call sync, publish and purge |
+| `DISCOVER_RESULT_ORDER` | `merged` | `merged`: one ranking; `own_first`: local results, then copies |
+| `EMBEDDING_TIMEOUT_MS` | `5000` | On Apple Silicon the emulated embedder needs about `60000`; at 5 s every embed times out and copies stay unindexed |
+
+Check it with the Adapter key (`$KEY`):
+
+```bash
+curl -s -X POST localhost:3100/v1/discover -H "x-api-key: $KEY" -H 'content-type: application/json' -d '{
+  "context": {"messageId": "m1", "networkId": "blue_dot", "domain": "provider", "itemType": "job_posting_1.0"},
+  "message": {"intent": {}, "scope": {"purpose": "sync"}}}'
+```
+
+The answer lists this instance's live job postings, public fields only.
+`./deploy/exchange/test/run.sh` in the exchange-adapter repository, run with the
+two variables from step 6, also checks that `remove` deletes copies.

@@ -487,6 +487,12 @@ services:
       API_PORT: "3100"
       # The reranker is off in production too, and would need its own ~4-6 GB.
       RERANK_DEFAULT: "false"
+    # Blue Dots Exchange settings (EXCHANGE_*), only when running the exchange
+    # layer: copy .env.search.exchange.example -> .env.search.exchange. A file,
+    # not entries above, because an empty EXCHANGE_ID fails validation.
+    env_file: &search-exchange-env
+      - path: .env.search.exchange
+        required: false
     volumes:
       # The same network.json signals-api serves, so both agree on which
       # domains exist and which interactions are permitted.
@@ -519,6 +525,7 @@ services:
     environment:
       <<: *search-env
       WORKER_HEALTH_PORT: "3101"
+    env_file: *search-exchange-env
     volumes:
       - ../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:/networks/network.json:ro
     depends_on:
