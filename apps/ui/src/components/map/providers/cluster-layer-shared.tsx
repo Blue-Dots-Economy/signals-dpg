@@ -280,3 +280,17 @@ export function ProviderClusterLayer({
     </PopupRendererProvider>
   );
 }
+
+/** Space kept between an open card and the map edge, in px. */
+export const POPUP_EDGE_MARGIN_PX = 16;
+
+/**
+ * The vertical pan that brings an open card fully inside the map, preferring
+ * to reveal a clipped top (the card's header). 0 when it already fits.
+ */
+export function popupPanY(frame: DOMRect, card: DOMRect, margin = POPUP_EDGE_MARGIN_PX): number {
+  const topOverflow = frame.top + margin - card.top;
+  if (topOverflow > 0) return -topOverflow;
+  const bottomOverflow = card.bottom - (frame.bottom - margin);
+  return bottomOverflow > 0 ? bottomOverflow : 0;
+}

@@ -26,6 +26,7 @@ import {
   MobilePopupOverlay,
   ProviderClusterLayer,
   clusterClickZoom,
+  popupPanY,
   useClusterBubble,
   useRecenter,
   useClusterLayerSync,
@@ -135,13 +136,7 @@ const PointMarker = React.memo(function PointMarker({
       if (!map) return;
       const mapDiv = map.getDiv();
       if (!mapDiv) return;
-      const mapRect = mapDiv.getBoundingClientRect();
-      const cardRect = el.getBoundingClientRect();
-      const MARGIN = 16;
-      const topOverflow = mapRect.top + MARGIN - cardRect.top;
-      const bottomOverflow = cardRect.bottom - (mapRect.bottom - MARGIN);
-      // Prefer revealing a clipped top (the header); otherwise a clipped bottom.
-      const dy = topOverflow > 0 ? -topOverflow : bottomOverflow > 0 ? bottomOverflow : 0;
+      const dy = popupPanY(mapDiv.getBoundingClientRect(), el.getBoundingClientRect());
       if (Math.abs(dy) > 1) map.panBy(0, dy);
     },
     [map]
