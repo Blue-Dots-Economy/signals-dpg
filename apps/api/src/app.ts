@@ -9,6 +9,7 @@ import {
 import {
   apiConfig,
   apiReferenceEnabled,
+  geocodingConfig,
   getCurrentApiBaseUrl,
   instance,
   uiHostBindings,
@@ -148,6 +149,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   // only signal an operator gets that a portal link is misconfigured.
   for (const warning of uiHostBindings.warnings) {
     app.log.warn(warning);
+  }
+  for (const warning of geocodingConfig.warnings) {
+    app.log.warn({ component: 'geocoding' }, warning);
   }
   const unknown = unknownBindingDomains(
     uiHostBindings.byDomain,

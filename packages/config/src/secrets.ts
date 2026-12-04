@@ -376,8 +376,79 @@ export const PiiCryptoSecretsSchema = z.object({
     ),
 });
 
+/** Map providers a deployment can choose. */
+export const MAP_PROVIDERS = ['leaflet', 'google-maps', 'mappls'] as const;
+export type MapProviderName = (typeof MAP_PROVIDERS)[number];
+
+const PUBLIC_PHOTON_URL = 'https://photon.komoot.io';
+
+const blankToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
+/** The server geocoder a deployment runs, after startup checks. */
+export interface GeocoderSettings {
+  provider: MapProviderName;
+  apiKey?: string;
+  photonUrl: string;
+  warnings: string[];
+}
+
+/**
+ * Picks the server geocoder from the geocoding settings and refuses invalid
+ * combinations, so a misconfigured deployment stops at startup.
+ *
+ * @throws {ConfigError} google-maps or mappls without a key, or mappls
+ *   without `MAPPLS_PLAN=premium`.
+ */
+export function resolveGeocoderSettings(env: {
+  MAP_PROVIDER?: MapProviderName;
+  MAP_PROVIDER_API_KEY?: string;
+  MAPPLS_PLAN?: string;
+  MAP_GEOCODER_URL?: string;
+  GOOGLE_GEOCODING_API_KEY?: string;
+  PHOTON_URL?: string;
+}): GeocoderSettings {
+  const warnings: string[] = [];
+  const legacyGoogleKey = env.GOOGLE_GEOCODING_API_KEY?.trim() || undefined;
+  let provider = env.MAP_PROVIDER;
+  if (!provider) {
+    provider = legacyGoogleKey ? 'google-maps' : 'leaflet';
+    warnings.push(
+      `MAP_PROVIDER is unset; using ${provider} from the old settings. Set MAP_PROVIDER explicitly.`,
+    );
+  }
+  const apiKey =
+    env.MAP_PROVIDER_API_KEY ?? (provider === 'google-maps' ? legacyGoogleKey : undefined);
+  if (provider !== 'leaflet' && !apiKey) {
+    throw new ConfigError(`MAP_PROVIDER=${provider} requires MAP_PROVIDER_API_KEY.`);
+  }
+  if (provider === 'mappls' && env.MAPPLS_PLAN !== 'premium') {
+    throw new ConfigError(
+      'MAP_PROVIDER=mappls requires MAPPLS_PLAN=premium: other Mappls plans return no coordinates.',
+    );
+  }
+  const photonUrl = env.MAP_GEOCODER_URL ?? (env.PHOTON_URL?.trim() || PUBLIC_PHOTON_URL);
+  if (provider === 'leaflet' && photonUrl === PUBLIC_PHOTON_URL) {
+    warnings.push(
+      `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
+    );
+  }
+  return { provider, apiKey: provider === 'leaflet' ? undefined : apiKey, photonUrl, warnings };
+}
+
 export const GeocodingSecretsSchema = z
   .object({
+    // Server geocoding provider. Unset keeps the old rule (Google when
+    // GOOGLE_GEOCODING_API_KEY is set, else Photon) for one release.
+    MAP_PROVIDER: z.preprocess(
+      blankToUndefined,
+      z.enum(MAP_PROVIDERS).optional(),
+    ),
+    MAP_PROVIDER_API_KEY: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    // Mappls must be on the plan that returns coordinates.
+    MAPPLS_PLAN: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    MAP_GEOCODER_URL: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    // Old names, read for one release.
     GOOGLE_GEOCODING_API_KEY: z.string().optional(),
     PHOTON_URL: z.string().optional(),
     // ISO 3166-1 alpha-2 country (e.g. `IN`) that geocodes and caller-supplied
@@ -420,6 +491,15 @@ export const GeocodingSecretsSchema = z
     GEO_RESOLVE_TIMEOUT_MS: z.coerce.number().int().min(1).default(1500),
     GEO_RESOLVE_DAILY_CAP: z.coerce.number().int().min(1).default(5000),
     GEO_RESOLVE_CLIENT_IDS: z.string().default('signals-search-client'),
+    // Live geocodes per UTC day for item creation. Unset means no cap.
+    GEO_CREATE_DAILY_CAP: z.preprocess(
+      blankToUndefined,
+      z.coerce.number().int().min(1).optional(),
+    ),
+    // Browser place search through the API (Mappls): provider calls per UTC
+    // day, and per signed-in user per minute.
+    GEO_SUGGEST_DAILY_CAP: z.coerce.number().int().min(1).default(20000),
+    GEO_SUGGEST_USER_PER_MINUTE: z.coerce.number().int().min(1).default(60),
   })
   .refine((c) => c.PII_LOCATION_JITTER_MIN_METERS <= c.PII_LOCATION_JITTER_MAX_METERS, {
     message: 'PII_LOCATION_JITTER_MIN_METERS must be <= PII_LOCATION_JITTER_MAX_METERS',

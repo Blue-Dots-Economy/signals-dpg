@@ -18,7 +18,8 @@ const { store, get, set, incr, expire } = vi.hoisted(() => {
 vi.mock('@api/db/secondary/redis', () => ({ redis: { get, set, incr, expire } }));
 vi.mock('@/config', () => ({
   geocodingConfig: {
-    google_api_key: 'test-key',
+    provider: 'google-maps',
+    api_key: 'test-key',
     photon_url: 'https://photon.example',
     country: 'IN',
     cache_ttl_seconds: 2592000,
@@ -229,19 +230,86 @@ describe('resolvePlace', () => {
   });
 });
 
+type MutableConfig = { provider: string; create_daily_cap?: number };
+
+/** Runs `fn` with geocodingConfig fields overridden, then restores them. */
+async function withConfig(patch: Partial<MutableConfig>, fn: () => Promise<void> | void) {
+  const cfg = geocodingConfig as unknown as MutableConfig;
+  const saved = { ...cfg };
+  Object.assign(cfg, patch);
+  try {
+    await fn();
+  } finally {
+    Object.assign(cfg, saved);
+    if (!('create_daily_cap' in saved)) delete cfg.create_daily_cap;
+  }
+}
+
 describe('getGeocoder', () => {
-  it('is Google when a geocoding key is configured', () => {
+  it('follows MAP_PROVIDER', async () => {
     expect(getGeocoder().name).toBe('google-maps');
+    await withConfig({ provider: 'leaflet' }, () => expect(getGeocoder().name).toBe('leaflet'));
+    await withConfig({ provider: 'mappls' }, () => expect(getGeocoder().name).toBe('mappls'));
+  });
+});
+
+describe('resolvePlace with Mappls', () => {
+  const mapplsBody = (extra: Record<string, unknown> = {}) => ({
+    copResults: {
+      formattedAddress: 'Koramangala, Bengaluru, Karnataka',
+      latitude: 12.935532,
+      longitude: 77.624496,
+      geocodeLevel: 'locality',
+      confidenceScore: 0.8,
+      ...extra,
+    },
+  });
+  const mapplsOk = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+
+  it('returns found and caches under the mappls key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(mapplsOk(mapplsBody()));
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ provider: 'mappls' }, async () => {
+      const result = await resolvePlace('Koramangala');
+      expect(result).toEqual({
+        kind: 'found',
+        place: {
+          point: { lat: 12.935532, lng: 77.624496 },
+          label: 'Koramangala, Bengaluru, Karnataka',
+          precision: 'locality',
+        },
+      });
+      expect([...store.keys()].some((k) => k.startsWith('geo:place:v3:mappls:IN:'))).toBe(true);
+    });
   });
 
-  it('is Photon without a key', () => {
-    const cfg = geocodingConfig as { google_api_key?: string };
-    const key = cfg.google_api_key;
-    cfg.google_api_key = undefined;
-    try {
-      expect(getGeocoder().name).toBe('leaflet');
-    } finally {
-      cfg.google_api_key = key;
-    }
+  it('is config_error, not cached and not retried, when coordinates are missing', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(mapplsOk(mapplsBody({ latitude: undefined, longitude: undefined })));
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ provider: 'mappls' }, async () => {
+      expect(await resolvePlace('Koramangala')).toEqual({
+        kind: 'unavailable',
+        reason: 'config_error',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(set).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('item-creation budget', () => {
+  it('counts against its own counter when GEO_CREATE_DAILY_CAP is set', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok(googleBody()));
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ create_daily_cap: 1 }, async () => {
+      await resolvePlace('Hubli', { dailyCap: 1 });
+      expect(await resolveCoordinates('Belagavi')).toEqual({ lat: 15.45, lng: 75.0 });
+      expect(await resolveCoordinates('Dharwad')).toBeNull();
+      const day = new Date().toISOString().slice(0, 10);
+      expect(store.get(`geo:spend:resolve:${day}`)).toBe('1');
+      expect(store.get(`geo:spend:create:${day}`)).toBe('2');
+    });
   });
 });
