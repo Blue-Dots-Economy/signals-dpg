@@ -17,6 +17,7 @@ import {
   MobilePopupOverlay,
   ProviderClusterLayer,
   clusterClickZoom,
+  popupPanY,
   useClusterBubble,
   useRecenter,
   useClusterLayerSync,
@@ -92,8 +93,26 @@ const anchored = (transform: string): React.CSSProperties => ({ position: 'absol
 
 /** The open card above a pin, kept inside the marker so it moves with it. */
 function PinPopup({ children }: Readonly<{ children: React.ReactNode }>) {
+  const map = useMapplsMap();
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!map || !el) return;
+    const fit = () => {
+      const dy = popupPanY(map.getContainer().getBoundingClientRect(), el.getBoundingClientRect());
+      if (Math.abs(dy) > 1) map.panBy([0, dy]);
+    };
+    const frame = requestAnimationFrame(fit);
+    // The card can grow after it opens ("View more details"), so refit on resize.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => requestAnimationFrame(fit));
+    observer?.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [map]);
   return (
-    <div style={anchored(`translate(-50%, calc(-100% - ${POPUP_GAP_PX}px))`)}>
+    <div ref={ref} style={anchored(`translate(-50%, calc(-100% - ${POPUP_GAP_PX}px))`)}>
       {children}
     </div>
   );

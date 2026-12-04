@@ -46,7 +46,7 @@ class FakeMap {
     return this.container;
   }
   jumpTo() {}
-  panBy() {}
+  panBy = vi.fn();
   on(event: string, h: Handler) {
     if (!this.handlers.has(event)) this.handlers.set(event, new Set());
     this.handlers.get(event)!.add(h);
@@ -151,6 +151,15 @@ describe('MapplsMapProvider', () => {
     const { MapplsMapProvider } = await import('../mappls-provider');
     view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} initialViewSet focusNonce={2} />);
     await waitFor(() => expect(FakeMap.last!.easeTo).toHaveBeenCalledWith({ center: [77.59, 12.97], zoom: 11 }));
+  });
+
+  it('pans the map so an open card near the top edge is fully visible', async () => {
+    await renderMap({ markers: [marker('a', 12.97, 77.59)], renderPopup: (m) => <div data-testid="card">popup {m.id}</div> });
+    const pin = await screen.findByTitle('Item a');
+    vi.spyOn(FakeMap.last!.container, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 600 } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 300 } as DOMRect);
+    fireEvent.click(pin);
+    await waitFor(() => expect(FakeMap.last!.panBy).toHaveBeenCalledWith([0, -96]));
   });
 
   it('zooms into a cluster on click', async () => {
