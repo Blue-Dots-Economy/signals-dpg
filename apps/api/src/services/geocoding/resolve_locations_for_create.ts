@@ -4,7 +4,7 @@ import {
   buildLocationQueries,
 } from '@dpg/schemas';
 import { getNetworkConfigById } from '@/network_configs';
-import { resolvePlaceForCreate } from './geo_resolver';
+import { resolvePlaceForCreate, type PlaceResolution } from './geo_resolver';
 
 type ItemLocation = { lat: number; lng: number; label?: string };
 
@@ -24,6 +24,18 @@ interface ResolveLocationsForCreateArgs {
   log?: GeoLog;
 }
 
+/** Logs why an address got no coordinates, when that needs an operator's attention. */
+function logUnresolved(result: PlaceResolution, log?: GeoLog): void {
+  if (result.kind !== 'unavailable') return;
+  if (result.reason === 'config_error') {
+    const msg = 'geocoder misconfigured; item created without coordinates';
+    if (log?.error) log.error({ reason: result.reason }, msg);
+    else log?.warn({ reason: result.reason }, msg);
+  } else if (result.reason === 'spend_cap') {
+    log?.warn({ reason: result.reason }, 'geocode daily cap reached; item created without coordinates');
+  }
+}
+
 /**
  * Geocodes an item's primary location field from its full item_state, to the
  * exact point for both private and public fields. Any failure returns [].
@@ -38,21 +50,16 @@ export async function geocodeLocationsFromState(
     // A private field is jittered at storage time in item_service, so the
     // exact coordinate is never persisted.
     const queries = buildLocationQueries(item_state, primary);
-    const out: ItemLocation[] = [];
-    for (const { query, label } of queries) {
-      const result = await resolvePlaceForCreate(query);
+    const results = await Promise.all(queries.map(({ query }) => resolvePlaceForCreate(query)));
+    return results.flatMap((result, i) => {
       if (result.kind === 'found') {
         const coord = result.place.point;
-        out.push(label ? { ...coord, label } : coord);
-      } else if (result.kind === 'unavailable' && result.reason === 'config_error') {
-        const msg = 'geocoder misconfigured; item created without coordinates';
-        if (log?.error) log.error({ reason: result.reason }, msg);
-        else log?.warn({ reason: result.reason }, msg);
-      } else if (result.kind === 'unavailable' && result.reason === 'spend_cap') {
-        log?.warn({ reason: result.reason }, 'geocode daily cap reached; item created without coordinates');
+        const label = queries[i].label;
+        return [label ? { ...coord, label } : coord];
       }
-    }
-    return out;
+      logUnresolved(result, log);
+      return [];
+    });
   } catch (err) {
     log?.warn({ err }, 'geocoding failed');
     return [];
