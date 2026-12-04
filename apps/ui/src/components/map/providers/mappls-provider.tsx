@@ -36,7 +36,11 @@ import { isMarkerClick, loadMapplsSdk, type MapplsMap, type MapplsMarker } from 
 
 const SELF_MARKER_Z_INDEX = 0;
 const ITEM_MARKER_Z_INDEX = 500;
-/** The SDK's load event did not fire in testing, so readiness is polled. */
+/**
+ * The SDK's load event did not fire in testing, and the map object gets its
+ * methods (`loaded`, `on`, `getBounds`) only after it initialises, so
+ * readiness is polled.
+ */
 const LOADED_POLL_MS = 200;
 /** Resets the native button look so the pin or bubble inside draws as before. */
 const MARKER_BUTTON_CLASS = 'block cursor-pointer border-0 bg-transparent p-0';
@@ -301,7 +305,7 @@ function useMapplsInstance(
         const { center, zoom } = initialRef.current;
         instance = new sdk.Map(container, { center: { lat: center[0], lng: center[1] }, zoom });
         poll = window.setInterval(() => {
-          if (instance?.loaded()) {
+          if (typeof instance?.loaded === 'function' && instance.loaded()) {
             window.clearInterval(poll);
             if (!cancelled) setMap(instance);
           }
@@ -341,6 +345,8 @@ export function MapplsMapProvider({
 }: Readonly<MapProviderProps>) {
   const { t } = useTranslation();
   const apiKey = mapProviderApiKey('mappls');
+  // The Mappls SDK finds its container by id; without one it returns an empty map object.
+  const containerId = `mappls-map-${React.useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const { map, failed } = useMapplsInstance(container, apiKey, { center, zoom });
   const popup = useMarkerPopupState({ showPopup, onSpotGroupSelect, closePopupNonce });
@@ -365,7 +371,7 @@ export function MapplsMapProvider({
 
   return (
     <div className="relative h-full w-full">
-      <div ref={setContainer} className="h-full w-full rounded-lg" data-testid="mappls-map" />
+      <div id={containerId} ref={setContainer} className="h-full w-full rounded-lg" data-testid="mappls-map" />
       {map && (
         <MapContext.Provider value={map}>
           <MapViewController center={center} zoom={zoom} initialViewSet={initialViewSet} focusNonce={focusNonce} />
