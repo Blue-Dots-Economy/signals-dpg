@@ -128,7 +128,7 @@ describe('MapplsMapProvider', () => {
     expect(await screen.findByText('popup a')).toBeTruthy();
 
     act(() => FakeMap.last!.fire('click', { originalEvent: { target: pin } as unknown as Event }));
-    expect(screen.queryByText('popup a')).toBeTruthy();
+    expect(screen.getByText('popup a')).toBeTruthy();
 
     act(() => FakeMap.last!.fire('click', { originalEvent: { target: FakeMap.last!.container } as unknown as Event }));
     await waitFor(() => expect(screen.queryByText('popup a')).toBeNull());
@@ -147,6 +147,38 @@ describe('MapplsMapProvider', () => {
     const { MapplsMapProvider } = await import('../mappls-provider');
     view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} initialViewSet focusNonce={2} />);
     await waitFor(() => expect(FakeMap.last!.easeTo).toHaveBeenCalledWith({ center: [77.59, 12.97], zoom: 12 }));
+  });
+
+  it('zooms into a cluster on click', async () => {
+    const markers = [marker('a', 12.97, 77.59), marker('b', 12.9701, 77.5901), marker('c', 12.9702, 77.5902)];
+    await renderMap({ markers, zoom: 3 });
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    act(() => {
+      FakeMap.last!.zoom = 3;
+      FakeMap.last!.fire('moveend');
+    });
+    const bubble = await screen.findByTitle('3');
+    fireEvent.click(bubble);
+    expect(FakeMap.last!.easeTo).toHaveBeenCalledWith(
+      expect.objectContaining({ center: [expect.any(Number), expect.any(Number)], zoom: expect.any(Number) }),
+    );
+  });
+
+  it('draws the "You are here" marker', async () => {
+    await renderMap({ selfLocation: { lat: 12.97, lng: 77.59 } });
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    await waitFor(() => expect(FakeMap.last!.container.querySelector('.maplibregl-marker')).not.toBeNull());
+  });
+
+  it('shows the not-configured notice when the SDK fails to load', async () => {
+    delete (window as unknown as { mappls?: unknown }).mappls;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(document.head, 'appendChild').mockImplementation(<T extends Node>(node: T) => {
+      setTimeout(() => (node as unknown as HTMLScriptElement).onerror?.(new Event('error')), 0);
+      return node;
+    });
+    await renderMap();
+    expect(await screen.findByText('Mappls map not configured.')).toBeTruthy();
   });
 
   it('removes the map on unmount', async () => {
