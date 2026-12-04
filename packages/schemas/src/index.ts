@@ -59,6 +59,5 @@ export {
 } from './location_fields';
 export * from './u18_consent';
 export * from './geo/resolve';
-export * from './geo/search';
-export * from './geo/pii_mask';
+export * from './geo/place';
 export default z;

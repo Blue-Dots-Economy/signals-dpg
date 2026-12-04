@@ -3,7 +3,7 @@ import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 
-/** GET /api/v1/geo/suggest and /place: browser place search through the API (Mappls). */
+/** GET /api/v1/geo/place: the point of a place picked in the browser (Mappls). */
 
 let signedIn = true;
 
@@ -21,8 +21,8 @@ const cfg = vi.hoisted(() => ({
   provider: 'mappls',
   api_key: 'cloud-key',
   resolve_timeout_ms: 1500,
-  suggest_daily_cap: 100,
-  suggest_user_per_minute: 2,
+  place_daily_cap: 100,
+  place_user_per_minute: 2,
 }));
 vi.mock('@/config', () => ({ geocodingConfig: cfg }));
 
@@ -45,10 +45,8 @@ vi.mock('@/services/geocoding/geo_resolver', () => ({
   resolvePlace: vi.fn(),
 }));
 
-const suggestWithMappls = vi.fn();
 const placeWithMappls = vi.fn();
 vi.mock('@/services/geocoding/mappls', () => ({
-  suggestWithMappls: (...args: unknown[]) => suggestWithMappls(...args),
   placeWithMappls: (...args: unknown[]) => placeWithMappls(...args),
 }));
 
@@ -71,67 +69,7 @@ beforeEach(() => {
   cfg.provider = 'mappls';
   counts.clear();
   assertWithinDailyCap.mockReset();
-  suggestWithMappls.mockReset();
   placeWithMappls.mockReset();
-});
-
-describe('GET /api/v1/geo/suggest', () => {
-  it('returns suggestions from Mappls with the cloud key', async () => {
-    suggestWithMappls.mockResolvedValue([{ label: 'Koramangala, Bengaluru', ref: 'OFMHEY' }]);
-    const res = await get('/api/v1/geo/suggest?q=koramangala');
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ suggestions: [{ label: 'Koramangala, Bengaluru', ref: 'OFMHEY' }] });
-    expect(suggestWithMappls).toHaveBeenCalledWith('koramangala', 'cloud-key', 1500);
-    expect(assertWithinDailyCap).toHaveBeenCalledWith(100, 'suggest');
-  });
-
-  it('401s a caller who is not signed in', async () => {
-    signedIn = false;
-    expect((await get('/api/v1/geo/suggest?q=koramangala')).statusCode).toBe(401);
-    expect(suggestWithMappls).not.toHaveBeenCalled();
-  });
-
-  it('404s when the deployment does not use Mappls', async () => {
-    cfg.provider = 'google-maps';
-    const res = await get('/api/v1/geo/suggest?q=koramangala');
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error).toBe('GEO_SEARCH_NOT_AVAILABLE');
-  });
-
-  it('returns [] for masked PII without calling Mappls or counting', async () => {
-    const res = await get(`/api/v1/geo/suggest?q=${encodeURIComponent('+91-XX-XXXX-X123')}`);
-    expect(res.json()).toEqual({ suggestions: [] });
-    expect(suggestWithMappls).not.toHaveBeenCalled();
-    expect(counts.size).toBe(0);
-  });
-
-  it('429s past the per-user minute limit', async () => {
-    suggestWithMappls.mockResolvedValue([]);
-    await get('/api/v1/geo/suggest?q=abc');
-    await get('/api/v1/geo/suggest?q=abd');
-    const res = await get('/api/v1/geo/suggest?q=abe');
-    expect(res.statusCode).toBe(429);
-    expect(suggestWithMappls).toHaveBeenCalledTimes(2);
-  });
-
-  it('503s when the daily budget is spent', async () => {
-    assertWithinDailyCap.mockRejectedValue(new SpendCapError('cap'));
-    const res = await get('/api/v1/geo/suggest?q=abc');
-    expect(res.statusCode).toBe(503);
-    expect(res.json().error).toBe('GEOCODER_UNAVAILABLE');
-    expect(suggestWithMappls).not.toHaveBeenCalled();
-  });
-
-  it('503s GEO_CONFIG_ERROR when the key is refused', async () => {
-    suggestWithMappls.mockRejectedValue(new GeoConfigError('refused'));
-    const res = await get('/api/v1/geo/suggest?q=abc');
-    expect(res.statusCode).toBe(503);
-    expect(res.json().error).toBe('GEO_CONFIG_ERROR');
-  });
-
-  it('400s an empty query', async () => {
-    expect((await get('/api/v1/geo/suggest?q=%20')).statusCode).toBe(400);
-  });
 });
 
 describe('GET /api/v1/geo/place', () => {
@@ -162,6 +100,37 @@ describe('GET /api/v1/geo/place', () => {
     const res = await get('/api/v1/geo/place?ref=OFMHEY');
     expect(res.statusCode).toBe(503);
     expect(res.json().error).toBe('GEOCODER_UNAVAILABLE');
+  });
+
+  it('401s a caller who is not signed in', async () => {
+    signedIn = false;
+    expect((await get('/api/v1/geo/place?ref=OFMHEY')).statusCode).toBe(401);
+    expect(placeWithMappls).not.toHaveBeenCalled();
+  });
+
+  it('404s when the deployment does not use Mappls', async () => {
+    cfg.provider = 'google-maps';
+    const res = await get('/api/v1/geo/place?ref=OFMHEY');
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error).toBe('GEO_PLACE_NOT_AVAILABLE');
+  });
+
+  it('counts against the place budget and 429s past the per-user minute limit', async () => {
+    placeWithMappls.mockResolvedValue({ lat: 1, lng: 2 });
+    await get('/api/v1/geo/place?ref=OFMHEY');
+    await get('/api/v1/geo/place?ref=OFMHEY');
+    const res = await get('/api/v1/geo/place?ref=OFMHEY');
+    expect(res.statusCode).toBe(429);
+    expect(placeWithMappls).toHaveBeenCalledTimes(2);
+    expect(assertWithinDailyCap).toHaveBeenCalledWith(100, 'place');
+  });
+
+  it('503s when the daily budget is spent', async () => {
+    assertWithinDailyCap.mockRejectedValue(new SpendCapError('cap'));
+    const res = await get('/api/v1/geo/place?ref=OFMHEY');
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error).toBe('GEOCODER_UNAVAILABLE');
+    expect(placeWithMappls).not.toHaveBeenCalled();
   });
 
   it('400s a ref that is not a place id', async () => {

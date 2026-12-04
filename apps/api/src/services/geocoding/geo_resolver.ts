@@ -150,7 +150,7 @@ export type PlaceResolution =
   | { kind: 'unavailable'; reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error' };
 
 /** Which caller's daily budget a live provider call counts against. */
-export type SpendBucket = 'resolve' | 'create' | 'suggest';
+export type SpendBucket = 'resolve' | 'create' | 'place';
 
 export interface ResolvePlaceOptions {
   /** Per provider call. Unset means no timeout (item-creation behaviour). */

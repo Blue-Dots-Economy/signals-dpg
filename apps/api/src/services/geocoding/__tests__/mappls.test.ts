@@ -2,11 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   mapplsPrecision,
   parseMapplsPlaceDetails,
-  parseMapplsSuggestions,
   pickMapplsPlace,
   placeWithMappls,
   resolveWithMappls,
-  suggestWithMappls,
 } from '../mappls';
 import { GeoConfigError } from '../geo_errors';
 
@@ -103,30 +101,6 @@ describe('resolveWithMappls', () => {
     const err = await resolveWithMappls('x', 'k').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(GeoConfigError);
-  });
-});
-
-describe('suggestWithMappls', () => {
-  it('parses suggestions into label and eLoc', () => {
-    expect(
-      parseMapplsSuggestions({
-        suggestedLocations: [
-          { placeName: 'Koramangala', placeAddress: 'Bengaluru, Karnataka', eLoc: 'OFMHEY' },
-          { placeName: 'No eLoc' },
-          { placeName: 'Only name', eLoc: 'ABC123' },
-        ],
-      }),
-    ).toEqual([
-      { label: 'Koramangala, Bengaluru, Karnataka', ref: 'OFMHEY' },
-      { label: 'Only name', ref: 'ABC123' },
-    ]);
-  });
-
-  it('returns [] on 204 and throws GeoConfigError on 401', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(204)));
-    expect(await suggestWithMappls('qqq', 'k')).toEqual([]);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(401)));
-    await expect(suggestWithMappls('qqq', 'k')).rejects.toBeInstanceOf(GeoConfigError);
   });
 });
 

@@ -197,8 +197,8 @@ export const geocodingConfig = {
   resolve_daily_cap: geocoding.GEO_RESOLVE_DAILY_CAP,
   resolve_client_ids: parseKeycloakAcceptedClientIds(geocoding.GEO_RESOLVE_CLIENT_IDS),
   create_daily_cap: geocoding.GEO_CREATE_DAILY_CAP,
-  suggest_daily_cap: geocoding.GEO_SUGGEST_DAILY_CAP,
-  suggest_user_per_minute: geocoding.GEO_SUGGEST_USER_PER_MINUTE,
+  place_daily_cap: geocoding.GEO_PLACE_DAILY_CAP,
+  place_user_per_minute: geocoding.GEO_PLACE_USER_PER_MINUTE,
   warnings: geocoder.warnings,
 };
 

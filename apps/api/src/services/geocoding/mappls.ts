@@ -2,7 +2,6 @@ import type { Coordinates, PlacePrecision, ResolvedPlace } from './geo_resolver'
 import { GeoConfigError } from './geo_errors';
 
 const GEOCODE_URL = 'https://search.mappls.com/search/address/geocode';
-const AUTOSUGGEST_URL = 'https://search.mappls.com/search/places/autosuggest/json';
 const PLACE_DETAILS_URL = 'https://place.mappls.com/O2O/entity/place-details';
 
 /** Levels too coarse to stand in for an address, as for Photon and Google. */
@@ -19,12 +18,6 @@ interface MapplsGeocodeResult {
   latitude?: number | string;
   longitude?: number | string;
   geocodeLevel?: string;
-}
-
-/** A browser place-search suggestion; `ref` is the Mappls eLoc. */
-export interface MapplsSuggestion {
-  label: string;
-  ref: string;
 }
 
 const toNumber = (v: unknown): number | undefined => {
@@ -96,40 +89,6 @@ export async function resolveWithMappls(
   if (res.status === 204) return null;
   if (!res.ok) throw new Error(`mappls geocode http ${res.status}`);
   return pickMapplsPlace(await res.json(), query);
-}
-
-/** Pure: a Mappls autosuggest response → suggestions. */
-export function parseMapplsSuggestions(json: unknown): MapplsSuggestion[] {
-  const list =
-    (json as {
-      suggestedLocations?: Array<{ placeName?: string; placeAddress?: string; eLoc?: string }>;
-    })?.suggestedLocations ?? [];
-  return list.flatMap((s) => {
-    const name = s.placeName?.trim();
-    if (!s.eLoc || !name) return [];
-    const address = s.placeAddress?.trim();
-    return [{ label: address ? `${name}, ${address}` : name, ref: s.eLoc }];
-  });
-}
-
-/**
- * Place suggestions for what the user typed. Throws on transient errors.
- *
- * @throws {GeoConfigError} The key is refused.
- */
-export async function suggestWithMappls(
-  query: string,
-  apiKey: string,
-  timeoutMs?: number,
-): Promise<MapplsSuggestion[]> {
-  const url = new URL(AUTOSUGGEST_URL);
-  url.searchParams.set('query', query);
-  url.searchParams.set('access_token', apiKey);
-  const res = await fetch(url, requestInit(timeoutMs));
-  await assertKeyAccepted(res, 'autosuggest');
-  if (res.status === 204) return [];
-  if (!res.ok) throw new Error(`mappls autosuggest http ${res.status}`);
-  return parseMapplsSuggestions(await res.json());
 }
 
 /**
