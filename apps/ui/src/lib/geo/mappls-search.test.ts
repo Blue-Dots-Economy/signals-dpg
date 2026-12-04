@@ -9,17 +9,15 @@ const httpError = (status: number, error?: string) => ({ response: { status, dat
 /** Fake search plugin: answers each query from `answers`, asynchronously. */
 let answers: Record<string, unknown> = {};
 const searchCalls: Array<{ query: string; options: unknown }> = [];
-class FakeSearch {
-  constructor(query: string, options: unknown, callback: (r: unknown) => void) {
-    searchCalls.push({ query, options });
-    if (query in answers) setTimeout(() => callback(answers[query]), 0);
-  }
+function fakeSearch(query: string, options: unknown, callback: (r: unknown) => void) {
+  searchCalls.push({ query, options });
+  if (query in answers) setTimeout(() => callback(answers[query]), 0);
 }
 
 beforeEach(() => {
   answers = {};
   searchCalls.length = 0;
-  (window as unknown as { mappls: unknown }).mappls = { search: FakeSearch };
+  (window as unknown as { mappls: unknown }).mappls = { search: fakeSearch };
 });
 
 afterEach(() => {

@@ -35,7 +35,7 @@ export interface MapplsPluginPlace {
 
 interface MapplsNamespace {
   /** Search plugin: called with a query string, answers through `callback`. */
-  search?: new (query: string, options: { region?: string }, callback: (result: unknown) => void) => unknown;
+  search?: (query: string, options: { region?: string }, callback: (result: unknown) => void) => unknown;
   Map: new (container: HTMLElement, opts: { center: { lat: number; lng: number }; zoom: number }) => MapplsMap;
   Marker: new (opts: {
     map: MapplsMap;
