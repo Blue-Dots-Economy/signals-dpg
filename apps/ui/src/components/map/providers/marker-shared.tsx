@@ -36,7 +36,7 @@ export function resolveThemeColor(varName: string, fallback: string): string {
   probe.style.display = 'none';
   document.body.appendChild(probe);
   const computed = getComputedStyle(probe).color;
-  document.body.removeChild(probe);
+  probe.remove();
   if (!computed) return fallback;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return computed;
