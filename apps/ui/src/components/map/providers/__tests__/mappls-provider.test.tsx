@@ -26,6 +26,8 @@ class FakeMap {
     this.center = opts.center;
     this.zoom = opts.zoom;
     FakeMap.last = this;
+    // Like the real SDK: a container without an id gives a map object with no methods.
+    if (!container.id) Object.setPrototypeOf(this, Object.prototype);
   }
   loaded() {
     return true;
