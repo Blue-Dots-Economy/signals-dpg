@@ -20,7 +20,7 @@ beforeEach(() => {
 
 describe('getActiveProvider', () => {
   it('bundles Mappls search, attribution and directions', async () => {
-    const { getActiveProvider } = await load({ VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium' });
+    const { getActiveProvider } = await load({ VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium', VITE_MAP_PROVIDER_API_KEY: 'web-key' });
     const active = getActiveProvider();
     expect(active.name).toBe('mappls');
     expect(active.placeSearch().resolve).toBeTypeOf('function');
