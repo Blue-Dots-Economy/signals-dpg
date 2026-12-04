@@ -205,15 +205,40 @@ and restart both `dev:api` and `dev:ui`.
 
 ---
 
-## Optional — use Google Maps
+## Optional — use Google Maps or Mappls
 
-The map works out of the box with **Leaflet** (free, no key). To use Google
-Maps instead, set these two lines in `.env` and restart `pnpm dev:ui`:
+The map works out of the box with **Leaflet** (free, no key). The UI and the
+API each pick their provider; set both to the same value and restart
+`pnpm dev:ui` and `pnpm dev:api`.
+
+Google Maps:
 
 ```dotenv
 VITE_MAP_PROVIDER=google-maps
-VITE_GOOGLE_MAPS_API_KEY=your-google-maps-api-key
+VITE_MAP_PROVIDER_API_KEY=your-browser-key
+MAP_PROVIDER=google-maps
+MAP_PROVIDER_API_KEY=your-server-key
 ```
+
+Mappls (MapmyIndia, India only). It needs two Mappls apps: a **Web
+Application** key for the map in the browser, and a **Cloud Application** key
+with coordinates enabled for the server. Address search goes through the API,
+so the cloud key never reaches the browser.
+
+```dotenv
+VITE_MAP_PROVIDER=mappls
+VITE_MAPPLS_PLAN=premium
+VITE_MAP_PROVIDER_API_KEY=your-mappls-web-app-key
+MAP_PROVIDER=mappls
+MAPPLS_PLAN=premium
+MAP_PROVIDER_API_KEY=your-mappls-cloud-app-key
+```
+
+Without `MAPPLS_PLAN=premium` the API refuses to start and the UI shows no map:
+other Mappls plans return no coordinates.
+
+The old names `VITE_GOOGLE_MAPS_API_KEY`, `GOOGLE_GEOCODING_API_KEY`,
+`VITE_PHOTON_URL` and `PHOTON_URL` still work for one release.
 
 Get a key from the [Google Cloud Console](https://console.cloud.google.com/):
 create a project → enable the **Maps JavaScript API** (and **Geocoding API**
