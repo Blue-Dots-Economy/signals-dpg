@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import type { MapMarker, MapProviderProps, OpenSpotGroup } from '@/engine/types';
 import { useThemeMode } from '@/theme/mode-provider';
 import type { MapClusterItem } from '../map-clusters';
-import { PopupBody } from '../popup-renderer';
+import { PopupBody, PopupRendererProvider, SpotGroupRendererProvider } from '../popup-renderer';
+import { openSpotGroupOf } from '../map-clusters';
 import { useStableCallback } from '../use-stable-callback';
 import { CLUSTER_CLICK_MAX_ZOOM, resolveThemeColor } from './marker-shared';
 
@@ -196,5 +197,86 @@ export function MobilePopupOverlay({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * Moves the camera with `moveTo` when `initialViewSet` and the centre or zoom
+ * changed, or when `focusNonce` changed (an explicit recenter, which snaps
+ * back even if the user has since panned away).
+ */
+export function useRecenter(
+  view: { center: [number, number]; zoom: number; initialViewSet: boolean; focusNonce?: number },
+  moveTo: ((center: [number, number], zoom: number) => void) | null,
+): void {
+  const { center, zoom, initialViewSet, focusNonce } = view;
+  const prevCenter = React.useRef<[number, number] | null>(null);
+  const prevZoom = React.useRef<number | null>(null);
+  const prevNonce = React.useRef<number | undefined>(focusNonce);
+  React.useEffect(() => {
+    if (!moveTo || !initialViewSet) return;
+    const sameCenter =
+      prevCenter.current !== null && prevCenter.current[0] === center[0] && prevCenter.current[1] === center[1];
+    if (prevNonce.current !== focusNonce || !sameCenter || prevZoom.current !== zoom) moveTo(center, zoom);
+    prevCenter.current = center;
+    prevZoom.current = zoom;
+    prevNonce.current = focusNonce;
+  }, [center, zoom, initialViewSet, focusNonce, moveTo]);
+}
+
+/**
+ * A cluster bubble's same-spot group, hover state and click: a same-spot
+ * bubble opens its list, any other bubble zooms in.
+ */
+export function useClusterBubble({ item, onSpotClick, onZoomTo }: Readonly<ClusterMarkerProps>) {
+  const [hovered, setHovered] = React.useState(false);
+  const group = React.useMemo(() => openSpotGroupOf(item), [item]);
+  const onClick = () => (group ? onSpotClick(group) : onZoomTo(item.lat, item.lng, item.expansionZoom));
+  return {
+    group,
+    hovered,
+    handlers: { onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false), onClick },
+  };
+}
+
+/**
+ * A provider's cluster layer wired to the shared popup state, the page's
+ * popup renderers and stable copies of the page's callbacks.
+ */
+export function ProviderClusterLayer({
+  ClusterLayer,
+  markers,
+  popup,
+  renderPopup,
+  renderSpotGroup,
+  onMarkerClick,
+  resolveIcon,
+  resolveMarkerImage,
+}: Readonly<
+  Pick<MapProviderProps, 'markers' | 'renderPopup' | 'renderSpotGroup' | 'onMarkerClick' | 'resolveIcon' | 'resolveMarkerImage'> & {
+    ClusterLayer: React.ComponentType<ClusterLayerProps>;
+    popup: ReturnType<typeof useMarkerPopupState>;
+  }
+>) {
+  const stableMarkerClick = useStableCallback(onMarkerClick);
+  const stableResolveIcon = useStableCallback(resolveIcon);
+  const stableResolveMarkerImage = useStableCallback(resolveMarkerImage);
+  return (
+    <PopupRendererProvider value={renderPopup}>
+      <SpotGroupRendererProvider value={renderSpotGroup}>
+        <ClusterLayer
+          markers={markers}
+          openSpotKey={popup.openSpotKey}
+          onSpotClick={popup.spotClick}
+          onSpotClose={popup.closeSpot}
+          activeMarkerId={popup.activeMarker?.id ?? null}
+          onMarkerActivate={popup.activateMarker}
+          onMarkerDeactivate={popup.deactivateMarker}
+          onMarkerClick={stableMarkerClick}
+          resolveIcon={stableResolveIcon}
+          resolveMarkerImage={stableResolveMarkerImage}
+        />
+      </SpotGroupRendererProvider>
+    </PopupRendererProvider>
   );
 }

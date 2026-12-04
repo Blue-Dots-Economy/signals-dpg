@@ -7,16 +7,18 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { mapProviderApiKey } from '@/lib/map-config';
 import { getIconForDomain } from '../domain-icons';
 import { useMapClusters } from '../use-map-clusters';
-import { openSpotGroupOf } from '../map-clusters';
 import type { ClusterView } from '../map-clusters';
 import { useStableCallback } from '../use-stable-callback';
-import { PopupBody, PopupRendererProvider, SpotGroupBody, SpotGroupRendererProvider } from '../popup-renderer';
+import { PopupBody, SpotGroupBody } from '../popup-renderer';
 import { SelfMarkerContent, SELF_MARKER_GOOGLE_OFFSET_Y } from '../self-marker';
 import { useViewportReportEmitter } from './use-viewport-report';
 import {
   ClusterItems,
   MobilePopupOverlay,
+  ProviderClusterLayer,
   clusterClickZoom,
+  useClusterBubble,
+  useRecenter,
   useClusterLayerSync,
   useMarkerPopupState,
   type ClusterLayerProps,
@@ -93,10 +95,9 @@ const ClusterMarker = React.memo(function ClusterMarker({
   isSpotOpen,
   onSpotClose,
 }: Readonly<ClusterMarkerProps>) {
-  const [hovered, setHovered] = React.useState(false);
+  const { group, hovered, handlers } = useClusterBubble({ item, primary, onZoomTo, onSpotClick, isSpotOpen, onSpotClose });
   const zIndex = hovered || isSpotOpen ? resolvePopupZIndex() - 1 : 1000 + item.count;
   const host = useMarkerHost(item.lat, item.lng, zIndex);
-  const group = React.useMemo(() => openSpotGroupOf(item), [item]);
   if (!host) return null;
   return createPortal(
     <>
@@ -105,9 +106,7 @@ const ClusterMarker = React.memo(function ClusterMarker({
         title={String(item.count)}
         className={MARKER_BUTTON_CLASS}
         style={anchored('translate(-50%, -50%)')}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        onClick={() => (group ? onSpotClick(group) : onZoomTo(item.lat, item.lng, item.expansionZoom))}
+        {...handlers}
       >
         <ClusterBubble count={item.count} breakdown={item.breakdown} primary={primary} />
       </button>
@@ -195,22 +194,13 @@ interface MapViewControllerProps {
 }
 
 /** Moves the camera to `center`/`zoom` when `initialViewSet`, or when `focusNonce` changes. */
-function MapViewController({ center, zoom, initialViewSet, focusNonce }: MapViewControllerProps) {
+function MapViewController(props: Readonly<MapViewControllerProps>) {
   const map = useMapplsMap();
-  const prevCenter = React.useRef<[number, number] | null>(null);
-  const prevZoom = React.useRef<number | null>(null);
-  const prevNonce = React.useRef<number | undefined>(focusNonce);
-  React.useEffect(() => {
-    if (!map || !initialViewSet) return;
-    const sameCenter =
-      prevCenter.current !== null && prevCenter.current[0] === center[0] && prevCenter.current[1] === center[1];
-    if (prevNonce.current !== focusNonce || !sameCenter || prevZoom.current !== zoom) {
-      map.easeTo({ center: [center[1], center[0]], zoom });
-    }
-    prevCenter.current = center;
-    prevZoom.current = zoom;
-    prevNonce.current = focusNonce;
-  }, [center, zoom, initialViewSet, focusNonce, map]);
+  const moveTo = React.useMemo(
+    () => (map ? (center: [number, number], zoom: number) => map.easeTo({ center: [center[1], center[0]], zoom }) : null),
+    [map],
+  );
+  useRecenter(props, moveTo);
   return null;
 }
 
@@ -355,9 +345,6 @@ export function MapplsMapProvider({
   const { map, failed } = useMapplsInstance(container, apiKey, { center, zoom });
   const popup = useMarkerPopupState({ showPopup, onSpotGroupSelect, closePopupNonce });
   const { closeAll } = popup;
-  const stableMarkerClick = useStableCallback(onMarkerClick);
-  const stableResolveIcon = useStableCallback(resolveIcon);
-  const stableResolveMarkerImage = useStableCallback(resolveMarkerImage);
 
   React.useEffect(() => {
     if (!map) return;
@@ -383,22 +370,16 @@ export function MapplsMapProvider({
         <MapContext.Provider value={map}>
           <MapViewController center={center} zoom={zoom} initialViewSet={initialViewSet} focusNonce={focusNonce} />
           {onViewportChange && <ViewportReporter onViewportChange={onViewportChange} />}
-          <PopupRendererProvider value={renderPopup}>
-            <SpotGroupRendererProvider value={renderSpotGroup}>
-              <ClusterLayer
-                markers={markers}
-                openSpotKey={popup.openSpotKey}
-                onSpotClick={popup.spotClick}
-                onSpotClose={popup.closeSpot}
-                activeMarkerId={popup.activeMarker?.id ?? null}
-                onMarkerActivate={popup.activateMarker}
-                onMarkerDeactivate={popup.deactivateMarker}
-                onMarkerClick={stableMarkerClick}
-                resolveIcon={stableResolveIcon}
-                resolveMarkerImage={stableResolveMarkerImage}
-              />
-            </SpotGroupRendererProvider>
-          </PopupRendererProvider>
+          <ProviderClusterLayer
+            ClusterLayer={ClusterLayer}
+            markers={markers}
+            popup={popup}
+            renderPopup={renderPopup}
+            renderSpotGroup={renderSpotGroup}
+            onMarkerClick={onMarkerClick}
+            resolveIcon={resolveIcon}
+            resolveMarkerImage={resolveMarkerImage}
+          />
           {selfLocation && (
             <SelfMarker lat={selfLocation.lat} lng={selfLocation.lng} label={t('map.you_are_here_short')} />
           )}
