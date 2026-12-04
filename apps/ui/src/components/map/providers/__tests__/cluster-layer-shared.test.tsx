@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { act, render, renderHook, screen, fireEvent } from '@testing-library/react';
 import type { MapMarker } from '@/engine/types';
 import { CLUSTER_CLICK_MAX_ZOOM } from '../marker-shared';
-import { clusterClickZoom, MobilePopupOverlay, useMarkerPopupState } from '../cluster-layer-shared';
+import { clusterClickZoom, MobilePopupOverlay, popupPanY, useMarkerPopupState } from '../cluster-layer-shared';
 
 const marker: MapMarker = { id: 'a', lat: 1, lng: 2, label: 'Item a', data: {}, precision: 'exact', domain: 'job' };
 const group = { key: 'g1', count: 2, breakdown: [], exact: true, bounds: { minLat: 0, minLng: 0, maxLat: 0, maxLng: 0 } };
@@ -47,5 +47,18 @@ describe('MobilePopupOverlay', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe('popupPanY', () => {
+  const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+  it('is 0 when the card fits', () => {
+    expect(popupPanY(rect(0, 500), rect(100, 300))).toBe(0);
+  });
+  it('reveals a clipped top first', () => {
+    expect(popupPanY(rect(100, 500), rect(40, 600))).toBe(-76);
+  });
+  it('reveals a clipped bottom', () => {
+    expect(popupPanY(rect(0, 500), rect(200, 560))).toBe(76);
   });
 });
