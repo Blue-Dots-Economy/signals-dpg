@@ -221,9 +221,10 @@ MAP_PROVIDER_API_KEY=your-server-key
 ```
 
 Mappls (MapmyIndia, India only). It needs two Mappls apps: a **Web
-Application** key for the map in the browser, and a **Cloud Application** key
-with coordinates enabled for the server. Address search goes through the API,
-so the cloud key never reaches the browser.
+Application** key for the browser (the map and the official search plugin),
+and a **Cloud Application** key with coordinates enabled for the server. The
+point of a picked address comes from the API, so the cloud key never reaches
+the browser.
 
 ```dotenv
 VITE_MAP_PROVIDER=mappls
