@@ -16,39 +16,26 @@ import { registerMapProvider } from '@/engine/map/map-registry';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useThemeMode } from '@/theme/mode-provider';
 import { getIconForDomain } from '../domain-icons';
-import type { DomainCount } from '../cluster-breakdown';
 import { useMapClusters } from '../use-map-clusters';
 import { openSpotGroupOf } from '../map-clusters';
 import type { ClusterView, MapClusterItem } from '../map-clusters';
 import { useStableCallback } from '../use-stable-callback';
 import { PopupBody, PopupRendererProvider, SpotGroupBody, SpotGroupRendererProvider } from '../popup-renderer';
 import { SelfMarkerContent, SELF_MARKER_GOOGLE_OFFSET_Y } from '../self-marker';
-import { getRuntimeEnv } from '@/lib/runtime-env';
+import { mapProviderApiKey } from '@/lib/map-config';
 import { useViewportReportEmitter } from './use-viewport-report';
+import {
+  CLUSTER_CLICK_MAX_ZOOM,
+  CLUSTER_ZOOM_ANIM_MS,
+  ClusterBubble,
+  PinContent,
+  resolvePopupZIndex,
+  resolveThemeColor,
+} from './marker-shared';
 
 // Stacking: self (0) < item pins (500) < clusters (1000 + count) < popup, so a pin on the viewer's own spot stays clickable.
 const SELF_MARKER_Z_INDEX = 0;
 const ITEM_MARKER_Z_INDEX = 500;
-// Popup zIndex. Runtime-env so it can be raised per deploy (config.js) without
-// a rebuild; default 1,000,000, which a cluster only reaches near a million
-// pins. Read at render, not module load, so a late config.js still applies.
-const DEFAULT_POPUP_Z_INDEX = 1_000_000;
-function resolvePopupZIndex(): number {
-  const n = Number(getRuntimeEnv('VITE_MAP_POPUP_Z_INDEX'));
-  return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_POPUP_Z_INDEX;
-}
-
-// Zoom cap for a cluster click.
-const CLUSTER_CLICK_MAX_ZOOM = 20;
-// Cluster-click zoom animation duration (ms), tunable per deploy via runtime
-// config; default 2000, 0 = instant.
-function resolveClusterZoomAnimMs(): number {
-  const raw = getRuntimeEnv('VITE_MAP_CLUSTER_ZOOM_ANIM_MS');
-  if (raw == null || String(raw).trim() === '') return 2000;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : 2000;
-}
-const CLUSTER_ZOOM_ANIM_MS = resolveClusterZoomAnimMs();
 /**
  * Animates the camera to `target` over CLUSTER_ZOOM_ANIM_MS with
  * `moveCamera`. The map has a `mapId` (vector map), so fractional zoom renders
@@ -82,97 +69,6 @@ function animateMapCamera(
   animRef.current = requestAnimationFrame(frame);
 }
 
-/**
- * Resolves a CSS custom property to an rgb/hex string for the generated
- * cluster HTML. The theme stores `--primary` as `oklch(...)`; a canvas
- * `fillStyle` round-trip normalizes it.
- */
-function resolveThemeColor(varName: string, fallback: string): string {
-  if (typeof document === 'undefined') return fallback;
-  const probe = document.createElement('span');
-  probe.style.color = `var(${varName})`;
-  probe.style.display = 'none';
-  document.body.appendChild(probe);
-  const computed = getComputedStyle(probe).color;
-  document.body.removeChild(probe);
-  if (!computed) return fallback;
-  const ctx = document.createElement('canvas').getContext('2d');
-  if (!ctx) return computed;
-  ctx.fillStyle = fallback;
-  ctx.fillStyle = computed; // canvas normalizes oklch → rgb if supported
-  return ctx.fillStyle;
-}
-
-function bubbleSize(count: number): number {
-  if (count < 10) return 38;
-  if (count < 100) return 44;
-  return 50;
-}
-
-/** The cluster bubble: the total in a `--primary` circle and, for several domains, a row of per-domain chips. */
-function ClusterBubble({
-  count,
-  breakdown,
-  primary,
-}: Readonly<{
-  count: number;
-  breakdown: DomainCount[];
-  primary: string;
-}>) {
-  const size = bubbleSize(count);
-  return (
-    // AdvancedMarker anchors content bottom-centre; shift down so the bubble is centred on the point.
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', transform: 'translateY(50%)' }}>
-      <div
-        className="dpg-cluster-count"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: `${size}px`,
-          height: `${size}px`,
-          background: primary,
-          color: '#ffffff',
-          border: '2px solid #ffffff',
-          borderRadius: 9999,
-          boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
-          font: '600 14px ui-sans-serif,system-ui,sans-serif',
-        }}
-      >
-        {count}
-      </div>
-      {breakdown.length > 1 && (
-        <div style={{ display: 'flex', gap: 4, marginTop: -8 }}>
-          {breakdown.map((b) => {
-            const Icon = getIconForDomain(b.domain);
-            return (
-              <span
-                key={b.domain}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  background: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 9999,
-                  padding: '2px 7px 2px 5px',
-                  font: '600 11px ui-sans-serif,system-ui,sans-serif',
-                  color: '#1e293b',
-                  boxShadow: '0 1px 2px rgba(0,0,0,0.18)',
-                  lineHeight: 1,
-                }}
-              >
-                <Icon size={11} color={primary} strokeWidth={2.4} />
-                <span>{b.count}</span>
-              </span>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 const ClusterMarker = React.memo(function ClusterMarker({
   item,
   primary,
@@ -203,7 +99,8 @@ const ClusterMarker = React.memo(function ClusterMarker({
         onMouseLeave={() => setHovered(false)}
         onClick={() => (group ? onSpotClick(group) : onZoomTo(item.lat, item.lng, item.expansionZoom))}
       >
-        <ClusterBubble count={item.count} breakdown={item.breakdown} primary={primary} />
+        {/* AdvancedMarker anchors content bottom-centre; shift down so the bubble is centred on the point. */}
+        <ClusterBubble count={item.count} breakdown={item.breakdown} primary={primary} offsetY="50%" />
       </AdvancedMarker>
       {group && isSpotOpen && markerEl && (
         <InfoWindow anchor={markerEl} onCloseClick={onSpotClose} headerDisabled zIndex={resolvePopupZIndex()}>
@@ -313,21 +210,7 @@ const PointMarker = React.memo(function PointMarker({
          * a string or DOM element, and a React icon node silently renders
          * nothing.
          */}
-        {markerImage ? (
-          <div
-            className="flex items-center justify-center overflow-hidden rounded-full border-2 border-white bg-white shadow-md"
-            style={{ width: 30, height: 30 }}
-          >
-            <img src={markerImage} alt="" className="h-full w-full object-cover" />
-          </div>
-        ) : (
-          <div
-            className="flex items-center justify-center rounded-full border-2 border-white bg-primary text-primary-foreground shadow-md"
-            style={{ width: 30, height: 30 }}
-          >
-            <DomainIcon size={16} strokeWidth={2.5} />
-          </div>
-        )}
+        <PinContent icon={DomainIcon} image={markerImage} />
       </AdvancedMarker>
       {isActive &&
         (isMobile
@@ -611,7 +494,7 @@ export function GoogleMapProvider({
   const isMobile = useIsMobile();
   const { resolved: themeMode } = useThemeMode();
   const [activeMarker, setActiveMarker] = React.useState<MapMarker | null>(null);
-  const apiKey = getRuntimeEnv('VITE_GOOGLE_MAPS_API_KEY');
+  const apiKey = mapProviderApiKey('google-maps');
   const liveCameraRef = React.useRef<{ center: { lat: number; lng: number }; zoom: number } | null>(null);
   const [openSpotKey, setOpenSpotKey] = React.useState<string | null>(null);
   const activateMarker = React.useCallback((marker: MapMarker) => {

@@ -3,7 +3,8 @@ import { errorId, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { getGeoProvider } from '@/lib/geo/provider';
-import { pickPoint } from '@/lib/geo/pick-point';
+import { getActiveProvider } from '@/engine/map/map-registry';
+import { pickPointForForm } from '@/lib/geo/pick-point';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import type { GeoComponents, GeoSuggestion } from '@/lib/geo/types';
 
@@ -40,6 +41,7 @@ export function LocationAutocompleteWidget({
   const [dropUp, setDropUp] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const provider = React.useMemo(() => getGeoProvider(), []);
+  const Attribution = React.useMemo(() => getActiveProvider().Attribution, []);
   const debounceRef = React.useRef<number | undefined>(undefined);
   const blurRef = React.useRef<number | undefined>(undefined);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -111,7 +113,7 @@ export function LocationAutocompleteWidget({
     // jitters it before storing.
     if (isPrimary) {
       const pick = ++pickRef.current;
-      void pickPoint(provider, s).then((point) => {
+      void pickPointForForm(provider, s).then((point) => {
         if (pick !== pickRef.current) return;
         ctx.onLocationResolved?.(point ? { ...point, components: s.components } : null);
       });
@@ -160,39 +162,40 @@ export function LocationAutocompleteWidget({
         }}
       />
       {open && suggestions.length > 0 && (
-        <ul
-          id={listboxId}
-          role="listbox"
+        <div
           className={cn(
-            'absolute left-0 z-50 max-h-60 w-full overflow-auto rounded-md border bg-popover shadow-md',
+            'absolute left-0 z-50 w-full rounded-md border bg-popover shadow-md',
             dropUp ? 'bottom-full mb-1' : 'top-full mt-1',
           )}
         >
-          {suggestions.map((s, i) => (
-            // `role="option"` on the item, not a nested <button>: a listbox may
-            // only contain options, and `aria-activedescendant` targets them.
-            <li
-              key={`${s.lat},${s.lng},${i}`}
-              id={optionId(i)}
-              role="option"
-              aria-selected={i === activeIndex}
-              className={cn(
-                'cursor-pointer px-3 py-2 text-sm',
-                i === activeIndex ? 'bg-accent' : 'hover:bg-accent',
-              )}
-              // onMouseDown so selection runs before the input's blur;
-              // preventDefault keeps focus in the input.
-              onMouseDown={(e) => {
-                e.preventDefault();
-                choose(s);
-              }}
-              // Hover moves the keyboard highlight, so Enter takes what is shown.
-              onMouseEnter={() => setActiveIndex(i)}
-            >
-              {s.label}
-            </li>
-          ))}
-        </ul>
+          <ul id={listboxId} role="listbox" className="max-h-60 overflow-auto">
+            {suggestions.map((s, i) => (
+              // `role="option"` on the item, not a nested <button>: a listbox may
+              // only contain options, and `aria-activedescendant` targets them.
+              <li
+                key={`${s.lat},${s.lng},${i}`}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === activeIndex}
+                className={cn(
+                  'cursor-pointer px-3 py-2 text-sm',
+                  i === activeIndex ? 'bg-accent' : 'hover:bg-accent',
+                )}
+                // onMouseDown so selection runs before the input's blur;
+                // preventDefault keeps focus in the input.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(s);
+                }}
+                // Hover moves the keyboard highlight, so Enter takes what is shown.
+                onMouseEnter={() => setActiveIndex(i)}
+              >
+                {s.label}
+              </li>
+            ))}
+          </ul>
+          <Attribution />
+        </div>
       )}
       {rawErrors && rawErrors.length > 0 && (
         <p className="text-sm text-destructive">{rawErrors.join(', ')}</p>

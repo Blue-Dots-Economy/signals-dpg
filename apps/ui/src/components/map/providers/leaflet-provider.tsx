@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { MapMarker, MapProviderProps, MapViewport, OpenSpotGroup } from '@/engine/types';
 import { registerMapProvider } from '@/engine/map/map-registry';
+import { mapTilesUrl } from '@/lib/map-config';
 import { useThemeMode } from '@/theme/mode-provider';
 import { getIconForDomain } from '../domain-icons';
 import type { DomainCount } from '../cluster-breakdown';
@@ -538,7 +539,7 @@ export function LeafletMapProvider({
        */}
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        url={mapTilesUrl()}
       />
       {/*
        * No auto-fit when the viewport drives the query: fitBounds fires

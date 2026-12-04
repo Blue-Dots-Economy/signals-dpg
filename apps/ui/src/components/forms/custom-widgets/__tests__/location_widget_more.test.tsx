@@ -408,7 +408,7 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
     // Debounced: one keystroke → one geocode, for the typed query.
     expect(suggestCalls).toEqual(['Beng']);
     // Room below the input → the list hangs downward.
-    expect(screen.getByRole('listbox').className).toContain('top-full');
+    expect(screen.getByRole('listbox').parentElement?.className).toContain('top-full');
   });
 
   it('keeps the dropdown shut when the geocoder finds nothing', async () => {
@@ -467,7 +467,7 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
       renderWidget();
       fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Beng' } });
       await screen.findByText('Bengaluru, Karnataka, India');
-      expect(screen.getByRole('listbox').className).toContain('bottom-full');
+      expect(screen.getByRole('listbox').parentElement?.className).toContain('bottom-full');
     } finally {
       rectSpy.mockRestore();
     }

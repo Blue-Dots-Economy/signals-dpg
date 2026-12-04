@@ -2,3 +2,4 @@
 
 import './leaflet-provider';
 import './google-maps-provider';
+import './mappls-provider';

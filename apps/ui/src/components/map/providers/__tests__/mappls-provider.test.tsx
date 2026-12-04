@@ -1,0 +1,159 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import * as rt from '@/lib/runtime-env';
+import type { MapMarker } from '@/engine/types';
+
+vi.mock('@/theme/mode-provider', () => ({ useThemeMode: () => ({ mode: 'light', resolved: 'light' }) }));
+vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
+
+type Handler = (e: { originalEvent?: Event }) => void;
+
+/** Stand-in for the Mappls Web SDK, shaped like the real v3 objects. */
+class FakeMap {
+  static last: FakeMap | null = null;
+  handlers = new Map<string, Set<Handler>>();
+  center = { lat: 0, lng: 0 };
+  zoom = 0;
+  easeTo = vi.fn((o: { center: [number, number]; zoom?: number }) => {
+    this.center = { lat: o.center[1], lng: o.center[0] };
+    if (o.zoom !== undefined) this.zoom = o.zoom;
+  });
+  remove = vi.fn();
+  constructor(
+    public container: HTMLElement,
+    opts: { center: { lat: number; lng: number }; zoom: number },
+  ) {
+    this.center = opts.center;
+    this.zoom = opts.zoom;
+    FakeMap.last = this;
+  }
+  loaded() {
+    return true;
+  }
+  getCenter() {
+    return this.center;
+  }
+  getZoom() {
+    return this.zoom;
+  }
+  getBounds() {
+    const { lat, lng } = this.center;
+    return { getNorthEast: () => ({ lat: lat + 1, lng: lng + 1 }), getSouthWest: () => ({ lat: lat - 1, lng: lng - 1 }) };
+  }
+  getContainer() {
+    return this.container;
+  }
+  jumpTo() {}
+  panBy() {}
+  on(event: string, h: Handler) {
+    if (!this.handlers.has(event)) this.handlers.set(event, new Set());
+    this.handlers.get(event)!.add(h);
+  }
+  off(event: string, h: Handler) {
+    this.handlers.get(event)?.delete(h);
+  }
+  fire(event: string, e: { originalEvent?: Event } = {}) {
+    this.handlers.get(event)?.forEach((h) => h(e));
+  }
+}
+
+class FakeMarker {
+  el = document.createElement('div');
+  constructor(opts: { map: FakeMap }) {
+    this.el.className = 'maplibregl-marker';
+    opts.map.container.appendChild(this.el);
+  }
+  getElement() {
+    return this.el;
+  }
+  setZIndex(z: number) {
+    this.el.style.zIndex = String(z);
+  }
+  remove() {
+    this.el.remove();
+  }
+}
+
+let env: Record<string, string | undefined> = {};
+
+const marker = (id: string, lat: number, lng: number): MapMarker => ({
+  id,
+  lat,
+  lng,
+  label: `Item ${id}`,
+  data: {},
+  precision: 'exact',
+  domain: 'job',
+});
+
+async function renderMap(props: Partial<Parameters<typeof import('../mappls-provider').MapplsMapProvider>[0]> = {}) {
+  const { MapplsMapProvider } = await import('../mappls-provider');
+  return render(
+    <MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} {...props} />,
+  );
+}
+
+beforeEach(() => {
+  env = { VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium', VITE_MAP_PROVIDER_API_KEY: 'web-key' };
+  vi.spyOn(rt, 'getRuntimeEnv').mockImplementation((key) => env[String(key)]);
+  (window as unknown as { mappls: unknown }).mappls = { Map: FakeMap, Marker: FakeMarker };
+  FakeMap.last = null;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  delete (window as unknown as { mappls?: unknown }).mappls;
+});
+
+describe('MapplsMapProvider', () => {
+  it('shows the not-configured notice without a browser key', async () => {
+    env = { VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium' };
+    await renderMap();
+    expect(screen.getByText('Mappls map not configured.')).toBeTruthy();
+  });
+
+  it('creates the map at the given centre and draws a pin per marker', async () => {
+    await renderMap({ markers: [marker('a', 12.97, 77.59)] });
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    expect(FakeMap.last!.center).toEqual({ lat: 12.97, lng: 77.59 });
+    await waitFor(() => expect(screen.getByTitle('Item a')).toBeTruthy());
+  });
+
+  it('opens the popup on a pin click, and an empty-map click closes it', async () => {
+    const onMarkerClick = vi.fn();
+    await renderMap({ markers: [marker('a', 12.97, 77.59)], onMarkerClick, renderPopup: (m) => <div>popup {m.id}</div> });
+    const pin = await screen.findByTitle('Item a');
+    fireEvent.click(pin);
+    expect(onMarkerClick).toHaveBeenCalledWith('a');
+    expect(await screen.findByText('popup a')).toBeTruthy();
+
+    act(() => FakeMap.last!.fire('click', { originalEvent: { target: pin } as unknown as Event }));
+    expect(screen.queryByText('popup a')).toBeTruthy();
+
+    act(() => FakeMap.last!.fire('click', { originalEvent: { target: FakeMap.last!.container } as unknown as Event }));
+    await waitFor(() => expect(screen.queryByText('popup a')).toBeNull());
+  });
+
+  it('reports the viewport on load and after movement stops', async () => {
+    const onViewportChange = vi.fn();
+    await renderMap({ onViewportChange });
+    await waitFor(() => expect(onViewportChange).toHaveBeenCalledTimes(1));
+    expect(onViewportChange.mock.calls[0][0]).toMatchObject({ lat: 12.97, lng: 77.59, zoom: 12 });
+  });
+
+  it('flies to the centre when initialViewSet and the focus nonce changes', async () => {
+    const view = await renderMap({ initialViewSet: true, focusNonce: 1 });
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    const { MapplsMapProvider } = await import('../mappls-provider');
+    view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} initialViewSet focusNonce={2} />);
+    await waitFor(() => expect(FakeMap.last!.easeTo).toHaveBeenCalledWith({ center: [77.59, 12.97], zoom: 12 }));
+  });
+
+  it('removes the map on unmount', async () => {
+    const view = await renderMap();
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    const map = FakeMap.last!;
+    view.unmount();
+    expect(map.remove).toHaveBeenCalled();
+  });
+});
