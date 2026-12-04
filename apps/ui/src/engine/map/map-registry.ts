@@ -87,7 +87,12 @@ const PROVIDER_PARTS: Record<MapProviderName, ProviderParts> = {
     directionsUrl: googleDirectionsUrl,
   },
   mappls: {
-    placeSearch: () => createMapplsPlaceSearch(),
+    placeSearch: () => {
+      const apiKey = mapProviderApiKey('mappls');
+      if (apiKey) return createMapplsPlaceSearch(apiKey);
+      console.error('Place search is off: VITE_MAP_PROVIDER is mappls but VITE_MAP_PROVIDER_API_KEY is unset');
+      return NO_PLACE_SEARCH;
+    },
     Attribution: MapplsAttribution,
     directionsUrl: mapplsDirectionsUrl,
   },

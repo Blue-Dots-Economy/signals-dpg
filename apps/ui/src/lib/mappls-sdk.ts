@@ -1,0 +1,105 @@
+const MAP_SDK_URL = 'https://sdk.mappls.com/map/sdk/web?v=3.0';
+const PLUGINS_URL = 'https://sdk.mappls.com/map/sdk/plugins?v=3.0&libraries=search';
+
+/** The parts of a Mappls (MapLibre-based) map this app uses. */
+export interface MapplsMap {
+  getCenter(): { lat: number; lng: number };
+  getZoom(): number;
+  getBounds(): {
+    getNorthEast(): { lat: number; lng: number };
+    getSouthWest(): { lat: number; lng: number };
+  };
+  getContainer(): HTMLElement;
+  jumpTo(opts: { center: [number, number]; zoom?: number }): void;
+  easeTo(opts: { center: [number, number]; zoom?: number; duration?: number }): void;
+  panBy(offset: [number, number]): void;
+  loaded(): boolean;
+  on(event: string, handler: (e: { originalEvent?: Event }) => void): void;
+  off(event: string, handler: (e: { originalEvent?: Event }) => void): void;
+  remove(): void;
+}
+
+/** A Mappls marker; its element hosts the React-rendered pin. */
+export interface MapplsMarker {
+  getElement(): HTMLElement;
+  setZIndex(z: number): void;
+  remove(): void;
+}
+
+/** One place from the Mappls search plugin; it carries no coordinates. */
+export interface MapplsPluginPlace {
+  placeName?: string;
+  placeAddress?: string;
+  eLoc?: string;
+}
+
+interface MapplsNamespace {
+  /** Search plugin: called with a query string, answers through `callback`. */
+  search?: new (query: string, options: { region?: string }, callback: (result: unknown) => void) => unknown;
+  Map: new (container: HTMLElement, opts: { center: { lat: number; lng: number }; zoom: number }) => MapplsMap;
+  Marker: new (opts: {
+    map: MapplsMap;
+    position: { lat: number; lng: number };
+    html: string;
+    width: number;
+    height: number;
+  }) => MapplsMarker;
+}
+
+declare global {
+  interface Window {
+    mappls?: MapplsNamespace;
+  }
+}
+
+const loading = new Map<string, Promise<MapplsNamespace>>();
+
+/**
+ * Adds the script at `url` once per page and resolves when `isReady` holds.
+ * The map SDK and the search plugin share the `mappls` global, so each waits
+ * for its own part rather than for the global.
+ */
+function loadOnce(url: string, isReady: (m: MapplsNamespace | undefined) => boolean): Promise<MapplsNamespace> {
+  if (isReady(window.mappls)) return Promise.resolve(window.mappls as MapplsNamespace);
+  const pending = loading.get(url);
+  if (pending) return pending;
+  const promise = new Promise<MapplsNamespace>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = url;
+    script.async = true;
+    script.onload = () =>
+      isReady(window.mappls) ? resolve(window.mappls as MapplsNamespace) : reject(new Error('Mappls script loaded without the expected API'));
+    script.onerror = () => reject(new Error('Mappls script failed to load'));
+    document.head.appendChild(script);
+  }).catch((err: unknown) => {
+    loading.delete(url);
+    throw err;
+  });
+  loading.set(url, promise);
+  return promise;
+}
+
+/**
+ * Loads the Mappls Web Maps SDK with the browser (web app) key.
+ *
+ * @throws Rejects when the script fails to load (bad key, network).
+ */
+export function loadMapplsSdk(apiKey: string): Promise<MapplsNamespace> {
+  return loadOnce(`${MAP_SDK_URL}&access_token=${encodeURIComponent(apiKey)}`, (m) => typeof m?.Map === 'function');
+}
+
+/**
+ * Loads the Mappls search plugin with the browser (web app) key. It works
+ * without the map SDK, so form pages without a map stay light.
+ *
+ * @throws Rejects when the script fails to load (bad key, network).
+ */
+export function loadMapplsSearchPlugin(apiKey: string): Promise<MapplsNamespace> {
+  return loadOnce(`${PLUGINS_URL}&access_token=${encodeURIComponent(apiKey)}`, (m) => typeof m?.search === 'function');
+}
+
+/** Whether a map click landed on a marker, whose own handler deals with it. */
+export function isMarkerClick(e: { originalEvent?: Event }): boolean {
+  const target = e.originalEvent?.target;
+  return target instanceof Element && target.closest('.maplibregl-marker, .mapboxgl-marker') !== null;
+}
