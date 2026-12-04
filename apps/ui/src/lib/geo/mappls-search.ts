@@ -25,8 +25,8 @@ export function toMapplsSuggestions(result: unknown): GeoSuggestion[] {
 /** Runs one plugin search; resolves `[]` on error, timeout or abort. */
 async function pluginSearch(apiKey: string, query: string, signal?: AbortSignal): Promise<GeoSuggestion[]> {
   const sdk = await loadMapplsSearchPlugin(apiKey);
-  const Search = sdk.search;
-  if (!Search) return [];
+  const search = sdk.search;
+  if (!search) return [];
   return new Promise<GeoSuggestion[]>((resolve) => {
     const finish = (value: GeoSuggestion[]) => {
       window.clearTimeout(timer);
@@ -36,7 +36,7 @@ async function pluginSearch(apiKey: string, query: string, signal?: AbortSignal)
     const onAbort = () => finish([]);
     const timer = window.setTimeout(() => finish([]), PLUGIN_SEARCH_TIMEOUT_MS);
     signal?.addEventListener('abort', onAbort, { once: true });
-    new Search(query, { region: 'IND' }, (result) => {
+    search(query, { region: 'IND' }, (result) => {
       if (!signal?.aborted) finish(toMapplsSuggestions(result));
     });
   });
