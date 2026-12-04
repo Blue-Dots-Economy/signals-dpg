@@ -22,7 +22,7 @@ import {
   resolvePopupZIndex,
   resolveThemeColor,
 } from './marker-shared';
-import { isMarkerClick, loadMapplsSdk, type MapplsMap, type MapplsMarker } from './mappls-sdk';
+import { isMarkerClick, loadMapplsSdk, type MapplsMap, type MapplsMarker } from '@/lib/mappls-sdk';
 
 const SELF_MARKER_Z_INDEX = 0;
 const ITEM_MARKER_Z_INDEX = 500;
