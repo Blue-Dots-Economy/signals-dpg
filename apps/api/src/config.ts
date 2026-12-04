@@ -5,6 +5,7 @@ import {
   parseServedDomains,
   parseLoginChannels,
   parseUiHostBindings,
+  resolveGeocoderSettings,
 } from '@dpg/config';
 import { loadEnv } from '@/env';
 
@@ -176,9 +177,14 @@ export const supportConfig = {
   attachmentMaxFiles: notification.SUPPORT_ATTACHMENT_MAX_FILES,
 };
 
+// Refuses to boot on an invalid map provider setup. The warnings are logged by
+// `buildApp`, which is the first point a logger exists.
+const geocoder = resolveGeocoderSettings(geocoding);
+
 export const geocodingConfig = {
-  google_api_key: geocoding.GOOGLE_GEOCODING_API_KEY,
-  photon_url: geocoding.PHOTON_URL ?? 'https://photon.komoot.io',
+  provider: geocoder.provider,
+  api_key: geocoder.apiKey,
+  photon_url: geocoder.photonUrl,
   country: geocoding.GEOCODING_COUNTRY,
   boundary_path: geocoding.GEOCODING_BOUNDARY_PATH,
   jitter_min_meters: geocoding.PII_LOCATION_JITTER_MIN_METERS,
@@ -190,6 +196,10 @@ export const geocodingConfig = {
   resolve_timeout_ms: geocoding.GEO_RESOLVE_TIMEOUT_MS,
   resolve_daily_cap: geocoding.GEO_RESOLVE_DAILY_CAP,
   resolve_client_ids: parseKeycloakAcceptedClientIds(geocoding.GEO_RESOLVE_CLIENT_IDS),
+  create_daily_cap: geocoding.GEO_CREATE_DAILY_CAP,
+  place_daily_cap: geocoding.GEO_PLACE_DAILY_CAP,
+  place_user_per_minute: geocoding.GEO_PLACE_USER_PER_MINUTE,
+  warnings: geocoder.warnings,
 };
 
 export const matchScoreConfig = {

@@ -1,6 +1,8 @@
 import { geocodingConfig } from '@/config';
 import { buildPlaceCacheKey, getCachedPlace } from './geo_cache';
 import { incrWithinWindow } from '@/utils/rate_window';
+import { GeoConfigError } from './geo_errors';
+import { resolveWithMappls } from './mappls';
 
 export interface Coordinates {
   lat: number;
@@ -145,7 +147,10 @@ export function buildGoogleGeocodeUrl(query: string, apiKey: string, country?: s
 export type PlaceResolution =
   | { kind: 'found'; place: ResolvedPlace }
   | { kind: 'not_found' }
-  | { kind: 'unavailable'; reason: 'provider_error' | 'timeout' | 'spend_cap' };
+  | { kind: 'unavailable'; reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error' };
+
+/** Which caller's daily budget a live provider call counts against. */
+export type SpendBucket = 'resolve' | 'create' | 'place';
 
 export interface ResolvePlaceOptions {
   /** Per provider call. Unset means no timeout (item-creation behaviour). */
@@ -154,6 +159,8 @@ export interface ResolvePlaceOptions {
   retryAttempts?: number;
   /** When set, live provider calls through this caller are capped per UTC day. */
   dailyCap?: number;
+  /** The counter `dailyCap` applies to; defaults to `resolve`. */
+  spendBucket?: SpendBucket;
 }
 
 const requestInit = (timeoutMs?: number): RequestInit | undefined =>
@@ -187,14 +194,20 @@ async function resolveWithPhoton(
   return pickPhotonPlace(await res.json(), query, country);
 }
 
-class SpendCapError extends Error {}
+/** A caller's daily provider budget is spent. */
+export class SpendCapError extends Error {}
 
-/** Counts one live provider call against today's (UTC) budget. */
-async function assertWithinDailyCap(cap: number): Promise<void> {
+/**
+ * Counts one live provider call against today's (UTC) budget for `bucket`.
+ * Each caller has its own counter, so one cannot use up another's budget.
+ *
+ * @throws {SpendCapError} The bucket's budget for today is spent.
+ */
+export async function assertWithinDailyCap(cap: number, bucket: SpendBucket): Promise<void> {
   let count: number;
   try {
     const day = new Date().toISOString().slice(0, 10);
-    count = await incrWithinWindow(`geo:spend:resolve:${day}`, 86400);
+    count = await incrWithinWindow(`geo:spend:${bucket}:${day}`, 86400);
   } catch {
     // The cap is cost control, not authz: a counter outage must not block lookups.
     return;
@@ -202,15 +215,52 @@ async function assertWithinDailyCap(cap: number): Promise<void> {
   if (count > cap) throw new SpendCapError('geocode daily cap reached');
 }
 
+/** Server-side geocoding for one map provider. */
+export interface Geocoder {
+  name: 'leaflet' | 'google-maps' | 'mappls';
+  /**
+   * A place, or null for a definitive not-found (cached). Throws on transient
+   * errors (HTTP, bad status, timeout), which are not cached, and
+   * `GeoConfigError` on a misconfigured provider.
+   */
+  geocode(query: string, opts: { country?: string; timeoutMs?: number }): Promise<ResolvedPlace | null>;
+}
+
+/** The geocoder for the deployment's `MAP_PROVIDER`, checked at startup. */
+export function getGeocoder(): Geocoder {
+  const apiKey = geocodingConfig.api_key ?? '';
+  switch (geocodingConfig.provider) {
+    case 'google-maps':
+      return {
+        name: 'google-maps',
+        geocode: (query, opts) => resolveWithGoogle(query, apiKey, opts.country, opts.timeoutMs),
+      };
+    case 'mappls':
+      return {
+        name: 'mappls',
+        geocode: (query, opts) => resolveWithMappls(query, apiKey, opts.timeoutMs),
+      };
+    default:
+      return {
+        name: 'leaflet',
+        geocode: (query, opts) =>
+          resolveWithPhoton(query, geocodingConfig.photon_url, opts.country, opts.timeoutMs),
+      };
+  }
+}
+
 /** Dispatch to the configured provider. Returns null only on a definitive
  *  not-found; throws on transient/HTTP/network errors so the cache layer does
  *  not persist a negative for a temporary failure. */
-async function resolveFromProvider(q: string, opts: ResolvePlaceOptions): Promise<ResolvedPlace | null> {
-  if (opts.dailyCap !== undefined) await assertWithinDailyCap(opts.dailyCap);
-  if (geocodingConfig.google_api_key) {
-    return resolveWithGoogle(q, geocodingConfig.google_api_key, geocodingConfig.country, opts.timeoutMs);
+async function resolveFromProvider(
+  geocoder: Geocoder,
+  q: string,
+  opts: ResolvePlaceOptions,
+): Promise<ResolvedPlace | null> {
+  if (opts.dailyCap !== undefined) {
+    await assertWithinDailyCap(opts.dailyCap, opts.spendBucket ?? 'resolve');
   }
-  return resolveWithPhoton(q, geocodingConfig.photon_url, geocodingConfig.country, opts.timeoutMs);
+  return geocoder.geocode(q, { country: geocodingConfig.country, timeoutMs: opts.timeoutMs });
 }
 
 const delay = (ms: number): Promise<void> =>
@@ -226,15 +276,16 @@ const delay = (ms: number): Promise<void> =>
  * in the same rate-limit window, so a sustained 429 can still cause this.
  */
 async function resolveFromProviderWithRetry(
+  geocoder: Geocoder,
   q: string,
   opts: ResolvePlaceOptions,
 ): Promise<ResolvedPlace | null> {
   const attempts = Math.max(1, opts.retryAttempts ?? geocodingConfig.retry_attempts);
   const attempt = async (n: number): Promise<ResolvedPlace | null> => {
     try {
-      return await resolveFromProvider(q, opts);
+      return await resolveFromProvider(geocoder, q, opts);
     } catch (err) {
-      if (err instanceof SpendCapError || n >= attempts) throw err;
+      if (err instanceof SpendCapError || err instanceof GeoConfigError || n >= attempts) throw err;
       await delay(geocodingConfig.retry_backoff_ms);
       return attempt(n + 1);
     }
@@ -243,13 +294,18 @@ async function resolveFromProviderWithRetry(
 }
 
 /** The live lookup (budget check and provider call), run on a cache miss. */
-async function lookupLive(q: string, opts: ResolvePlaceOptions): Promise<PlaceResolution> {
+async function lookupLive(
+  geocoder: Geocoder,
+  q: string,
+  opts: ResolvePlaceOptions,
+): Promise<PlaceResolution> {
   try {
-    const place = await resolveFromProviderWithRetry(q, opts);
+    const place = await resolveFromProviderWithRetry(geocoder, q, opts);
     if (!place) return { kind: 'not_found' };
     return { kind: 'found', place: { ...place, label: place.label || q } };
   } catch (err) {
     if (err instanceof SpendCapError) return { kind: 'unavailable', reason: 'spend_cap' };
+    if (err instanceof GeoConfigError) return { kind: 'unavailable', reason: 'config_error' };
     if (err instanceof Error && err.name === 'TimeoutError') {
       return { kind: 'unavailable', reason: 'timeout' };
     }
@@ -260,8 +316,8 @@ async function lookupLive(q: string, opts: ResolvePlaceOptions): Promise<PlaceRe
 const inFlight = new Map<string, Promise<PlaceResolution>>();
 
 /**
- * Resolves an address string to a place, cached in Redis. Uses Google
- * Geocoding when a key is configured, else Photon. Never throws: a provider
+ * Resolves an address string to a place, cached in Redis, with the
+ * deployment's geocoder (`MAP_PROVIDER`). Never throws: a provider
  * failure is an `unavailable` outcome and is not cached. Concurrent misses for
  * the same query and options share one provider call.
  */
@@ -273,14 +329,27 @@ export async function resolvePlace(
   if (!q) return { kind: 'not_found' };
   // Options are part of the key: callers with different cap, timeout or retry
   // settings must not share one provider call and its outcome.
-  const key = `${buildPlaceCacheKey(q, geocodingConfig.country)}|${opts.dailyCap ?? ''}|${opts.timeoutMs ?? ''}|${opts.retryAttempts ?? ''}`;
+  const geocoder = getGeocoder();
+  const key = `${buildPlaceCacheKey(q, geocoder.name, geocodingConfig.country)}|${opts.dailyCap ?? ''}|${opts.spendBucket ?? ''}|${opts.timeoutMs ?? ''}|${opts.retryAttempts ?? ''}`;
   const existing = inFlight.get(key);
   if (existing) return existing;
-  const pending = getCachedPlace(q, () => lookupLive(q, opts), geocodingConfig.country).finally(() =>
-    inFlight.delete(key),
-  );
+  const pending = getCachedPlace(
+    q,
+    () => lookupLive(geocoder, q, opts),
+    geocoder.name,
+    geocodingConfig.country,
+  ).finally(() => inFlight.delete(key));
   inFlight.set(key, pending);
   return pending;
+}
+
+/**
+ * Resolves an address for item creation, counted against the `create` budget
+ * (`GEO_CREATE_DAILY_CAP`, unset = no cap). Never throws.
+ */
+export function resolvePlaceForCreate(query: string): Promise<PlaceResolution> {
+  const cap = geocodingConfig.create_daily_cap;
+  return resolvePlace(query, cap === undefined ? {} : { dailyCap: cap, spendBucket: 'create' });
 }
 
 /**
@@ -288,7 +357,7 @@ export async function resolvePlace(
  * failure; callers must treat geocoding as best-effort.
  */
 export async function resolveCoordinates(query: string): Promise<Coordinates | null> {
-  const result = await resolvePlace(query);
+  const result = await resolvePlaceForCreate(query);
   return result.kind === 'found' ? result.place.point : null;
 }
 

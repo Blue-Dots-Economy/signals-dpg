@@ -63,7 +63,8 @@ export const geo_resolve: FastifyPluginAsyncZod = async function (fastify) {
           message: `Could not resolve location '${address}' to a place`,
         });
       }
-      request.log.info(
+      const level = result.reason === 'config_error' ? 'error' : 'info';
+      request.log[level](
         { address_length: address.length, outcome: 'unavailable', reason: result.reason },
         'geo resolve',
       );

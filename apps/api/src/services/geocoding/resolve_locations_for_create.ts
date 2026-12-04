@@ -4,9 +4,14 @@ import {
   buildLocationQueries,
 } from '@dpg/schemas';
 import { getNetworkConfigById } from '@/network_configs';
-import { resolveCoordinates } from './geo_resolver';
+import { resolvePlaceForCreate, type PlaceResolution } from './geo_resolver';
 
 type ItemLocation = { lat: number; lng: number; label?: string };
+
+type GeoLog = {
+  warn: (obj: unknown, msg: string) => void;
+  error?: (obj: unknown, msg: string) => void;
+};
 
 interface ResolveLocationsForCreateArgs {
   item_network: string;
@@ -15,8 +20,20 @@ interface ResolveLocationsForCreateArgs {
   item_state: Record<string, unknown>;
   /** Coordinates supplied by the caller (e.g. the UI resolved them client-side). */
   provided?: ItemLocation[];
-  /** Optional logger; a geocoding failure is warned and treated as "no coords". */
-  log?: { warn: (obj: unknown, msg: string) => void };
+  /** Optional logger; a geocoding failure is logged and treated as "no coords". */
+  log?: GeoLog;
+}
+
+/** Logs why an address got no coordinates, when that needs an operator's attention. */
+function logUnresolved(result: PlaceResolution, log?: GeoLog): void {
+  if (result.kind !== 'unavailable') return;
+  if (result.reason === 'config_error') {
+    const msg = 'geocoder misconfigured; item created without coordinates';
+    if (log?.error) log.error({ reason: result.reason }, msg);
+    else log?.warn({ reason: result.reason }, msg);
+  } else if (result.reason === 'spend_cap') {
+    log?.warn({ reason: result.reason }, 'geocode daily cap reached; item created without coordinates');
+  }
 }
 
 /**
@@ -26,19 +43,23 @@ interface ResolveLocationsForCreateArgs {
 export async function geocodeLocationsFromState(
   itemSchema: Record<string, unknown>,
   item_state: Record<string, unknown>,
-  log?: { warn: (obj: unknown, msg: string) => void },
+  log?: GeoLog,
 ): Promise<ItemLocation[]> {
   try {
     const { primary } = parseLocationFields(itemSchema);
     // A private field is jittered at storage time in item_service, so the
     // exact coordinate is never persisted.
     const queries = buildLocationQueries(item_state, primary);
-    const out: ItemLocation[] = [];
-    for (const { query, label } of queries) {
-      const coord = await resolveCoordinates(query);
-      if (coord) out.push(label ? { ...coord, label } : coord);
-    }
-    return out;
+    const results = await Promise.all(queries.map(({ query }) => resolvePlaceForCreate(query)));
+    return results.flatMap((result, i) => {
+      if (result.kind === 'found') {
+        const coord = result.place.point;
+        const label = queries[i].label;
+        return [label ? { ...coord, label } : coord];
+      }
+      logUnresolved(result, log);
+      return [];
+    });
   } catch (err) {
     log?.warn({ err }, 'geocoding failed');
     return [];

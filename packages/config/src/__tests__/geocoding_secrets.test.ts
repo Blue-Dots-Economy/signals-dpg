@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { GeocodingSecretsSchema } from '../secrets';
+import { GeocodingSecretsSchema, resolveGeocoderSettings } from '../secrets';
 
 describe('GeocodingSecretsSchema jitter radii', () => {
   it('defaults to 100/250 when unset', () => {
@@ -64,9 +64,18 @@ describe('GeocodingSecretsSchema cache TTLs', () => {
     expect(parsed.GEO_CACHE_NEGATIVE_TTL_SECONDS).toBe(120);
   });
 
-  it('rejects a non-positive TTL', () => {
+  it('accepts 0 (no caching)', () => {
+    const parsed = GeocodingSecretsSchema.parse({
+      GEO_CACHE_TTL_SECONDS: '0',
+      GEO_CACHE_NEGATIVE_TTL_SECONDS: '0',
+    });
+    expect(parsed.GEO_CACHE_TTL_SECONDS).toBe(0);
+    expect(parsed.GEO_CACHE_NEGATIVE_TTL_SECONDS).toBe(0);
+  });
+
+  it('rejects a negative TTL', () => {
     expect(() =>
-      GeocodingSecretsSchema.parse({ GEO_CACHE_TTL_SECONDS: '0' }),
+      GeocodingSecretsSchema.parse({ GEO_CACHE_TTL_SECONDS: '-1' }),
     ).toThrow();
   });
 });
@@ -107,5 +116,55 @@ describe('GeocodingSecretsSchema resolve endpoint', () => {
   it('rejects a non-positive timeout or cap', () => {
     expect(() => GeocodingSecretsSchema.parse({ GEO_RESOLVE_TIMEOUT_MS: '0' })).toThrow();
     expect(() => GeocodingSecretsSchema.parse({ GEO_RESOLVE_DAILY_CAP: '0' })).toThrow();
+  });
+});
+
+describe('resolveGeocoderSettings', () => {
+  it('keeps the old rule with a warning when MAP_PROVIDER is unset', () => {
+    const google = resolveGeocoderSettings({ GOOGLE_GEOCODING_API_KEY: 'g' });
+    expect(google).toMatchObject({ provider: 'google-maps', apiKey: 'g' });
+    expect(google.warnings[0]).toMatch(/MAP_PROVIDER is unset/);
+    expect(resolveGeocoderSettings({}).provider).toBe('leaflet');
+  });
+
+  it('uses MAP_PROVIDER_API_KEY over the old Google key', () => {
+    expect(
+      resolveGeocoderSettings({
+        MAP_PROVIDER: 'google-maps',
+        MAP_PROVIDER_API_KEY: 'new',
+        GOOGLE_GEOCODING_API_KEY: 'old',
+      }).apiKey,
+    ).toBe('new');
+  });
+
+  it('refuses google-maps or mappls without a key', () => {
+    expect(() => resolveGeocoderSettings({ MAP_PROVIDER: 'google-maps' })).toThrow(/MAP_PROVIDER_API_KEY/);
+    expect(() => resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAPPLS_PLAN: 'premium' })).toThrow(
+      /MAP_PROVIDER_API_KEY/,
+    );
+  });
+
+  it('refuses mappls without MAPPLS_PLAN=premium', () => {
+    expect(() => resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAP_PROVIDER_API_KEY: 'k' })).toThrow(
+      /MAPPLS_PLAN=premium/,
+    );
+    expect(
+      resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAP_PROVIDER_API_KEY: 'k', MAPPLS_PLAN: 'premium' }),
+    ).toMatchObject({ provider: 'mappls', apiKey: 'k', warnings: [] });
+  });
+
+  it('reads MAP_GEOCODER_URL, then PHOTON_URL, and warns on the public server', () => {
+    expect(
+      resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet', MAP_GEOCODER_URL: 'https://p.example' }),
+    ).toMatchObject({ photonUrl: 'https://p.example', warnings: [] });
+    expect(resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet', PHOTON_URL: 'https://old.example' }).photonUrl).toBe(
+      'https://old.example',
+    );
+    expect(resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet' }).warnings[0]).toMatch(/public Photon/);
+  });
+
+  it('rejects an unknown MAP_PROVIDER at parse time', () => {
+    expect(GeocodingSecretsSchema.safeParse({ MAP_PROVIDER: 'osm' }).success).toBe(false);
+    expect(GeocodingSecretsSchema.parse({ MAP_PROVIDER: ' ' }).MAP_PROVIDER).toBeUndefined();
   });
 });
