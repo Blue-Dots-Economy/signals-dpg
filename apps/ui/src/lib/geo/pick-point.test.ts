@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { pickPoint } from './pick-point';
+import { pickPoint, pickPointForForm } from './pick-point';
+import { GeoConfigError } from './geo-config-error';
 import type { GeoProvider } from './types';
 
 const suggest = vi.fn(() => Promise.resolve([]));
@@ -27,5 +28,19 @@ describe('pickPoint', () => {
 
   it('returns null for a suggestion without coordinates when the provider has no resolve', async () => {
     expect(await pickPoint({ suggest }, { label: 'D' })).toBeNull();
+  });
+});
+
+describe('pickPointForForm', () => {
+  it('keeps the pick without a point on a configuration error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const provider = { suggest: vi.fn(), resolve: vi.fn().mockRejectedValue(new GeoConfigError('no coordinates')) };
+    expect(await pickPointForForm(provider, { label: 'A', ref: 'ELOC01' })).toBeNull();
+    expect(error).toHaveBeenCalled();
+  });
+
+  it('rethrows other errors', async () => {
+    const provider = { suggest: vi.fn(), resolve: vi.fn().mockRejectedValue(new Error('boom')) };
+    await expect(pickPointForForm(provider, { label: 'A', ref: 'ELOC01' })).rejects.toThrow('boom');
   });
 });

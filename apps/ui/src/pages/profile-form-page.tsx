@@ -57,7 +57,7 @@ import {
 } from '@/lib/item-api';
 import { parseLocationFields, buildLocationQueries } from '@dpg/schemas/location_fields';
 import { getGeoProvider } from '@/lib/geo/provider';
-import { pickPoint } from '@/lib/geo/pick-point';
+import { pickPointForForm } from '@/lib/geo/pick-point';
 import type { GeoComponents } from '@/lib/geo/types';
 
 function parseNetworkIds(networkEnv: string | undefined): string[] {
@@ -499,7 +499,7 @@ export function ProfileFormPage() {
         const points = await Promise.all(
           queries.map(async ({ query }) => {
             const [best] = await provider.suggest(query);
-            return best ? pickPoint(provider, best) : null;
+            return best ? pickPointForForm(provider, best) : null;
           }),
         );
         points.forEach((point, i) => {

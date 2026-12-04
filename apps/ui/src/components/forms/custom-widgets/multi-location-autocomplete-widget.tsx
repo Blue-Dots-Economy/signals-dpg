@@ -4,7 +4,8 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import { getGeoProvider } from '@/lib/geo/provider';
-import { pickPoint } from '@/lib/geo/pick-point';
+import { getActiveProvider } from '@/engine/map/map-registry';
+import { pickPointForForm } from '@/lib/geo/pick-point';
 import type { GeoSuggestion } from '@/lib/geo/types';
 
 interface LocationFormContext {
@@ -80,6 +81,7 @@ function RowCombobox({
   onBlurClose,
   onChoose,
 }: Readonly<RowComboboxProps>) {
+  const Attribution = React.useMemo(() => getActiveProvider().Attribution, []);
   const { activeIndex, setActiveIndex, optionId, activeDescendantId, listboxId, onKeyDown } =
     useSuggestionKeyboard({
       items: suggestions,
@@ -114,33 +116,32 @@ function RowCombobox({
         onBlur={onBlurClose}
       />
       {open && suggestions.length > 0 && (
-        <ul
-          id={listboxId}
-          role="listbox"
-          className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md"
-        >
-          {suggestions.map((s, si) => (
-            // `role="option"` on the item; see LocationAutocompleteWidget.
-            <li
-              key={`${s.lat},${s.lng},${si}`}
-              id={optionId(si)}
-              role="option"
-              aria-selected={si === activeIndex}
-              className={cn(
-                'cursor-pointer px-3 py-2 text-sm',
-                si === activeIndex ? 'bg-accent' : 'hover:bg-accent',
-              )}
-              // onMouseDown so selection runs before the input's blur.
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onChoose(s);
-              }}
-              onMouseEnter={() => setActiveIndex(si)}
-            >
-              {s.label}
-            </li>
-          ))}
-        </ul>
+        <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md">
+          <ul id={listboxId} role="listbox">
+            {suggestions.map((s, si) => (
+              // `role="option"` on the item; see LocationAutocompleteWidget.
+              <li
+                key={`${s.lat},${s.lng},${si}`}
+                id={optionId(si)}
+                role="option"
+                aria-selected={si === activeIndex}
+                className={cn(
+                  'cursor-pointer px-3 py-2 text-sm',
+                  si === activeIndex ? 'bg-accent' : 'hover:bg-accent',
+                )}
+                // onMouseDown so selection runs before the input's blur.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onChoose(s);
+                }}
+                onMouseEnter={() => setActiveIndex(si)}
+              >
+                {s.label}
+              </li>
+            ))}
+          </ul>
+          <Attribution />
+        </div>
       )}
     </div>
   );
@@ -306,7 +307,7 @@ export function MultiLocationAutocompleteWidget({
     updateRow(index, { name: s.label, coord: null });
     updateSearch(index, { suggestions: [], open: false });
 
-    void pickPoint(provider, s).then((point) => {
+    void pickPointForForm(provider, s).then((point) => {
       if (!point) return;
       // Skip if the row was removed or edited while the point was on its way.
       const current = rowsRef.current;
