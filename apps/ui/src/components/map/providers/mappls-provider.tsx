@@ -44,6 +44,14 @@ const ITEM_MARKER_Z_INDEX = 500;
 const LOADED_POLL_MS = 200;
 /** Resets the native button look so the pin or bubble inside draws as before. */
 const MARKER_BUTTON_CLASS = 'block cursor-pointer border-0 bg-transparent p-0';
+/**
+ * Mappls (MapLibre) draws 512 px tiles, so its zoom z shows what a 256 px-tile
+ * map (Google, Leaflet) shows at z + 1. Props, reports and clustering use the
+ * 256 px scale; only calls into the SDK use the SDK's.
+ */
+const SDK_ZOOM_OFFSET = 1;
+const toSdkZoom = (zoom: number) => zoom - SDK_ZOOM_OFFSET;
+const fromSdkZoom = (zoom: number) => zoom + SDK_ZOOM_OFFSET;
 /** Gap between a pin's tip and its popup card, in px. */
 const POPUP_GAP_PX = 36;
 
@@ -186,7 +194,7 @@ function readView(map: MapplsMap): { center: { lat: number; lng: number }; ne: {
     center: { lat: c.lat, lng: c.lng },
     ne: bounds.getNorthEast(),
     sw: bounds.getSouthWest(),
-    zoom: map.getZoom(),
+    zoom: fromSdkZoom(map.getZoom()),
   };
 }
 
@@ -201,7 +209,11 @@ interface MapViewControllerProps {
 function MapViewController(props: Readonly<MapViewControllerProps>) {
   const map = useMapplsMap();
   const moveTo = React.useMemo(
-    () => (map ? (center: [number, number], zoom: number) => map.easeTo({ center: [center[1], center[0]], zoom }) : null),
+    () =>
+      map
+        ? (center: [number, number], zoom: number) =>
+            map.easeTo({ center: [center[1], center[0]], zoom: toSdkZoom(zoom) })
+        : null,
     [map],
   );
   useRecenter(props, moveTo);
@@ -250,7 +262,7 @@ function ClusterLayer(props: Readonly<ClusterLayerProps>) {
     (lat: number, lng: number, expansionZoom: number) => {
       map?.easeTo({
         center: [lng, lat],
-        zoom: clusterClickZoom(map.getZoom(), expansionZoom),
+        zoom: toSdkZoom(clusterClickZoom(fromSdkZoom(map.getZoom()), expansionZoom)),
         duration: CLUSTER_ZOOM_ANIM_MS,
       });
     },
@@ -303,7 +315,7 @@ function useMapplsInstance(
       .then((sdk) => {
         if (cancelled) return;
         const { center, zoom } = initialRef.current;
-        instance = new sdk.Map(container, { center: { lat: center[0], lng: center[1] }, zoom });
+        instance = new sdk.Map(container, { center: { lat: center[0], lng: center[1] }, zoom: toSdkZoom(zoom) });
         poll = window.setInterval(() => {
           if (typeof instance?.loaded === 'function' && instance.loaded()) {
             window.clearInterval(poll);

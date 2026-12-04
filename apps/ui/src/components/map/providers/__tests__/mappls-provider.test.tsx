@@ -118,6 +118,8 @@ describe('MapplsMapProvider', () => {
     await renderMap({ markers: [marker('a', 12.97, 77.59)] });
     await waitFor(() => expect(FakeMap.last).not.toBeNull());
     expect(FakeMap.last!.center).toEqual({ lat: 12.97, lng: 77.59 });
+    // MapLibre zoom is one below the 256 px-tile zoom the page passes.
+    expect(FakeMap.last!.zoom).toBe(11);
     await waitFor(() => expect(screen.getByTitle('Item a')).toBeTruthy());
   });
 
@@ -148,7 +150,7 @@ describe('MapplsMapProvider', () => {
     await waitFor(() => expect(FakeMap.last).not.toBeNull());
     const { MapplsMapProvider } = await import('../mappls-provider');
     view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} initialViewSet focusNonce={2} />);
-    await waitFor(() => expect(FakeMap.last!.easeTo).toHaveBeenCalledWith({ center: [77.59, 12.97], zoom: 12 }));
+    await waitFor(() => expect(FakeMap.last!.easeTo).toHaveBeenCalledWith({ center: [77.59, 12.97], zoom: 11 }));
   });
 
   it('zooms into a cluster on click', async () => {
