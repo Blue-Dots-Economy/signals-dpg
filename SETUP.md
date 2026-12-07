@@ -233,7 +233,8 @@ MAP_PROVIDER=mappls
 MAP_PROVIDER_API_KEY=your-mappls-cloud-app-key
 ```
 
-If the cloud key has no coordinates enabled, address lookups fail with a
+Before deploying, ask Mappls to enable geocoding (coordinates) on the cloud
+application; it is not on by default. Without it, address lookups fail with a
 logged `config_error` (never stored as "not found").
 
 The old names `VITE_GOOGLE_MAPS_API_KEY`, `GOOGLE_GEOCODING_API_KEY`,
