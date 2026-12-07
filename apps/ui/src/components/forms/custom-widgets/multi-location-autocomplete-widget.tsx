@@ -1,11 +1,13 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorId, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import { getGeoProvider } from '@/lib/geo/provider';
 import { getActiveProvider } from '@/engine/map/map-registry';
-import { pickPointForForm } from '@/lib/geo/pick-point';
+import { pickPoint } from '@/lib/geo/pick-point';
+import { GeoConfigError } from '@/lib/geo/geo-config-error';
 import type { GeoSuggestion } from '@/lib/geo/types';
 
 interface LocationFormContext {
@@ -18,6 +20,8 @@ interface LocationRow {
   id: string;
   name: string;
   coord: { lat: number; lng: number; label?: string } | null;
+  /** The pick failed because place search is misconfigured. */
+  configError?: boolean;
 }
 
 interface RowSearchState {
@@ -159,6 +163,7 @@ export function MultiLocationAutocompleteWidget({
   registry,
   options,
 }: WidgetProps) {
+  const { t } = useTranslation();
   // RJSF v6 exposes formContext only on the registry.
   const ctx = (registry?.formContext ?? {}) as LocationFormContext;
   const isPrimary = (options as { isPrimaryLocation?: boolean } | undefined)?.isPrimaryLocation === true;
@@ -293,7 +298,7 @@ export function MultiLocationAutocompleteWidget({
 
   function handleInput(index: number, next: string) {
     // Typed text is unresolved, so clear the coord.
-    updateRow(index, { name: next, coord: null });
+    updateRow(index, { name: next, coord: null, configError: false });
     runSearch(index, next);
   }
 
@@ -304,22 +309,24 @@ export function MultiLocationAutocompleteWidget({
       ref.abort?.abort();
     }
     const rowId = rows[index]?.id;
-    updateRow(index, { name: s.label, coord: null });
+    updateRow(index, { name: s.label, coord: null, configError: false });
     updateSearch(index, { suggestions: [], open: false });
 
-    void pickPointForForm(provider, s)
+    let configError = false;
+    void pickPoint(provider, s)
       .catch((err: unknown) => {
         console.error('Place lookup failed; keeping the pick without a point:', err);
+        configError = err instanceof GeoConfigError;
         return null;
       })
       .then((point) => {
-        if (!point) return;
+        if (!point && !configError) return;
         // Skip if the row was removed or edited while the point was on its way.
         const current = rowsRef.current;
         const at = current.findIndex((r) => r.id === rowId);
         if (at < 0 || current[at].name !== s.label) return;
         const next = current.map((r, i) =>
-          i === at ? { ...r, coord: { ...point, label: s.label } } : r,
+          i === at ? { ...r, coord: point ? { ...point, label: s.label } : null, configError } : r,
         );
         rowsRef.current = next;
         setRows(next);
@@ -392,6 +399,10 @@ export function MultiLocationAutocompleteWidget({
           </div>
         );
       })}
+
+      {rows.some((r) => r.configError) && (
+        <p className="text-sm text-destructive">{t('location.config_error')}</p>
+      )}
 
       <button
         type="button"

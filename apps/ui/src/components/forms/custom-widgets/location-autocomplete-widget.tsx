@@ -1,10 +1,12 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorId, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { getGeoProvider } from '@/lib/geo/provider';
 import { getActiveProvider } from '@/engine/map/map-registry';
-import { pickPointForForm } from '@/lib/geo/pick-point';
+import { pickPoint } from '@/lib/geo/pick-point';
+import { GeoConfigError } from '@/lib/geo/geo-config-error';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import type { GeoComponents, GeoSuggestion } from '@/lib/geo/types';
 
@@ -30,6 +32,7 @@ export function LocationAutocompleteWidget({
   registry,
   options,
 }: WidgetProps) {
+  const { t } = useTranslation();
   // RJSF v6 exposes `formContext` only on the registry, not as a widget prop.
   const ctx = (registry?.formContext ?? {}) as LocationFormContext;
   const isPrimary = (options as { isPrimaryLocation?: boolean } | undefined)?.isPrimaryLocation === true;
@@ -39,6 +42,8 @@ export function LocationAutocompleteWidget({
   // Open the list upward near the viewport bottom (e.g. above the pinned
   // action bar).
   const [dropUp, setDropUp] = React.useState(false);
+  // A pick failed because place search is misconfigured.
+  const [configError, setConfigError] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const provider = React.useMemo(() => getGeoProvider(), []);
   const Attribution = React.useMemo(() => getActiveProvider().Attribution, []);
@@ -96,6 +101,7 @@ export function LocationAutocompleteWidget({
     // Typed text is unresolved, so drop prior coords; submit geocodes the
     // text instead. Only the primary field feeds item_locations.
     pickRef.current += 1;
+    setConfigError(false);
     if (isPrimary) ctx.onLocationResolved?.(null);
     runSearch(next);
   }
@@ -108,14 +114,16 @@ export function LocationAutocompleteWidget({
     onChange(s.label);
     setSuggestions([]);
     setOpen(false);
+    setConfigError(false);
 
     // The page submits the exact point; for a private field the server
     // jitters it before storing.
     if (isPrimary) {
       const pick = ++pickRef.current;
-      void pickPointForForm(provider, s)
+      void pickPoint(provider, s)
         .catch((err: unknown) => {
           console.error('Place lookup failed; keeping the pick without a point:', err);
+          if (err instanceof GeoConfigError && pick === pickRef.current) setConfigError(true);
           return null;
         })
         .then((point) => {
@@ -202,6 +210,7 @@ export function LocationAutocompleteWidget({
           <Attribution />
         </div>
       )}
+      {configError && <p className="text-sm text-destructive">{t('location.config_error')}</p>}
       {rawErrors && rawErrors.length > 0 && (
         <p className="text-sm text-destructive">{rawErrors.join(', ')}</p>
       )}

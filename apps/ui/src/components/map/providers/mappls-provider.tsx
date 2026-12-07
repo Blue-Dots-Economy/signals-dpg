@@ -370,7 +370,11 @@ function useMapplsInstance(
     return () => {
       cancelled = true;
       window.clearInterval(poll);
-      instance?.remove();
+      try {
+        if (typeof instance?.remove === 'function') instance.remove();
+      } catch (err) {
+        console.warn('Mappls map could not be removed:', err);
+      }
       setMap(null);
     };
   }, [container, apiKey]);
@@ -456,7 +460,10 @@ export function MapplsMapProvider({
   if (!apiKey || failed) {
     return (
       <div className="flex h-full items-center justify-center rounded-lg border border-dashed">
-        <p className="text-muted-foreground">{t('map.mappls_not_configured')}</p>
+        <div className="text-center">
+          <p className="text-muted-foreground">{t('map.mappls_not_configured')}</p>
+          {!apiKey && <p className="mt-1 text-xs text-muted-foreground">{t('map.provider_key_missing')}</p>}
+        </div>
       </div>
     );
   }
