@@ -1,4 +1,4 @@
-import { registerMapProvider, NO_PLACE_SEARCH } from '@/engine/map/map-registry';
+import { registerMapProvider, NO_PLACE_SEARCH, googleDirectionsUrl } from '@/engine/map/map-registry';
 import { AttributionLine } from '@/components/map/map-attribution';
 import { createGooglePlacesProvider } from '@/lib/geo/google-places';
 import { mapProviderApiKey } from '@/lib/map-config';
@@ -22,5 +22,5 @@ registerMapProvider({
     return NO_PLACE_SEARCH;
   },
   Attribution: GoogleAttribution,
-  directionsUrl: (dest) => `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}`,
+  directionsUrl: googleDirectionsUrl,
 });
