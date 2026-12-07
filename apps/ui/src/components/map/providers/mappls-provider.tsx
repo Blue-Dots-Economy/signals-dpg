@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { MapProviderProps, MapViewport } from '@/engine/types';
 import { registerMapProvider } from '@/engine/map/map-registry';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useThemeMode } from '@/theme/mode-provider';
 import { mapProviderApiKey } from '@/lib/map-config';
 import { getIconForDomain } from '../domain-icons';
 import { useMapClusters } from '../use-map-clusters';
@@ -53,6 +54,8 @@ const MARKER_BUTTON_CLASS = 'block cursor-pointer border-0 bg-transparent p-0';
 const SDK_ZOOM_OFFSET = 1;
 const toSdkZoom = (zoom: number) => zoom - SDK_ZOOM_OFFSET;
 const fromSdkZoom = (zoom: number) => zoom + SDK_ZOOM_OFFSET;
+/** The account's default map style. */
+const DAY_STYLE = 'standard-day';
 /** Gap between a pin's tip and its popup card, in px. */
 const POPUP_GAP_PX = 36;
 
@@ -358,7 +361,37 @@ function useMapplsInstance(
       setMap(null);
     };
   }, [container, apiKey]);
+  React.useEffect(() => {
+    if (!map || !container || typeof ResizeObserver === 'undefined') return;
+    // MapLibre only re-measures on window resize; layout changes to the box need this.
+    const observer = new ResizeObserver(() => map.resize());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [map, container]);
   return { map, failed };
+}
+
+/** Pure: the account style to show for the app theme: a night style when dark and one exists, else day. */
+export function mapplsStyleFor(theme: 'light' | 'dark', styles: unknown): string {
+  if (theme !== 'dark' || !Array.isArray(styles)) return DAY_STYLE;
+  const night = (styles as Array<{ name?: unknown }>).find(
+    (s) => typeof s.name === 'string' && /night/i.test(s.name),
+  );
+  return typeof night?.name === 'string' ? night.name : DAY_STYLE;
+}
+
+/** Follows the app's light/dark theme with the account's day/night map style. */
+function useMapplsTheme(map: MapplsMap | null): void {
+  const { resolved: theme } = useThemeMode();
+  const applied = React.useRef(DAY_STYLE);
+  React.useEffect(() => {
+    const sdk = window.mappls;
+    if (!map || !sdk?.setStyle) return;
+    const wanted = mapplsStyleFor(theme === 'dark' ? 'dark' : 'light', sdk.getStyles?.());
+    if (wanted === applied.current) return;
+    sdk.setStyle(wanted);
+    applied.current = wanted;
+  }, [map, theme]);
 }
 
 /** Mappls (MapmyIndia) map provider, on the Mappls Web SDK v3. */
@@ -385,6 +418,7 @@ export function MapplsMapProvider({
   const containerId = `mappls-map-${React.useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const { map, failed } = useMapplsInstance(container, apiKey, { center, zoom });
+  useMapplsTheme(map);
   const popup = useMarkerPopupState({ showPopup, onSpotGroupSelect, closePopupNonce });
   const { closeAll } = popup;
 

@@ -13,6 +13,7 @@ export interface MapplsMap {
   jumpTo(opts: { center: [number, number]; zoom?: number }): void;
   easeTo(opts: { center: [number, number]; zoom?: number; duration?: number }): void;
   panBy(offset: [number, number]): void;
+  resize(): void;
   loaded(): boolean;
   on(event: string, handler: (e: { originalEvent?: Event }) => void): void;
   off(event: string, handler: (e: { originalEvent?: Event }) => void): void;
@@ -36,6 +37,10 @@ export interface MapplsPluginPlace {
 interface MapplsNamespace {
   /** Search plugin: called with a query string, answers through `callback`. */
   search?: (query: string, options: { region?: string }, callback: (result: unknown) => void) => unknown;
+  /** Map styles this account may use, e.g. `[{ name: 'standard-day' }]`. */
+  getStyles?: () => unknown;
+  /** Switches every map on the page to the named account style. */
+  setStyle?: (name: string) => void;
   Map: new (
     container: HTMLElement,
     opts: { center: { lat: number; lng: number }; zoom: number; clickableIcons?: boolean },

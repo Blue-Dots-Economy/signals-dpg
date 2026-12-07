@@ -3,7 +3,8 @@ import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import * as rt from '@/lib/runtime-env';
 import type { MapMarker } from '@/engine/types';
 
-vi.mock('@/theme/mode-provider', () => ({ useThemeMode: () => ({ mode: 'light', resolved: 'light' }) }));
+const theme = vi.hoisted(() => ({ resolved: 'light' as 'light' | 'dark' }));
+vi.mock('@/theme/mode-provider', () => ({ useThemeMode: () => ({ mode: theme.resolved, resolved: theme.resolved }) }));
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
 
 type Handler = (e: { originalEvent?: Event }) => void;
@@ -47,6 +48,7 @@ class FakeMap {
   }
   jumpTo() {}
   panBy = vi.fn();
+  resize = vi.fn();
   on(event: string, h: Handler) {
     if (!this.handlers.has(event)) this.handlers.set(event, new Set());
     this.handlers.get(event)!.add(h);
@@ -103,6 +105,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  theme.resolved = 'light';
   vi.restoreAllMocks();
   delete (window as unknown as { mappls?: unknown }).mappls;
 });
@@ -193,6 +196,56 @@ describe('MapplsMapProvider', () => {
     });
     await renderMap();
     expect(await screen.findByText('Mappls map not configured.')).toBeTruthy();
+  });
+
+  it('re-measures the map when its box changes size', async () => {
+    const callbacks: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    await renderMap();
+    await waitFor(() => expect(callbacks.length).toBeGreaterThan(0));
+    act(() => callbacks.forEach((cb) => cb()));
+    expect(FakeMap.last!.resize).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('switches to the account night style in dark theme, and back to day', async () => {
+    const setStyle = vi.fn();
+    (window as unknown as { mappls: unknown }).mappls = {
+      Map: FakeMap,
+      Marker: FakeMarker,
+      setStyle,
+      getStyles: () => [{ name: 'standard-day' }, { name: 'standard-night' }],
+    };
+    theme.resolved = 'dark';
+    const view = await renderMap();
+    await waitFor(() => expect(setStyle).toHaveBeenCalledWith('standard-night'));
+    theme.resolved = 'light';
+    const { MapplsMapProvider } = await import('../mappls-provider');
+    view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} />);
+    await waitFor(() => expect(setStyle).toHaveBeenLastCalledWith('standard-day'));
+  });
+
+  it('stays on the day style in dark theme when the account has no night style', async () => {
+    const setStyle = vi.fn();
+    (window as unknown as { mappls: unknown }).mappls = {
+      Map: FakeMap,
+      Marker: FakeMarker,
+      setStyle,
+      getStyles: () => [{ name: 'standard-day' }],
+    };
+    theme.resolved = 'dark';
+    await renderMap();
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    expect(setStyle).not.toHaveBeenCalled();
   });
 
   it('removes the map on unmount', async () => {
