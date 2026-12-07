@@ -21,7 +21,7 @@ class FakeMap {
   remove = vi.fn();
   constructor(
     public container: HTMLElement,
-    opts: { center: { lat: number; lng: number }; zoom: number },
+    public opts: { center: { lat: number; lng: number }; zoom: number; clickableIcons?: boolean },
   ) {
     this.center = opts.center;
     this.zoom = opts.zoom;
@@ -120,6 +120,7 @@ describe('MapplsMapProvider', () => {
     expect(FakeMap.last!.center).toEqual({ lat: 12.97, lng: 77.59 });
     // MapLibre zoom is one below the 256 px-tile zoom the page passes.
     expect(FakeMap.last!.zoom).toBe(11);
+    expect(FakeMap.last!.opts.clickableIcons).toBe(false);
     await waitFor(() => expect(screen.getByTitle('Item a')).toBeTruthy());
   });
 
