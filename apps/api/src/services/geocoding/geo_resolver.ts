@@ -1,6 +1,6 @@
 import { buildPlaceCacheKey, getCachedPlace } from './geo_cache';
 import { incrWithinWindow } from '@/utils/rate_window';
-import { GeoConfigError } from './geo_errors';
+import { GeoConfigError, describeGeoError, type GeoErrorCause } from './geo_errors';
 import { geocodingConfig } from '@/config';
 import type { Geocoder } from './geocoders/types';
 import { geocoderNamed } from './geocoders';
@@ -29,7 +29,12 @@ export interface Coordinates {
 export type PlaceResolution =
   | { kind: 'found'; place: ResolvedPlace }
   | { kind: 'not_found' }
-  | { kind: 'unavailable'; reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error' };
+  | {
+      kind: 'unavailable';
+      reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error';
+      /** The provider error behind the outcome; unset for `spend_cap`. */
+      cause?: GeoErrorCause;
+    };
 
 /** Which caller's daily budget a live provider call counts against. */
 export type SpendBucket = 'resolve' | 'create' | 'place';
@@ -134,11 +139,12 @@ async function lookupLive(
     return { kind: 'found', place: { ...place, label: place.label || q } };
   } catch (err) {
     if (err instanceof SpendCapError) return { kind: 'unavailable', reason: 'spend_cap' };
-    if (err instanceof GeoConfigError) return { kind: 'unavailable', reason: 'config_error' };
+    const cause = describeGeoError(err);
+    if (err instanceof GeoConfigError) return { kind: 'unavailable', reason: 'config_error', cause };
     if (err instanceof Error && err.name === 'TimeoutError') {
-      return { kind: 'unavailable', reason: 'timeout' };
+      return { kind: 'unavailable', reason: 'timeout', cause };
     }
-    return { kind: 'unavailable', reason: 'provider_error' };
+    return { kind: 'unavailable', reason: 'provider_error', cause };
   }
 }
 

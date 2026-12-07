@@ -36,6 +36,30 @@ describe('geocodeLocationsFromState — private field', () => {
     expect(log.error).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['provider_error', 'timeout'])(
+    'warns with the error when the geocoder is unavailable (%s)',
+    async (reason) => {
+      const cause = { error: 'mappls geocode http 503', error_type: 'Error' };
+      resolvePlaceForCreate.mockResolvedValue({ kind: 'unavailable', reason, cause });
+      const log = { warn: vi.fn(), error: vi.fn() };
+      const out = await geocodeLocationsFromState(privateSchema, { address: '12 MG Road, Bengaluru' }, log);
+      expect(out).toEqual([]);
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'failure', reason, ...cause }),
+        'geocoder unavailable; item created without coordinates',
+      );
+      expect(log.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not log a not-found address', async () => {
+    resolvePlaceForCreate.mockResolvedValue({ kind: 'not_found' });
+    const log = { warn: vi.fn(), error: vi.fn() };
+    await geocodeLocationsFromState(privateSchema, { address: '12 MG Road, Bengaluru' }, log);
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
   it('warns when the item-creation budget is spent', async () => {
     resolvePlaceForCreate.mockResolvedValue({ kind: 'unavailable', reason: 'spend_cap' });
     const log = { warn: vi.fn(), error: vi.fn() };

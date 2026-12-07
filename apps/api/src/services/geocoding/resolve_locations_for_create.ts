@@ -27,12 +27,20 @@ interface ResolveLocationsForCreateArgs {
 /** Logs why an address got no coordinates, when that needs an operator's attention. */
 function logUnresolved(result: PlaceResolution, log?: GeoLog): void {
   if (result.kind !== 'unavailable') return;
+  const fields = {
+    operation: 'geocode_for_create',
+    status: result.reason === 'spend_cap' ? 'skipped' : 'failure',
+    reason: result.reason,
+    ...result.cause,
+  };
   if (result.reason === 'config_error') {
     const msg = 'geocoder misconfigured; item created without coordinates';
-    if (log?.error) log.error({ reason: result.reason }, msg);
-    else log?.warn({ reason: result.reason }, msg);
+    if (log?.error) log.error(fields, msg);
+    else log?.warn(fields, msg);
   } else if (result.reason === 'spend_cap') {
-    log?.warn({ reason: result.reason }, 'geocode daily cap reached; item created without coordinates');
+    log?.warn(fields, 'geocode daily cap reached; item created without coordinates');
+  } else {
+    log?.warn(fields, 'geocoder unavailable; item created without coordinates');
   }
 }
 

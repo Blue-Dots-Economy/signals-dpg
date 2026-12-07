@@ -46,6 +46,13 @@ async function assertKeyAccepted(res: Response, api: string): Promise<void> {
   }
 }
 
+/** Whether a 400 from place details says the eLoc itself is unknown or invalid. */
+async function isUnknownEloc(res: Response): Promise<boolean> {
+  const body = (await res.clone().json().catch(() => null)) as { error?: unknown; message?: unknown } | null;
+  const text = [body?.error, body?.message].filter((v) => typeof v === 'string').join(' ');
+  return /eloc|place/i.test(text) && /invalid|unknown|not\s*found/i.test(text);
+}
+
 /** Pure: the Mappls precision for a geocode level. */
 export function mapplsPrecision(level: string | undefined): PlacePrecision {
   return (level && PRECISION_BY_LEVEL[level]) || 'locality';
@@ -117,7 +124,7 @@ export function parseMapplsPlaceDetails(json: unknown): Coordinates {
 
 /**
  * The point of a picked suggestion, or null when the eLoc is unknown. Throws on
- * transient errors.
+ * transient errors, including a 400 that does not name the eLoc as invalid.
  *
  * @throws {GeoConfigError} The key is refused or returns no coordinates.
  */
@@ -131,8 +138,9 @@ export async function placeWithMappls(
   const res = await fetch(url, requestInit(timeoutMs));
   await assertKeyAccepted(res, 'place details');
   if (res.status === 204 || !res.ok) {
+    const unknown = res.status === 400 && (await isUnknownEloc(res));
     await discardBody(res);
-    if (res.status === 204 || res.status === 400 || res.status === 404) return null;
+    if (res.status === 204 || res.status === 404 || unknown) return null;
     throw new Error(`mappls place details http ${res.status}`);
   }
   return parseMapplsPlaceDetails(await res.json());

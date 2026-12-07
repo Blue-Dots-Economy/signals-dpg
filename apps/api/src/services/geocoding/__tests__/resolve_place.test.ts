@@ -104,6 +104,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad', { retryAttempts: 1 })).toEqual({
       kind: 'unavailable',
       reason: 'provider_error',
+      cause: { error: 'google geocode status OVER_QUERY_LIMIT', error_type: 'Error' },
     });
     expect(set).not.toHaveBeenCalled();
   });
@@ -115,6 +116,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad', { timeoutMs: 1500, retryAttempts: 1 })).toEqual({
       kind: 'unavailable',
       reason: 'timeout',
+      cause: { error: 'timed out', error_type: 'TimeoutError' },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(set).not.toHaveBeenCalled();
@@ -292,6 +294,7 @@ describe('resolvePlace with Mappls', () => {
       expect(await resolvePlace('Koramangala')).toEqual({
         kind: 'unavailable',
         reason: 'config_error',
+        cause: { error: 'mappls geocode returned no coordinates', error_type: 'GeoConfigError' },
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(set).not.toHaveBeenCalled();

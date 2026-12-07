@@ -6,6 +6,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 /** GET /api/v1/geo/place: the point of a place picked in the browser (Mappls). */
 
 let signedIn = true;
+let serviceClient: string | undefined;
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
   auth_middleware: async (request: FastifyRequest, reply: FastifyReply) => {
@@ -13,6 +14,7 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
       return reply.status(401).send({ code: 'UNAUTHORIZED', error: 'Unauthorized', message: 'no' });
     }
     request.user = { id: 'u1', email: 'a@b.c', name: 'A', role: 'user' };
+    if (serviceClient) request.service_client_id = serviceClient;
   },
   auth_middleware_if_enabled: vi.fn(),
 }));
@@ -68,20 +70,25 @@ vi.mock('@/services/geocoding/geocoders/mappls', () => ({
 
 import { GeoConfigError } from '@/services/geocoding/geo_errors';
 
-async function get(url: string) {
+const logs: Record<string, unknown>[] = [];
+const logStream = { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) };
+
+async function get(url: string, headers: Record<string, string> = {}) {
   const { default: geo_routes } = await import('../geo_routes');
-  const app = Fastify();
+  const app = Fastify({ logger: { level: 'info', stream: logStream } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   await app.register(geo_routes, { prefix: '/api/v1/geo' });
   await app.ready();
-  const res = await app.inject({ method: 'GET', url });
+  const res = await app.inject({ method: 'GET', url, headers });
   await app.close();
   return res;
 }
 
 beforeEach(() => {
   signedIn = true;
+  serviceClient = undefined;
+  logs.length = 0;
   cfg.provider = 'mappls';
   counts.clear();
   store.clear();
@@ -127,6 +134,42 @@ describe('GET /api/v1/geo/place', () => {
     signedIn = false;
     expect((await get('/api/v1/geo/place?ref=OFMHEY')).statusCode).toBe(401);
     expect(placeWithMappls).not.toHaveBeenCalled();
+  });
+
+  it('403s an x-api-key caller', async () => {
+    const res = await get('/api/v1/geo/place?ref=OFMHEY', { 'x-api-key': 'k' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('GEO_PLACE_NOT_ALLOWED');
+    expect(placeWithMappls).not.toHaveBeenCalled();
+  });
+
+  it('403s a client-credentials caller', async () => {
+    serviceClient = 'aggregator-dpg';
+    const res = await get('/api/v1/geo/place?ref=OFMHEY');
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('GEO_PLACE_NOT_ALLOWED');
+    expect(placeWithMappls).not.toHaveBeenCalled();
+  });
+
+  it('upper-cases the ref for the cache key and the Mappls call', async () => {
+    placeWithMappls.mockResolvedValue({ lat: 1, lng: 2 });
+    expect((await get('/api/v1/geo/place?ref=ofmhey')).statusCode).toBe(200);
+    expect(placeWithMappls).toHaveBeenCalledWith('OFMHEY', 'cloud-key', 4000);
+    expect(redisSet.mock.calls[0][0]).toBe('geo:place-ref:v1:mappls:OFMHEY');
+  });
+
+  it('logs the provider error behind a 503', async () => {
+    placeWithMappls.mockRejectedValue(new Error('mappls place details http 500'));
+    await get('/api/v1/geo/place?ref=OFMHEY');
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        operation: 'geo.place',
+        status: 'failure',
+        reason: 'provider_error',
+        error: 'mappls place details http 500',
+        error_type: 'Error',
+      }),
+    );
   });
 
   it('404s when the deployment does not use Mappls', async () => {
@@ -227,6 +270,8 @@ describe('GET /api/v1/geo/place', () => {
   });
 
   it('400s a ref that is not a place id', async () => {
-    expect((await get('/api/v1/geo/place?ref=../etc')).statusCode).toBe(400);
+    const res = await get('/api/v1/geo/place?ref=../etc');
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ statusCode: 400, code: 'FST_ERR_VALIDATION', error: 'Bad Request' });
   });
 });

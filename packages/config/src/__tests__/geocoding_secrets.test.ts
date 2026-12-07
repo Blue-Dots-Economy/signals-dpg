@@ -147,6 +147,33 @@ describe('resolveGeocoderSettings', () => {
     expect(resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet' }).warnings[0]).toMatch(/public Photon/);
   });
 
+  it('warns when MAP_PROVIDER is set and an old name still supplies the value', () => {
+    expect(
+      resolveGeocoderSettings({ MAP_PROVIDER: 'google-maps', GOOGLE_GEOCODING_API_KEY: 'old' }).warnings,
+    ).toEqual(['GOOGLE_GEOCODING_API_KEY is deprecated; set MAP_PROVIDER_API_KEY instead.']);
+    expect(
+      resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet', PHOTON_URL: 'https://old.example' }).warnings,
+    ).toEqual(['PHOTON_URL is deprecated; set MAP_GEOCODER_URL instead.']);
+  });
+
+  it('does not warn about an old name the new one overrides or the provider ignores', () => {
+    expect(
+      resolveGeocoderSettings({
+        MAP_PROVIDER: 'google-maps',
+        MAP_PROVIDER_API_KEY: 'new',
+        GOOGLE_GEOCODING_API_KEY: 'old',
+        PHOTON_URL: 'https://old.example',
+      }).warnings,
+    ).toEqual([]);
+    expect(
+      resolveGeocoderSettings({
+        MAP_PROVIDER: 'leaflet',
+        MAP_GEOCODER_URL: 'https://p.example',
+        PHOTON_URL: 'https://old.example',
+      }).warnings,
+    ).toEqual([]);
+  });
+
   it('passes GEOCODING_COUNTRY upper-cased, unset when blank', () => {
     expect(resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', GEOCODING_COUNTRY: 'in' }).country).toBe('IN');
     expect(resolveGeocoderSettings({ MAP_PROVIDER: 'mappls' }).country).toBeUndefined();

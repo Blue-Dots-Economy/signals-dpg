@@ -106,6 +106,15 @@ describe('resolveWithMappls', () => {
     expect(res.body.cancel).toHaveBeenCalled();
   });
 
+  it('throws a plain error on a 400 that does not mention the token', async () => {
+    const res = response(400, { error: 'Bad request' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
+    const err = await resolveWithMappls('x', 'k').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(GeoConfigError);
+    expect(res.body.cancel).toHaveBeenCalled();
+  });
+
   it('throws a plain error on a server error, so it is retried', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(503)));
     const err = await resolveWithMappls('x', 'k').catch((e: unknown) => e);
@@ -138,6 +147,17 @@ describe('placeWithMappls', () => {
       const res = response(status, { message: 'Invalid eloc' });
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
       await placeWithMappls('abc', 'k');
+      expect(res.body.cancel).toHaveBeenCalled();
+    }
+  });
+
+  it('throws on a 400 that does not name the eLoc, and cancels the body', async () => {
+    for (const body of [{ message: 'Bad request' }, null]) {
+      const res = response(400, body);
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
+      const err = await placeWithMappls('JX73JJ', 'k').catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(GeoConfigError);
       expect(res.body.cancel).toHaveBeenCalled();
     }
   });

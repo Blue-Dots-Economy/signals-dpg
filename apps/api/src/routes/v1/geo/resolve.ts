@@ -65,7 +65,14 @@ export const geo_resolve: FastifyPluginAsyncZod = async function (fastify) {
       }
       const level = result.reason === 'config_error' ? 'error' : 'info';
       request.log[level](
-        { address_length: address.length, outcome: 'unavailable', reason: result.reason },
+        {
+          operation: 'geo.resolve',
+          status: 'failure',
+          address_length: address.length,
+          outcome: 'unavailable',
+          reason: result.reason,
+          ...result.cause,
+        },
         'geo resolve',
       );
       return reply.status(503).send({

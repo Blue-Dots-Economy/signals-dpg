@@ -415,7 +415,16 @@ export function resolveGeocoderSettings(env: {
   }
   const apiKey =
     env.MAP_PROVIDER_API_KEY ?? (provider === 'google-maps' ? legacyGoogleKey : undefined);
-  const photonUrl = env.MAP_GEOCODER_URL ?? (env.PHOTON_URL?.trim() || PUBLIC_PHOTON_URL);
+  const legacyPhotonUrl = env.PHOTON_URL?.trim() || undefined;
+  const photonUrl = env.MAP_GEOCODER_URL ?? legacyPhotonUrl ?? PUBLIC_PHOTON_URL;
+  if (env.MAP_PROVIDER) {
+    if (!env.MAP_PROVIDER_API_KEY && apiKey) {
+      warnings.push('GOOGLE_GEOCODING_API_KEY is deprecated; set MAP_PROVIDER_API_KEY instead.');
+    }
+    if (!env.MAP_GEOCODER_URL && legacyPhotonUrl && provider === 'leaflet') {
+      warnings.push('PHOTON_URL is deprecated; set MAP_GEOCODER_URL instead.');
+    }
+  }
   if (provider === 'leaflet' && photonUrl === PUBLIC_PHOTON_URL) {
     warnings.push(
       `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
