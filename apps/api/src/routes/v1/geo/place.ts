@@ -23,8 +23,8 @@ function unavailable(request: FastifyRequest, reason: string): Fail {
 
 /**
  * Admits one provider call for the signed-in caller: the per-user minute limit,
- * then the `place` daily budget. Both fail open on a Redis outage, as the other
- * geocoding caps do.
+ * then the `place` daily budget when `GEO_PLACE_DAILY_CAP` is set. Both fail
+ * open on a Redis outage, as the other geocoding caps do.
  */
 async function admit(request: FastifyRequest): Promise<Fail | null> {
   const caller = request.user?.id ?? request.service_client_id ?? request.ip;
@@ -38,8 +38,10 @@ async function admit(request: FastifyRequest): Promise<Fail | null> {
   } catch (err) {
     request.log.warn({ err }, 'geo place rate limit unavailable; allowing request');
   }
+  const cap = geocodingConfig.place_daily_cap;
+  if (cap === undefined) return null;
   try {
-    await assertWithinDailyCap(geocodingConfig.place_daily_cap, 'place');
+    await assertWithinDailyCap(cap, 'place');
   } catch (err) {
     if (err instanceof SpendCapError) return unavailable(request, 'spend_cap');
     throw err;

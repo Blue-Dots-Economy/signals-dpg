@@ -175,3 +175,11 @@ describe('GEO_PLACE_TIMEOUT_MS', () => {
     expect(GeocodingSecretsSchema.parse({ GEO_PLACE_TIMEOUT_MS: '2500' }).GEO_PLACE_TIMEOUT_MS).toBe(2500);
   });
 });
+
+describe('GEO_PLACE_DAILY_CAP', () => {
+  it('is optional: unset or blank means no cap, a set value is read', () => {
+    expect(GeocodingSecretsSchema.parse({}).GEO_PLACE_DAILY_CAP).toBeUndefined();
+    expect(GeocodingSecretsSchema.parse({ GEO_PLACE_DAILY_CAP: '' }).GEO_PLACE_DAILY_CAP).toBeUndefined();
+    expect(GeocodingSecretsSchema.parse({ GEO_PLACE_DAILY_CAP: '5000' }).GEO_PLACE_DAILY_CAP).toBe(5000);
+  });
+});
