@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import * as rt from '@/lib/runtime-env';
 import type { MapMarker } from '@/engine/types';
+import { mapplsStyleFor } from '../mappls-provider';
 
 const theme = vi.hoisted(() => ({ resolved: 'light' as 'light' | 'dark' }));
 vi.mock('@/theme/mode-provider', () => ({ useThemeMode: () => ({ mode: theme.resolved, resolved: theme.resolved }) }));
@@ -254,5 +255,22 @@ describe('MapplsMapProvider', () => {
     const map = FakeMap.last!;
     view.unmount();
     expect(map.remove).toHaveBeenCalled();
+  });
+});
+
+describe('mapplsStyleFor (Mappls <theme>-day / <theme>-night naming)', () => {
+  const styles = (...names: string[]) => names.map((name) => ({ name }));
+  it('uses the day style in light theme', () => {
+    expect(mapplsStyleFor('light', styles('standard-day', 'standard-night'))).toBe('standard-day');
+  });
+  it('prefers the night pair of the day style', () => {
+    expect(mapplsStyleFor('dark', styles('grey-night', 'standard-day', 'standard-night'))).toBe('standard-night');
+  });
+  it('falls back to any -night style', () => {
+    expect(mapplsStyleFor('dark', styles('standard-day', 'grey-night'))).toBe('grey-night');
+  });
+  it('stays on day without a night style or a style list', () => {
+    expect(mapplsStyleFor('dark', styles('standard-day', 'grey-day'))).toBe('standard-day');
+    expect(mapplsStyleFor('dark', undefined)).toBe('standard-day');
   });
 });
