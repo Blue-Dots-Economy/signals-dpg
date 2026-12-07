@@ -23,13 +23,16 @@ describe('normalizeGeoKey', () => {
 });
 
 describe('buildPlaceCacheKey', () => {
-  it('prefixes the normalized query with geo:place:v3:<provider>:', () => {
-    expect(buildPlaceCacheKey(' Noida ', 'leaflet')).toBe('geo:place:v3:leaflet:noida');
+  it('keeps the v2 key for leaflet and google-maps', () => {
+    expect(buildPlaceCacheKey(' Noida ', 'leaflet')).toBe('geo:place:v2:noida');
+    expect(buildPlaceCacheKey(' Noida ', 'google-maps')).toBe('geo:place:v2:noida');
+  });
+  it('uses a provider-scoped v3 key for other providers', () => {
+    expect(buildPlaceCacheKey(' Noida ', 'mappls')).toBe('geo:place:v3:mappls:noida');
   });
   it('scopes the key by country when geocoding is restricted', () => {
-    expect(buildPlaceCacheKey(' Noida ', 'google-maps', 'IN')).toBe(
-      'geo:place:v3:google-maps:IN:noida',
-    );
+    expect(buildPlaceCacheKey(' Noida ', 'google-maps', 'IN')).toBe('geo:place:v2:IN:noida');
+    expect(buildPlaceCacheKey(' Noida ', 'mappls', 'IN')).toBe('geo:place:v3:mappls:IN:noida');
   });
 });
 
@@ -66,7 +69,7 @@ describe('getCachedPlace', () => {
     const result = await getCachedPlace('Noida', loader, 'leaflet');
     expect(result).toEqual({ kind: 'found', place });
     expect(loader).toHaveBeenCalledTimes(1);
-    expect(set).toHaveBeenCalledWith('geo:place:v3:leaflet:noida', JSON.stringify(place), 'EX', 2592000);
+    expect(set).toHaveBeenCalledWith('geo:place:v2:noida', JSON.stringify(place), 'EX', 2592000);
   });
 
   it('on a miss that is not_found, stores the sentinel with the negative TTL', async () => {
@@ -74,7 +77,7 @@ describe('getCachedPlace', () => {
     const loader = vi.fn().mockResolvedValue({ kind: 'not_found' });
     const result = await getCachedPlace('Gibberish', loader, 'leaflet');
     expect(result).toEqual({ kind: 'not_found' });
-    expect(set).toHaveBeenCalledWith('geo:place:v3:leaflet:gibberish', '__no_result__', 'EX', 3600);
+    expect(set).toHaveBeenCalledWith('geo:place:v2:gibberish', '__no_result__', 'EX', 3600);
   });
 
   it('does not cache an unavailable result', async () => {

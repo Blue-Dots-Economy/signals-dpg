@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { auth_middleware } from '@api/plugins/auth/auth_middleware';
 import { geocodingConfig } from '@/config';
+import { getCachedPlaceRef, setCachedPlaceRef } from '@/services/geocoding/geo_cache';
 import { GeoConfigError } from '@/services/geocoding/geo_errors';
 import { assertWithinDailyCap, SpendCapError } from '@/services/geocoding/geo_resolver';
 import { placeWithMappls } from '@/services/geocoding/geocoders/mappls';
@@ -59,11 +60,14 @@ function failureFor(request: FastifyRequest, err: unknown): Fail {
 const send = (reply: FastifyReply, f: Fail) =>
   reply.status(f.status).send({ error: f.error, message: f.message });
 
+const NOT_FOUND: Fail = { status: 404, error: 'LOCATION_NOT_RESOLVED', message: 'No place with this id' };
+
 /**
  * The point of a place picked in the browser's place search, for providers
  * whose suggestions carry only a place id (Mappls). The lookup needs the
  * server key, so it runs here: signed-in callers only, rate-limited per user
- * and capped per day.
+ * and capped per day. Points and not-founds are cached; a cache hit costs no
+ * provider call and counts against no limit.
  */
 export const geo_place: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
@@ -83,17 +87,20 @@ export const geo_place: FastifyPluginAsyncZod = async function (fastify) {
           message: 'Place lookup through the API is not used by this deployment',
         });
       }
+      const { ref } = request.query;
+      const cached = await getCachedPlaceRef('mappls', ref, request.log);
+      if (cached) return reply.status(200).send(cached);
+      if (cached === null) return send(reply, NOT_FOUND);
       const refused = await admit(request);
       if (refused) return send(reply, refused);
       try {
         const point = await placeWithMappls(
-          request.query.ref,
+          ref,
           geocodingConfig.api_key ?? '',
           geocodingConfig.place_timeout_ms,
         );
-        if (!point) {
-          return send(reply, { status: 404, error: 'LOCATION_NOT_RESOLVED', message: 'No place with this id' });
-        }
+        await setCachedPlaceRef('mappls', ref, point, request.log);
+        if (!point) return send(reply, NOT_FOUND);
         return reply.status(200).send(point);
       } catch (err) {
         return send(reply, failureFor(request, err));
