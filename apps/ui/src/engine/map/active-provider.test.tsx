@@ -29,7 +29,7 @@ describe('getActiveProvider', () => {
     render(<active.Attribution />);
     const credit = screen.getByTestId('map-attribution');
     expect(credit.className).toContain('text-center');
-    expect(screen.getByAltText('Mappls MapmyIndia').getAttribute('src')).toBe('/map-providers/mappls-logo.png');
+    expect(credit.textContent).toBe('Powered by Mappls');
   });
 
   it('turns Mappls search off without a browser key', async () => {
