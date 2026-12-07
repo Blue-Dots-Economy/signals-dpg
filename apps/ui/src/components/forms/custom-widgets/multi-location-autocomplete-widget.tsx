@@ -307,19 +307,24 @@ export function MultiLocationAutocompleteWidget({
     updateRow(index, { name: s.label, coord: null });
     updateSearch(index, { suggestions: [], open: false });
 
-    void pickPointForForm(provider, s).then((point) => {
-      if (!point) return;
-      // Skip if the row was removed or edited while the point was on its way.
-      const current = rowsRef.current;
-      const at = current.findIndex((r) => r.id === rowId);
-      if (at < 0 || current[at].name !== s.label) return;
-      const next = current.map((r, i) =>
-        i === at ? { ...r, coord: { ...point, label: s.label } } : r,
-      );
-      rowsRef.current = next;
-      setRows(next);
-      emitChanges(next);
-    });
+    void pickPointForForm(provider, s)
+      .catch((err: unknown) => {
+        console.error('Place lookup failed; keeping the pick without a point:', err);
+        return null;
+      })
+      .then((point) => {
+        if (!point) return;
+        // Skip if the row was removed or edited while the point was on its way.
+        const current = rowsRef.current;
+        const at = current.findIndex((r) => r.id === rowId);
+        if (at < 0 || current[at].name !== s.label) return;
+        const next = current.map((r, i) =>
+          i === at ? { ...r, coord: { ...point, label: s.label } } : r,
+        );
+        rowsRef.current = next;
+        setRows(next);
+        emitChanges(next);
+      });
   }
 
   function addRow() {

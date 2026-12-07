@@ -113,10 +113,15 @@ export function LocationAutocompleteWidget({
     // jitters it before storing.
     if (isPrimary) {
       const pick = ++pickRef.current;
-      void pickPointForForm(provider, s).then((point) => {
-        if (pick !== pickRef.current) return;
-        ctx.onLocationResolved?.(point ? { ...point, components: s.components } : null);
-      });
+      void pickPointForForm(provider, s)
+        .catch((err: unknown) => {
+          console.error('Place lookup failed; keeping the pick without a point:', err);
+          return null;
+        })
+        .then((point) => {
+          if (pick !== pickRef.current) return;
+          ctx.onLocationResolved?.(point ? { ...point, components: s.components } : null);
+        });
     }
   }
 

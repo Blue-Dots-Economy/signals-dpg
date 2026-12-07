@@ -81,7 +81,11 @@ describe('openDirections', () => {
     );
     openDirections({ lat: 1, lng: 2 }, 'X', win);
     env.mockRestore();
-    expect(open).toHaveBeenCalledWith('https://www.openstreetmap.org/directions?to=1,2', '_blank', 'noopener,noreferrer');
+    expect(open).toHaveBeenCalledWith(
+      'https://www.google.com/maps/dir/?api=1&destination=1,2',
+      '_blank',
+      'noopener,noreferrer',
+    );
     expect(assign).not.toHaveBeenCalled();
   });
   it('navigates via location.assign on android', () => {

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import * as rt from '@/lib/runtime-env';
 import type { MapMarker } from '@/engine/types';
-import { mapplsStyleFor } from '../mappls-provider';
+import { LOADED_DEADLINE_MS, mapplsStyleFor } from '../mappls-provider';
 
 const theme = vi.hoisted(() => ({ resolved: 'light' as 'light' | 'dark' }));
 vi.mock('@/theme/mode-provider', () => ({ useThemeMode: () => ({ mode: theme.resolved, resolved: theme.resolved }) }));
@@ -199,6 +199,66 @@ describe('MapplsMapProvider', () => {
     expect(await screen.findByText('Mappls map not configured.')).toBeTruthy();
   });
 
+  it('shows the not-configured notice when the map never finishes loading', async () => {
+    vi.useFakeTimers();
+    try {
+      class NeverLoadedMap extends FakeMap {
+        loaded() {
+          return false;
+        }
+      }
+      (window as unknown as { mappls: unknown }).mappls = { Map: NeverLoadedMap, Marker: FakeMarker };
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await renderMap();
+      await act(() => vi.advanceTimersByTimeAsync(LOADED_DEADLINE_MS - 1000));
+      expect(screen.queryByText('Mappls map not configured.')).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(screen.getByText('Mappls map not configured.')).toBeTruthy();
+      expect(error).toHaveBeenCalled();
+      expect(FakeMap.last!.remove).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the pending popup fit on close and skips a fit for a detached card', async () => {
+    const frames: Array<() => void> = [];
+    const cancelFrame = vi.fn();
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', cancelFrame);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          resizeCallbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      await renderMap({ markers: [marker('a', 12.97, 77.59)], renderPopup: (m) => <div>popup {m.id}</div> });
+      const pin = await screen.findByTitle('Item a');
+      vi.spyOn(FakeMap.last!.container, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 600 } as DOMRect);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 300 } as DOMRect);
+      const before = resizeCallbacks.length;
+      fireEvent.click(pin);
+      await screen.findByText('popup a');
+      act(() => resizeCallbacks.slice(before).forEach((cb) => cb()));
+      const latest = frames.length;
+
+      act(() => FakeMap.last!.fire('click', { originalEvent: { target: FakeMap.last!.container } as unknown as Event }));
+      await waitFor(() => expect(screen.queryByText('popup a')).toBeNull());
+      expect(cancelFrame).toHaveBeenLastCalledWith(latest);
+
+      frames.forEach((fit) => fit());
+      expect(FakeMap.last!.panBy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('re-measures the map when its box changes size', async () => {
     const callbacks: Array<() => void> = [];
     vi.stubGlobal(
@@ -233,6 +293,26 @@ describe('MapplsMapProvider', () => {
     const { MapplsMapProvider } = await import('../mappls-provider');
     view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} />);
     await waitFor(() => expect(setStyle).toHaveBeenLastCalledWith('standard-day'));
+  });
+
+  it('applies the night style again to a re-created map', async () => {
+    const setStyle = vi.fn();
+    (window as unknown as { mappls: unknown }).mappls = {
+      Map: FakeMap,
+      Marker: FakeMarker,
+      setStyle,
+      getStyles: () => [{ name: 'standard-day' }, { name: 'standard-night' }],
+    };
+    theme.resolved = 'dark';
+    const view = await renderMap();
+    await waitFor(() => expect(setStyle).toHaveBeenCalledWith('standard-night'));
+    const first = FakeMap.last;
+    env = { ...env, VITE_MAP_PROVIDER_API_KEY: 'other-key' };
+    const { MapplsMapProvider } = await import('../mappls-provider');
+    view.rerender(<MapplsMapProvider center={[12.97, 77.59]} zoom={12} markers={[]} />);
+    await waitFor(() => expect(FakeMap.last).not.toBe(first));
+    await waitFor(() => expect(setStyle).toHaveBeenCalledTimes(2));
+    expect(setStyle).toHaveBeenLastCalledWith('standard-night');
   });
 
   it('stays on the day style in dark theme when the account has no night style', async () => {

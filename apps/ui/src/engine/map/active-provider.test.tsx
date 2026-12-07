@@ -45,10 +45,10 @@ describe('getActiveProvider', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('gives leaflet the OpenStreetMap attribution and directions', async () => {
+  it('gives leaflet the OpenStreetMap attribution and Google directions', async () => {
     const { getActiveProvider } = await load({ VITE_MAP_PROVIDER: 'leaflet', VITE_MAP_SEARCH_URL: 'https://photon.example' });
     const active = getActiveProvider();
-    expect(active.directionsUrl({ lat: 1, lng: 2 })).toBe('https://www.openstreetmap.org/directions?to=1,2');
+    expect(active.directionsUrl({ lat: 1, lng: 2 })).toBe('https://www.google.com/maps/dir/?api=1&destination=1,2');
     render(<active.Attribution />);
     expect(screen.getByTestId('map-attribution').textContent).toContain('OpenStreetMap');
   });

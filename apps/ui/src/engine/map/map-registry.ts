@@ -26,8 +26,8 @@ export interface MapProviderDef {
 /** Returns no suggestions, for a deployment whose place search is not configured. */
 export const NO_PLACE_SEARCH: GeoProvider = { suggest: () => Promise.resolve([]) };
 
-/** Directions when the provider is unusable: Google Maps, the app's original link. */
-const fallbackDirectionsUrl = (dest: LatLng): string =>
+/** Google Maps directions, the app's original link; also used when the provider is unusable. */
+export const googleDirectionsUrl = (dest: LatLng): string =>
   `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}`;
 
 const providers = new Map<string, MapProviderDef>();
@@ -45,7 +45,7 @@ export function registerMapProvider(provider: MapProviderDef | MapProvider): voi
           Map: provider.component,
           placeSearch: () => NO_PLACE_SEARCH,
           Attribution: NoAttribution,
-          directionsUrl: fallbackDirectionsUrl,
+          directionsUrl: googleDirectionsUrl,
         }
       : provider;
   providers.set(def.name, def);
@@ -96,7 +96,7 @@ export function getActiveProvider(): MapProviderDef {
       },
       placeSearch: () => NO_PLACE_SEARCH,
       Attribution: NoAttribution,
-      directionsUrl: fallbackDirectionsUrl,
+      directionsUrl: googleDirectionsUrl,
     };
   }
   return def;
