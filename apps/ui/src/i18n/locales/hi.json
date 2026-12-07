@@ -486,6 +486,8 @@
   "map.google_not_configured": "Google Maps प्रदाता कॉन्फ़िगर नहीं है।",
   "map.provider_key_missing": "मानचित्र दिखाने के लिए VITE_MAP_PROVIDER_API_KEY सेट करें।",
   "map.mappls_not_configured": "Mappls मानचित्र कॉन्फ़िगर नहीं है।",
+  "map.mappls_slow": "मानचित्र लोड होने में बहुत समय ले रहा है।",
+  "map.retry": "फिर से प्रयास करें",
   "match.btn_see_score": "मैच स्कोर देखें",
   "match.btn_unable": "गणना नहीं की जा सकी",
   "match.calculating_short": "गणना हो रही है...",
