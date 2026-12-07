@@ -190,12 +190,17 @@ export function MobilePopupOverlay({
   onMarkerClick,
 }: Readonly<{ marker: MapMarker; onClose: () => void; onMarkerClick?: (id: string) => void }>) {
   return createPortal(
-    <div className="fixed inset-0 z-[2000] flex items-center justify-center p-3" role="dialog" aria-modal="true">
+    // `open` without showModal(): the backdrop button below gives the dimming and tap-to-close.
+    <dialog
+      open
+      aria-modal="true"
+      className="fixed inset-0 z-[2000] m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-transparent p-3"
+    >
       <button type="button" aria-label="Close" className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div className="relative">
         <PopupBody marker={marker} onViewDetails={onMarkerClick} />
       </div>
-    </div>,
+    </dialog>,
     document.body,
   );
 }
@@ -292,5 +297,5 @@ export function popupPanY(frame: DOMRect, card: DOMRect, margin = POPUP_EDGE_MAR
   const topOverflow = frame.top + margin - card.top;
   if (topOverflow > 0) return -topOverflow;
   const bottomOverflow = card.bottom - (frame.bottom - margin);
-  return bottomOverflow > 0 ? bottomOverflow : 0;
+  return Math.max(bottomOverflow, 0);
 }

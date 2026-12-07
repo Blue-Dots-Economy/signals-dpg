@@ -334,7 +334,12 @@ function useMapplsInstance(
       .then((sdk) => {
         if (cancelled) return;
         const { center, zoom } = initialRef.current;
-        instance = new sdk.Map(container, { center: { lat: center[0], lng: center[1] }, zoom: toSdkZoom(zoom) });
+        // clickableIcons off: a tap on our pins must not also open Mappls' own place popup.
+        instance = new sdk.Map(container, {
+          center: { lat: center[0], lng: center[1] },
+          zoom: toSdkZoom(zoom),
+          clickableIcons: false,
+        });
         poll = window.setInterval(() => {
           if (typeof instance?.loaded === 'function' && instance.loaded()) {
             window.clearInterval(poll);
