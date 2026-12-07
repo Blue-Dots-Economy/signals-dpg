@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { WidgetProps } from '@rjsf/utils';
 import type { GeoSuggestion } from '@/lib/geo/types';
+import { GeoConfigError } from '@/lib/geo/geo-config-error';
 
 // The multi-location widget resolves a geo provider on mount and calls
 // `suggest()` on every (debounced) keystroke. Stub the module so no geocoding
@@ -749,6 +750,24 @@ describe('MultiLocationAutocompleteWidget — geocoding', () => {
     await waitFor(() => expect(error).toHaveBeenCalled());
     expect(onChange).toHaveBeenLastCalledWith(['Pune, Maharashtra']);
     expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+    error.mockRestore();
+  });
+
+  it('shows an inline error when the pick fails on a configuration error, cleared by typing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);
+    geo.resolve.mockRejectedValue(new GeoConfigError('no coordinates'));
+    const { onLocationsResolved } = renderMultiLocation();
+
+    const input = screen.getAllByRole('combobox')[0];
+    fireEvent.change(input, { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Pune, Maharashtra' }));
+
+    expect(await screen.findByText(/place search is not configured correctly/i)).toBeInTheDocument();
+    expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+
+    fireEvent.change(input, { target: { value: 'Nashik' } });
+    expect(screen.queryByText(/place search is not configured correctly/i)).toBeNull();
     error.mockRestore();
   });
 

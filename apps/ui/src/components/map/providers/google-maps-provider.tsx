@@ -390,7 +390,7 @@ export function GoogleMapProvider({
       <div className="flex h-full items-center justify-center rounded-lg border border-dashed">
         <div className="text-center">
           <p className="text-muted-foreground">{t('map.google_not_configured')}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{t('map.google_set_key')}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{t('map.provider_key_missing')}</p>
         </div>
       </div>
     );

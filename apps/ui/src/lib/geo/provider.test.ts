@@ -82,6 +82,11 @@ describe('getGeoProvider by VITE_MAP_PROVIDER', () => {
     expect(console.error).toHaveBeenCalled();
   });
 
+  it('keeps the Mappls resolve for picks, with a web key', async () => {
+    const provider = await load({ VITE_MAP_PROVIDER: 'mappls', VITE_MAP_PROVIDER_API_KEY: 'web-key' });
+    expect(typeof provider.resolve).toBe('function');
+  });
+
   it('returns no suggestions for google-maps without a key', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const provider = await load({ VITE_MAP_PROVIDER: 'google-maps' });

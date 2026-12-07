@@ -116,6 +116,7 @@ describe('MapplsMapProvider', () => {
     env = { VITE_MAP_PROVIDER: 'mappls' };
     await renderMap();
     expect(screen.getByText('Mappls map not configured.')).toBeTruthy();
+    expect(screen.getByText(/VITE_MAP_PROVIDER_API_KEY/)).toBeTruthy();
   });
 
   it('creates the map at the given centre and draws a pin per marker', async () => {
@@ -335,6 +336,39 @@ describe('MapplsMapProvider', () => {
     const map = FakeMap.last!;
     view.unmount();
     expect(map.remove).toHaveBeenCalled();
+  });
+
+  it('unmounts without throwing when the map never initialised', async () => {
+    class BrokenMap extends FakeMap {
+      remove = vi.fn(() => {
+        throw new Error('map not initialised');
+      });
+      loaded() {
+        return false;
+      }
+    }
+    (window as unknown as { mappls: unknown }).mappls = { Map: BrokenMap, Marker: FakeMarker };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const view = await renderMap();
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    expect(() => view.unmount()).not.toThrow();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('unmounts without throwing when the map object has no remove method', async () => {
+    class BareMap extends FakeMap {
+      constructor(...args: ConstructorParameters<typeof FakeMap>) {
+        super(...args);
+        Object.defineProperty(this, 'remove', { value: undefined });
+      }
+      loaded() {
+        return false;
+      }
+    }
+    (window as unknown as { mappls: unknown }).mappls = { Map: BareMap, Marker: FakeMarker };
+    const view = await renderMap();
+    await waitFor(() => expect(FakeMap.last).not.toBeNull());
+    expect(() => view.unmount()).not.toThrow();
   });
 });
 

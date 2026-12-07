@@ -12,9 +12,9 @@ function MapplsAttribution() {
 registerMapProvider({
   name: 'mappls',
   Map: MapplsMapProvider,
-  placeSearch: () => {
+  placeSearch: (country) => {
     const apiKey = mapProviderApiKey();
-    if (apiKey) return createMapplsPlaceSearch(apiKey);
+    if (apiKey) return createMapplsPlaceSearch(apiKey, country);
     console.error('Place search is off: VITE_MAP_PROVIDER is mappls but VITE_MAP_PROVIDER_API_KEY is unset');
     return NO_PLACE_SEARCH;
   },

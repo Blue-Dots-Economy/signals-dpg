@@ -1017,7 +1017,7 @@ describe('GoogleMapProvider', () => {
     render(googleElement());
 
     expect(screen.getByText('Google Maps provider not configured.')).toBeInTheDocument();
-    expect(screen.getByText(/VITE_GOOGLE_MAPS_API_KEY/)).toBeInTheDocument();
+    expect(screen.getByText(/VITE_MAP_PROVIDER_API_KEY/)).toBeInTheDocument();
     expect(screen.queryByTestId('google-map')).not.toBeInTheDocument();
   });
 
