@@ -168,3 +168,10 @@ describe('resolveGeocoderSettings', () => {
     expect(GeocodingSecretsSchema.parse({ MAP_PROVIDER: ' ' }).MAP_PROVIDER).toBeUndefined();
   });
 });
+
+describe('GEO_PLACE_TIMEOUT_MS', () => {
+  it('defaults to 4000 ms and reads a set value', () => {
+    expect(GeocodingSecretsSchema.parse({}).GEO_PLACE_TIMEOUT_MS).toBe(4000);
+    expect(GeocodingSecretsSchema.parse({ GEO_PLACE_TIMEOUT_MS: '2500' }).GEO_PLACE_TIMEOUT_MS).toBe(2500);
+  });
+});

@@ -199,6 +199,7 @@ export const geocodingConfig = {
   create_daily_cap: geocoding.GEO_CREATE_DAILY_CAP,
   place_daily_cap: geocoding.GEO_PLACE_DAILY_CAP,
   place_user_per_minute: geocoding.GEO_PLACE_USER_PER_MINUTE,
+  place_timeout_ms: geocoding.GEO_PLACE_TIMEOUT_MS,
   warnings: geocoder.warnings,
 };
 

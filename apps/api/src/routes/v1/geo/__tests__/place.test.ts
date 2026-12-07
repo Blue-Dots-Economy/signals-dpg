@@ -21,6 +21,7 @@ const cfg = vi.hoisted(() => ({
   provider: 'mappls',
   api_key: 'cloud-key',
   resolve_timeout_ms: 1500,
+  place_timeout_ms: 4000,
   place_daily_cap: 100,
   place_user_per_minute: 2,
 }));
@@ -78,7 +79,7 @@ describe('GET /api/v1/geo/place', () => {
     const res = await get('/api/v1/geo/place?ref=OFMHEY');
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ lat: 12.93, lng: 77.62 });
-    expect(placeWithMappls).toHaveBeenCalledWith('OFMHEY', 'cloud-key', 1500);
+    expect(placeWithMappls).toHaveBeenCalledWith('OFMHEY', 'cloud-key', 4000);
   });
 
   it('404s an unknown place', async () => {

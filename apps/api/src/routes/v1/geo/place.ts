@@ -87,7 +87,7 @@ export const geo_place: FastifyPluginAsyncZod = async function (fastify) {
         const point = await placeWithMappls(
           request.query.ref,
           geocodingConfig.api_key ?? '',
-          geocodingConfig.resolve_timeout_ms,
+          geocodingConfig.place_timeout_ms,
         );
         if (!point) {
           return send(reply, { status: 404, error: 'LOCATION_NOT_RESOLVED', message: 'No place with this id' });
