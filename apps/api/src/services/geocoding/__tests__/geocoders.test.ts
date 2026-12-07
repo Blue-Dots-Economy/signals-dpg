@@ -24,12 +24,11 @@ describe('findGeocoder', () => {
 
   it('refuses google-maps or mappls without a key', () => {
     expect(() => findGeocoder(settings({ provider: 'google-maps' }))).toThrow(/MAP_PROVIDER_API_KEY/);
-    expect(() => findGeocoder(settings({ provider: 'mappls', plan: 'premium' }))).toThrow(/MAP_PROVIDER_API_KEY/);
+    expect(() => findGeocoder(settings({ provider: 'mappls' }))).toThrow(/MAP_PROVIDER_API_KEY/);
   });
 
-  it('refuses mappls without MAPPLS_PLAN=premium', () => {
-    expect(() => findGeocoder(settings({ provider: 'mappls', apiKey: 'k' }))).toThrow(/MAPPLS_PLAN=premium/);
-    expect(findGeocoder(settings({ provider: 'mappls', apiKey: 'k', plan: 'premium' })).name).toBe('mappls');
+  it('accepts mappls with a key', () => {
+    expect(findGeocoder(settings({ provider: 'mappls', apiKey: 'k' })).name).toBe('mappls');
   });
 
   it('accepts leaflet without a key', () => {

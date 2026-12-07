@@ -386,8 +386,6 @@ export interface GeocoderSettings {
   /** `MAP_PROVIDER`. */
   provider: string;
   apiKey?: string;
-  /** `MAPPLS_PLAN`. */
-  plan?: string;
   photonUrl: string;
   warnings: string[];
 }
@@ -399,7 +397,6 @@ export interface GeocoderSettings {
 export function resolveGeocoderSettings(env: {
   MAP_PROVIDER?: string;
   MAP_PROVIDER_API_KEY?: string;
-  MAPPLS_PLAN?: string;
   MAP_GEOCODER_URL?: string;
   GOOGLE_GEOCODING_API_KEY?: string;
   PHOTON_URL?: string;
@@ -421,7 +418,7 @@ export function resolveGeocoderSettings(env: {
       `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
     );
   }
-  return { provider, apiKey, plan: env.MAPPLS_PLAN, photonUrl, warnings };
+  return { provider, apiKey, photonUrl, warnings };
 }
 
 export const GeocodingSecretsSchema = z
@@ -431,8 +428,6 @@ export const GeocodingSecretsSchema = z
     // Checked against the registered geocoders at API startup.
     MAP_PROVIDER: z.preprocess(blankToUndefined, z.string().trim().optional()),
     MAP_PROVIDER_API_KEY: z.preprocess(blankToUndefined, z.string().trim().optional()),
-    // Mappls must be on the plan that returns coordinates.
-    MAPPLS_PLAN: z.preprocess(blankToUndefined, z.string().trim().optional()),
     MAP_GEOCODER_URL: z.preprocess(blankToUndefined, z.string().trim().optional()),
     // Old names, read for one release.
     GOOGLE_GEOCODING_API_KEY: z.string().optional(),

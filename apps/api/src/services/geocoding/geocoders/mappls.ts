@@ -125,14 +125,13 @@ export async function placeWithMappls(
   return parseMapplsPlaceDetails(await res.json());
 }
 
-/** Mappls (MapmyIndia) geocoder. Needs a key on the plan that returns coordinates. */
+/**
+ * Mappls (MapmyIndia) geocoder. A key without the coordinates add-on fails at
+ * lookup time as `GeoConfigError`.
+ */
 export const mapplsGeocoder: GeocoderDef = {
   name: 'mappls',
-  settingsError: (settings) =>
-    requireApiKey(settings) ??
-    (settings.plan === 'premium'
-      ? null
-      : 'MAP_PROVIDER=mappls requires MAPPLS_PLAN=premium: other Mappls plans return no coordinates.'),
+  settingsError: requireApiKey,
   create: (settings) => ({
     name: 'mappls',
     geocode: (query, opts) => resolveWithMappls(query, settings.apiKey ?? '', opts.timeoutMs),

@@ -137,12 +137,6 @@ describe('resolveGeocoderSettings', () => {
     ).toBe('new');
   });
 
-  it('passes MAPPLS_PLAN through for the provider check', () => {
-    expect(
-      resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAP_PROVIDER_API_KEY: 'k', MAPPLS_PLAN: 'premium' }),
-    ).toMatchObject({ provider: 'mappls', apiKey: 'k', plan: 'premium', warnings: [] });
-  });
-
   it('reads MAP_GEOCODER_URL, then PHOTON_URL, and warns on the public server', () => {
     expect(
       resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet', MAP_GEOCODER_URL: 'https://p.example' }),
