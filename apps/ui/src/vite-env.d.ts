@@ -5,7 +5,6 @@ interface ImportMetaEnv {
   readonly VITE_GOOGLE_MAPS_API_KEY: string;
   readonly VITE_PHOTON_URL?: string;
   readonly VITE_MAP_PROVIDER_API_KEY?: string;
-  readonly VITE_MAPPLS_PLAN?: string;
   readonly VITE_MAP_TILES_URL?: string;
   readonly VITE_MAP_SEARCH_URL?: string;
   /** ISO 3166-1 alpha-2 country the address search is restricted to (#785), e.g. `IN`. */

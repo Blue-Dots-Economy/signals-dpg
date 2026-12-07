@@ -1,7 +1,6 @@
 import { registerMapProvider, NO_PLACE_SEARCH } from '@/engine/map/map-registry';
 import { AttributionLine } from '@/components/map/map-attribution';
 import { createMapplsPlaceSearch } from '@/lib/geo/mappls-search';
-import { getRuntimeEnv } from '@/lib/runtime-env';
 import { mapProviderApiKey } from '@/lib/map-config';
 import { MapplsMapProvider } from '../mappls-provider';
 
@@ -21,8 +20,4 @@ registerMapProvider({
   },
   Attribution: MapplsAttribution,
   directionsUrl: (dest) => `https://mappls.com/direction?places=${dest.lat},${dest.lng}`,
-  configError: () =>
-    getRuntimeEnv('VITE_MAPPLS_PLAN') === 'premium'
-      ? null
-      : 'VITE_MAP_PROVIDER is mappls but VITE_MAPPLS_PLAN is not premium',
 });
