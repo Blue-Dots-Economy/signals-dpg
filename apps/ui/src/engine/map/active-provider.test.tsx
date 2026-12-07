@@ -9,6 +9,7 @@ async function load(next: Record<string, string | undefined>) {
   env = next;
   const runtime = await import('@/lib/runtime-env');
   vi.spyOn(runtime, 'getRuntimeEnv').mockImplementation((key) => env[String(key)]);
+  await import('@/components/map/providers');
   return import('./map-registry');
 }
 

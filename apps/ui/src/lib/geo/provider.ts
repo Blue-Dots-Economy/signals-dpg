@@ -1,4 +1,5 @@
 import { getRuntimeEnv } from '@/lib/runtime-env';
+import '@/components/map/providers';
 import { getActiveProvider } from '@/engine/map/map-registry';
 import type { GeoProvider } from './types';
 import { looksLikePIIMask } from './pii-mask';

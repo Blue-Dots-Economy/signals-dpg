@@ -1,28 +1,54 @@
 import type { MapProvider, MapProviderProps } from '../types';
 import type React from 'react';
 import { activeMapProviderName } from '@/lib/map-provider-name';
-import { mapProviderApiKey, mapProviderConfigError, mapSearchUrl, type MapProviderName } from '@/lib/map-config';
 import type { GeoProvider, LatLng } from '@/lib/geo/types';
-import { createPhotonProvider } from '@/lib/geo/photon';
-import { createGooglePlacesProvider } from '@/lib/geo/google-places';
-import { createMapplsPlaceSearch } from '@/lib/geo/mappls-search';
-import { googleDirectionsUrl, mapplsDirectionsUrl, osmDirectionsUrl } from '@/lib/geo/directions-links';
-import {
-  GoogleAttribution,
-  MapplsAttribution,
-  NoAttribution,
-  OsmAttribution,
-} from '@/components/map/map-attribution';
+import { NoAttribution } from '@/components/map/map-attribution';
 
-const providers = new Map<string, React.ComponentType<MapProviderProps>>();
+/**
+ * Everything one map provider supplies; one setting picks them together. A
+ * provider lives in its own folder under `components/map/providers/<name>/`
+ * and registers its definition from that folder's `index.tsx`.
+ */
+export interface MapProviderDef {
+  name: string;
+  /** The map component. */
+  readonly Map: React.ComponentType<MapProviderProps>;
+  /** Place search for the location boxes, restricted to `country` (ISO-2). */
+  placeSearch(country?: string): GeoProvider;
+  /** "Powered by" line shown under the suggestion list. */
+  Attribution: React.ComponentType;
+  /** Desktop directions link; phones keep their own map apps. */
+  directionsUrl(dest: LatLng, label?: string): string;
+  /** Why this provider cannot run with the current settings, or null. */
+  configError?(): string | null;
+}
+
+/** Returns no suggestions, for a deployment whose place search is not configured. */
+export const NO_PLACE_SEARCH: GeoProvider = { suggest: () => Promise.resolve([]) };
+
+/** Directions when the provider is unusable: Google Maps, the app's original link. */
+const fallbackDirectionsUrl = (dest: LatLng): string =>
+  `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}`;
+
+const providers = new Map<string, MapProviderDef>();
 let activeProviderName = activeMapProviderName();
 
 /**
- * Registers a map component. Each provider module registers itself on import,
- * so only pages that draw a map load the map SDKs.
+ * Registers a map provider. A full definition comes from the provider's folder;
+ * a bare `{ name, component }` registers a map only (no search, no attribution).
  */
-export function registerMapProvider(provider: MapProvider): void {
-  providers.set(provider.name, provider.component);
+export function registerMapProvider(provider: MapProviderDef | MapProvider): void {
+  const def: MapProviderDef =
+    'component' in provider
+      ? {
+          name: provider.name,
+          Map: provider.component,
+          placeSearch: () => NO_PLACE_SEARCH,
+          Attribution: NoAttribution,
+          directionsUrl: fallbackDirectionsUrl,
+        }
+      : provider;
+  providers.set(def.name, def);
 }
 
 export function setActiveMapProvider(name: string): void {
@@ -37,89 +63,41 @@ export function setActiveMapProvider(name: string): void {
  * invalid; `MapErrorBoundary` turns that into the map-unavailable notice.
  */
 export function getActiveMapProvider(): React.ComponentType<MapProviderProps> {
-  const configError = activeProviderName === 'mappls' ? mapProviderConfigError('mappls') : null;
-  if (configError) throw new Error(`Map provider "mappls" is not usable: ${configError}`);
-  const provider = providers.get(activeProviderName);
-  if (!provider) {
+  const def = providers.get(activeProviderName);
+  if (!def) {
     throw new Error(
       `No active map provider "${activeProviderName}". Registered: ${[...providers.keys()].join(', ')}`
     );
   }
-  return provider;
+  const configError = def.configError?.();
+  if (configError) throw new Error(`Map provider "${def.name}" is not usable: ${configError}`);
+  return def.Map;
 }
 
 export function getRegisteredProviders(): string[] {
   return [...providers.keys()];
 }
 
-/** Everything one map provider supplies; one setting picks them together. */
-export interface MapProviderDef {
-  name: string;
-  /** The map component; throws like `getActiveMapProvider` when unusable. */
-  readonly Map: React.ComponentType<MapProviderProps>;
-  /** Place search for the location boxes, restricted to `country` (ISO-2). */
-  placeSearch(country?: string): GeoProvider;
-  /** "Powered by" line shown under the suggestion list. */
-  Attribution: React.ComponentType;
-  /** Desktop directions link; phones keep their own map apps. */
-  directionsUrl(dest: LatLng, label?: string): string;
-}
-
-/** Returns no suggestions, for a deployment whose place search is not configured. */
-const NO_PLACE_SEARCH: GeoProvider = { suggest: () => Promise.resolve([]) };
-
-type ProviderParts = Omit<MapProviderDef, 'name' | 'Map'>;
-
-const PROVIDER_PARTS: Record<MapProviderName, ProviderParts> = {
-  leaflet: {
-    placeSearch: (country) => createPhotonProvider(mapSearchUrl(), country),
-    Attribution: OsmAttribution,
-    directionsUrl: osmDirectionsUrl,
-  },
-  'google-maps': {
-    placeSearch: (country) => {
-      const apiKey = mapProviderApiKey('google-maps');
-      if (apiKey) return createGooglePlacesProvider(apiKey, country);
-      console.error('Place search is off: VITE_MAP_PROVIDER is google-maps but VITE_MAP_PROVIDER_API_KEY is unset');
-      return NO_PLACE_SEARCH;
-    },
-    Attribution: GoogleAttribution,
-    directionsUrl: googleDirectionsUrl,
-  },
-  mappls: {
-    placeSearch: () => {
-      const apiKey = mapProviderApiKey('mappls');
-      if (apiKey) return createMapplsPlaceSearch(apiKey);
-      console.error('Place search is off: VITE_MAP_PROVIDER is mappls but VITE_MAP_PROVIDER_API_KEY is unset');
-      return NO_PLACE_SEARCH;
-    },
-    Attribution: MapplsAttribution,
-    directionsUrl: mapplsDirectionsUrl,
-  },
-};
-
-/** Fail-closed parts: no search, no attribution, today's directions link. */
-const UNUSABLE_PARTS: ProviderParts = {
-  placeSearch: () => NO_PLACE_SEARCH,
-  Attribution: NoAttribution,
-  directionsUrl: googleDirectionsUrl,
-};
-
 /**
- * The deployment's provider (`VITE_MAP_PROVIDER`). An unknown name, or
- * `mappls` without the premium plan, fails closed: the map shows its error and
- * search returns nothing, never another provider's places.
+ * The deployment's provider (`VITE_MAP_PROVIDER`). An unknown name, or a
+ * provider whose own settings check fails, fails closed: the map shows its
+ * error and search returns nothing, never another provider's places.
  */
 export function getActiveProvider(): MapProviderDef {
   const name = activeMapProviderName();
-  const configError = mapProviderConfigError(name);
-  if (configError) console.error(`Map provider is off: ${configError}`);
-  const parts = configError ? UNUSABLE_PARTS : PROVIDER_PARTS[name as MapProviderName];
-  return {
-    name,
-    get Map() {
-      return getActiveMapProvider();
-    },
-    ...parts,
-  };
+  const def = providers.get(name);
+  const problem = def ? def.configError?.() : `unknown VITE_MAP_PROVIDER "${name}"`;
+  if (problem) console.error(`Map provider is off: ${problem}`);
+  if (!def || problem) {
+    return {
+      name,
+      get Map() {
+        return getActiveMapProvider();
+      },
+      placeSearch: () => NO_PLACE_SEARCH,
+      Attribution: NoAttribution,
+      directionsUrl: fallbackDirectionsUrl,
+    };
+  }
+  return def;
 }

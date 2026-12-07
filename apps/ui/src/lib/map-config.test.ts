@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as rt from '@/lib/runtime-env';
 import {
   mapProviderApiKey,
-  mapProviderConfigError,
   mapSearchUrl,
   mapTilesUrl,
   PUBLIC_OSM_TILES_URL,
@@ -20,30 +19,13 @@ beforeEach(() => {
 describe('mapProviderApiKey', () => {
   it('reads VITE_MAP_PROVIDER_API_KEY', () => {
     env = { VITE_MAP_PROVIDER_API_KEY: 'new', VITE_GOOGLE_MAPS_API_KEY: 'old' };
-    expect(mapProviderApiKey('google-maps')).toBe('new');
+    expect(mapProviderApiKey('VITE_GOOGLE_MAPS_API_KEY')).toBe('new');
   });
 
-  it('falls back to the old Google key for google-maps only', () => {
+  it('falls back to the legacy key only when one is named', () => {
     env = { VITE_GOOGLE_MAPS_API_KEY: 'old' };
-    expect(mapProviderApiKey('google-maps')).toBe('old');
-    expect(mapProviderApiKey('mappls')).toBeUndefined();
-  });
-});
-
-describe('mapProviderConfigError', () => {
-  it('fails closed on an unknown provider', () => {
-    expect(mapProviderConfigError('osm')).toMatch(/unknown/);
-  });
-
-  it('fails closed on mappls without the premium plan', () => {
-    expect(mapProviderConfigError('mappls')).toMatch(/VITE_MAPPLS_PLAN/);
-    env = { VITE_MAPPLS_PLAN: 'premium' };
-    expect(mapProviderConfigError('mappls')).toBeNull();
-  });
-
-  it('accepts leaflet and google-maps', () => {
-    expect(mapProviderConfigError('leaflet')).toBeNull();
-    expect(mapProviderConfigError('google-maps')).toBeNull();
+    expect(mapProviderApiKey('VITE_GOOGLE_MAPS_API_KEY')).toBe('old');
+    expect(mapProviderApiKey()).toBeUndefined();
   });
 });
 
