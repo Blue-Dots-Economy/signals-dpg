@@ -491,10 +491,10 @@ export const GeocodingSecretsSchema = z
       z.coerce.number().int().min(1).optional(),
     ),
     // Coordinates of a place picked in the browser (Mappls): provider calls
-    // per UTC day (unset means no cap), and per signed-in user per minute.
+    // per UTC day, and per signed-in user per minute.
     GEO_PLACE_DAILY_CAP: z.preprocess(
       blankToUndefined,
-      z.coerce.number().int().min(1).optional(),
+      z.coerce.number().int().min(1).default(20000),
     ),
     GEO_PLACE_USER_PER_MINUTE: z.coerce.number().int().min(1).default(60),
     // Per-call timeout for that lookup. Longer than GEO_RESOLVE_TIMEOUT_MS:

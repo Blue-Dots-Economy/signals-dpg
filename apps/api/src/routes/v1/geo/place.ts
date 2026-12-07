@@ -52,10 +52,8 @@ async function admit(request: FastifyRequest): Promise<Fail | null> {
   } catch (err) {
     request.log.warn({ err }, 'geo place rate limit unavailable; allowing request');
   }
-  const cap = geocodingConfig.place_daily_cap;
-  if (cap === undefined) return null;
   try {
-    await assertWithinDailyCap(cap, 'place');
+    await assertWithinDailyCap(geocodingConfig.place_daily_cap, 'place');
   } catch (err) {
     if (err instanceof SpendCapError) return unavailable(request, 'spend_cap');
     throw err;

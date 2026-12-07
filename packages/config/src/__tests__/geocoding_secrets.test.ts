@@ -192,9 +192,9 @@ describe('GEO_PLACE_TIMEOUT_MS', () => {
 });
 
 describe('GEO_PLACE_DAILY_CAP', () => {
-  it('is optional: unset or blank means no cap, a set value is read', () => {
-    expect(GeocodingSecretsSchema.parse({}).GEO_PLACE_DAILY_CAP).toBeUndefined();
-    expect(GeocodingSecretsSchema.parse({ GEO_PLACE_DAILY_CAP: '' }).GEO_PLACE_DAILY_CAP).toBeUndefined();
+  it('defaults to 20000 when unset or blank, and reads a set value', () => {
+    expect(GeocodingSecretsSchema.parse({}).GEO_PLACE_DAILY_CAP).toBe(20000);
+    expect(GeocodingSecretsSchema.parse({ GEO_PLACE_DAILY_CAP: '' }).GEO_PLACE_DAILY_CAP).toBe(20000);
     expect(GeocodingSecretsSchema.parse({ GEO_PLACE_DAILY_CAP: '5000' }).GEO_PLACE_DAILY_CAP).toBe(5000);
   });
 });
