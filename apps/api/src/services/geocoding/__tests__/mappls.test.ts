@@ -5,7 +5,7 @@ import {
   pickMapplsPlace,
   placeWithMappls,
   resolveWithMappls,
-} from '../mappls';
+} from '../geocoders/mappls';
 import { GeoConfigError } from '../geo_errors';
 
 const geocode = (extra: Record<string, unknown> = {}) => ({

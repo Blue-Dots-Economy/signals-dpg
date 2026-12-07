@@ -5,7 +5,7 @@ import { auth_middleware } from '@api/plugins/auth/auth_middleware';
 import { geocodingConfig } from '@/config';
 import { GeoConfigError } from '@/services/geocoding/geo_errors';
 import { assertWithinDailyCap, SpendCapError } from '@/services/geocoding/geo_resolver';
-import { placeWithMappls } from '@/services/geocoding/mappls';
+import { placeWithMappls } from '@/services/geocoding/geocoders/mappls';
 
 const ErrorResponse = z.object({
   error: z.string(),

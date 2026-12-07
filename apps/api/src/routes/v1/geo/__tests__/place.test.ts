@@ -47,7 +47,7 @@ vi.mock('@/services/geocoding/geo_resolver', () => ({
 }));
 
 const placeWithMappls = vi.fn();
-vi.mock('@/services/geocoding/mappls', () => ({
+vi.mock('@/services/geocoding/geocoders/mappls', () => ({
   placeWithMappls: (...args: unknown[]) => placeWithMappls(...args),
 }));
 

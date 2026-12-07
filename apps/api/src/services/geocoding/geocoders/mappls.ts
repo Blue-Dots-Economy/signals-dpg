@@ -1,5 +1,6 @@
-import type { Coordinates, PlacePrecision, ResolvedPlace } from './geo_resolver';
-import { GeoConfigError } from './geo_errors';
+import type { Coordinates, PlacePrecision, ResolvedPlace } from '../geo_resolver';
+import { GeoConfigError } from '../geo_errors';
+import { requestInit, requireApiKey, type GeocoderDef } from './types';
 
 const GEOCODE_URL = 'https://search.mappls.com/search/address/geocode';
 const PLACE_DETAILS_URL = 'https://place.mappls.com/O2O/entity/place-details';
@@ -24,9 +25,6 @@ const toNumber = (v: unknown): number | undefined => {
   const n = typeof v === 'string' ? Number(v) : v;
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
 };
-
-const requestInit = (timeoutMs?: number): RequestInit | undefined =>
-  timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : undefined;
 
 /** An unusable key is a configuration error, not a transient failure. */
 async function assertKeyAccepted(res: Response, api: string): Promise<void> {
@@ -126,3 +124,17 @@ export async function placeWithMappls(
   if (!res.ok) throw new Error(`mappls place details http ${res.status}`);
   return parseMapplsPlaceDetails(await res.json());
 }
+
+/** Mappls (MapmyIndia) geocoder. Needs a key on the plan that returns coordinates. */
+export const mapplsGeocoder: GeocoderDef = {
+  name: 'mappls',
+  settingsError: (settings) =>
+    requireApiKey(settings) ??
+    (settings.plan === 'premium'
+      ? null
+      : 'MAP_PROVIDER=mappls requires MAPPLS_PLAN=premium: other Mappls plans return no coordinates.'),
+  create: (settings) => ({
+    name: 'mappls',
+    geocode: (query, opts) => resolveWithMappls(query, settings.apiKey ?? '', opts.timeoutMs),
+  }),
+};

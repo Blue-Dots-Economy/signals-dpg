@@ -8,6 +8,7 @@ import {
   resolveGeocoderSettings,
 } from '@dpg/config';
 import { loadEnv } from '@/env';
+import { findGeocoder } from '@/services/geocoding/geocoders';
 
 export const {
   instance,
@@ -180,6 +181,9 @@ export const supportConfig = {
 // Refuses to boot on an invalid map provider setup. The warnings are logged by
 // `buildApp`, which is the first point a logger exists.
 const geocoder = resolveGeocoderSettings(geocoding);
+
+// An unknown or misconfigured provider stops startup.
+findGeocoder(geocoder);
 
 export const geocodingConfig = {
   provider: geocoder.provider,

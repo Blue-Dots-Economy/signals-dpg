@@ -137,20 +137,10 @@ describe('resolveGeocoderSettings', () => {
     ).toBe('new');
   });
 
-  it('refuses google-maps or mappls without a key', () => {
-    expect(() => resolveGeocoderSettings({ MAP_PROVIDER: 'google-maps' })).toThrow(/MAP_PROVIDER_API_KEY/);
-    expect(() => resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAPPLS_PLAN: 'premium' })).toThrow(
-      /MAP_PROVIDER_API_KEY/,
-    );
-  });
-
-  it('refuses mappls without MAPPLS_PLAN=premium', () => {
-    expect(() => resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAP_PROVIDER_API_KEY: 'k' })).toThrow(
-      /MAPPLS_PLAN=premium/,
-    );
+  it('passes MAPPLS_PLAN through for the provider check', () => {
     expect(
       resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', MAP_PROVIDER_API_KEY: 'k', MAPPLS_PLAN: 'premium' }),
-    ).toMatchObject({ provider: 'mappls', apiKey: 'k', warnings: [] });
+    ).toMatchObject({ provider: 'mappls', apiKey: 'k', plan: 'premium', warnings: [] });
   });
 
   it('reads MAP_GEOCODER_URL, then PHOTON_URL, and warns on the public server', () => {
@@ -163,8 +153,7 @@ describe('resolveGeocoderSettings', () => {
     expect(resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet' }).warnings[0]).toMatch(/public Photon/);
   });
 
-  it('rejects an unknown MAP_PROVIDER at parse time', () => {
-    expect(GeocodingSecretsSchema.safeParse({ MAP_PROVIDER: 'osm' }).success).toBe(false);
+  it('treats a blank MAP_PROVIDER as unset', () => {
     expect(GeocodingSecretsSchema.parse({ MAP_PROVIDER: ' ' }).MAP_PROVIDER).toBeUndefined();
   });
 });

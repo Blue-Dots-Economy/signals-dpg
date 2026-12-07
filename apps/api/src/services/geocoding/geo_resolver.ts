@@ -1,147 +1,29 @@
-import { geocodingConfig } from '@/config';
 import { buildPlaceCacheKey, getCachedPlace } from './geo_cache';
 import { incrWithinWindow } from '@/utils/rate_window';
 import { GeoConfigError } from './geo_errors';
-import { resolveWithMappls } from './mappls';
+import { geocodingConfig } from '@/config';
+import type { Geocoder } from './geocoders/types';
+import { geocoderNamed } from './geocoders';
+
+export type { Geocoder } from './geocoders/types';
+export {
+  parsePhotonFeatures,
+  pickPhotonFeature,
+  buildPhotonUrl,
+  photonPrecision,
+  pickPhotonPlace,
+} from './geocoders/photon';
+export {
+  parseGoogleGeocode,
+  pickGoogleResult,
+  buildGoogleGeocodeUrl,
+  googlePrecision,
+  pickGooglePlace,
+} from './geocoders/google';
 
 export interface Coordinates {
   lat: number;
   lng: number;
-}
-
-/** Pure: first valid Photon feature -> coords. Exported for testing. */
-export function parsePhotonFeatures(json: unknown): Coordinates | null {
-  const features =
-    (json as { features?: Array<{ geometry?: { coordinates?: [number, number] } }> })
-      ?.features ?? [];
-  for (const f of features) {
-    const coords = f.geometry?.coordinates;
-    if (coords && coords.length === 2) {
-      const [lng, lat] = coords;
-      if (typeof lat === 'number' && typeof lng === 'number') return { lat, lng };
-    }
-  }
-  return null;
-}
-
-interface PhotonFeature {
-  geometry?: { coordinates?: [number, number] };
-  properties?: {
-    countrycode?: string;
-    type?: string;
-    name?: string;
-    city?: string;
-    state?: string;
-  };
-}
-
-/**
- * Photon feature types too coarse to stand in for an address: a country- or
- * state-level answer is a not-found, not a pin.
- */
-const COARSE_PHOTON_TYPES = new Set(['country', 'state']);
-
-/**
- * Pure: the first usable Photon feature → coords. Exported for testing.
- *
- * With no `country` this is `parsePhotonFeatures`. With a country it is the
- * first feature inside that country and finer than state level. The country
- * check is required because older Photon servers ignore `countrycode`.
- */
-export function pickPhotonFeature(json: unknown, country?: string): Coordinates | null {
-  if (!country) return parsePhotonFeatures(json);
-  const features = (json as { features?: PhotonFeature[] })?.features ?? [];
-  for (const f of features) {
-    const p = f.properties ?? {};
-    if (p.countrycode?.toUpperCase() !== country) continue;
-    if (p.type && COARSE_PHOTON_TYPES.has(p.type)) continue;
-    const found = parsePhotonFeatures({ features: [f] });
-    if (found) return found;
-  }
-  return null;
-}
-
-/**
- * Pure: the Photon request URL. Exported for testing. With a country it adds
- * `countrycode` and asks for a few results, so the backstop filter in
- * `pickPhotonFeature` still has an in-country match to fall back on.
- */
-export function buildPhotonUrl(query: string, baseUrl: string, country?: string): string {
-  const base = `${baseUrl.replace(/\/$/, '')}/api?q=${encodeURIComponent(query)}`;
-  return country ? `${base}&limit=5&countrycode=${country}` : `${base}&limit=1`;
-}
-
-/** Pure: first Google geocode result -> coords. Exported for testing. */
-export function parseGoogleGeocode(json: unknown): Coordinates | null {
-  const data = json as {
-    status?: string;
-    results?: Array<{ geometry?: { location?: { lat: number; lng: number } } }>;
-  };
-  if (data?.status !== 'OK') return null;
-  const loc = data.results?.[0]?.geometry?.location;
-  if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
-    return { lat: loc.lat, lng: loc.lng };
-  }
-  return null;
-}
-
-interface GoogleGeocodeResult {
-  formatted_address?: string;
-  geometry?: { location?: { lat: number; lng: number } };
-  types?: string[];
-  address_components?: Array<{ short_name?: string; types?: string[] }>;
-}
-
-/**
- * Result types too coarse to stand in for a participant's address. With
- * `components=country:XX`, Google answers an unknown place with the country or
- * state centroid instead of ZERO_RESULTS, so a result that is only one of
- * these types is treated as not found.
- */
-const COARSE_GOOGLE_TYPES = new Set(['country', 'administrative_area_level_1', 'political']);
-
-function isCoarseGoogleResult(r: GoogleGeocodeResult): boolean {
-  const types = r.types ?? [];
-  return types.length > 0 && types.every((t) => COARSE_GOOGLE_TYPES.has(t));
-}
-
-function googleResultCountry(r: GoogleGeocodeResult): string | undefined {
-  return r.address_components
-    ?.find((c) => c.types?.includes('country'))
-    ?.short_name?.toUpperCase();
-}
-
-/**
- * Pure: the first usable Google result → coords. Exported for testing.
- *
- * With no `country` this is `parseGoogleGeocode`. With a country it is the
- * first result inside that country and finer than state level, backing up the
- * request's `components` filter.
- */
-export function pickGoogleResult(json: unknown, country?: string): Coordinates | null {
-  if (!country) return parseGoogleGeocode(json);
-  const data = json as { status?: string; results?: GoogleGeocodeResult[] };
-  if (data?.status !== 'OK') return null;
-  for (const r of data.results ?? []) {
-    if (googleResultCountry(r) !== country || isCoarseGoogleResult(r)) continue;
-    const loc = r.geometry?.location;
-    if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
-      return { lat: loc.lat, lng: loc.lng };
-    }
-  }
-  return null;
-}
-
-/**
- * Pure: the Geocoding API request URL. Exported for testing. Uses `components`
- * because it restricts results to the country; `region` only biases them.
- */
-export function buildGoogleGeocodeUrl(query: string, apiKey: string, country?: string): URL {
-  const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
-  url.searchParams.set('address', query);
-  url.searchParams.set('key', apiKey);
-  if (country) url.searchParams.set('components', `country:${country}`);
-  return url;
 }
 
 export type PlaceResolution =
@@ -161,37 +43,6 @@ export interface ResolvePlaceOptions {
   dailyCap?: number;
   /** The counter `dailyCap` applies to; defaults to `resolve`. */
   spendBucket?: SpendBucket;
-}
-
-const requestInit = (timeoutMs?: number): RequestInit | undefined =>
-  timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : undefined;
-
-async function resolveWithGoogle(
-  query: string,
-  apiKey: string,
-  country?: string,
-  timeoutMs?: number,
-): Promise<ResolvedPlace | null> {
-  const res = await fetch(buildGoogleGeocodeUrl(query, apiKey, country), requestInit(timeoutMs));
-  if (!res.ok) throw new Error(`google geocode http ${res.status}`);
-  const json = await res.json();
-  const status = (json as { status?: string })?.status;
-  if (status === 'ZERO_RESULTS') return null; // definitive not-found → cacheable
-  if (status !== 'OK') throw new Error(`google geocode status ${status ?? 'unknown'}`); // transient → do not cache
-  // Every result foreign or too coarse is a definitive not-found too → cacheable.
-  return pickGooglePlace(json, country);
-}
-
-async function resolveWithPhoton(
-  query: string,
-  baseUrl: string,
-  country?: string,
-  timeoutMs?: number,
-): Promise<ResolvedPlace | null> {
-  const res = await fetch(buildPhotonUrl(query, baseUrl, country), requestInit(timeoutMs));
-  if (!res.ok) throw new Error(`photon http ${res.status}`);
-  // Every feature foreign or too coarse is a definitive not-found → cacheable.
-  return pickPhotonPlace(await res.json(), query, country);
 }
 
 /** A caller's daily provider budget is spent. */
@@ -215,38 +66,16 @@ export async function assertWithinDailyCap(cap: number, bucket: SpendBucket): Pr
   if (count > cap) throw new SpendCapError('geocode daily cap reached');
 }
 
-/** Server-side geocoding for one map provider. */
-export interface Geocoder {
-  name: 'leaflet' | 'google-maps' | 'mappls';
-  /**
-   * A place, or null for a definitive not-found (cached). Throws on transient
-   * errors (HTTP, bad status, timeout), which are not cached, and
-   * `GeoConfigError` on a misconfigured provider.
-   */
-  geocode(query: string, opts: { country?: string; timeoutMs?: number }): Promise<ResolvedPlace | null>;
-}
-
 /** The geocoder for the deployment's `MAP_PROVIDER`, checked at startup. */
 export function getGeocoder(): Geocoder {
-  const apiKey = geocodingConfig.api_key ?? '';
-  switch (geocodingConfig.provider) {
-    case 'google-maps':
-      return {
-        name: 'google-maps',
-        geocode: (query, opts) => resolveWithGoogle(query, apiKey, opts.country, opts.timeoutMs),
-      };
-    case 'mappls':
-      return {
-        name: 'mappls',
-        geocode: (query, opts) => resolveWithMappls(query, apiKey, opts.timeoutMs),
-      };
-    default:
-      return {
-        name: 'leaflet',
-        geocode: (query, opts) =>
-          resolveWithPhoton(query, geocodingConfig.photon_url, opts.country, opts.timeoutMs),
-      };
-  }
+  const def = geocoderNamed(geocodingConfig.provider);
+  if (!def) throw new GeoConfigError(`unknown MAP_PROVIDER "${geocodingConfig.provider}"`);
+  return def.create({
+    provider: geocodingConfig.provider,
+    apiKey: geocodingConfig.api_key,
+    photonUrl: geocodingConfig.photon_url,
+    warnings: [],
+  });
 }
 
 /** Dispatch to the configured provider. Returns null only on a definitive
@@ -369,62 +198,3 @@ export interface ResolvedPlace {
   precision: PlacePrecision;
 }
 
-/** Pure: how precisely a Google result's types pin a place. */
-export function googlePrecision(types: string[]): PlacePrecision {
-  if (types.includes('postal_code')) return 'postal_code';
-  if (types.includes('locality')) return 'city';
-  if (types.includes('administrative_area_level_2') || types.includes('administrative_area_level_3')) {
-    return 'district';
-  }
-  return 'locality';
-}
-
-/** Pure: how precisely a Photon feature type (or a postcode query) pins a place. */
-export function photonPrecision(type: string | undefined, query: string): PlacePrecision {
-  if (/^\s*\d{4,6}\s*$/.test(query)) return 'postal_code';
-  if (type === 'city') return 'city';
-  if (type === 'county') return 'district';
-  return 'locality';
-}
-
-/**
- * Pure: the result `pickGoogleResult` would choose, with label and precision.
- * Without a country only the first result counts, as in `parseGoogleGeocode`.
- */
-export function pickGooglePlace(json: unknown, country?: string): ResolvedPlace | null {
-  const data = json as { status?: string; results?: GoogleGeocodeResult[] };
-  const candidates = country ? (data?.results ?? []) : (data?.results ?? []).slice(0, 1);
-  for (const r of candidates) {
-    const point = pickGoogleResult({ status: data?.status, results: [r] }, country);
-    if (!point) continue;
-    return {
-      point,
-      label: r.formatted_address?.trim() ?? '',
-      precision: googlePrecision(r.types ?? []),
-    };
-  }
-  return null;
-}
-
-/** Pure: the feature `pickPhotonFeature` would choose, with label and precision. */
-export function pickPhotonPlace(
-  json: unknown,
-  query: string,
-  country?: string,
-): ResolvedPlace | null {
-  const features = (json as { features?: PhotonFeature[] })?.features ?? [];
-  for (const f of features) {
-    const point = pickPhotonFeature({ features: [f] }, country);
-    if (!point) continue;
-    const p = f.properties ?? {};
-    const parts = [p.name, p.city, p.state]
-      .map((v) => v?.trim() ?? '')
-      .filter((v, i, all) => v && v !== all.slice(0, i).reverse().find(Boolean));
-    return {
-      point,
-      label: parts.join(', ') || query.trim(),
-      precision: photonPrecision(p.type, query),
-    };
-  }
-  return null;
-}

@@ -376,32 +376,28 @@ export const PiiCryptoSecretsSchema = z.object({
     ),
 });
 
-/** Map providers a deployment can choose. */
-export const MAP_PROVIDERS = ['leaflet', 'google-maps', 'mappls'] as const;
-export type MapProviderName = (typeof MAP_PROVIDERS)[number];
-
 const PUBLIC_PHOTON_URL = 'https://photon.komoot.io';
 
 const blankToUndefined = (v: unknown) =>
   typeof v === 'string' && v.trim() === '' ? undefined : v;
 
-/** The server geocoder a deployment runs, after startup checks. */
+/** The server geocoder settings; each provider checks its own at API startup. */
 export interface GeocoderSettings {
-  provider: MapProviderName;
+  /** `MAP_PROVIDER`. */
+  provider: string;
   apiKey?: string;
+  /** `MAPPLS_PLAN`. */
+  plan?: string;
   photonUrl: string;
   warnings: string[];
 }
 
 /**
- * Picks the server geocoder from the geocoding settings and refuses invalid
- * combinations, so a misconfigured deployment stops at startup.
- *
- * @throws {ConfigError} google-maps or mappls without a key, or mappls
- *   without `MAPPLS_PLAN=premium`.
+ * Reads the server geocoder settings, applying the old setting names for one
+ * release. Provider-specific checks run where the providers are registered.
  */
 export function resolveGeocoderSettings(env: {
-  MAP_PROVIDER?: MapProviderName;
+  MAP_PROVIDER?: string;
   MAP_PROVIDER_API_KEY?: string;
   MAPPLS_PLAN?: string;
   MAP_GEOCODER_URL?: string;
@@ -419,31 +415,21 @@ export function resolveGeocoderSettings(env: {
   }
   const apiKey =
     env.MAP_PROVIDER_API_KEY ?? (provider === 'google-maps' ? legacyGoogleKey : undefined);
-  if (provider !== 'leaflet' && !apiKey) {
-    throw new ConfigError(`MAP_PROVIDER=${provider} requires MAP_PROVIDER_API_KEY.`);
-  }
-  if (provider === 'mappls' && env.MAPPLS_PLAN !== 'premium') {
-    throw new ConfigError(
-      'MAP_PROVIDER=mappls requires MAPPLS_PLAN=premium: other Mappls plans return no coordinates.',
-    );
-  }
   const photonUrl = env.MAP_GEOCODER_URL ?? (env.PHOTON_URL?.trim() || PUBLIC_PHOTON_URL);
   if (provider === 'leaflet' && photonUrl === PUBLIC_PHOTON_URL) {
     warnings.push(
       `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
     );
   }
-  return { provider, apiKey: provider === 'leaflet' ? undefined : apiKey, photonUrl, warnings };
+  return { provider, apiKey, plan: env.MAPPLS_PLAN, photonUrl, warnings };
 }
 
 export const GeocodingSecretsSchema = z
   .object({
     // Server geocoding provider. Unset keeps the old rule (Google when
     // GOOGLE_GEOCODING_API_KEY is set, else Photon) for one release.
-    MAP_PROVIDER: z.preprocess(
-      blankToUndefined,
-      z.enum(MAP_PROVIDERS).optional(),
-    ),
+    // Checked against the registered geocoders at API startup.
+    MAP_PROVIDER: z.preprocess(blankToUndefined, z.string().trim().optional()),
     MAP_PROVIDER_API_KEY: z.preprocess(blankToUndefined, z.string().trim().optional()),
     // Mappls must be on the plan that returns coordinates.
     MAPPLS_PLAN: z.preprocess(blankToUndefined, z.string().trim().optional()),
