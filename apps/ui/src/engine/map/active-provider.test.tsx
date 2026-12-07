@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('getActiveProvider', () => {
   it('bundles Mappls search, attribution and directions', async () => {
-    const { getActiveProvider } = await load({ VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium', VITE_MAP_PROVIDER_API_KEY: 'web-key' });
+    const { getActiveProvider } = await load({ VITE_MAP_PROVIDER: 'mappls', VITE_MAP_PROVIDER_API_KEY: 'web-key' });
     const active = getActiveProvider();
     expect(active.name).toBe('mappls');
     expect(active.placeSearch().resolve).toBeTypeOf('function');
@@ -30,12 +30,11 @@ describe('getActiveProvider', () => {
     expect(screen.getByTestId('map-attribution').textContent).toBe('Powered by MapmyIndia');
   });
 
-  it('fails closed for mappls without the premium plan', async () => {
+  it('turns Mappls search off without a browser key', async () => {
     const { getActiveProvider } = await load({ VITE_MAP_PROVIDER: 'mappls' });
     const active = getActiveProvider();
     expect(await active.placeSearch().suggest('koramangala')).toEqual([]);
     expect(active.placeSearch().resolve).toBeUndefined();
-    expect(() => active.Map).toThrow(/mappls/);
   });
 
   it('fails closed for an unknown provider, without falling back to leaflet', async () => {

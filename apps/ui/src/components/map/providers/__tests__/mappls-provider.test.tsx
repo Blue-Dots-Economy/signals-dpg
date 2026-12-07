@@ -99,7 +99,7 @@ async function renderMap(props: Partial<Parameters<typeof import('../mappls-prov
 }
 
 beforeEach(() => {
-  env = { VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium', VITE_MAP_PROVIDER_API_KEY: 'web-key' };
+  env = { VITE_MAP_PROVIDER: 'mappls', VITE_MAP_PROVIDER_API_KEY: 'web-key' };
   vi.spyOn(rt, 'getRuntimeEnv').mockImplementation((key) => env[String(key)]);
   (window as unknown as { mappls: unknown }).mappls = { Map: FakeMap, Marker: FakeMarker };
   FakeMap.last = null;
@@ -113,7 +113,7 @@ afterEach(() => {
 
 describe('MapplsMapProvider', () => {
   it('shows the not-configured notice without a browser key', async () => {
-    env = { VITE_MAP_PROVIDER: 'mappls', VITE_MAPPLS_PLAN: 'premium' };
+    env = { VITE_MAP_PROVIDER: 'mappls' };
     await renderMap();
     expect(screen.getByText('Mappls map not configured.')).toBeTruthy();
   });
