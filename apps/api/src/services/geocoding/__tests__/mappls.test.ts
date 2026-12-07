@@ -23,6 +23,7 @@ const response = (status: number, body?: unknown) => ({
   ok: status >= 200 && status < 300,
   status,
   json: async () => body,
+  body: { cancel: vi.fn().mockResolvedValue(undefined) },
   clone() {
     return this;
   },
@@ -91,9 +92,18 @@ describe('resolveWithMappls', () => {
     expect(await resolveWithMappls('x', 'k')).toBeNull();
   });
 
-  it('throws GeoConfigError when the key is refused', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(400, { error: 'Invalid Token' })));
+  it('cancels the unread body of a 204', async () => {
+    const res = response(204);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
+    await resolveWithMappls('x', 'k');
+    expect(res.body.cancel).toHaveBeenCalled();
+  });
+
+  it('throws GeoConfigError when the key is refused, and cancels the body', async () => {
+    const res = response(400, { error: 'Invalid Token' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
     await expect(resolveWithMappls('x', 'k')).rejects.toBeInstanceOf(GeoConfigError);
+    expect(res.body.cancel).toHaveBeenCalled();
   });
 
   it('throws a plain error on a server error, so it is retried', async () => {
@@ -120,6 +130,22 @@ describe('placeWithMappls', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(204)));
     expect(await placeWithMappls('ZZZZZ9', 'k')).toBeNull();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(400, { message: 'Invalid eloc' })));
+    expect(await placeWithMappls('abc', 'k')).toBeNull();
+  });
+
+  it('cancels the unread body of a 204, 400 or 404', async () => {
+    for (const status of [204, 400, 404]) {
+      const res = response(status, { message: 'Invalid eloc' });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
+      await placeWithMappls('abc', 'k');
+      expect(res.body.cancel).toHaveBeenCalled();
+    }
+  });
+
+  it('tolerates a failing body cancel', async () => {
+    const res = response(204);
+    res.body.cancel.mockRejectedValue(new Error('locked'));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
     expect(await placeWithMappls('abc', 'k')).toBeNull();
   });
 

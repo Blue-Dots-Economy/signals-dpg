@@ -147,6 +147,11 @@ describe('resolveGeocoderSettings', () => {
     expect(resolveGeocoderSettings({ MAP_PROVIDER: 'leaflet' }).warnings[0]).toMatch(/public Photon/);
   });
 
+  it('passes GEOCODING_COUNTRY upper-cased, unset when blank', () => {
+    expect(resolveGeocoderSettings({ MAP_PROVIDER: 'mappls', GEOCODING_COUNTRY: 'in' }).country).toBe('IN');
+    expect(resolveGeocoderSettings({ MAP_PROVIDER: 'mappls' }).country).toBeUndefined();
+  });
+
   it('treats a blank MAP_PROVIDER as unset', () => {
     expect(GeocodingSecretsSchema.parse({ MAP_PROVIDER: ' ' }).MAP_PROVIDER).toBeUndefined();
   });

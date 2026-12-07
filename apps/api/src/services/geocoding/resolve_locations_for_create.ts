@@ -50,16 +50,17 @@ export async function geocodeLocationsFromState(
     // A private field is jittered at storage time in item_service, so the
     // exact coordinate is never persisted.
     const queries = buildLocationQueries(item_state, primary);
-    const results = await Promise.all(queries.map(({ query }) => resolvePlaceForCreate(query)));
-    return results.flatMap((result, i) => {
+    const out: ItemLocation[] = [];
+    for (const { query, label } of queries) {
+      const result = await resolvePlaceForCreate(query);
       if (result.kind === 'found') {
         const coord = result.place.point;
-        const label = queries[i].label;
-        return [label ? { ...coord, label } : coord];
+        out.push(label ? { ...coord, label } : coord);
+      } else {
+        logUnresolved(result, log);
       }
-      logUnresolved(result, log);
-      return [];
-    });
+    }
+    return out;
   } catch (err) {
     log?.warn({ err }, 'geocoding failed');
     return [];

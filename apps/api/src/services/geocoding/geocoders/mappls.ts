@@ -26,14 +26,21 @@ const toNumber = (v: unknown): number | undefined => {
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
 };
 
+/** Releases the connection of a response whose body is not read. */
+async function discardBody(res: Response): Promise<void> {
+  await res.body?.cancel().catch(() => undefined);
+}
+
 /** An unusable key is a configuration error, not a transient failure. */
 async function assertKeyAccepted(res: Response, api: string): Promise<void> {
   if (res.status === 401 || res.status === 403) {
+    await discardBody(res);
     throw new GeoConfigError(`mappls ${api}: key refused (http ${res.status})`);
   }
   if (res.status === 400) {
     const body = (await res.clone().json().catch(() => null)) as { error?: string } | null;
     if (/token/i.test(body?.error ?? '')) {
+      await discardBody(res);
       throw new GeoConfigError(`mappls ${api}: key refused (${body?.error})`);
     }
   }
@@ -84,8 +91,11 @@ export async function resolveWithMappls(
   url.searchParams.set('access_token', apiKey);
   const res = await fetch(url, requestInit(timeoutMs));
   await assertKeyAccepted(res, 'geocode');
-  if (res.status === 204) return null;
-  if (!res.ok) throw new Error(`mappls geocode http ${res.status}`);
+  if (res.status === 204 || !res.ok) {
+    await discardBody(res);
+    if (res.status === 204) return null;
+    throw new Error(`mappls geocode http ${res.status}`);
+  }
   return pickMapplsPlace(await res.json(), query);
 }
 
@@ -120,8 +130,11 @@ export async function placeWithMappls(
   url.searchParams.set('access_token', apiKey);
   const res = await fetch(url, requestInit(timeoutMs));
   await assertKeyAccepted(res, 'place details');
-  if (res.status === 204 || res.status === 400 || res.status === 404) return null;
-  if (!res.ok) throw new Error(`mappls place details http ${res.status}`);
+  if (res.status === 204 || !res.ok) {
+    await discardBody(res);
+    if (res.status === 204 || res.status === 400 || res.status === 404) return null;
+    throw new Error(`mappls place details http ${res.status}`);
+  }
   return parseMapplsPlaceDetails(await res.json());
 }
 
@@ -131,7 +144,11 @@ export async function placeWithMappls(
  */
 export const mapplsGeocoder: GeocoderDef = {
   name: 'mappls',
-  settingsError: requireApiKey,
+  settingsError: (settings) =>
+    requireApiKey(settings) ??
+    (settings.country && settings.country !== 'IN'
+      ? `MAP_PROVIDER=mappls covers India only; GEOCODING_COUNTRY=${settings.country} must be IN or unset.`
+      : null),
   create: (settings) => ({
     name: 'mappls',
     geocode: (query, opts) => resolveWithMappls(query, settings.apiKey ?? '', opts.timeoutMs),

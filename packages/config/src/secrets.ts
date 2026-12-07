@@ -387,6 +387,8 @@ export interface GeocoderSettings {
   provider: string;
   apiKey?: string;
   photonUrl: string;
+  /** `GEOCODING_COUNTRY`, upper-cased; unset means worldwide. */
+  country?: string;
   warnings: string[];
 }
 
@@ -400,6 +402,7 @@ export function resolveGeocoderSettings(env: {
   MAP_GEOCODER_URL?: string;
   GOOGLE_GEOCODING_API_KEY?: string;
   PHOTON_URL?: string;
+  GEOCODING_COUNTRY?: string;
 }): GeocoderSettings {
   const warnings: string[] = [];
   const legacyGoogleKey = env.GOOGLE_GEOCODING_API_KEY?.trim() || undefined;
@@ -418,7 +421,8 @@ export function resolveGeocoderSettings(env: {
       `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
     );
   }
-  return { provider, apiKey, photonUrl, warnings };
+  const country = env.GEOCODING_COUNTRY?.trim().toUpperCase() || undefined;
+  return { provider, apiKey, photonUrl, country, warnings };
 }
 
 export const GeocodingSecretsSchema = z

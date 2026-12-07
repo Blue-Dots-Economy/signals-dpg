@@ -31,6 +31,16 @@ describe('findGeocoder', () => {
     expect(findGeocoder(settings({ provider: 'mappls', apiKey: 'k' })).name).toBe('mappls');
   });
 
+  it('refuses mappls with a GEOCODING_COUNTRY other than IN', () => {
+    expect(() => findGeocoder(settings({ provider: 'mappls', apiKey: 'k', country: 'US' }))).toThrow(
+      /GEOCODING_COUNTRY=US/,
+    );
+  });
+
+  it('accepts mappls with GEOCODING_COUNTRY=IN', () => {
+    expect(findGeocoder(settings({ provider: 'mappls', apiKey: 'k', country: 'IN' })).name).toBe('mappls');
+  });
+
   it('accepts leaflet without a key', () => {
     expect(findGeocoder(settings({})).name).toBe('leaflet');
   });

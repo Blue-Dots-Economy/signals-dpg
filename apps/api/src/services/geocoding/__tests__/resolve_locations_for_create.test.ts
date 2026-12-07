@@ -43,3 +43,29 @@ describe('geocodeLocationsFromState — private field', () => {
     expect(log.warn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('geocodeLocationsFromState — multiple field', () => {
+  beforeEach(() => resolvePlaceForCreate.mockReset());
+
+  it('resolves one query at a time, in order', async () => {
+    const schema = { properties: { areas: { type: 'array', location: 'primary' } } };
+    let inFlight = 0;
+    let maxInFlight = 0;
+    resolvePlaceForCreate.mockImplementation(async (q: string) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight -= 1;
+      return q === 'B'
+        ? { kind: 'not_found' }
+        : { kind: 'found', place: { point: { lat: 1, lng: q === 'A' ? 1 : 3 }, label: q, precision: 'city' } };
+    });
+    const out = await geocodeLocationsFromState(schema, { areas: ['A', 'B', 'C'] });
+    expect(maxInFlight).toBe(1);
+    expect(resolvePlaceForCreate.mock.calls.map((c) => c[0])).toEqual(['A', 'B', 'C']);
+    expect(out).toEqual([
+      { lat: 1, lng: 1, label: 'A' },
+      { lat: 1, lng: 3, label: 'C' },
+    ]);
+  });
+});
