@@ -597,6 +597,8 @@
   "map.google_not_configured": "Google Maps provider not configured.",
   "map.provider_key_missing": "Set VITE_MAP_PROVIDER_API_KEY to show the map.",
   "map.mappls_not_configured": "Mappls map not configured.",
+  "map.mappls_slow": "The map is taking too long to load.",
+  "map.retry": "Retry",
   "match.btn_see_score": "See Match Score",
   "match.btn_unable": "Unable to calculate",
   "match.calculating_short": "Calculating...",

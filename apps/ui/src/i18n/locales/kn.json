@@ -486,6 +486,8 @@
   "map.google_not_configured": "Google Maps ಪೂರೈಕೆದಾರ ಕಾನ್ಫಿಗರ್ ಆಗಿಲ್ಲ.",
   "map.provider_key_missing": "ನಕ್ಷೆಯನ್ನು ತೋರಿಸಲು VITE_MAP_PROVIDER_API_KEY ಹೊಂದಿಸಿ.",
   "map.mappls_not_configured": "Mappls ನಕ್ಷೆ ಕಾನ್ಫಿಗರ್ ಆಗಿಲ್ಲ.",
+  "map.mappls_slow": "ನಕ್ಷೆ ಲೋಡ್ ಆಗಲು ತುಂಬಾ ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ.",
+  "map.retry": "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
   "match.btn_see_score": "ಹೊಂದಾಣಿಕೆ ಸ್ಕೋರ್ ನೋಡಿ",
   "match.btn_unable": "ಲೆಕ್ಕ ಹಾಕಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
   "match.calculating_short": "ಲೆಕ್ಕ ಹಾಕಲಾಗುತ್ತಿದೆ...",

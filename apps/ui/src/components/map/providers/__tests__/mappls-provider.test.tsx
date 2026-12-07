@@ -200,7 +200,7 @@ describe('MapplsMapProvider', () => {
     expect(await screen.findByText('Mappls map not configured.')).toBeTruthy();
   });
 
-  it('shows the not-configured notice when the map never finishes loading', async () => {
+  it('shows the slow-load notice, not the not-configured one, when the map never finishes loading', async () => {
     vi.useFakeTimers();
     try {
       class NeverLoadedMap extends FakeMap {
@@ -212,11 +212,40 @@ describe('MapplsMapProvider', () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       await renderMap();
       await act(() => vi.advanceTimersByTimeAsync(LOADED_DEADLINE_MS - 1000));
-      expect(screen.queryByText('Mappls map not configured.')).toBeNull();
+      expect(screen.queryByText('The map is taking too long to load.')).toBeNull();
       await act(() => vi.advanceTimersByTimeAsync(1000));
-      expect(screen.getByText('Mappls map not configured.')).toBeTruthy();
-      expect(error).toHaveBeenCalled();
+      expect(screen.getByText('The map is taking too long to load.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+      expect(screen.queryByText('Mappls map not configured.')).toBeNull();
+      expect(error).toHaveBeenCalledWith(`Mappls map did not load within ${LOADED_DEADLINE_MS} ms`);
       expect(FakeMap.last!.remove).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rebuilds the map when Retry is pressed after a slow load', async () => {
+    vi.useFakeTimers();
+    try {
+      let ready = false;
+      class SlowThenReadyMap extends FakeMap {
+        loaded() {
+          return ready;
+        }
+      }
+      (window as unknown as { mappls: unknown }).mappls = { Map: SlowThenReadyMap, Marker: FakeMarker };
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await renderMap();
+      await act(() => vi.advanceTimersByTimeAsync(LOADED_DEADLINE_MS));
+      const first = FakeMap.last;
+      ready = true;
+      await act(async () => {
+        screen.getByRole('button', { name: 'Retry' }).click();
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(screen.queryByText('The map is taking too long to load.')).toBeNull();
+      expect(FakeMap.last).not.toBe(first);
+      expect(screen.getByTestId('mappls-map')).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

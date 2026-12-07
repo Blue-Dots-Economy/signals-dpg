@@ -5,6 +5,7 @@ import type { MapProviderProps, MapViewport } from '@/engine/types';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useThemeMode } from '@/theme/mode-provider';
 import { mapProviderApiKey } from '@/lib/map-config';
+import { Button } from '@/components/ui/button';
 import { getIconForDomain } from '../domain-icons';
 import { useMapClusters } from '../use-map-clusters';
 import type { ClusterView } from '../map-clusters';
@@ -43,7 +44,7 @@ const ITEM_MARKER_Z_INDEX = 500;
  * readiness is polled.
  */
 const LOADED_POLL_MS = 200;
-/** After this long without loading, the map is treated as failed. */
+/** After this long without loading, the map shows the slow-load notice with a retry. */
 export const LOADED_DEADLINE_MS = 15_000;
 /** Resets the native button look so the pin or bubble inside draws as before. */
 const MARKER_BUTTON_CLASS = 'block cursor-pointer border-0 bg-transparent p-0';
@@ -327,15 +328,26 @@ function SelfMarker({ lat, lng, label }: { lat: number; lng: number; label: stri
   );
 }
 
-/** Creates the Mappls map in `container` and returns it once its style has loaded. */
+/** Why the map is not shown: the SDK or key failed, or it did not load in time. */
+type MapplsFailure = 'config' | 'slow';
+
+/**
+ * Creates the Mappls map in `container` and returns it once its style has
+ * loaded; `retry` rebuilds it after a slow load.
+ */
 function useMapplsInstance(
   container: HTMLDivElement | null,
   apiKey: string | undefined,
   initial: { center: [number, number]; zoom: number },
-): { map: MapplsMap | null; failed: boolean } {
+): { map: MapplsMap | null; failure: MapplsFailure | null; retry: () => void } {
   const [map, setMap] = React.useState<MapplsMap | null>(null);
-  const [failed, setFailed] = React.useState(false);
+  const [failure, setFailure] = React.useState<MapplsFailure | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
   const initialRef = React.useRef(initial);
+  const retry = React.useCallback(() => {
+    setFailure(null);
+    setAttempt((n) => n + 1);
+  }, []);
   React.useEffect(() => {
     if (!container || !apiKey) return;
     let cancelled = false;
@@ -359,13 +371,13 @@ function useMapplsInstance(
           } else if (Date.now() >= deadline) {
             window.clearInterval(poll);
             console.error(`Mappls map did not load within ${LOADED_DEADLINE_MS} ms`);
-            if (!cancelled) setFailed(true);
+            if (!cancelled) setFailure('slow');
           }
         }, LOADED_POLL_MS);
       })
       .catch((err: unknown) => {
         console.error('Mappls map failed to load:', err);
-        if (!cancelled) setFailed(true);
+        if (!cancelled) setFailure('config');
       });
     return () => {
       cancelled = true;
@@ -377,7 +389,7 @@ function useMapplsInstance(
       }
       setMap(null);
     };
-  }, [container, apiKey]);
+  }, [container, apiKey, attempt]);
   React.useEffect(() => {
     if (!map || !container || typeof ResizeObserver === 'undefined') return;
     // MapLibre only re-measures on window resize; layout changes to the box need this.
@@ -385,7 +397,7 @@ function useMapplsInstance(
     observer.observe(container);
     return () => observer.disconnect();
   }, [map, container]);
-  return { map, failed };
+  return { map, failure, retry };
 }
 
 /**
@@ -443,7 +455,7 @@ export function MapplsMapProvider({
   // The Mappls SDK finds its container by id; without one it returns an empty map object.
   const containerId = `mappls-map-${React.useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
-  const { map, failed } = useMapplsInstance(container, apiKey, { center, zoom });
+  const { map, failure, retry } = useMapplsInstance(container, apiKey, { center, zoom });
   useMapplsTheme(map);
   const popup = useMarkerPopupState({ showPopup, onSpotGroupSelect, closePopupNonce });
   const { closeAll } = popup;
@@ -457,7 +469,20 @@ export function MapplsMapProvider({
     return () => map.off('click', closeOnEmptyClick);
   }, [map, closeAll]);
 
-  if (!apiKey || failed) {
+  if (failure === 'slow') {
+    return (
+      <div className="flex h-full items-center justify-center rounded-lg border border-dashed">
+        <div className="text-center">
+          <p className="text-muted-foreground">{t('map.mappls_slow')}</p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={retry}>
+            {t('map.retry')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!apiKey || failure === 'config') {
     return (
       <div className="flex h-full items-center justify-center rounded-lg border border-dashed">
         <div className="text-center">
