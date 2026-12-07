@@ -92,7 +92,6 @@ UI runtime envs:
 - `VITE_API_URL`: base URL of the API app
 - `VITE_MAP_PROVIDER`: active map provider (`leaflet`, `google-maps`, `mappls`), default `leaflet`
 - `VITE_MAP_PROVIDER_API_KEY`: browser key for `google-maps` / `mappls`
-- `VITE_MAPPLS_PLAN`: must be `premium` for `mappls`
 - `VITE_MAP_TILES_URL` / `VITE_MAP_SEARCH_URL`: Leaflet tile and Photon servers (default: the public servers, with a console warning)
 - `VITE_GEOCODING_API_URL`: optional geocoding override
 
