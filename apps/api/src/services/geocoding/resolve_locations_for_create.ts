@@ -52,7 +52,7 @@ export async function geocodeLocationsFromState(
     const queries = buildLocationQueries(item_state, primary);
     const out: ItemLocation[] = [];
     for (const { query, label } of queries) {
-      const result = await resolvePlaceForCreate(query);
+      const result = await resolvePlaceForCreate(query); // NOSONAR typescript:S9382 — one at a time, so a bulk upload does not burst the provider
       if (result.kind === 'found') {
         const coord = result.place.point;
         out.push(label ? { ...coord, label } : coord);
