@@ -27,7 +27,9 @@ describe('getActiveProvider', () => {
     expect(active.placeSearch().resolve).toBeTypeOf('function');
     expect(active.directionsUrl({ lat: 1, lng: 2 })).toBe('https://mappls.com/direction?places=1,2');
     render(<active.Attribution />);
-    expect(screen.getByTestId('map-attribution').textContent).toBe('Powered by MapmyIndia');
+    const credit = screen.getByTestId('map-attribution');
+    expect(credit.className).toContain('text-center');
+    expect(screen.getByAltText('Mappls MapmyIndia').getAttribute('src')).toBe('/map-providers/mappls-logo.png');
   });
 
   it('turns Mappls search off without a browser key', async () => {

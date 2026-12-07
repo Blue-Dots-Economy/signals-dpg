@@ -4,9 +4,13 @@ import { createMapplsPlaceSearch } from '@/lib/geo/mappls-search';
 import { mapProviderApiKey } from '@/lib/map-config';
 import { MapplsMapProvider } from '../mappls-provider';
 
-/** Mappls attribution (MapmyIndia API branding guidelines). */
+/** Official Mappls logo, centred under the suggestions (MapmyIndia branding guidelines). */
 function MapplsAttribution() {
-  return <AttributionLine>Powered by MapmyIndia</AttributionLine>;
+  return (
+    <AttributionLine align="center">
+      <img src="/map-providers/mappls-logo.png" alt="Mappls MapmyIndia" className="inline-block h-6 w-auto" />
+    </AttributionLine>
+  );
 }
 
 registerMapProvider({
