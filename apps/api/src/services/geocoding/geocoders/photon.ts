@@ -8,7 +8,7 @@ export function parsePhotonFeatures(json: unknown): Coordinates | null {
       ?.features ?? [];
   for (const f of features) {
     const coords = f.geometry?.coordinates;
-    if (coords && coords.length === 2) {
+    if (coords?.length === 2) {
       const [lng, lat] = coords;
       if (typeof lat === 'number' && typeof lng === 'number') return { lat, lng };
     }
