@@ -737,6 +737,21 @@ describe('MultiLocationAutocompleteWidget — geocoding', () => {
     expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
   });
 
+  it('reports no coordinate when the place lookup fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);
+    geo.resolve.mockRejectedValue(new Error('lookup down'));
+    const { onChange, onLocationsResolved } = renderMultiLocation();
+
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Pune, Maharashtra' }));
+
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(onChange).toHaveBeenLastCalledWith(['Pune, Maharashtra']);
+    expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+    error.mockRestore();
+  });
+
   it('drops a late point when the row was edited after the pick', async () => {
     let finish: (p: { lat: number; lng: number }) => void = () => undefined;
     geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);

@@ -382,6 +382,23 @@ describe('LocationAutocompleteWidget — suggestions, selection, stale responses
     );
   });
 
+  it('reports no point when the place lookup fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failed = Promise.reject(new Error('lookup down'));
+    failed.catch(() => undefined);
+    geoState.results = [{ label: 'Pune, Maharashtra', ref: 'ELOC1' }];
+    geoState.point = failed;
+    const onLocationResolved = vi.fn((_place: PickedPlace | null) => {});
+    renderWidget({}, { onLocationResolved });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Pune' } });
+    onLocationResolved.mockClear();
+    fireEvent.mouseDown(await screen.findByText('Pune, Maharashtra'));
+
+    await waitFor(() => expect(onLocationResolved).toHaveBeenCalledWith(null));
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('ignores a late point once the user has typed again', async () => {
     let finish: (p: { lat: number; lng: number }) => void = () => undefined;
     geoState.results = [{ label: 'Pune, Maharashtra', ref: 'ELOC1' }];

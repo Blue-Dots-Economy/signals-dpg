@@ -43,6 +43,8 @@ const ITEM_MARKER_Z_INDEX = 500;
  * readiness is polled.
  */
 const LOADED_POLL_MS = 200;
+/** After this long without loading, the map is treated as failed. */
+export const LOADED_DEADLINE_MS = 15_000;
 /** Resets the native button look so the pin or bubble inside draws as before. */
 const MARKER_BUTTON_CLASS = 'block cursor-pointer border-0 bg-transparent p-0';
 /**
@@ -101,12 +103,19 @@ function PinPopup({ children }: Readonly<{ children: React.ReactNode }>) {
     const el = ref.current;
     if (!map || !el) return;
     const fit = () => {
+      if (!el.isConnected) return;
       const dy = popupPanY(map.getContainer().getBoundingClientRect(), el.getBoundingClientRect());
       if (Math.abs(dy) > 1) map.panBy([0, dy]);
     };
-    const frame = requestAnimationFrame(fit);
+    let frame = requestAnimationFrame(fit);
     // The card can grow after it opens ("View more details"), so refit on resize.
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => requestAnimationFrame(fit));
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(fit);
+          });
     observer?.observe(el);
     return () => {
       cancelAnimationFrame(frame);
@@ -342,10 +351,15 @@ function useMapplsInstance(
           zoom: toSdkZoom(zoom),
           clickableIcons: false,
         });
+        const deadline = Date.now() + LOADED_DEADLINE_MS;
         poll = window.setInterval(() => {
           if (typeof instance?.loaded === 'function' && instance.loaded()) {
             window.clearInterval(poll);
             if (!cancelled) setMap(instance);
+          } else if (Date.now() >= deadline) {
+            window.clearInterval(poll);
+            console.error(`Mappls map did not load within ${LOADED_DEADLINE_MS} ms`);
+            if (!cancelled) setFailed(true);
           }
         }, LOADED_POLL_MS);
       })
@@ -389,6 +403,9 @@ export function mapplsStyleFor(theme: 'light' | 'dark', styles: unknown): string
 function useMapplsTheme(map: MapplsMap | null): void {
   const { resolved: theme } = useThemeMode();
   const applied = React.useRef(DAY_STYLE);
+  React.useEffect(() => {
+    applied.current = DAY_STYLE;
+  }, [map]);
   React.useEffect(() => {
     const sdk = window.mappls;
     if (!map || !sdk?.setStyle) return;

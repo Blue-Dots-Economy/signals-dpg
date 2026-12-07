@@ -1,4 +1,4 @@
-import { registerMapProvider } from '@/engine/map/map-registry';
+import { googleDirectionsUrl, registerMapProvider } from '@/engine/map/map-registry';
 import { AttributionLine } from '@/components/map/map-attribution';
 import { createPhotonProvider } from '@/lib/geo/photon';
 import { mapSearchUrl } from '@/lib/map-config';
@@ -22,5 +22,5 @@ registerMapProvider({
   Map: LeafletMapProvider,
   placeSearch: (country) => createPhotonProvider(mapSearchUrl(), country),
   Attribution: OsmAttribution,
-  directionsUrl: (dest) => `https://www.openstreetmap.org/directions?to=${dest.lat},${dest.lng}`,
+  directionsUrl: googleDirectionsUrl,
 });
