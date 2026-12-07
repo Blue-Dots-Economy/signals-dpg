@@ -189,16 +189,10 @@ describe('GET /api/v1/geo/place', () => {
     expect(assertWithinDailyCap).toHaveBeenCalledWith(100, 'place');
   });
 
-  it('applies no daily cap when GEO_PLACE_DAILY_CAP is unset', async () => {
-    const saved = cfg.place_daily_cap;
-    (cfg as { place_daily_cap?: number }).place_daily_cap = undefined;
+  it('counts every live lookup against the daily cap', async () => {
     placeWithMappls.mockResolvedValue({ lat: 1, lng: 2 });
-    try {
-      expect((await get('/api/v1/geo/place?ref=OFMHEY')).statusCode).toBe(200);
-      expect(assertWithinDailyCap).not.toHaveBeenCalled();
-    } finally {
-      cfg.place_daily_cap = saved;
-    }
+    expect((await get('/api/v1/geo/place?ref=OFMHEY')).statusCode).toBe(200);
+    expect(assertWithinDailyCap).toHaveBeenCalledWith(100, 'place');
   });
 
   it('503s when the daily budget is spent', async () => {
