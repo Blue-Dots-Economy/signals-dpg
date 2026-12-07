@@ -11,7 +11,6 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import type { MapProviderProps, MapViewport } from '@/engine/types';
-import { registerMapProvider } from '@/engine/map/map-registry';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useThemeMode } from '@/theme/mode-provider';
 import { getIconForDomain } from '../domain-icons';
@@ -382,7 +381,7 @@ export function GoogleMapProvider({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { resolved: themeMode } = useThemeMode();
-  const apiKey = mapProviderApiKey('google-maps');
+  const apiKey = mapProviderApiKey('VITE_GOOGLE_MAPS_API_KEY');
   const liveCameraRef = React.useRef<{ center: { lat: number; lng: number }; zoom: number } | null>(null);
   const popup = useMarkerPopupState({ showPopup, onSpotGroupSelect, closePopupNonce });
 
@@ -464,5 +463,3 @@ export function GoogleMapProvider({
     </APIProvider>
   );
 }
-
-registerMapProvider({ name: 'google-maps', component: GoogleMapProvider });

@@ -1,4 +1,5 @@
 import type { LatLng } from './types';
+import '@/components/map/providers';
 import { getActiveProvider } from '@/engine/map/map-registry';
 
 export type PlatformKind = 'android' | 'ios' | 'other';

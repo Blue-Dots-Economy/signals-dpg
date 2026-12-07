@@ -13,7 +13,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { MapMarker, MapProviderProps, MapViewport, OpenSpotGroup } from '@/engine/types';
-import { registerMapProvider } from '@/engine/map/map-registry';
 import { mapTilesUrl } from '@/lib/map-config';
 import { useThemeMode } from '@/theme/mode-provider';
 import { getIconForDomain } from '../domain-icons';
@@ -576,5 +575,3 @@ export function LeafletMapProvider({
     </MapContainer>
   );
 }
-
-registerMapProvider({ name: 'leaflet', component: LeafletMapProvider });

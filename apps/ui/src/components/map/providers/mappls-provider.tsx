@@ -2,7 +2,6 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { MapProviderProps, MapViewport } from '@/engine/types';
-import { registerMapProvider } from '@/engine/map/map-registry';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useThemeMode } from '@/theme/mode-provider';
 import { mapProviderApiKey } from '@/lib/map-config';
@@ -419,7 +418,7 @@ export function MapplsMapProvider({
   onSpotGroupSelect,
 }: Readonly<MapProviderProps>) {
   const { t } = useTranslation();
-  const apiKey = mapProviderApiKey('mappls');
+  const apiKey = mapProviderApiKey();
   // The Mappls SDK finds its container by id; without one it returns an empty map object.
   const containerId = `mappls-map-${React.useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
@@ -470,5 +469,3 @@ export function MapplsMapProvider({
     </div>
   );
 }
-
-registerMapProvider({ name: 'mappls', component: MapplsMapProvider });
