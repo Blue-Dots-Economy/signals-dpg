@@ -70,7 +70,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad')).toEqual(expected);
     expect(await resolvePlace(' dharwad ')).toEqual(expected);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(store.has('geo:place:v2:IN:dharwad')).toBe(true);
+    expect(store.has('geo:place:v3:google-maps:IN:dharwad')).toBe(true);
   });
 
   it('uses the trimmed query as label when the provider returns none', async () => {
@@ -86,7 +86,7 @@ describe('resolvePlace', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'ZERO_RESULTS', results: [] })));
 
     expect(await resolvePlace('Nowhereville')).toEqual({ kind: 'not_found' });
-    expect(store.get('geo:place:v2:IN:nowhereville')).toBe('__no_result__');
+    expect(store.get('geo:place:v3:google-maps:IN:nowhereville')).toBe('__no_result__');
   });
 
   it('returns not_found for an empty query without any I/O', async () => {
@@ -199,7 +199,7 @@ describe('resolvePlace', () => {
       reason: 'spend_cap',
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(store.has('geo:place:v2:IN:hubli')).toBe(false);
+    expect(store.has('geo:place:v3:google-maps:IN:hubli')).toBe(false);
     expect((await resolvePlace('Dharwad', { dailyCap: 1 })).kind).toBe('found');
     expect(incr).toHaveBeenCalledTimes(2);
   });

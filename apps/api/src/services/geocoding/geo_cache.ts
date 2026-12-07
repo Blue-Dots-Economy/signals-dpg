@@ -14,20 +14,16 @@ export function normalizeGeoKey(query: string): string {
 // kept in internal Redis only. Jitter for private fields is applied later, to
 // the coordinate stored on the item. Design:
 // docs/superpowers/specs/2026-07-07-pii-location-jitter-design.md.
-/** Providers whose places keep the pre-Mappls key, so upgrading keeps their cache. */
-const V2_KEY_PROVIDERS = new Set(['google-maps', 'leaflet']);
-
 /**
- * Redis key for a resolved place: `geo:place:v2:<scope><normalized query>` for
- * google-maps and leaflet, `geo:place:v3:<provider>:<scope><normalized query>`
- * for other providers. `<scope>` is `<COUNTRY>:` when geocoding is restricted
- * to a country, so enabling the restriction does not serve foreign points
- * cached before it.
+ * Redis key for a resolved place: `geo:place:v3:<provider>:<scope><normalized query>`.
+ * The provider is part of the key, so switching provider never serves another
+ * provider's points. `<scope>` is `<COUNTRY>:` when geocoding is restricted to a
+ * country, so enabling the restriction does not serve foreign points cached
+ * before it.
  */
 export function buildPlaceCacheKey(query: string, provider: string, country?: string): string {
   const scope = country ? `${country}:` : '';
-  const prefix = V2_KEY_PROVIDERS.has(provider) ? 'geo:place:v2:' : `geo:place:v3:${provider}:`;
-  return `${prefix}${scope}${normalizeGeoKey(query)}`;
+  return `geo:place:v3:${provider}:${scope}${normalizeGeoKey(query)}`;
 }
 
 /**
