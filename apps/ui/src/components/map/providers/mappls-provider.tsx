@@ -371,13 +371,19 @@ function useMapplsInstance(
   return { map, failed };
 }
 
-/** Pure: the account style to show for the app theme: a night style when dark and one exists, else day. */
+/**
+ * Pure: the account style for the app theme. Mappls names styles
+ * `<theme>-day` / `<theme>-night`, so dark uses the night pair of the day
+ * style (`standard-day` → `standard-night`), else any `…-night` style the
+ * account has, else stays on day.
+ */
 export function mapplsStyleFor(theme: 'light' | 'dark', styles: unknown): string {
   if (theme !== 'dark' || !Array.isArray(styles)) return DAY_STYLE;
-  const night = (styles as Array<{ name?: unknown }>).find(
-    (s) => typeof s.name === 'string' && /night/i.test(s.name),
-  );
-  return typeof night?.name === 'string' ? night.name : DAY_STYLE;
+  const names = (styles as Array<{ name?: unknown }>)
+    .map((s) => s.name)
+    .filter((n): n is string => typeof n === 'string');
+  const pair = DAY_STYLE.replace(/-day$/, '-night');
+  return names.find((n) => n === pair) ?? names.find((n) => n.endsWith('-night')) ?? DAY_STYLE;
 }
 
 /** Follows the app's light/dark theme with the account's day/night map style. */
