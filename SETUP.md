@@ -228,15 +228,13 @@ the browser.
 
 ```dotenv
 VITE_MAP_PROVIDER=mappls
-VITE_MAPPLS_PLAN=premium
 VITE_MAP_PROVIDER_API_KEY=your-mappls-web-app-key
 MAP_PROVIDER=mappls
-MAPPLS_PLAN=premium
 MAP_PROVIDER_API_KEY=your-mappls-cloud-app-key
 ```
 
-Without `MAPPLS_PLAN=premium` the API refuses to start and the UI shows no map:
-other Mappls plans return no coordinates.
+If the cloud key has no coordinates enabled, address lookups fail with a
+logged `config_error` (never stored as "not found").
 
 The old names `VITE_GOOGLE_MAPS_API_KEY`, `GOOGLE_GEOCODING_API_KEY`,
 `VITE_PHOTON_URL` and `PHOTON_URL` still work for one release.
