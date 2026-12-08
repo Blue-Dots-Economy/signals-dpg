@@ -4,7 +4,7 @@ import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { auth_middleware } from '@api/plugins/auth/auth_middleware';
 import { geocodingConfig } from '@/config';
 import { getCachedPlaceRef, setCachedPlaceRef } from '@/services/geocoding/geo_cache';
-import { describeGeoError, GeoConfigError } from '@/services/geocoding/geo_errors';
+import { describeGeoError, GeoConfigError, GeoQuotaError } from '@/services/geocoding/geo_errors';
 import { assertWithinDailyCap, SpendCapError } from '@/services/geocoding/geo_resolver';
 import { placeWithMappls } from '@/services/geocoding/geocoders/mappls';
 import { incrWithinWindow } from '@/utils/rate_window';
@@ -23,7 +23,7 @@ const RequestErrorResponse = ErrorResponse.extend({
 type Fail = { status: 403 | 404 | 429 | 503; error: string; message: string };
 
 function unavailable(request: FastifyRequest, reason: string, err?: unknown): Fail {
-  request.log[reason === 'config_error' ? 'error' : 'info'](
+  request.log[reason === 'config_error' ? 'error' : reason === 'quota' ? 'warn' : 'info'](
     {
       operation: 'geo.place',
       status: err === undefined ? 'skipped' : 'failure',
@@ -64,6 +64,7 @@ async function admit(request: FastifyRequest): Promise<Fail | null> {
 /** Maps a provider failure to the response the UI expects. */
 function failureFor(request: FastifyRequest, err: unknown): Fail {
   if (err instanceof GeoConfigError) return unavailable(request, 'config_error', err);
+  if (err instanceof GeoQuotaError) return unavailable(request, 'quota', err);
   if (err instanceof Error && err.name === 'TimeoutError') return unavailable(request, 'timeout', err);
   return unavailable(request, 'provider_error', err);
 }

@@ -6,7 +6,7 @@ import {
   placeWithMappls,
   resolveWithMappls,
 } from '../geocoders/mappls';
-import { GeoConfigError } from '../geo_errors';
+import { GeoConfigError, GeoQuotaError } from '../geo_errors';
 
 const geocode = (extra: Record<string, unknown> = {}) => ({
   copResults: {
@@ -97,6 +97,19 @@ describe('resolveWithMappls', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
     await resolveWithMappls('x', 'k');
     expect(res.body.cancel).toHaveBeenCalled();
+  });
+
+  it('throws GeoConfigError on 401 and GeoQuotaError (not a refused key) on 403', async () => {
+    const refused = response(401, {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(refused));
+    await expect(resolveWithMappls('x', 'k')).rejects.toBeInstanceOf(GeoConfigError);
+    expect(refused.body.cancel).toHaveBeenCalled();
+    const limited = response(403, {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(limited));
+    const err = await resolveWithMappls('x', 'k').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GeoQuotaError);
+    expect(err).not.toBeInstanceOf(GeoConfigError);
+    expect(limited.body.cancel).toHaveBeenCalled();
   });
 
   it('throws GeoConfigError when the key is refused, and cancels the body', async () => {

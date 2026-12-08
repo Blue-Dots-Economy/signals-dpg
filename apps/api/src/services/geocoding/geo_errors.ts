@@ -7,6 +7,15 @@ export class GeoConfigError extends Error {
   override name = 'GeoConfigError';
 }
 
+/**
+ * The provider's hourly/daily transaction limit is spent (Mappls answers 403).
+ * Never cached, never retried (it won't succeed before the limit resets),
+ * logged as a warning.
+ */
+export class GeoQuotaError extends Error {
+  override name = 'GeoQuotaError';
+}
+
 /** The message and type of a caught error, as structured log fields. */
 export interface GeoErrorCause {
   error: string;

@@ -1,5 +1,5 @@
 import type { Coordinates, PlacePrecision, ResolvedPlace } from '../geo_resolver';
-import { GeoConfigError } from '../geo_errors';
+import { GeoConfigError, GeoQuotaError } from '../geo_errors';
 import { requestInit, requireApiKey, type GeocoderDef } from './types';
 
 const GEOCODE_URL = 'https://search.mappls.com/search/address/geocode';
@@ -31,11 +31,18 @@ async function discardBody(res: Response): Promise<void> {
   await res.body?.cancel().catch(() => undefined);
 }
 
-/** An unusable key is a configuration error, not a transient failure. */
+/**
+ * A refused key (401) is a configuration error; a 403 is Mappls' hourly/daily
+ * transaction limit. Neither is a transient failure.
+ */
 async function assertKeyAccepted(res: Response, api: string): Promise<void> {
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
     await discardBody(res);
-    throw new GeoConfigError(`mappls ${api}: key refused (http ${res.status})`);
+    throw new GeoConfigError(`mappls ${api}: key refused (http 401)`);
+  }
+  if (res.status === 403) {
+    await discardBody(res);
+    throw new GeoQuotaError(`mappls ${api}: hourly/daily transaction limit reached (http 403)`);
   }
   if (res.status === 400) {
     const body = (await res.clone().json().catch(() => null)) as { error?: string } | null;

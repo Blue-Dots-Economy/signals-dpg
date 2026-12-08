@@ -37,6 +37,8 @@ function logUnresolved(result: PlaceResolution, log?: GeoLog): void {
     const msg = 'geocoder misconfigured; item created without coordinates';
     if (log?.error) log.error(fields, msg);
     else log?.warn(fields, msg);
+  } else if (result.reason === 'quota') {
+    log?.warn(fields, 'geocoder transaction limit reached; item created without coordinates');
   } else if (result.reason === 'spend_cap') {
     log?.warn(fields, 'geocode daily cap reached; item created without coordinates');
   } else {

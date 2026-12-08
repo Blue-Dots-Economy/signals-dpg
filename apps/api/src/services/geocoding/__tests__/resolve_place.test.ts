@@ -300,6 +300,22 @@ describe('resolvePlace with Mappls', () => {
       expect(set).not.toHaveBeenCalled();
     });
   });
+
+  it('is quota, not cached and not retried, when Mappls answers 403', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('{}', { status: 403, headers: { 'content-type': 'application/json' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ provider: 'mappls' }, async () => {
+      expect(await resolvePlace('Koramangala')).toMatchObject({
+        kind: 'unavailable',
+        reason: 'quota',
+        cause: { error_type: 'GeoQuotaError' },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(set).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('item-creation budget', () => {

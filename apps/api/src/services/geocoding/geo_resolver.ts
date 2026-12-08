@@ -1,6 +1,6 @@
 import { buildPlaceCacheKey, getCachedPlace } from './geo_cache';
 import { incrWithinWindow } from '@/utils/rate_window';
-import { GeoConfigError, describeGeoError, type GeoErrorCause } from './geo_errors';
+import { GeoConfigError, GeoQuotaError, describeGeoError, type GeoErrorCause } from './geo_errors';
 import { geocodingConfig } from '@/config';
 import type { Geocoder } from './geocoders/types';
 import { geocoderNamed } from './geocoders';
@@ -31,7 +31,7 @@ export type PlaceResolution =
   | { kind: 'not_found' }
   | {
       kind: 'unavailable';
-      reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error';
+      reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error' | 'quota';
       /** The provider error behind the outcome; unset for `spend_cap`. */
       cause?: GeoErrorCause;
     };
@@ -119,7 +119,9 @@ async function resolveFromProviderWithRetry(
     try {
       return await resolveFromProvider(geocoder, q, opts);
     } catch (err) {
-      if (err instanceof SpendCapError || err instanceof GeoConfigError || n >= attempts) throw err;
+      if (err instanceof SpendCapError || err instanceof GeoConfigError || err instanceof GeoQuotaError || n >= attempts) {
+        throw err;
+      }
       await delay(geocodingConfig.retry_backoff_ms);
       return attempt(n + 1);
     }
@@ -141,6 +143,7 @@ async function lookupLive(
     if (err instanceof SpendCapError) return { kind: 'unavailable', reason: 'spend_cap' };
     const cause = describeGeoError(err);
     if (err instanceof GeoConfigError) return { kind: 'unavailable', reason: 'config_error', cause };
+    if (err instanceof GeoQuotaError) return { kind: 'unavailable', reason: 'quota', cause };
     if (err instanceof Error && err.name === 'TimeoutError') {
       return { kind: 'unavailable', reason: 'timeout', cause };
     }

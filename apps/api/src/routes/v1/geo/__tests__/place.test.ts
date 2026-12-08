@@ -68,7 +68,7 @@ vi.mock('@/services/geocoding/geocoders/mappls', () => ({
   placeWithMappls: (...args: unknown[]) => placeWithMappls(...args),
 }));
 
-import { GeoConfigError } from '@/services/geocoding/geo_errors';
+import { GeoConfigError, GeoQuotaError } from '@/services/geocoding/geo_errors';
 
 const logs: Record<string, unknown>[] = [];
 const logStream = { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) };
@@ -121,6 +121,13 @@ describe('GET /api/v1/geo/place', () => {
     const res = await get('/api/v1/geo/place?ref=OFMHEY');
     expect(res.statusCode).toBe(503);
     expect(res.json().error).toBe('GEO_CONFIG_ERROR');
+  });
+
+  it('503s GEOCODER_UNAVAILABLE, not GEO_CONFIG_ERROR, when the Mappls quota is spent', async () => {
+    placeWithMappls.mockRejectedValue(new GeoQuotaError('limit reached'));
+    const res = await get('/api/v1/geo/place?ref=OFMHEY');
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error).toBe('GEOCODER_UNAVAILABLE');
   });
 
   it('503s GEOCODER_UNAVAILABLE on a provider failure', async () => {
