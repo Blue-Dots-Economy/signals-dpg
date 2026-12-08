@@ -1,23 +1,9 @@
 /**
- * Welcome notifications for a genuinely-new user.
+ * Welcome notifications for a genuinely-new user, sent from `createMirror` in
+ * `services/auth/provisioning.ts` when a Keycloak login first creates the local
+ * user row.
  *
- * Provider-neutral on purpose: this is called from **both** identity paths, so
- * the two cannot send different things.
- *
- *   - better-auth — via the `afterUserCreate` hook in `routes/auth/create_auth.ts`
- *   - Keycloak    — from `createMirror` in `services/auth/provisioning.ts`
- *
- * It used to live inline in `packages/auth/src/config.ts`, inside the
- * `unifiedOtp` plugin's own `afterUserCreate`. That made it unreachable once
- * better-auth stopped running: `afterUserCreate` is a *unifiedOtp plugin option*
- * (consumed only at `packages/auth/plugins/unified_otp.ts:752`) and there are no
- * better-auth `databaseHooks`, so a user provisioned from a Keycloak token got no
- * welcome message at all. That is gap G1 of
- * `docs/superpowers/plans/2026-07-31-replace-better-auth-with-keycloak.md`.
- *
- * **Never throws.** A welcome message is not worth failing a signup or a login
- * for — the same posture the better-auth hook had (it caught each send
- * separately so a failed SMS still let the email through).
+ * Never throws: a welcome message must not fail a signup or login.
  */
 
 import { USER_WELCOME, type NotifyEvent } from '@dpg/notification';
@@ -36,13 +22,11 @@ export interface WelcomeRecipient {
   name: string;
   email: string | null;
   phoneNumber: string | null;
+  /** The phone is addressed only when verified: the welcome policy may send SMS to it. */
+  phoneNumberVerified?: boolean;
 }
 
-/**
- * Minimal logger shape. `FastifyBaseLogger` satisfies this structurally, so the
- * Keycloak path can pass `request.log` straight through, while the better-auth
- * hook — which has no request context — can supply a console-backed adapter.
- */
+/** Minimal logger shape; `FastifyBaseLogger` satisfies it. */
 export interface WelcomeLog {
   error: (details: Record<string, unknown>, message: string) => void;
   warn: (details: Record<string, unknown>, message: string) => void;
@@ -99,11 +83,8 @@ function welcomeSiteUrl(domain: string | null | undefined) {
  * (its `siteUrl` is required, F2-2): the email is dropped and WhatsApp still
  * goes; with no phone either, the send is skipped and logged.
  *
- * Awaited by both callers rather than fire-and-forget: better-auth awaited it,
- * so awaiting keeps first-login latency identical rather than quietly changing
- * it, and it keeps the behaviour testable.
+ * An unverified phone is left out of `to`, so neither SMS nor WhatsApp goes to it.
  *
- * @param recipient - The user id, name and whichever identifiers the new user has.
  * @param log - Where send failures are reported. Never rethrown.
  */
 export async function sendWelcomeNotifications(
@@ -122,7 +103,7 @@ export async function sendWelcomeNotifications(
   if (!nc) return;
 
   const email = recipient.email || undefined;
-  const phone = welcomePhone(recipient.phoneNumber, log);
+  const phone = recipient.phoneNumberVerified ? welcomePhone(recipient.phoneNumber, log) : undefined;
   if (!email && !phone) return;
 
   try {

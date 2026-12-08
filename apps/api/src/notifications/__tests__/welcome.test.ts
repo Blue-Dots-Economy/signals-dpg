@@ -41,7 +41,7 @@ const { sendWelcomeNotifications, welcomeIdempotencyKey } = await import('../wel
 
 const makeLog = () => ({ error: vi.fn(), warn: vi.fn() });
 
-const BOTH = { userId: 'u-1', name: 'Asha', email: 'asha@example.org', phoneNumber: '+911234567890' };
+const BOTH = { userId: 'u-1', name: 'Asha', email: 'asha@example.org', phoneNumber: '+911234567890', phoneNumberVerified: true };
 
 const sentEvent = (): NotifyEvent => send.mock.calls[0][0];
 
@@ -82,6 +82,16 @@ describe('the user.welcome event', () => {
   it('sends a phone-only user to: {phone}', async () => {
     await sendWelcomeNotifications({ ...BOTH, email: null }, makeLog());
     expect(sentEvent().to).toEqual({ phone: '+911234567890' });
+  });
+
+  it('leaves an unverified phone out of `to`, so no SMS or WhatsApp goes to it', async () => {
+    await sendWelcomeNotifications({ ...BOTH, phoneNumberVerified: false }, makeLog());
+    expect(send.mock.calls[0][0].to).toEqual({ email: 'asha@example.org' });
+  });
+
+  it('sends nothing to a phone-only user whose phone is unverified', async () => {
+    await sendWelcomeNotifications({ ...BOTH, email: null, phoneNumberVerified: false }, makeLog());
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('sends an email-only user to: {email}', async () => {
