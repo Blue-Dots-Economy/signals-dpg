@@ -39,9 +39,8 @@ import { isMarkerClick, loadMapplsSdk, type MapplsMap, type MapplsMarker } from 
 const SELF_MARKER_Z_INDEX = 0;
 const ITEM_MARKER_Z_INDEX = 500;
 /**
- * The SDK's load event did not fire in testing, and the map object gets its
- * methods (`loaded`, `on`, `getBounds`) only after it initialises, so
- * readiness is polled.
+ * Readiness is polled: the SDK's load event is unreliable and the map gets its
+ * methods only after it initialises.
  */
 const LOADED_POLL_MS = 200;
 /** After this long without loading, the map shows the slow-load notice with a retry. */
@@ -49,9 +48,8 @@ export const LOADED_DEADLINE_MS = 15_000;
 /** Resets the native button look so the pin or bubble inside draws as before. */
 const MARKER_BUTTON_CLASS = 'block cursor-pointer border-0 bg-transparent p-0';
 /**
- * Mappls (MapLibre) draws 512 px tiles, so its zoom z shows what a 256 px-tile
- * map (Google, Leaflet) shows at z + 1. Props, reports and clustering use the
- * 256 px scale; only calls into the SDK use the SDK's.
+ * Mappls draws 512 px tiles, so its zoom z matches z + 1 on 256 px-tile maps.
+ * The app uses the 256 px scale; only SDK calls use Mappls' scale.
  */
 const SDK_ZOOM_OFFSET = 1;
 const toSdkZoom = (zoom: number) => zoom - SDK_ZOOM_OFFSET;
@@ -401,10 +399,8 @@ function useMapplsInstance(
 }
 
 /**
- * Pure: the account style for the app theme. Mappls names styles
- * `<theme>-day` / `<theme>-night`, so dark uses the night pair of the day
- * style (`standard-day` → `standard-night`), else any `…-night` style the
- * account has, else stays on day.
+ * Pure: the account style for the app theme. Dark mode uses the day style's
+ * `-night` pair, else any `-night` style, else stays on day.
  */
 export function mapplsStyleFor(theme: 'light' | 'dark', styles: unknown): string {
   if (theme !== 'dark' || !Array.isArray(styles)) return DAY_STYLE;

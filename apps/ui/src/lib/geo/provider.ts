@@ -17,9 +17,8 @@ export function normalizeCountry(raw: string | undefined): string | undefined {
 }
 
 /**
- * Wraps a GeoProvider so queries that look like API-masked PII ("***",
- * "+91-XX-XXXX-X123") return no suggestions without calling it. `resolve` is
- * passed through.
+ * Wraps a GeoProvider so queries that look like API-masked PII ("***") return
+ * no suggestions without calling it. `resolve` is passed through.
  */
 export function withPiiMask(base: GeoProvider): GeoProvider {
   const masked: GeoProvider = {

@@ -51,10 +51,8 @@ async function pluginSearch(apiKey: string, region: string, query: string, signa
 }
 
 /**
- * Mappls place search. Suggestions come from the official Mappls search
- * plugin with the browser (web app) key; they carry an eLoc `ref` but no
- * point; `country` (ISO-2) picks the search region. The point of a picked place comes from `/api/v1/geo/place`, because
- * Mappls gives coordinates only to the server (cloud app) key.
+ * Mappls place search: suggestions come from the browser-key search plugin, and
+ * a picked place's point from `/api/v1/geo/place` (only the server key gets it).
  */
 export function createMapplsPlaceSearch(
   apiKey: string,

@@ -5,9 +5,8 @@ import type { GeoProvider, LatLng } from '@/lib/geo/types';
 import { NoAttribution } from '@/components/map/map-attribution';
 
 /**
- * Everything one map provider supplies; one setting picks them together. A
- * provider lives in its own folder under `components/map/providers/<name>/`
- * and registers its definition from that folder's `index.tsx`.
+ * Everything one map provider supplies; one setting picks them together.
+ * Each provider registers this from `components/map/providers/<name>/index.tsx`.
  */
 export interface MapProviderDef {
   name: string;
@@ -79,9 +78,8 @@ export function getRegisteredProviders(): string[] {
 }
 
 /**
- * The deployment's provider (`VITE_MAP_PROVIDER`). An unknown name, or a
- * provider whose own settings check fails, fails closed: the map shows its
- * error and search returns nothing, never another provider's places.
+ * The deployment's provider (`VITE_MAP_PROVIDER`). An unknown or misconfigured
+ * provider fails closed: the map shows an error and search returns nothing.
  */
 export function getActiveProvider(): MapProviderDef {
   const name = activeMapProviderName();

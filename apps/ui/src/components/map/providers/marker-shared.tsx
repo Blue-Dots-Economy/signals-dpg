@@ -3,9 +3,8 @@ import { getRuntimeEnv } from '@/lib/runtime-env';
 import { getIconForDomain } from '../domain-icons';
 import type { DomainCount } from '../cluster-breakdown';
 
-// Popup zIndex. Runtime-env so it can be raised per deploy (config.js) without
-// a rebuild; default 1,000,000, which a cluster only reaches near a million
-// pins. Read at render, not module load, so a late config.js still applies.
+// Popup zIndex, from runtime env so a deploy can raise it without a rebuild.
+// Read at render, not module load, so a late config.js still applies.
 const DEFAULT_POPUP_Z_INDEX = 1_000_000;
 export function resolvePopupZIndex(): number {
   const n = Number(getRuntimeEnv('VITE_MAP_POPUP_Z_INDEX'));
@@ -25,9 +24,8 @@ function resolveClusterZoomAnimMs(): number {
 export const CLUSTER_ZOOM_ANIM_MS = resolveClusterZoomAnimMs();
 
 /**
- * Resolves a CSS custom property to an rgb/hex string for the generated
- * cluster HTML. The theme stores `--primary` as `oklch(...)`; a canvas
- * `fillStyle` round-trip normalizes it.
+ * Resolves a CSS custom property to an rgb/hex string for the cluster HTML,
+ * since the theme stores colours as `oklch(...)`.
  */
 export function resolveThemeColor(varName: string, fallback: string): string {
   if (typeof document === 'undefined') return fallback;
@@ -52,9 +50,8 @@ function bubbleSize(count: number): number {
 }
 
 /**
- * The cluster bubble: the total in a `--primary` circle and, for several
- * domains, a row of per-domain chips. `offsetY` shifts it for providers that
- * anchor marker content bottom-centre.
+ * The cluster bubble: the total in a circle plus per-domain chips. `offsetY`
+ * shifts it for providers that anchor markers bottom-centre.
  */
 export function ClusterBubble({
   count,

@@ -126,8 +126,7 @@ const noActivation = (_marker: MapMarker) => {};
 
 /**
  * Which pin popup or same-spot bubble is open, shared by the map providers.
- * With `showPopup` off no pin opens and a same-spot click goes to
- * `onSpotGroupSelect`; a `closePopupNonce` change closes everything.
+ * With `showPopup` off, same-spot clicks go to `onSpotGroupSelect`.
  */
 export function useMarkerPopupState({
   showPopup,
@@ -206,9 +205,8 @@ export function MobilePopupOverlay({
 }
 
 /**
- * Moves the camera with `moveTo` when `initialViewSet` and the centre or zoom
- * changed, or when `focusNonce` changed (an explicit recenter, which snaps
- * back even if the user has since panned away).
+ * Moves the camera when the centre or zoom changes after the first view, or
+ * when `focusNonce` changes (an explicit recenter, even after the user panned).
  */
 export function useRecenter(
   view: { center: [number, number]; zoom: number; initialViewSet: boolean; focusNonce?: number },

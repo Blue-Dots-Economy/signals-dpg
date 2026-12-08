@@ -1,7 +1,6 @@
 /**
- * The attribution under the suggestion list, which Google's and Mappls' terms
- * require. Each provider supplies its own content from its folder; text stays
- * in English because it stands in for the provider's logo.
+ * The provider attribution under the suggestion list, required by its terms.
+ * Text stays in English because it stands in for the provider's logo.
  */
 export function AttributionLine({
   children,
