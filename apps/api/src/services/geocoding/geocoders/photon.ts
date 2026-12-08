@@ -34,11 +34,8 @@ interface PhotonFeature {
 const COARSE_PHOTON_TYPES = new Set(['country', 'state']);
 
 /**
- * Pure: the first usable Photon feature → coords. Exported for testing.
- *
- * With no `country` this is `parsePhotonFeatures`. With a country it is the
- * first feature inside that country and finer than state level. The country
- * check is required because older Photon servers ignore `countrycode`.
+ * Pure: the first usable Photon feature → coords. With a country, the first feature
+ * inside it and finer than state level (older Photon servers ignore `countrycode`).
  */
 export function pickPhotonFeature(json: unknown, country?: string): Coordinates | null {
   if (!country) return parsePhotonFeatures(json);
@@ -54,8 +51,7 @@ export function pickPhotonFeature(json: unknown, country?: string): Coordinates 
 }
 
 /**
- * Pure: the Photon request URL. Exported for testing. With a country it adds
- * `countrycode` and asks for a few results, so the backstop filter in
+ * Pure: the Photon request URL. With a country it asks for a few results so
  * `pickPhotonFeature` still has an in-country match to fall back on.
  */
 export function buildPhotonUrl(query: string, baseUrl: string, country?: string): string {

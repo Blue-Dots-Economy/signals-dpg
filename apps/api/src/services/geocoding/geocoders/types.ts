@@ -7,8 +7,7 @@ export interface Geocoder {
   name: string;
   /**
    * A place, or null for a definitive not-found (cached). Throws on transient
-   * errors (HTTP, bad status, timeout), which are not cached, and
-   * `GeoConfigError` on a misconfigured provider.
+   * errors (not cached), and `GeoConfigError` on a misconfigured provider.
    */
   geocode(query: string, opts: { country?: string; timeoutMs?: number }): Promise<ResolvedPlace | null>;
 }

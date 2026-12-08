@@ -69,8 +69,7 @@ export function mapplsPrecision(level: string | undefined): PlacePrecision {
  * Pure: a Mappls geocode response → place, or null for a not-found (no match,
  * or too coarse).
  *
- * @throws {GeoConfigError} A match without coordinates: the key lacks the
- *   coordinates add-on.
+ * @throws {GeoConfigError} A match without coordinates (key lacks the add-on).
  */
 export function pickMapplsPlace(json: unknown, query: string): ResolvedPlace | null {
   const raw = (json as { copResults?: MapplsGeocodeResult | MapplsGeocodeResult[] })?.copResults;

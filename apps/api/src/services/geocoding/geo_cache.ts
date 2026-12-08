@@ -16,8 +16,7 @@ export function normalizeGeoKey(query: string): string {
 // docs/superpowers/specs/2026-07-07-pii-location-jitter-design.md.
 /**
  * Redis key for a resolved place: `geo:place:v3:<provider>:<scope><normalized query>`.
- * The provider is part of the key, so switching provider never serves another
- * provider's points. `<scope>` is `<COUNTRY>:` when geocoding is restricted to a
+ * `<scope>` is `<COUNTRY>:` when geocoding is restricted to a
  * country, so enabling the restriction does not serve foreign points cached
  * before it.
  */
@@ -85,9 +84,8 @@ export function buildPlaceRefCacheKey(provider: string, ref: string): string {
 }
 
 /**
- * The cached point of a provider place id: the point, null for a cached
- * not-found, or undefined on a miss. A TTL of 0 skips that kind of entry; a
- * Redis error is logged and read as a miss.
+ * The cached point of a provider place id: null for a cached not-found, undefined
+ * on a miss. A Redis error is logged and read as a miss.
  */
 export async function getCachedPlaceRef(
   provider: string,
@@ -108,9 +106,8 @@ export async function getCachedPlaceRef(
 }
 
 /**
- * Stores the point of a provider place id, or a not-found marker for null,
- * with the matching TTL (0 stores nothing). A Redis error is logged, never
- * thrown.
+ * Stores the point of a provider place id, or a not-found marker for null (TTL 0
+ * stores nothing). A Redis error is logged, never thrown.
  */
 export async function setCachedPlaceRef(
   provider: string,

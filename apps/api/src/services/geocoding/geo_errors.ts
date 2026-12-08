@@ -1,16 +1,14 @@
 /**
- * The geocoding provider is misconfigured (key refused, or a plan that returns
- * no coordinates). Never cached, never retried, logged as an error, and never
- * reported as a not-found.
+ * The geocoding provider is misconfigured (key refused, or no coordinates).
+ * Never cached or retried, logged as an error, never reported as a not-found.
  */
 export class GeoConfigError extends Error {
   override name = 'GeoConfigError';
 }
 
 /**
- * The provider's hourly/daily transaction limit is spent (Mappls answers 403).
- * Never cached, never retried (it won't succeed before the limit resets),
- * logged as a warning.
+ * The provider's transaction limit is spent (Mappls answers 403).
+ * Never cached or retried before the limit resets; logged as a warning.
  */
 export class GeoQuotaError extends Error {
   override name = 'GeoQuotaError';
@@ -30,9 +28,8 @@ export function describeGeoError(err: unknown): GeoErrorCause {
 }
 
 /**
- * The log level for an unavailable geocoding outcome: a misconfiguration is an
- * error, a spent provider quota a warning, anything else (timeouts, outages,
- * our own cap) info.
+ * The log level for an unavailable geocoding outcome: misconfiguration is error,
+ * spent provider quota warn, anything else info.
  */
 export function geoFailureLogLevel(reason: string): 'error' | 'warn' | 'info' {
   if (reason === 'config_error') return 'error';

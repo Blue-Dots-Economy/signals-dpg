@@ -38,9 +38,8 @@ function unavailable(request: FastifyRequest, reason: string, err?: unknown): Fa
 }
 
 /**
- * Admits one provider call for the signed-in caller: the per-user minute limit,
- * then the `place` daily budget when `GEO_PLACE_DAILY_CAP` is set. Both fail
- * open on a Redis outage, as the other geocoding caps do.
+ * Admits one provider call: per-user minute limit, then the `place` daily cap
+ * when set. Both fail open on a Redis outage.
  */
 async function admit(request: FastifyRequest): Promise<Fail | null> {
   const caller = request.user?.id ?? request.service_client_id ?? request.ip;
@@ -81,12 +80,8 @@ const NOT_ALLOWED: Fail = {
 const NOT_FOUND: Fail = { status: 404, error: 'LOCATION_NOT_RESOLVED', message: 'No place with this id' };
 
 /**
- * The point of a place picked in the browser's place search, for providers
- * whose suggestions carry only a place id (Mappls). The lookup needs the
- * server key, so it runs here: browser sessions only (an `x-api-key` or
- * client-credentials caller is refused), rate-limited per user
- * and capped per day. Points and not-founds are cached; a cache hit costs no
- * provider call and counts against no limit.
+ * Resolves a place id from the browser's place search (Mappls) to a point with the
+ * server key. Browser sessions only; rate-limited and capped, cache hits are free.
  */
 export const geo_place: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({

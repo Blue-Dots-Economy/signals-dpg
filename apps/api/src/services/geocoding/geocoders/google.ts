@@ -23,10 +23,8 @@ interface GoogleGeocodeResult {
 }
 
 /**
- * Result types too coarse to stand in for a participant's address. With
- * `components=country:XX`, Google answers an unknown place with the country or
- * state centroid instead of ZERO_RESULTS, so a result that is only one of
- * these types is treated as not found.
+ * Result types too coarse for an address. With a country filter Google answers an
+ * unknown place with a country/state centroid, so these count as not found.
  */
 const COARSE_GOOGLE_TYPES = new Set(['country', 'administrative_area_level_1', 'political']);
 
@@ -42,11 +40,8 @@ function googleResultCountry(r: GoogleGeocodeResult): string | undefined {
 }
 
 /**
- * Pure: the first usable Google result → coords. Exported for testing.
- *
- * With no `country` this is `parseGoogleGeocode`. With a country it is the
- * first result inside that country and finer than state level, backing up the
- * request's `components` filter.
+ * Pure: the first usable Google result → coords. With a country, the first result
+ * inside it and finer than state level, backing up the `components` filter.
  */
 export function pickGoogleResult(json: unknown, country?: string): Coordinates | null {
   if (!country) return parseGoogleGeocode(json);

@@ -436,9 +436,8 @@ export function resolveGeocoderSettings(env: {
 
 export const GeocodingSecretsSchema = z
   .object({
-    // Server geocoding provider. Unset keeps the old rule (Google when
-    // GOOGLE_GEOCODING_API_KEY is set, else Photon) for one release.
-    // Checked against the registered geocoders at API startup.
+    // Server geocoding provider, checked at API startup. Unset keeps the old
+    // rule (Google when GOOGLE_GEOCODING_API_KEY is set, else Photon) for one release.
     MAP_PROVIDER: z.preprocess(blankToUndefined, z.string().trim().optional()),
     MAP_PROVIDER_API_KEY: z.preprocess(blankToUndefined, z.string().trim().optional()),
     MAP_GEOCODER_URL: z.preprocess(blankToUndefined, z.string().trim().optional()),
