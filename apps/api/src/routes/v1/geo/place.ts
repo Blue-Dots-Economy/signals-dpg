@@ -4,7 +4,7 @@ import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { auth_middleware } from '@api/plugins/auth/auth_middleware';
 import { geocodingConfig } from '@/config';
 import { getCachedPlaceRef, setCachedPlaceRef } from '@/services/geocoding/geo_cache';
-import { describeGeoError, GeoConfigError, GeoQuotaError } from '@/services/geocoding/geo_errors';
+import { describeGeoError, geoFailureLogLevel, GeoConfigError, GeoQuotaError } from '@/services/geocoding/geo_errors';
 import { assertWithinDailyCap, SpendCapError } from '@/services/geocoding/geo_resolver';
 import { placeWithMappls } from '@/services/geocoding/geocoders/mappls';
 import { incrWithinWindow } from '@/utils/rate_window';
@@ -23,7 +23,7 @@ const RequestErrorResponse = ErrorResponse.extend({
 type Fail = { status: 403 | 404 | 429 | 503; error: string; message: string };
 
 function unavailable(request: FastifyRequest, reason: string, err?: unknown): Fail {
-  request.log[reason === 'config_error' ? 'error' : reason === 'quota' ? 'warn' : 'info'](
+  request.log[geoFailureLogLevel(reason)](
     {
       operation: 'geo.place',
       status: err === undefined ? 'skipped' : 'failure',

@@ -28,3 +28,14 @@ export function describeGeoError(err: unknown): GeoErrorCause {
     ? { error: err.message, error_type: err.name }
     : { error: String(err), error_type: typeof err };
 }
+
+/**
+ * The log level for an unavailable geocoding outcome: a misconfiguration is an
+ * error, a spent provider quota a warning, anything else (timeouts, outages,
+ * our own cap) info.
+ */
+export function geoFailureLogLevel(reason: string): 'error' | 'warn' | 'info' {
+  if (reason === 'config_error') return 'error';
+  if (reason === 'quota') return 'warn';
+  return 'info';
+}
