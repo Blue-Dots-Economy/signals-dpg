@@ -219,20 +219,13 @@ export function assertCreateTestOtpSafe(
 }
 
 export const NotificationSecretsSchema = z.object({
+  // notification-service base URL. Signals posts every notification to its
+  // /v1/notify endpoint as an event, authenticated with a client_credentials
+  // bearer token for the Keycloak service client (KEYCLOAK_API_CLIENT_ID /
+  // KEYCLOAK_API_CLIENT_SECRET). Sender identity and all copy are
+  // notification-service config.
   NOTIFICATION_SERVICE_ENDPOINT: z.string().optional(),
-  NOTIFICATION_SERVICE_KEY_ID: z.string().optional(),
-  NOTIFICATION_SERVICE_SECRET: z.string().optional(),
-  SMS_TEMPLATE_ID: z.string().optional(),
-  // Mounted sms.properties override, layered over the bundled defaults and
-  // under the network/brand files.
-  SMS_MESSAGES_PATH: z.string().optional(),
-  // Sender for API emails. Under Gmail SMTP the notification-service sends as
-  // the authenticated account instead, so this mainly applies to SES.
-  NOTIFICATION_FROM_EMAIL: z.string().optional(),
-  // Defaults to NOTIFICATION_FROM_EMAIL.
-  NOTIFICATION_REPLY_TO: z.string().optional(),
-  // Base URL for email CTA links when UI_HOST_BINDINGS has no host for the
-  // recipient's domain.
+  // Base URL for the generic /auth/login CTA in action emails.
   FRONTEND_BASE_URL: z.string().optional(),
   // Host -> "network/domain" map; must be identical to the string the UI
   // ingress uses for VITE_SERVED_BINDINGS. Inverted at boot so an email CTA
@@ -249,9 +242,6 @@ export const NotificationSecretsSchema = z.object({
   // those alongside.
   SUPPORT_ATTACHMENT_MAX_TOTAL_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
   SUPPORT_ATTACHMENT_MAX_FILES: z.coerce.number().int().positive().default(3),
-  // Mounted override of the bundled email messages file. A bad or missing file
-  // never breaks email: the loader falls back per key with warnings.
-  EMAIL_MESSAGES_PATH: z.string().optional(),
 });
 
 export const MatchScoreSecretsSchema = z.object({

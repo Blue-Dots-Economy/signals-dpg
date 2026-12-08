@@ -1,16 +1,11 @@
 /**
- * Action-email copy classification by group (connect | apply) and recipient
- * role (seeker | provider). The copy itself is in the email messages files,
- * looked up via `actionCaseId`.
+ * Recipient-role classification for action notifications (seeker | provider).
+ * The copy itself is notification-service template content; Signals sends the
+ * true action type and the recipient's domain id, and NS policies choose the
+ * template. This role feeds the counterparty-name lookup.
  */
 
-export type CopyGroup = 'connect' | 'apply';
 export type RecipientRole = 'seeker' | 'provider';
-
-export function resolveCopyGroup(actionType: string): CopyGroup {
-  // Every non-connect action type uses the "apply" copy.
-  return actionType === 'connect' ? 'connect' : 'apply';
-}
 
 /**
  * Domains that get "provider" copy across networks; every other domain gets
