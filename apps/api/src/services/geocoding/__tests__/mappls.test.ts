@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   mapplsPrecision,
-  parseMapplsPlaceDetails,
   pickMapplsPlace,
-  placeWithMappls,
   resolveWithMappls,
 } from '../geocoders/mappls';
 import { GeoConfigError, GeoQuotaError } from '../geo_errors';
@@ -133,58 +131,5 @@ describe('resolveWithMappls', () => {
     const err = await resolveWithMappls('x', 'k').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(GeoConfigError);
-  });
-});
-
-describe('placeWithMappls', () => {
-  it('returns the point of an eLoc', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(response(200, { eloc: 'JX73JJ', latitude: 28.5445, longitude: 77.2677 }));
-    vi.stubGlobal('fetch', fetchMock);
-    expect(await placeWithMappls('JX73JJ', 'k')).toEqual({ lat: 28.5445, lng: 77.2677 });
-    expect(String(fetchMock.mock.calls[0][0])).toContain(
-      'https://place.mappls.com/O2O/entity/place-details/JX73JJ?',
-    );
-  });
-
-  it('is null for an unknown or invalid eLoc', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(204)));
-    expect(await placeWithMappls('ZZZZZ9', 'k')).toBeNull();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(400, { message: 'Invalid eloc' })));
-    expect(await placeWithMappls('abc', 'k')).toBeNull();
-  });
-
-  it('cancels the unread body of a 204, 400 or 404', async () => {
-    for (const status of [204, 400, 404]) {
-      const res = response(status, { message: 'Invalid eloc' });
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
-      await placeWithMappls('abc', 'k');
-      expect(res.body.cancel).toHaveBeenCalled();
-    }
-  });
-
-  it('throws on a 400 that does not name the eLoc, and cancels the body', async () => {
-    for (const body of [{ message: 'Bad request' }, null]) {
-      const res = response(400, body);
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
-      const err = await placeWithMappls('JX73JJ', 'k').catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(Error);
-      expect(err).not.toBeInstanceOf(GeoConfigError);
-      expect(res.body.cancel).toHaveBeenCalled();
-    }
-  });
-
-  it('tolerates a failing body cancel', async () => {
-    const res = response(204);
-    res.body.cancel.mockRejectedValue(new Error('locked'));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
-    expect(await placeWithMappls('abc', 'k')).toBeNull();
-  });
-
-  it('throws GeoConfigError when coordinates are restricted', () => {
-    expect(() => parseMapplsPlaceDetails({ eloc: 'JX73JJ', latitude: 'RESTRICTED' })).toThrow(
-      GeoConfigError,
-    );
   });
 });

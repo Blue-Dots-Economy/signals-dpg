@@ -1,6 +1,6 @@
 import { redis } from '@api/db/secondary/redis';
 import { geocodingConfig } from '@/config';
-import type { Coordinates, PlaceResolution, ResolvedPlace } from './geo_resolver';
+import type { PlaceResolution, ResolvedPlace } from './geo_resolver';
 
 /**
  * Normalize a place query so case/spacing variants share one cache entry:
@@ -74,53 +74,4 @@ export async function getCachedPlace(
   }
 
   return result;
-}
-
-type CacheLog = { warn: (obj: unknown, msg: string) => void };
-
-/** Redis key for the point of a provider place id: `geo:place-ref:v1:<provider>:<ref>`. */
-export function buildPlaceRefCacheKey(provider: string, ref: string): string {
-  return `geo:place-ref:v1:${provider}:${ref}`;
-}
-
-/**
- * The cached point of a provider place id: null for a cached not-found, undefined
- * on a miss. A Redis error is logged and read as a miss.
- */
-export async function getCachedPlaceRef(
-  provider: string,
-  ref: string,
-  log: CacheLog,
-): Promise<Coordinates | null | undefined> {
-  const foundTtl = geocodingConfig.cache_ttl_seconds;
-  const notFoundTtl = geocodingConfig.cache_negative_ttl_seconds;
-  if (foundTtl <= 0 && notFoundTtl <= 0) return undefined;
-  try {
-    const cached = await redis.get(buildPlaceRefCacheKey(provider, ref));
-    if (cached === GEO_NEGATIVE_SENTINEL) return notFoundTtl > 0 ? null : undefined;
-    if (cached !== null && foundTtl > 0) return JSON.parse(cached) as Coordinates;
-  } catch (err) {
-    log.warn({ err }, 'geo place cache read failed; looking up live');
-  }
-  return undefined;
-}
-
-/**
- * Stores the point of a provider place id, or a not-found marker for null (TTL 0
- * stores nothing). A Redis error is logged, never thrown.
- */
-export async function setCachedPlaceRef(
-  provider: string,
-  ref: string,
-  point: Coordinates | null,
-  log: CacheLog,
-): Promise<void> {
-  const ttl = point ? geocodingConfig.cache_ttl_seconds : geocodingConfig.cache_negative_ttl_seconds;
-  if (ttl <= 0) return;
-  try {
-    const value = point ? JSON.stringify(point) : GEO_NEGATIVE_SENTINEL;
-    await redis.set(buildPlaceRefCacheKey(provider, ref), value, 'EX', ttl);
-  } catch (err) {
-    log.warn({ err }, 'geo place cache write failed');
-  }
 }

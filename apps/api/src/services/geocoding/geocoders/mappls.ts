@@ -1,9 +1,8 @@
-import type { Coordinates, PlacePrecision, ResolvedPlace } from '../geo_resolver';
+import type { PlacePrecision, ResolvedPlace } from '../geo_resolver';
 import { GeoConfigError, GeoQuotaError } from '../geo_errors';
 import { requestInit, requireApiKey, type GeocoderDef } from './types';
 
 const GEOCODE_URL = 'https://search.mappls.com/search/address/geocode';
-const PLACE_DETAILS_URL = 'https://place.mappls.com/O2O/entity/place-details';
 
 /** Levels too coarse to stand in for an address, as for Photon and Google. */
 const COARSE_MAPPLS_LEVELS = new Set(['state', 'country']);
@@ -51,13 +50,6 @@ async function assertKeyAccepted(res: Response, api: string): Promise<void> {
       throw new GeoConfigError(`mappls ${api}: key refused (${body?.error})`);
     }
   }
-}
-
-/** Whether a 400 from place details says the eLoc itself is unknown or invalid. */
-async function isUnknownEloc(res: Response): Promise<boolean> {
-  const body = (await res.clone().json().catch(() => null)) as { error?: unknown; message?: unknown } | null;
-  const text = [body?.error, body?.message].filter((v) => typeof v === 'string').join(' ');
-  return /eloc|place/i.test(text) && /invalid|unknown|not\s*found/i.test(text);
 }
 
 /** Pure: the Mappls precision for a geocode level. */
@@ -110,46 +102,6 @@ export async function resolveWithMappls(
     throw new Error(`mappls geocode http ${res.status}`);
   }
   return pickMapplsPlace(await res.json(), query);
-}
-
-/**
- * Pure: a Mappls place-details response → point.
- *
- * @throws {GeoConfigError} The place has no coordinates: the key lacks the
- *   coordinates add-on.
- */
-export function parseMapplsPlaceDetails(json: unknown): Coordinates {
-  const d = json as { latitude?: unknown; longitude?: unknown };
-  const lat = toNumber(d?.latitude);
-  const lng = toNumber(d?.longitude);
-  if (lat === undefined || lng === undefined) {
-    throw new GeoConfigError('mappls place details returned no coordinates');
-  }
-  return { lat, lng };
-}
-
-/**
- * The point of a picked suggestion, or null when the eLoc is unknown. Throws on
- * transient errors, including a 400 that does not name the eLoc as invalid.
- *
- * @throws {GeoConfigError} The key is refused or returns no coordinates.
- */
-export async function placeWithMappls(
-  ref: string,
-  apiKey: string,
-  timeoutMs?: number,
-): Promise<Coordinates | null> {
-  const url = new URL(`${PLACE_DETAILS_URL}/${encodeURIComponent(ref)}`);
-  url.searchParams.set('access_token', apiKey);
-  const res = await fetch(url, requestInit(timeoutMs));
-  await assertKeyAccepted(res, 'place details');
-  if (res.status === 204 || !res.ok) {
-    const unknown = res.status === 400 && (await isUnknownEloc(res));
-    await discardBody(res);
-    if (res.status === 204 || res.status === 404 || unknown) return null;
-    throw new Error(`mappls place details http ${res.status}`);
-  }
-  return parseMapplsPlaceDetails(await res.json());
 }
 
 /**
