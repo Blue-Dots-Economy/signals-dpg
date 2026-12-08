@@ -221,10 +221,10 @@ MAP_PROVIDER_API_KEY=your-server-key
 ```
 
 Mappls (MapmyIndia, India only). It needs two Mappls apps: a **Web
-Application** key for the browser (the map and the official search plugin),
-and a **Cloud Application** key with coordinates enabled for the server. The
-point of a picked address comes from the API, so the cloud key never reaches
-the browser.
+Application** key for the browser (the map, the search plugin, and the point
+of a picked address through the plugin's `getPinDetails`), and a **Cloud
+Application** key for the server, which geocodes addresses typed without
+picking a suggestion.
 
 ```dotenv
 VITE_MAP_PROVIDER=mappls
@@ -233,9 +233,10 @@ MAP_PROVIDER=mappls
 MAP_PROVIDER_API_KEY=your-mappls-cloud-app-key
 ```
 
-Before deploying, ask Mappls to enable geocoding (coordinates) on the cloud
-application; it is not on by default. Without it, address lookups fail with a
-logged `config_error` (never stored as "not found").
+Before deploying, ask Mappls to enable coordinates on both applications (Place
+Details on the web application, Geocode on the cloud application); they are
+not on by default. Without them a picked or typed address gets no point, and
+the server logs a `config_error` (never stored as "not found").
 
 The old names `VITE_GOOGLE_MAPS_API_KEY`, `GOOGLE_GEOCODING_API_KEY`,
 `VITE_PHOTON_URL` and `PHOTON_URL` still work for one release.
