@@ -63,9 +63,8 @@ declare global {
 const loading = new Map<string, Promise<MapplsNamespace>>();
 
 /**
- * Adds the script at `url` once per page and resolves when `isReady` holds.
- * The map SDK and the search plugin share the `mappls` global, so each waits
- * for its own part rather than for the global.
+ * Adds the script at `url` once per page and resolves when `isReady` holds,
+ * since the map SDK and search plugin share the `mappls` global.
  */
 function loadOnce(url: string, isReady: (m: MapplsNamespace | undefined) => boolean): Promise<MapplsNamespace> {
   if (isReady(window.mappls)) return Promise.resolve(window.mappls as MapplsNamespace);

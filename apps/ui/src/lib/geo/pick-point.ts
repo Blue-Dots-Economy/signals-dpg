@@ -3,8 +3,7 @@ import type { GeoProvider, GeoSuggestion, LatLng } from './types';
 
 /**
  * The map point for a picked suggestion: its own coordinates, else the
- * provider's `resolve`. Null when neither gives a point. Rethrows
- * `GeoConfigError`, which is a configuration fault, not a not-found.
+ * provider's `resolve`, else null. Rethrows `GeoConfigError` (a config fault).
  */
 export function pickPoint(
   provider: GeoProvider,
