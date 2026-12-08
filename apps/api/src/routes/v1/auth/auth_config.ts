@@ -1,6 +1,6 @@
 import z from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { apiConfig, authConfig, keycloakConfig } from '@/config';
+import { apiConfig, authConfig, keycloakConfig, ssoConfig } from '@/config';
 
 const KeycloakPublicConfig = z.object({
   /** Browser-facing Keycloak base URL. */
@@ -10,6 +10,9 @@ const KeycloakPublicConfig = z.object({
   clientId: z.string(),
 });
 
+const EXTERNAL_APPLY_ACTION_TYPE = 'apply';
+
+const ExternalApplyConfig = z.object({ actionType: z.string(), urlTemplate: z.string() });
 const AuthConfigResponse = z.object({
   selfSignupAllowed: z.boolean(),
   loginChannels: z.array(z.enum(['email', 'phone'])),
@@ -25,6 +28,8 @@ const AuthConfigResponse = z.object({
   keycloak: KeycloakPublicConfig.nullable(),
   /** False: the UI tells a minor to send or accept one request at a time (#917). */
   minorBulkActionsEnabled: z.boolean(),
+  /** Partner-portal Apply redirect (SSO_NCS_APPLY_URL_TEMPLATE); null = in-app. */
+  externalApply: ExternalApplyConfig.nullable(),
 });
 
 /**
@@ -59,6 +64,12 @@ export const auth_config: FastifyPluginAsyncZod = async function (fastify) {
               }
             : null,
         minorBulkActionsEnabled: apiConfig.minor_bulk_actions_enabled,
+        externalApply: ssoConfig.ncs.apply_url_template
+          ? {
+              actionType: EXTERNAL_APPLY_ACTION_TYPE,
+              urlTemplate: ssoConfig.ncs.apply_url_template,
+            }
+          : null,
       });
     },
   });

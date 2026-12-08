@@ -66,7 +66,8 @@ const FetchItemsSchemaBase = z.object({
 
   // Facet filter; each value is a scalar or a `string[]`. buildWhereClause
   // applies every entry as `item_state ->> field = ANY(...)`, restricted to
-  // declared, non-private fields (`resolveAllowedFacetFields`).
+  // declared, non-private fields (`resolveAllowedFacetFields`) and, where the
+  // schema marks any, to `filterable: true` fields (infra#57).
   item_state: z.record(z.string(), z.unknown()).optional(),
   item_latitude: z.coerce.number().optional(),
   item_longitude: z.coerce.number().optional(),

@@ -64,7 +64,7 @@ import {
   computeOpenActionItemIds,
 } from '@/lib/profile-actions';
 import type { TFunction } from 'i18next';
-import { getEnumFilterFieldsForDomains } from '@/lib/enum-filters';
+import { filterOptionLabel, getEnumFilterFieldsForDomains } from '@/lib/enum-filters';
 import {
   deriveBrowseParams,
   anchorItemIdForTarget,
@@ -123,6 +123,7 @@ import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
 import { GuardianOtpPurpose } from '@/components/consent/u18/guardian-otp-purpose';
 import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
+import { useExternalApply } from '@/lib/external-apply';
 
 type TriggerAction = Parameters<React.ComponentProps<typeof ActionHandler>['children']>[0];
 
@@ -1167,6 +1168,18 @@ export function HomePage() {
     });
   }, [singleDomainList.items, singleDomainList.sortApplied, localProfileItemIds, browseCoords]);
 
+  // Same target lookup as onActionSubmit below.
+  const externalApply = useExternalApply(!!user);
+  const resolveExternalUrl = React.useCallback(
+    (type: string, targetItemId: string) => {
+      const target =
+        singleDomainItems.find((i) => i.item_id === targetItemId) ??
+        (mapDetailItem?.item_id === targetItemId ? mapDetailItem : undefined);
+      return externalApply(type, target?.item_state);
+    },
+    [externalApply, singleDomainItems, mapDetailItem]
+  );
+
   // Bottom sentinel advances the paged fetch; the server already orders
   // nearest-first. Passing the non-memoized `fetchNextPage` is safe (the
   // sentinel reads it through a ref).
@@ -1399,6 +1412,18 @@ export function HomePage() {
     [selectedDomain, singleDomainItems, search, activeFieldFilters, enumFilterFields, listDiscover],
   );
 
+  // Translated option labels (e.g. a boolean's Yes/No) for the applied chips.
+  const facetOptionLabels = React.useMemo(
+    () =>
+      Object.fromEntries(
+        enumFilterFields.flatMap((f) =>
+          f.optionLabels
+            ? [[f.key, Object.fromEntries(f.options.map((o) => [o, filterOptionLabel(f, o, t)]))]]
+            : [],
+        ),
+      ),
+    [enumFilterFields, t],
+  );
   // Every facet the queried domain will honour, key → label. Feeds both the
   // chips and the stale-facet prune, so they agree. Mirrors the server's
   // allowlist (declared + non-private), not the panel's enum-only set.
@@ -1456,6 +1481,7 @@ export function HomePage() {
     // params, and only this handler rewrites them.
     setFieldFilters: handleMapFieldsChange,
     fieldLabels: facetFieldLabels,
+    optionLabels: facetOptionLabels,
     area,
     setArea,
   });
@@ -2087,6 +2113,7 @@ export function HomePage() {
         />
       )}
       <ActionHandler
+          resolveExternalUrl={resolveExternalUrl}
           // Minor on a guardian-gated domain: confirm before the guardian OTP
           // is dispatched (the server issues it on the first submit).
           guardianConfirmRequired={

@@ -4,6 +4,7 @@ import { getNotificationClient } from '@/utils/notificationClient';
 import { getInstanceDefaultNetwork } from '../email/dispatch_email';
 import { renderSmsPreview, type SmsTemplateIndex } from './sms_templates';
 import { getSmsTemplates } from './templates';
+import { maskPhone } from '@/utils/pii_log';
 
 /**
  * Central SMS sender. Posts `{ channel: 'sms', template_id, variables }` to
@@ -17,12 +18,6 @@ import { getSmsTemplates } from './templates';
  */
 
 export type SmsPriority = 'realtime' | 'other';
-
-/** Masks a phone to its last 4 digits. Never put a raw phone in a log-bound string. */
-function maskPhone(to: string): string {
-  const tail = to.replace(/\D/g, '').slice(-4);
-  return tail ? `****${tail}` : '****';
-}
 
 /**
  * Keeps only the template's declared `vars` and reports declared keys the

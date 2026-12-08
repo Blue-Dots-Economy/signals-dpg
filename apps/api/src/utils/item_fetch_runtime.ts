@@ -1,6 +1,13 @@
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
+import {
+  expandFilterValues,
+  getFilterFieldEntries,
+  resolveRangeBuckets,
+  type FilterFieldEntry,
+  type RangeFilterBucket,
+} from '@dpg/schemas';
 import { decryptItemPrivate } from './item_decrypt';
 import { getNetworkConfigById } from '@/network_configs';
 import { splitLngRange } from '@/utils/lng_chunks';
@@ -21,7 +28,9 @@ export type ItemFetchFilters = {
   /**
    * Per-field facet filter; a scalar is treated as a one-element array.
    * Only declared, non-private fields are applied; others are dropped
-   * silently so a caller cannot enumerate private values.
+   * silently so a caller cannot enumerate private values. infra#57
+   * `filterable` markers narrow and extend this (see
+   * `resolveAllowedFacetFields` below).
    * Design: docs/architecture/api-fetch-native-filters.md
    */
   item_state?: Record<string, unknown>;
@@ -84,14 +93,15 @@ const itemResponseColumns = {
 /**
  * Fields a caller may facet-filter on for a network/domain: every declared
  * item-schema property that is not `private: true`, read from network config,
- * never from the request. The private check is the enumeration guard.
+ * never from the request. infra#57: narrowed to `filterable: true` fields when
+ * the schema marks any. The private check is the enumeration guard.
  * Fails closed: an unknown network/domain or config error yields an empty set.
  */
 async function resolveAllowedFacetFields(
   networkId: string,
   domain: string
-): Promise<Set<string>> {
-  const allowed = new Set<string>();
+): Promise<Map<string, FilterFieldEntry>> {
+  const allowed = new Map<string, FilterFieldEntry>();
 
   let networkConfig;
   try {
@@ -106,17 +116,9 @@ async function resolveAllowedFacetFields(
   }
 
   for (const schema of Object.values(domainConfig.item_schemas)) {
-    const properties = (schema as { properties?: unknown }).properties;
-    if (!properties || typeof properties !== 'object') continue;
-
-    for (const [field, definition] of Object.entries(
-      properties as Record<string, unknown>
-    )) {
-      if (!definition || typeof definition !== 'object') continue;
-      const declared = definition as { private?: unknown };
-      if (declared.private !== true) {
-        allowed.add(field);
-      }
+    // First item_type to declare a field wins.
+    for (const entry of getFilterFieldEntries(schema)) {
+      if (!allowed.has(entry.field)) allowed.set(entry.field, entry);
     }
   }
 
@@ -143,6 +145,25 @@ async function hasSearchIndexRows(
     ? (result as Array<{ has_rows: boolean }>)
     : ((result as { rows?: Array<{ has_rows: boolean }> }).rows ?? []);
   return rows[0]?.has_rows === true;
+}
+
+// CASE, not AND: Postgres may run the cast before the type check.
+function numericStateField(field: string) {
+  return sql`(CASE WHEN jsonb_typeof(${items.item_state} -> ${field}) = 'number' THEN (${items.item_state} ->> ${field})::numeric END)`;
+}
+
+/**
+ * Item's [minField, maxField] overlaps the bucket. Both fields must be set:
+ * an item missing either is left out even for an open bucket ("25+ LPA").
+ */
+function rangeOverlapClause(minField: string, maxField: string, bucket: RangeFilterBucket) {
+  const parts = [
+    sql`${numericStateField(minField)} IS NOT NULL`,
+    sql`${numericStateField(maxField)} IS NOT NULL`,
+    ...(bucket.max === undefined ? [] : [sql`${numericStateField(minField)} <= ${bucket.max}`]),
+    ...(bucket.min === undefined ? [] : [sql`${numericStateField(maxField)} >= ${bucket.min}`]),
+  ];
+  return sql`(${sql.join(parts, sql.raw(' AND '))})`;
 }
 
 async function buildWhereClause(
@@ -192,25 +213,43 @@ async function buildWhereClause(
         filters.item_domain
       );
 
-      for (const [field, values] of facetEntries) {
-        if (!allowedFacetFields.has(field)) {
+      for (const [field, requestedValues] of facetEntries) {
+        const entry = allowedFacetFields.get(field);
+        if (!entry) {
           log?.debug(
             {
               item_network: filters.item_network,
               item_domain: filters.item_domain,
               field,
             },
-            'Dropping item_state facet filter: field is not declared and non-private for this domain'
+            'Dropping item_state facet filter: field is not a declared, non-private filter field for this domain'
           );
           continue;
         }
 
-        if (values.length === 0) {
+        if (requestedValues.length === 0) {
           // An explicit empty value set matches nothing — distinct from
           // "field not present", which applies no restriction at all.
           conditions.push(sql`false`);
           continue;
         }
+
+        const { range } = entry;
+        if (range) {
+          // Values are bucket labels; undeclared labels match nothing.
+          const buckets = resolveRangeBuckets(range, requestedValues);
+          conditions.push(
+            buckets.length === 0
+              ? sql`false`
+              : sql`(${sql.join(
+                  buckets.map((bucket) => rangeOverlapClause(field, range.maxField, bucket)),
+                  sql.raw(' OR ')
+                )})`
+          );
+          continue;
+        }
+
+        const values = expandFilterValues(entry, requestedValues);
 
         const valuesArrayLiteral = sql.join(
           values.map((value) => sql`${value}`),

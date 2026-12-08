@@ -60,4 +60,14 @@ export {
 export * from './u18_consent';
 export * from './geo/resolve';
 export * from './geo/place';
+export {
+  hasFilterableMarkers,
+  getFilterFieldEntries,
+  isBooleanProperty,
+  expandFilterValues,
+  resolveRangeBuckets,
+  type FilterFieldEntry,
+  type RangeFilter,
+  type RangeFilterBucket,
+} from './filter_fields';
 export default z;

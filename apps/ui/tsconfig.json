@@ -36,6 +36,9 @@
       "@dpg/schemas/phone_rules": [
         "../../packages/schemas/src/phone_rules"
       ],
+      "@dpg/schemas/filter_fields": [
+        "../../packages/schemas/src/filter_fields"
+      ],
       "@dpg/*": [
         "../../packages/*/src"
       ]

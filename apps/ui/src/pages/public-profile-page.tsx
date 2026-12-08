@@ -40,6 +40,7 @@ import { ThemeModeToggle } from '@/components/layout/theme-mode-toggle';
 import { UserMenu } from '@/components/auth/user-menu';
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useExternalApply } from '@/lib/external-apply';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -202,6 +203,12 @@ function ProfileActionRow({
     recalculate,
   } = useMatchScore({ localItem: activeItem, networkItem: item });
 
+  const externalApply = useExternalApply(!!user);
+  const resolveExternalUrl = React.useCallback(
+    (type: string) => externalApply(type, item.item_state),
+    [externalApply, item.item_state],
+  );
+
   const actions = React.useMemo(
     () => getActionsForDomain(net, activeItem?.item_domain ?? '', viewedDomain),
     [net, activeItem?.item_domain, viewedDomain],
@@ -316,6 +323,7 @@ function ProfileActionRow({
     <>
       <ActionHandler
         onActionSubmit={onActionSubmit}
+        resolveExternalUrl={resolveExternalUrl}
         // Confirm before the guardian OTP only for a minor whose active
         // profile's domain requires guardian consent.
         guardianConfirmRequired={
