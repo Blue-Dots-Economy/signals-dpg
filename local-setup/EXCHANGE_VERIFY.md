@@ -1,0 +1,494 @@
+# Verify two connected exchanges locally
+
+Checks the exchange layer between two local Blue Dots stacks: the handshake,
+signed messages, suspend, re-admit and remove (R1.2), and records shared across
+exchanges through signals-search (R1.3).
+
+| Stack | Compose project | Exchange | Front door |
+|---|---|---|---|
+| A | `signals-dpg` | `exchange-a.local` | `https://exchange-a.local`, host port `8443` |
+| B | `signals-dpg-b` | `exchange-b.local` | `https://exchange-b.local`, host port `8444` |
+
+```mermaid
+sequenceDiagram
+  participant A as Exchange A
+  participant B as Exchange B
+  Note over A: 2–3. register, publish
+  Note over B: 2–3. register, publish
+  A->>B: 5–6. verify, admit B
+  B->>A: 5–6. verify, admit A
+  A->>B: 8. signed discover
+  B->>A: ACK signed by B
+```
+
+## Before you start
+
+| Need | Where it is set up |
+|---|---|
+| Both stacks running | `LOCAL_SETUP.md` §8.1 |
+| For steps 12–16: signals-search on both stacks, the Adapter keys `A_KEY` and `B_KEY`, Keycloak and Mailpit on A | `LOCAL_SETUP.md` §8.4 |
+
+Run every command from `signals-dpg/local-setup`, in one terminal: the
+shortcuts in step 1 exist only in the shell that defines them.
+
+## 1. Shortcuts
+
+The handshake is run by `handshake.py`, each exchange's operator tool, in the
+`exchange-handshake` container of its stack. Each command starts the container,
+runs once and removes it. `handshake.py` uses its own stack's Vault, registry
+and signals API, and reaches the other exchange only through that exchange's
+front door.
+
+```bash
+# B <compose args>: a compose command for stack B
+B() { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
+
+# HA <command>: run handshake.py as exchange A
+HA() { docker compose -f docker-compose.exchange.yml run --rm exchange-handshake "$@"; }
+
+# HB <command>: run handshake.py as exchange B
+HB() { B run --rm exchange-handshake "$@"; }
+```
+
+Defining them runs nothing. `"$@"` is replaced by the words after the shortcut,
+so always call them with a command: `HA register`, not `HA`.
+
+| Command | What it does |
+|---|---|
+| `register` | Adds this exchange to its own registry: its id, its public signing key (from Vault) and one schema row per item schema signals serves |
+| `publish` | Signs and writes what the front door serves: descriptor, public keys, schema list and the schemas |
+| `verify` | Fetches the other exchange's documents and checks them; changes nothing |
+| `admit` | Approves the other exchange in this registry, one direction per run |
+| `list` | Shows the exchanges this registry trusts |
+| `suspend` | Withdraws one direction; with none left, the other exchange's messages are rejected |
+| `remove` | Deletes the other exchange from this registry |
+| `refresh` | Re-reads an admitted exchange's documents, e.g. after a key change |
+
+Every command prints one JSON line with its `result`, and appends it to
+`/var/log/exchange/handshake.log` in the stack's `exchange-handshake-log` volume.
+
+Each step below shows the shortcut and the same command in full.
+
+## 2. Register each exchange
+
+Adds each exchange's own entry and schema rows to its own registry.
+
+```bash
+HA register
+HB register
+```
+
+In full:
+
+```bash
+docker compose -f docker-compose.exchange.yml run --rm exchange-handshake register
+docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake register
+```
+
+Expected (A; B shows `exchange-b.local`):
+
+```
+registered exchange-a.local
+  signing key id 1-<uuid>
+  bluedots:blue_dot.provider.job_posting_1.0: https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
+  bluedots:blue_dot.seeker.profile_1.0: https://exchange-a.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml
+{"time": "…", "command": "register", "exchangeId": "exchange-a.local", "result": "ok"}
+```
+
+Running it again prints `exchange-a.local is already registered` and adds nothing.
+
+## 3. Publish each exchange
+
+Signs each exchange's descriptor with its Vault key and writes the files its
+front door serves.
+
+```bash
+HA publish
+HB publish
+```
+
+In full:
+
+```bash
+docker compose -f docker-compose.exchange.yml run --rm exchange-handshake publish
+docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake publish
+```
+
+Expected (A):
+
+```
+  schema https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
+  schema https://exchange-a.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml
+exchange-a.local: descriptor written at revision 1
+  descriptor  /srv/pub/.well-known/exchange
+  keys        /srv/pub/.well-known/jwks.json
+  packs       /srv/pub/.well-known/schema-packs.json (2)
+  key         1-<uuid>
+```
+
+Each run raises the revision by one.
+
+## 4. Look at what an exchange publishes (optional)
+
+What the other exchange fetches in steps 5 and 6, seen from your machine:
+
+```bash
+# Copy the shared CA out of its volume, so curl can check the front door's certificate
+docker run --rm -v bluedots-exchange-tls:/tls:ro alpine:3.20 cat /tls/ca/ca.crt > /tmp/bluedots-ca.crt
+
+# A's signed descriptor; --resolve sends exchange-a.local to A's front door port on this machine
+curl -s --cacert /tmp/bluedots-ca.crt --resolve exchange-a.local:8443:127.0.0.1 \
+  https://exchange-a.local:8443/.well-known/exchange
+
+# The list of schemas A publishes, and one schema
+curl -s --cacert /tmp/bluedots-ca.crt --resolve exchange-a.local:8443:127.0.0.1 \
+  https://exchange-a.local:8443/.well-known/schema-packs.json
+curl -s --cacert /tmp/bluedots-ca.crt --resolve exchange-a.local:8443:127.0.0.1 \
+  https://exchange-a.local:8443/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
+```
+
+For B: replace `exchange-a.local:8443` with `exchange-b.local:8444` in both places
+on each line.
+
+## 5. Verify the other exchange
+
+Each side fetches the other's documents and checks the signature and status.
+Nothing is written.
+
+```bash
+HA verify --network-id exchange-b.local     # A checks B
+HB verify --network-id exchange-a.local     # B checks A
+```
+
+In full:
+
+```bash
+docker compose -f docker-compose.exchange.yml run --rm exchange-handshake verify --network-id exchange-b.local
+docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake verify --network-id exchange-a.local
+```
+
+Expected (A checking B):
+
+```
+verified exchange-b.local at revision 1, status Active
+  discovery  https://exchange-b.local/discover
+  keys       1 published
+  packs      2 at https://exchange-b.local/.well-known/schema-packs.json
+    https://exchange-b.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
+    https://exchange-b.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml
+```
+
+## 6. Admit each other
+
+`admit` is the approval: each Operator decides, in their own registry, to trust
+the other exchange. A connection works only after both sides have admitted each
+other. Each run records one direction:
+
+| Direction | Meaning, run on A for B |
+|---|---|
+| `source` | A may copy B's records (used by the sync job, R1.4) |
+| `requester` | B may send A requests for A's records |
+
+`--schema-packs all` covers every item type the other side publishes today; list
+pack URLs, comma-separated, to cover fewer.
+
+### 6.1 A admits B
+
+```bash
+HA admit --network-id exchange-b.local --direction source    --schema-packs all
+HA admit --network-id exchange-b.local --direction requester --schema-packs all
+```
+
+In full:
+
+```bash
+docker compose -f docker-compose.exchange.yml run --rm exchange-handshake admit --network-id exchange-b.local --direction source --schema-packs all
+docker compose -f docker-compose.exchange.yml run --rm exchange-handshake admit --network-id exchange-b.local --direction requester --schema-packs all
+```
+
+Expected:
+
+```
+all: 2 pack(s) exchange-b.local publishes today
+admitted exchange-b.local as source at revision 1, covering 2 pack(s); filed under 1-<uuid>
+all: 2 pack(s) exchange-b.local publishes today
+admitted exchange-b.local as requester at revision 1, covering 2 pack(s); filed under 1-<uuid>
+```
+
+### 6.2 B admits A
+
+```bash
+HB admit --network-id exchange-a.local --direction source    --schema-packs all
+HB admit --network-id exchange-a.local --direction requester --schema-packs all
+```
+
+In full:
+
+```bash
+docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake admit --network-id exchange-a.local --direction source --schema-packs all
+docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake admit --network-id exchange-a.local --direction requester --schema-packs all
+```
+
+## 7. Check the connection
+
+```bash
+HA list     # exchanges A trusts
+HB list     # exchanges B trusts
+```
+
+In full:
+
+```bash
+docker compose -f docker-compose.exchange.yml run --rm exchange-handshake list
+docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake list
+```
+
+Expected:
+
+```
+exchange-b.local	active	source,requester      (HA list)
+exchange-a.local	active	source,requester      (HB list)
+```
+
+Everything A's registry holds about B (entry, signing key, agreement):
+
+```bash
+curl -s -X POST localhost:8094/api/v1/Participant/search -H 'Content-Type: application/json' \
+  -d '{"filters":{"participantId":{"eq":"exchange-b.local"}}}'
+```
+
+## 8. Send signed messages
+
+Wait one minute after step 6: each adapter caches registry lookups for 60 seconds.
+
+A to B:
+
+```bash
+# A sample discover from A to B, asking for job postings
+J=../../bluedots-exchange/exchange-adapter/deploy/exchange/test/discover-a-to-b.json
+
+# Give it to A's adapter; A signs it and sends it to https://exchange-b.local/discover
+curl -s -X POST localhost:8092/exchange/v1/caller/discover -H 'Content-Type: application/json' -d @$J
+```
+
+Expected: `{"message":{"ack":{"status":"ACK"}}}`. B checked A's signature against
+A's entry in B's registry, passed the message on and answered with an ACK signed
+by B.
+
+| Where | Command | Shows |
+|---|---|---|
+| B's front door | `docker logs exchange-b-edge \| grep discover` | The call from A |
+| What B passed on | `docker logs exchange-b-stub-upstream` | The message B's receiver forwarded |
+
+B to A:
+
+```bash
+# Same message with the two exchange ids swapped
+sed -e 's/exchange-a\.local/X/g' -e 's/exchange-b\.local/exchange-a.local/g' -e 's/X/exchange-b.local/g' $J > /tmp/b-to-a.json
+
+# Give it to B's adapter; B signs it and sends it to https://exchange-a.local/discover
+curl -s -X POST localhost:8093/exchange/v1/caller/discover -H 'Content-Type: application/json' -d @/tmp/b-to-a.json
+```
+
+## 9. Suspend, re-admit and remove
+
+Each row changes B's decision about A, then checks it by sending the A to B
+message from step 8 again. Wait one minute after each change (the 60-second
+cache).
+
+| Row | Command (run on B) | A to B message gets |
+|---|---|---|
+| 1. Suspend A | `HB suspend --network-id exchange-a.local --direction requester`, then `HB suspend --network-id exchange-a.local --direction source` | `NACK`, `AUT_KEY_EXPIRED_OR_REVOKED`. B also purges A's copied records: `docker logs exchange-b-stub-upstream \| grep DELETE` |
+| 2. Admit A again | Both `HB admit` lines of step 6.2 | `ACK` |
+| 3. Narrow the agreement | `HB admit --network-id exchange-a.local --direction requester --schema-packs https://exchange-b.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` | `AUT_UNAUTHORIZED_ACTION`: A asks for job postings, now outside the agreement |
+| 4. Remove A | `HB remove --network-id exchange-a.local` | `AUT_SUBSCRIBER_NOT_FOUND`; purge as in row 1 |
+| 5. Back to connected | Both `HB admit` lines of step 6.2 | `ACK` |
+
+In full, replace `HB` with
+`docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake`.
+
+## 10. Record a schema mapping (optional)
+
+Both stacks serve the same signals schemas, so no mapping is needed here. To
+record one, place a JSONata mapping file (`jsonmapper` format) in
+`exchange-adapter/deploy/exchange/mappings/exchange-a.local/`, then admit B as a
+source again with `--map <B's schema> <A's schema> <mapping file URL>`:
+
+```bash
+HA admit --network-id exchange-b.local --direction source --schema-packs all \
+  --map https://exchange-b.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml \
+        https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml \
+        https://exchange-a.local/mappings/exchange-b.local/job_posting_1.0.yaml
+```
+
+The registry search in step 7 then shows `schemaMappings` under
+`federationRole.source`. The mapping is recorded only; the sync job applies it
+(R1.4).
+
+## 11. All handshake checks in one run
+
+`run.sh` repeats steps 2 to 10 by itself, in both stacks. It then signs test
+messages as A, with A's key from A's Vault, and sends them to B's adapter. It
+checks the ACK and each rejection: tampered, unsigned, expired, unknown key,
+outside the agreement, suspended, removed. It stops at the first failure.
+
+```bash
+cd <parent>/bluedots-exchange/exchange-adapter
+./deploy/exchange/test/run.sh           # about 5 minutes; ends with "== all checks passed"
+QUICK=1 ./deploy/exchange/test/run.sh   # signature checks only
+```
+
+## Records across exchanges (signals-search, R1.3)
+
+Steps 12–16 check what R1.3 added to signals-search: the sync discover that
+gives another exchange this exchange's shareable records, `/v1/publish` that
+stores records copied from another exchange, discover over local records and
+copies, and the purge. In R1.3 the adapter does not call these yet; the sync job
+in R1.4 will. Here you make the same calls by hand: A is the source, B stores
+A's records as copies.
+
+```mermaid
+sequenceDiagram
+  participant SA as signals-search A
+  participant You
+  participant SB as signals-search B
+  Note over SA: 12. job posting created in A's portal
+  You->>SA: 13. sync discover (A's Adapter key)
+  SA->>You: A's live records, public fields only
+  You->>SB: 14. publish as copies from exchange-a.local
+  Note over SB: worker indexes the copies
+  You->>SB: 15. discover: B's records + A's copies
+  You->>SB: 16. remove A: copies purged
+```
+
+Set the two Adapter keys from `LOCAL_SETUP.md` §8.4 in this terminal:
+
+```bash
+A_KEY=<A's exchange-adapter key>
+B_KEY=<B's exchange-adapter key>
+```
+
+## 12. Create a job posting in A's portal
+
+| Step | Action |
+|---|---|
+| 1 | Open http://localhost:5173 (A's portal) and sign in with an email address; the code arrives in Mailpit, http://localhost:8025 |
+| 2 | Create a job posting (provider) and publish it, so it is live |
+
+Check that A holds a live job posting:
+
+```bash
+docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT item_id, lifecycle_status FROM items WHERE item_type = '"'"'job_posting_1.0'"'"'"'
+```
+
+## 13. Sync: read A's shareable records
+
+The call B's sync job makes to A in R1.4. Only A's Adapter key may make it.
+
+```bash
+SYNC='{"context":{"messageId":"m1","networkId":"blue_dot","domain":"provider","itemType":"job_posting_1.0"},
+       "message":{"intent":{},"scope":{"purpose":"sync"}}}'
+curl -s -X POST localhost:3100/v1/discover -H "x-api-key: $A_KEY" -H 'content-type: application/json' \
+  -d "$SYNC" > /tmp/a-sync.json
+python3 -m json.tool /tmp/a-sync.json
+```
+
+Expected: `message.items` lists A's live job postings with `"exchange_id":
+"exchange-a.local"`. `item_state` holds public fields only, for example `role`,
+`title`, `positions`, `natureOfJob`, `jobProviderName`. Private fields
+(`jobProviderLocation`, the hiring manager's name, phone and email) are not
+there.
+
+With B's key instead of A's, the answer is `FORBIDDEN_CALLER`: `only the
+Exchange Adapter may sync`.
+
+## 14. Publish: store A's records in B as copies
+
+The call B's sync job makes to its own signals-search in R1.4. Only B's Adapter
+key may make it.
+
+```bash
+# Turn the sync answer into a publish body: copies from exchange-a.local, kept for one hour
+python3 - <<'EOF' > /tmp/b-publish.json
+import json, uuid
+items = json.load(open('/tmp/a-sync.json'))['message']['items']
+for item in items:
+    item.pop('exchange_id', None)
+print(json.dumps({
+    'sourceExchangeId': 'exchange-a.local',
+    'syncRunId': str(uuid.uuid4()),
+    'ttlSeconds': 3600,
+    'complete': True,
+    'scope': {'item_network': 'blue_dot', 'item_domain': 'provider', 'item_type': 'job_posting_1.0'},
+    'records': items}))
+EOF
+
+curl -s -X POST localhost:3101/v1/publish -H "x-api-key: $B_KEY" -H 'content-type: application/json' \
+  -d @/tmp/b-publish.json
+```
+
+Expected: `{"accepted":1,"unchanged":0,"deleted":0,"rejected":[]}` (one per
+record). A body naming B itself as `sourceExchangeId` answers
+`PUBLISH_FROM_SELF`.
+
+The copies in B's database:
+
+```bash
+docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT exchange_id, item_id, expires_at FROM exchange_items"'
+```
+
+## 15. Discover on B: local records and A's copies (not yet verified)
+
+B's worker indexes each copy (embedding it) into `exchange_item_search`. Wait
+until the count matches step 14:
+
+```bash
+docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM exchange_item_search"'
+```
+
+Then discover as a user search would:
+
+```bash
+curl -s -X POST localhost:3101/v1/discover -H "x-api-key: $B_KEY" -H 'content-type: application/json' -d '{
+  "context":{"messageId":"m2","networkId":"blue_dot","domain":"provider","itemType":"job_posting_1.0"},
+  "message":{"intent":{}}}' | python3 -m json.tool
+```
+
+Expected: A's job posting in `message.items` with `"exchange_id":
+"exchange-a.local"`, and `meta.totalOther` counting A's copies (`totalLocal`:
+B's own records). Add `"includeOtherExchanges": false` to the request to leave
+the copies out.
+
+## 16. Purge: remove A on B deletes A's copies
+
+`remove` and `suspend --direction source` purge the other exchange's copies.
+Point B's handshake at B's signals-search with B's key for this command:
+
+```bash
+export EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100    # B's search, inside stack B
+export EXCHANGE_SIGNALS_SEARCH_API_KEY=$B_KEY
+HB remove --network-id exchange-a.local          # prints: purged exchange-a.local's records in signals-search
+unset EXCHANGE_SIGNALS_SEARCH_URL EXCHANGE_SIGNALS_SEARCH_API_KEY
+
+docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM exchange_items WHERE exchange_id = '"'"'exchange-a.local'"'"'"'
+# 0
+```
+
+The purge endpoint on its own: `curl -s -X DELETE
+localhost:3101/v1/exchanges/exchange-a.local/records -H "x-api-key: $B_KEY"`
+answers `{"deleted":<n>}`.
+
+Connect B to A again afterwards: both `HB admit` lines of step 6.2.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `error: the following arguments are required: command` | Shortcut called without a command, or its body run on its own | Define the shortcuts (step 1), then call one with a command: `HA register` |
+| `command not found: HA` or `B` | New terminal: shortcuts exist only in the shell that defined them | Define them again (step 1) |
+| `reaching the registry … Connection refused` | Registry still starting | Wait about a minute |
+| `run.sh: exchange-b-adapter is not running` | Stack B not running | `LOCAL_SETUP.md` §8.1 |
+| `ACK` right after suspend or remove | 60-second registry cache | Wait a minute and send again |
+| `register` fails: the registry did not store the key | Vault recreated with a new key | Reset in `LOCAL_SETUP.md` §8.5 |
+| `FORBIDDEN_CALLER` on sync, publish or purge | Key is not that stack's Adapter key | Use the key of the stack you call (`A_KEY` on 3100, `B_KEY` on 3101) |
+| `curl localhost:3100/health` (or `3101`) fails | signals-search not running on that stack | `LOCAL_SETUP.md` §8.4 |
