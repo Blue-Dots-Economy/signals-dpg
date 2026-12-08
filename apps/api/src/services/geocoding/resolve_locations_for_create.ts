@@ -4,9 +4,14 @@ import {
   buildLocationQueries,
 } from '@dpg/schemas';
 import { getNetworkConfigById } from '@/network_configs';
-import { resolveCoordinates } from './geo_resolver';
+import { resolvePlaceForCreate, type PlaceResolution } from './geo_resolver';
 
 type ItemLocation = { lat: number; lng: number; label?: string };
+
+type GeoLog = {
+  warn: (obj: unknown, msg: string) => void;
+  error?: (obj: unknown, msg: string) => void;
+};
 
 interface ResolveLocationsForCreateArgs {
   item_network: string;
@@ -15,30 +20,55 @@ interface ResolveLocationsForCreateArgs {
   item_state: Record<string, unknown>;
   /** Coordinates supplied by the caller (e.g. the UI resolved them client-side). */
   provided?: ItemLocation[];
-  /** Optional logger; a geocoding failure is warned and treated as "no coords". */
-  log?: { warn: (obj: unknown, msg: string) => void };
+  /** Optional logger; a geocoding failure is logged and treated as "no coords". */
+  log?: GeoLog;
+}
+
+/** Logs why an address got no coordinates, when that needs an operator's attention. */
+function logUnresolved(result: PlaceResolution, log?: GeoLog): void {
+  if (result.kind !== 'unavailable') return;
+  const fields = {
+    operation: 'geocode_for_create',
+    status: result.reason === 'spend_cap' ? 'skipped' : 'failure',
+    reason: result.reason,
+    ...result.cause,
+  };
+  if (result.reason === 'config_error') {
+    const msg = 'geocoder misconfigured; item created without coordinates';
+    if (log?.error) log.error(fields, msg);
+    else log?.warn(fields, msg);
+  } else if (result.reason === 'quota') {
+    log?.warn(fields, 'geocoder transaction limit reached; item created without coordinates');
+  } else if (result.reason === 'spend_cap') {
+    log?.warn(fields, 'geocode daily cap reached; item created without coordinates');
+  } else {
+    log?.warn(fields, 'geocoder unavailable; item created without coordinates');
+  }
 }
 
 /**
- * Geocode an item's primary location field from its (full) item_state.
- * Always resolves to the EXACT point for both private and public fields.
- * Best-effort: any failure → []. Caller decides how to treat an empty result.
+ * Geocodes an item's primary location field from its full item_state, to the
+ * exact point for both private and public fields. Any failure returns [].
  */
 export async function geocodeLocationsFromState(
   itemSchema: Record<string, unknown>,
   item_state: Record<string, unknown>,
-  log?: { warn: (obj: unknown, msg: string) => void },
+  log?: GeoLog,
 ): Promise<ItemLocation[]> {
   try {
     const { primary } = parseLocationFields(itemSchema);
-    // Always resolve to the EXACT point. Privacy for a PRIVATE field is applied
-    // downstream as a jitter at the storage choke point (item_service), so the
+    // A private field is jittered at storage time in item_service, so the
     // exact coordinate is never persisted.
     const queries = buildLocationQueries(item_state, primary);
     const out: ItemLocation[] = [];
     for (const { query, label } of queries) {
-      const coord = await resolveCoordinates(query);
-      if (coord) out.push(label ? { ...coord, label } : coord);
+      const result = await resolvePlaceForCreate(query); // NOSONAR typescript:S9382 — one at a time, so a bulk upload does not burst the provider
+      if (result.kind === 'found') {
+        const coord = result.place.point;
+        out.push(label ? { ...coord, label } : coord);
+      } else {
+        logUnresolved(result, log);
+      }
     }
     return out;
   } catch (err) {
@@ -48,16 +78,13 @@ export async function geocodeLocationsFromState(
 }
 
 /**
- * Resolves the coordinates to store for a NEW item from its address/location
- * field, when the caller supplied none. Shared by the public `/item/create`
- * route and the admin-participant onboarding path (`create_profile_item`) so
- * both store `item_locations` identically.
+ * Resolves the coordinates to store for a new item from its location field.
+ * Shared by `/item/create` and `create_profile_item` so both store
+ * `item_locations` identically.
  *
- * Rules (mirrors the original inline logic in create_item):
- *  - `provided` non-empty → used as-is (never geocoded over).
- *  - Private and public primary fields both geocode to their exact point; a
- *    private field is jittered at storage time.
- *  - Best-effort: any failure returns `provided ?? []` (item created without coords).
+ *  - A non-empty `provided` is used as-is, never geocoded over.
+ *  - Best-effort: any failure returns [] and the item is created without
+ *    coordinates.
  */
 export async function resolveLocationsForCreate(
   args: ResolveLocationsForCreateArgs,

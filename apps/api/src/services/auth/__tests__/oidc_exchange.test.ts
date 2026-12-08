@@ -28,6 +28,7 @@ const {
   newStateValue,
   refreshTokens,
   idTokenNonce,
+  idTokenSid,
   OidcExchangeError,
 } = await import('../oidc_exchange.js');
 
@@ -118,6 +119,20 @@ describe('URLs the BROWSER is sent to', () => {
     );
 
     expect(url.searchParams.has('prompt')).toBe(false);
+  });
+
+  it('adds kc_idp_hint only when an identity provider is named', () => {
+    const base = {
+      redirectUri: 'http://localhost:2742/api/v1/auth/session/callback',
+      state: 'st',
+      nonce: 'no',
+      challenge: 'ch',
+    };
+    expect(new URL(buildAuthorizeUrl(base)).searchParams.has('kc_idp_hint')).toBe(false);
+    const hinted = new URL(buildAuthorizeUrl({ ...base, idpHint: 'signals-sso' }));
+    expect(hinted.searchParams.get('kc_idp_hint')).toBe('signals-sso');
+    // The SSO path must not reintroduce `prompt` either (see the test above).
+    expect(hinted.searchParams.has('prompt')).toBe(false);
   });
 
   it('builds the end-session URL on the public issuer', () => {
@@ -296,6 +311,14 @@ describe('token requests', () => {
     expect(idTokenNonce('h.%%%.sig')).toBeNull();
     const noNonce = Buffer.from(JSON.stringify({ sub: 'x' })).toString('base64url');
     expect(idTokenNonce(`h.${noNonce}.sig`)).toBeNull();
+  });
+
+  it('reads the Keycloak session id out of an id token', async () => {
+    const claims = Buffer.from(JSON.stringify({ sid: 'kc-1', sub: 'x' })).toString('base64url');
+    expect(idTokenSid(`h.${claims}.sig`)).toBe('kc-1');
+    const noSid = Buffer.from(JSON.stringify({ sub: 'x' })).toString('base64url');
+    expect(idTokenSid(`h.${noSid}.sig`)).toBeNull();
+    expect(idTokenSid(undefined)).toBeNull();
   });
 
   it('rejects a 200 that carries no usable tokens', async () => {

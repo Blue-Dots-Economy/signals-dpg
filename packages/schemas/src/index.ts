@@ -16,6 +16,7 @@ export * from './aggregator/dashboard';
 export * from './item_state_privacy';
 export * from './item_state_masking';
 export * from './uri_fields';
+export * from './phone_rules';
 export {
   findMetricCategoryAsymmetries,
   getActionInteraction,
@@ -57,4 +58,15 @@ export {
   type LocationPoint,
 } from './location_fields';
 export * from './u18_consent';
+export * from './geo/resolve';
+export {
+  hasFilterableMarkers,
+  getFilterFieldEntries,
+  isBooleanProperty,
+  expandFilterValues,
+  resolveRangeBuckets,
+  type FilterFieldEntry,
+  type RangeFilter,
+  type RangeFilterBucket,
+} from './filter_fields';
 export default z;

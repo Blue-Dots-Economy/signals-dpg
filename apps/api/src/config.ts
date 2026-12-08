@@ -1,12 +1,18 @@
 import {
   assertCreateTestOtpSafe,
   assertKeycloakConfigured,
+  assertSsoConfigured,
+  parseSsoNcsMapping,
+  parseSsoProviders,
   parseKeycloakAcceptedClientIds,
   parseServedDomains,
   parseLoginChannels,
   parseUiHostBindings,
+  resolveGeocoderSettings,
 } from '@dpg/config';
 import { loadEnv } from '@/env';
+import { findGeocoder } from '@/services/geocoding/geocoders';
+import { createOidcKeys } from '@/services/auth/sso/oidc_keys';
 
 export const {
   instance,
@@ -20,13 +26,17 @@ export const {
   schemaRegistry,
   geocoding,
   signalsSearch,
+  sso,
 } = loadEnv();
 
-// Startup guard (D7): fail hard in prod, warn in dev, if CREATE_TEST_OTP is on.
+// Fails hard in production, warns elsewhere, if CREATE_TEST_OTP is on.
 assertCreateTestOtpSafe(instance.INSTANCE_ENV, auth.CREATE_TEST_OTP);
 
-// Startup guard: don't boot into a Keycloak mode we aren't configured for.
+// Refuses to boot without the required Keycloak settings.
 assertKeycloakConfigured(auth.AUTH_PROVIDER, keycloak);
+
+// Startup guard: an enabled SSO provider must have its secrets and Keycloak.
+assertSsoConfigured(auth.AUTH_PROVIDER, sso);
 
 export const apiConfig = {
   domain: api.API_DOMAIN,
@@ -39,6 +49,7 @@ export const apiConfig = {
   consent_support_email: networkRuntime.CONSENT_SUPPORT_EMAIL,
   allow_extra_schema_data: networkRuntime.ALLOW_EXTRA_SCHEMA_DATA,
   bulk_max_items: networkRuntime.BULK_MAX_ITEMS,
+  markers_max_limit: networkRuntime.MARKERS_MAX_LIMIT,
   export_max_rows: networkRuntime.EXPORT_MAX_ROWS,
   export_timezone: networkRuntime.EXPORT_TIMEZONE,
   export_rate_limit_per_hour: networkRuntime.EXPORT_RATE_LIMIT_PER_HOUR,
@@ -71,17 +82,14 @@ export const authConfig = {
   create_test_otp: auth.CREATE_TEST_OTP,
   allow_self_signup: auth.SELF_SIGNUP_MODE === 'allowed',
   login_channels: parseLoginChannels(auth.LOGIN_CHANNELS),
-  // Identity provider. Read this — never re-parse process.env.
+  /** Accepted phone countries from `PHONE_COUNTRIES`; the first is the default. */
+  phone_countries: auth.PHONE_COUNTRIES,
+  // Identity provider. Read this; never re-parse process.env.
   provider: auth.AUTH_PROVIDER,
-  /**
-   * Kept as a constant `true` rather than deleted outright: it reads as intent
-   * at ~20 call sites, and removing it would turn this change into a sprawling
-   * rename across files that have nothing else to do with #517. Its companion
-   * `betterauth_enabled` is gone with the provider it named.
-   */
+  /** Always `true`: Keycloak is the only provider. Kept because call sites read it. */
   keycloak_enabled: true,
   /**
-   * Acting-org authorisation source (§5.1). The header is sent in every mode;
+   * Acting-org authorisation source. The header selects the org in every mode;
    * this only decides whether it must fall inside the token's grant.
    */
   acting_org_source: auth.ACTING_ORG_SOURCE,
@@ -92,17 +100,14 @@ export const authConfig = {
 };
 
 /**
- * Keycloak connection settings, with the two derived URLs the rest of the code
- * actually wants:
+ * Keycloak connection settings and the two derived URLs:
  *
  * - `issuer` is browser-facing and must equal the `iss` claim byte-for-byte.
- * - `internal_base_url` is what *this process* dials for JWKS / Admin REST; in
- *   containerised setups that is a service name, not the public hostname.
+ * - `internal_base_url` is what this process dials for JWKS / Admin REST; in
+ *   containers that is a service name, not the public hostname.
  *
- * Never empty in practice: `assertKeycloakConfigured` above has already
- * rejected a missing URL at boot, and Keycloak is the only provider (#517).
- * The `?? ''` fallbacks are there to satisfy the optional schema types, not
- * because a running instance can reach them.
+ * The `?? ''` fallbacks only satisfy the optional schema types:
+ * `assertKeycloakConfigured` rejects a missing URL at boot.
  */
 const keycloakBaseUrl = (keycloak.KEYCLOAK_BASE_URL ?? '').replace(/\/$/, '');
 const keycloakInternalBaseUrl = (
@@ -153,6 +158,45 @@ export const keycloakConfig = {
   clock_tolerance_seconds: keycloak.KEYCLOAK_CLOCK_TOLERANCE_SECONDS,
 };
 
+const ssoProviders = parseSsoProviders(sso.SSO_PROVIDERS);
+
+/**
+ * Partner-portal SSO (docs/superpowers/specs/2026-09-24-external-idp-bridge-ncs-sso-design.md).
+ * `enabled` false ⇒ every /api/v1/auth/sso route answers 404.
+ * assertSsoConfigured above has already rejected an enabled provider with
+ * missing secrets, so the non-null assertions below hold whenever it is on.
+ */
+export const ssoConfig = {
+  enabled: ssoProviders.length > 0,
+  providers: ssoProviders,
+  oidc: {
+    signing_key_pem: sso.SSO_OIDC_SIGNING_KEY ?? '',
+    client_id: sso.SSO_OIDC_CLIENT_ID,
+    client_secret: sso.SSO_OIDC_CLIENT_SECRET ?? '',
+    /** Keycloak identity-provider alias; also the `kc_idp_hint` value. */
+    kc_alias: sso.SSO_OIDC_IDP_ALIAS,
+  },
+  ncs: {
+    base_url: (sso.SSO_NCS_BASE_URL ?? '').replace(/\/$/, ''),
+    client_id: sso.SSO_NCS_CLIENT_ID ?? '',
+    client_secret: sso.SSO_NCS_CLIENT_SECRET ?? '',
+    timeout_ms: sso.SSO_NCS_TIMEOUT_MS,
+    single_use_links: sso.SSO_NCS_SINGLE_USE_LINKS,
+    /** Null when Apply stays in-app. */
+    apply_url_template: sso.SSO_NCS_APPLY_URL_TEMPLATE.trim() || null,
+    /** Raw SSO_NCS_MAPPING, merged over ncs_bluedot_mapping.json at boot. */
+    mapping_raw: sso.SSO_NCS_MAPPING,
+    mapping: ssoProviders.includes('ncs')
+      ? parseSsoNcsMapping(sso.SSO_NCS_MAPPING)
+      : parseSsoNcsMapping('{}'),
+  },
+};
+
+// Parse the id_token signing key now, so a malformed SSO_OIDC_SIGNING_KEY
+// (wrong curve, broken PEM) stops the API at boot rather than turning every
+// SSO login into a 500 later. assertSsoConfigured only checks it is present.
+if (ssoConfig.enabled) createOidcKeys(ssoConfig.oidc.signing_key_pem);
+
 /**
  * Normalize a comma-separated email list: split on commas, trim, drop empties
  * and rejoin with ", " (a form nodemailer accepts for multiple addresses).
@@ -173,19 +217,25 @@ export const supportConfig = {
   fromEmail: notification.NOTIFICATION_FROM_EMAIL,
   // "Sub-domain link" surfaced in the support subject line.
   linkBaseUrl: notification.FRONTEND_BASE_URL,
-  // Display name for the "Team <name>" sign-off. No brand short-name is
-  // available synchronously in config (ServedDomainBinding carries only
-  // network/domain/key), so we use the instance name — no new env (#283).
+  // "Team <name>" sign-off. Uses the instance name because no brand short
+  // name is available synchronously in config.
   teamName: instance.INSTANCE_NAME,
-  // Attachment budget (#551). Also served to the UI so the form's own
-  // validation matches the server's.
+  // Attachment budget, also served to the UI so its validation matches.
   attachmentMaxTotalBytes: notification.SUPPORT_ATTACHMENT_MAX_TOTAL_BYTES,
   attachmentMaxFiles: notification.SUPPORT_ATTACHMENT_MAX_FILES,
 };
 
+// Refuses to boot on an invalid map provider setup. The warnings are logged by
+// `buildApp`, which is the first point a logger exists.
+const geocoder = resolveGeocoderSettings(geocoding);
+
+// An unknown or misconfigured provider stops startup.
+findGeocoder(geocoder);
+
 export const geocodingConfig = {
-  google_api_key: geocoding.GOOGLE_GEOCODING_API_KEY,
-  photon_url: geocoding.PHOTON_URL ?? 'https://photon.komoot.io',
+  provider: geocoder.provider,
+  api_key: geocoder.apiKey,
+  photon_url: geocoder.photonUrl,
   country: geocoding.GEOCODING_COUNTRY,
   boundary_path: geocoding.GEOCODING_BOUNDARY_PATH,
   jitter_min_meters: geocoding.PII_LOCATION_JITTER_MIN_METERS,
@@ -194,6 +244,11 @@ export const geocodingConfig = {
   cache_negative_ttl_seconds: geocoding.GEO_CACHE_NEGATIVE_TTL_SECONDS,
   retry_attempts: geocoding.GEO_RETRY_ATTEMPTS,
   retry_backoff_ms: geocoding.GEO_RETRY_BACKOFF_MS,
+  resolve_timeout_ms: geocoding.GEO_RESOLVE_TIMEOUT_MS,
+  resolve_daily_cap: geocoding.GEO_RESOLVE_DAILY_CAP,
+  resolve_client_ids: parseKeycloakAcceptedClientIds(geocoding.GEO_RESOLVE_CLIENT_IDS),
+  create_daily_cap: geocoding.GEO_CREATE_DAILY_CAP,
+  warnings: geocoder.warnings,
 };
 
 export const matchScoreConfig = {
@@ -206,25 +261,21 @@ export const matchScoreConfig = {
 };
 
 /**
- * Discover BFF -> signals-search (#203). Both fields optional and undefined
- * when unset — no consumer yet (Task 2); the eventual BFF falls back to the
- * native search path whenever either is missing, so absence must not crash
- * boot.
+ * Discover BFF -> signals-search. Both fields are optional: when either is
+ * unset the BFF uses the native item fetch, so absence must not crash boot.
  */
 export const signalsSearchConfig = {
   url: signalsSearch.SIGNALS_SEARCH_URL,
   api_key: signalsSearch.SIGNALS_SEARCH_API_KEY,
-  // Optional configured spatial radius (meters, #394). Undefined -> the
-  // discover BFF sends no distance_meters to signals-search (its own default
-  // applies) but still reports DEFAULT_SEARCH_DISTANCE_METERS.
+  // Optional spatial radius in metres. When unset the discover BFF sends none
+  // (signals-search's default applies) but reports DEFAULT_SEARCH_DISTANCE_METERS.
   distanceMeters: signalsSearch.SIGNALS_SEARCH_DISTANCE_METERS,
 };
 
 /**
- * Serve the OpenAPI spec + Scalar reference UI at /api/reference. Secure by
- * default: force-disabled when INSTANCE_ENV=production unless
- * API_REFERENCE_FORCE opts back in. The always-available reference is the
- * bluedots-docs site.
+ * Serve the OpenAPI spec and Scalar reference UI at /api/reference. Disabled
+ * when INSTANCE_ENV=production unless API_REFERENCE_FORCE is set; the
+ * published reference is the bluedots-docs site.
  */
 export const apiReferenceEnabled: boolean =
   api.API_REFERENCE_ENABLED &&

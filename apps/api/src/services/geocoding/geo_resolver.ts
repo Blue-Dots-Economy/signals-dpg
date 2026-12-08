@@ -1,210 +1,127 @@
+import { buildPlaceCacheKey, getCachedPlace } from './geo_cache';
+import { incrWithinWindow } from '@/utils/rate_window';
+import { GeoConfigError, GeoQuotaError, describeGeoError, type GeoErrorCause } from './geo_errors';
 import { geocodingConfig } from '@/config';
-import { getCachedCoordinates } from './geo_cache';
+import type { Geocoder } from './geocoders/types';
+import { geocoderNamed } from './geocoders';
+
+export type { Geocoder } from './geocoders/types';
+export {
+  parsePhotonFeatures,
+  pickPhotonFeature,
+  buildPhotonUrl,
+  photonPrecision,
+  pickPhotonPlace,
+} from './geocoders/photon';
+export {
+  parseGoogleGeocode,
+  pickGoogleResult,
+  buildGoogleGeocodeUrl,
+  googlePrecision,
+  pickGooglePlace,
+} from './geocoders/google';
 
 export interface Coordinates {
   lat: number;
   lng: number;
 }
 
-/** Pure: first valid Photon feature -> coords. Exported for testing. */
-export function parsePhotonFeatures(json: unknown): Coordinates | null {
-  const features =
-    (json as { features?: Array<{ geometry?: { coordinates?: [number, number] } }> })
-      ?.features ?? [];
-  for (const f of features) {
-    const coords = f.geometry?.coordinates;
-    if (coords && coords.length === 2) {
-      const [lng, lat] = coords;
-      if (typeof lat === 'number' && typeof lng === 'number') return { lat, lng };
-    }
-  }
-  return null;
+export type PlaceResolution =
+  | { kind: 'found'; place: ResolvedPlace }
+  | { kind: 'not_found' }
+  | {
+      kind: 'unavailable';
+      reason: 'provider_error' | 'timeout' | 'spend_cap' | 'config_error' | 'quota';
+      /** The provider error behind the outcome; unset for `spend_cap`. */
+      cause?: GeoErrorCause;
+    };
+
+/** Which caller's daily budget a live provider call counts against. */
+export type SpendBucket = 'resolve' | 'create';
+
+export interface ResolvePlaceOptions {
+  /** Per provider call. Unset means no timeout (item-creation behaviour). */
+  timeoutMs?: number;
+  /** Total tries per live lookup; defaults to `geocodingConfig.retry_attempts`. */
+  retryAttempts?: number;
+  /** When set, live provider calls through this caller are capped per UTC day. */
+  dailyCap?: number;
+  /** The counter `dailyCap` applies to; defaults to `resolve`. */
+  spendBucket?: SpendBucket;
 }
 
-interface PhotonFeature {
-  geometry?: { coordinates?: [number, number] };
-  properties?: { countrycode?: string; type?: string };
-}
+/** A caller's daily provider budget is spent. */
+export class SpendCapError extends Error {}
 
 /**
- * Photon feature types too coarse to stand in for an address (#788) — the same
- * rule as Google's: a country- or state-level answer is a not-found, not a pin.
- */
-const COARSE_PHOTON_TYPES = new Set(['country', 'state']);
-
-/**
- * Pure: the first usable Photon feature → coords. Exported for testing.
+ * Counts one live provider call against today's (UTC) budget for `bucket`.
+ * Each caller has its own counter, so one cannot use up another's budget.
  *
- * With no `country` this is exactly `parsePhotonFeatures`. With a country it is
- * the first feature inside that country and finer than state level. The
- * country check is mandatory, not a nicety: an older Photon server ignores the
- * `countrycode` request param and answers worldwide.
+ * @throws {SpendCapError} The bucket's budget for today is spent.
  */
-export function pickPhotonFeature(json: unknown, country?: string): Coordinates | null {
-  if (!country) return parsePhotonFeatures(json);
-  const features = (json as { features?: PhotonFeature[] })?.features ?? [];
-  for (const f of features) {
-    const p = f.properties ?? {};
-    if (p.countrycode?.toUpperCase() !== country) continue;
-    if (p.type && COARSE_PHOTON_TYPES.has(p.type)) continue;
-    const found = parsePhotonFeatures({ features: [f] });
-    if (found) return found;
+export async function assertWithinDailyCap(cap: number, bucket: SpendBucket): Promise<void> {
+  let count: number;
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    count = await incrWithinWindow(`geo:spend:${bucket}:${day}`, 86400);
+  } catch {
+    // The cap is cost control, not authz: a counter outage must not block lookups.
+    return;
   }
-  return null;
+  if (count > cap) throw new SpendCapError('geocode daily cap reached');
 }
 
-/**
- * Pure: the Photon request URL. Exported for testing. With a country it adds
- * `countrycode` and asks for a few results, so the backstop filter in
- * `pickPhotonFeature` still has an in-country match to fall back on.
- */
-export function buildPhotonUrl(query: string, baseUrl: string, country?: string): string {
-  const base = `${baseUrl.replace(/\/$/, '')}/api?q=${encodeURIComponent(query)}`;
-  return country ? `${base}&limit=5&countrycode=${country}` : `${base}&limit=1`;
-}
-
-/** Pure: first Google geocode result -> coords. Exported for testing. */
-export function parseGoogleGeocode(json: unknown): Coordinates | null {
-  const data = json as {
-    status?: string;
-    results?: Array<{ geometry?: { location?: { lat: number; lng: number } } }>;
-  };
-  if (data?.status !== 'OK') return null;
-  const loc = data.results?.[0]?.geometry?.location;
-  if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
-    return { lat: loc.lat, lng: loc.lng };
-  }
-  return null;
-}
-
-interface GoogleGeocodeResult {
-  geometry?: { location?: { lat: number; lng: number } };
-  types?: string[];
-  address_components?: Array<{ short_name?: string; types?: string[] }>;
-}
-
-/**
- * Result types too coarse to stand in for a participant's address (#785). With
- * `components=country:XX`, Google never answers ZERO_RESULTS for an unknown
- * place — "Component filtering returns a ZERO_RESULTS response only if you
- * provide filters that exclude each other" — it falls back to the country or
- * state centroid instead. Storing that would pin the participant hundreds of km
- * away, so a result that is ONLY one of these is treated as not found.
- */
-const COARSE_GOOGLE_TYPES = new Set(['country', 'administrative_area_level_1', 'political']);
-
-function isCoarseGoogleResult(r: GoogleGeocodeResult): boolean {
-  const types = r.types ?? [];
-  return types.length > 0 && types.every((t) => COARSE_GOOGLE_TYPES.has(t));
-}
-
-function googleResultCountry(r: GoogleGeocodeResult): string | undefined {
-  return r.address_components
-    ?.find((c) => c.types?.includes('country'))
-    ?.short_name?.toUpperCase();
-}
-
-/**
- * Pure: the first usable Google result → coords. Exported for testing.
- *
- * With no `country` this is exactly `parseGoogleGeocode` — the first result,
- * whatever it is. With a country it is the first result that is both inside
- * that country and finer than state level. The country check backs up the
- * `components` filter on the request rather than trusting it alone.
- */
-export function pickGoogleResult(json: unknown, country?: string): Coordinates | null {
-  if (!country) return parseGoogleGeocode(json);
-  const data = json as { status?: string; results?: GoogleGeocodeResult[] };
-  if (data?.status !== 'OK') return null;
-  for (const r of data.results ?? []) {
-    if (googleResultCountry(r) !== country || isCoarseGoogleResult(r)) continue;
-    const loc = r.geometry?.location;
-    if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
-      return { lat: loc.lat, lng: loc.lng };
-    }
-  }
-  return null;
-}
-
-/**
- * Pure: the Geocoding API request URL. Exported for testing. `components`
- * RESTRICTS results to the country; `region` would only bias them, which is
- * not enough to stop a larger foreign place with the same name winning.
- */
-export function buildGoogleGeocodeUrl(query: string, apiKey: string, country?: string): URL {
-  const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
-  url.searchParams.set('address', query);
-  url.searchParams.set('key', apiKey);
-  if (country) url.searchParams.set('components', `country:${country}`);
-  return url;
-}
-
-async function resolveWithGoogle(
-  query: string,
-  apiKey: string,
-  country?: string,
-): Promise<Coordinates | null> {
-  const res = await fetch(buildGoogleGeocodeUrl(query, apiKey, country));
-  if (!res.ok) throw new Error(`google geocode http ${res.status}`);
-  const json = await res.json();
-  const status = (json as { status?: string })?.status;
-  if (status === 'ZERO_RESULTS') return null; // definitive not-found → cacheable
-  if (status !== 'OK') throw new Error(`google geocode status ${status ?? 'unknown'}`); // transient → do not cache
-  // Every result foreign or too coarse is a definitive not-found too → cacheable.
-  return pickGoogleResult(json, country);
-}
-
-async function resolveWithPhoton(
-  query: string,
-  baseUrl: string,
-  country?: string,
-): Promise<Coordinates | null> {
-  const res = await fetch(buildPhotonUrl(query, baseUrl, country));
-  if (!res.ok) throw new Error(`photon http ${res.status}`);
-  // Every feature foreign or too coarse is a definitive not-found → cacheable.
-  return pickPhotonFeature(await res.json(), country);
+/** The geocoder for the deployment's `MAP_PROVIDER`, checked at startup. */
+export function getGeocoder(): Geocoder {
+  const def = geocoderNamed(geocodingConfig.provider);
+  if (!def) throw new GeoConfigError(`unknown MAP_PROVIDER "${geocodingConfig.provider}"`);
+  return def.create({
+    provider: geocodingConfig.provider,
+    apiKey: geocodingConfig.api_key,
+    photonUrl: geocodingConfig.photon_url,
+    warnings: [],
+  });
 }
 
 /** Dispatch to the configured provider. Returns null only on a definitive
- *  not-found; THROWS on transient/HTTP/network errors so the cache layer does
- *  not persist a negative for a place that merely failed to resolve this time. */
-async function resolveFromProvider(q: string): Promise<Coordinates | null> {
-  if (geocodingConfig.google_api_key) {
-    return resolveWithGoogle(q, geocodingConfig.google_api_key, geocodingConfig.country);
+ *  not-found; throws on transient/HTTP/network errors so the cache layer does
+ *  not persist a negative for a temporary failure. */
+async function resolveFromProvider(
+  geocoder: Geocoder,
+  q: string,
+  opts: ResolvePlaceOptions,
+): Promise<ResolvedPlace | null> {
+  if (opts.dailyCap !== undefined) {
+    await assertWithinDailyCap(opts.dailyCap, opts.spendBucket ?? 'resolve');
   }
-  return resolveWithPhoton(q, geocodingConfig.photon_url, geocodingConfig.country);
+  return geocoder.geocode(q, { country: geocodingConfig.country, timeoutMs: opts.timeoutMs });
 }
 
 const delay = (ms: number): Promise<void> =>
   ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 
 /**
- * One-shot (configurable) retry around a provider resolve. A provider THROWS
- * only on a TRANSIENT failure — an HTTP/network error or a soft rate-limit
- * status like OVER_QUERY_LIMIT — while a definitive not-found returns null.
- * Retrying only on a thrown error therefore targets exactly the transient
- * failures (e.g. the 429 burst a large bulk upload can trigger) and never
- * re-sends an address that genuinely does not resolve.
+ * Retries a provider resolve only when it throws, i.e. on transient failures
+ * such as a bulk upload's 429 burst; a definitive not-found (null) is never
+ * re-sent, nor is a spent daily budget.
  *
- * This is best-effort, NOT durable recovery: an item whose geocode fails every
- * attempt is created without coordinates and — since #398 removed the client
- * fallback — will not appear on the map until it is edited/re-saved. Because a
- * bulk upload's retries land within the same rate-limit window, a sustained 429
- * can still leave a row coordinate-less. Durable spaced-retry / backfill is
- * intentionally deferred; see the PR description.
+ * Best-effort only: an item whose geocode fails every attempt is created
+ * without coordinates and stays off the map until it is re-saved. Retries land
+ * in the same rate-limit window, so a sustained 429 can still cause this.
  */
-async function resolveFromProviderWithRetry(q: string): Promise<Coordinates | null> {
-  const attempts = Math.max(1, geocodingConfig.retry_attempts);
-  // One try per call, recursing after the backoff: tries are inherently
-  // sequential (each waits on the previous failure), so this is a chain, not a
-  // loop of awaits. After the last try the error propagates, so the cache layer
-  // treats it as best-effort (returns null, caches nothing → a later save
-  // retries live).
-  const attempt = async (n: number): Promise<Coordinates | null> => {
+async function resolveFromProviderWithRetry(
+  geocoder: Geocoder,
+  q: string,
+  opts: ResolvePlaceOptions,
+): Promise<ResolvedPlace | null> {
+  const attempts = Math.max(1, opts.retryAttempts ?? geocodingConfig.retry_attempts);
+  const attempt = async (n: number): Promise<ResolvedPlace | null> => {
     try {
-      return await resolveFromProvider(q);
+      return await resolveFromProvider(geocoder, q, opts);
     } catch (err) {
-      if (n >= attempts) throw err;
+      if (err instanceof SpendCapError || err instanceof GeoConfigError || err instanceof GeoQuotaError || n >= attempts) {
+        throw err;
+      }
       await delay(geocodingConfig.retry_backoff_ms);
       return attempt(n + 1);
     }
@@ -212,13 +129,81 @@ async function resolveFromProviderWithRetry(q: string): Promise<Coordinates | nu
   return attempt(1);
 }
 
+/** The live lookup (budget check and provider call), run on a cache miss. */
+async function lookupLive(
+  geocoder: Geocoder,
+  q: string,
+  opts: ResolvePlaceOptions,
+): Promise<PlaceResolution> {
+  try {
+    const place = await resolveFromProviderWithRetry(geocoder, q, opts);
+    if (!place) return { kind: 'not_found' };
+    return { kind: 'found', place: { ...place, label: place.label || q } };
+  } catch (err) {
+    if (err instanceof SpendCapError) return { kind: 'unavailable', reason: 'spend_cap' };
+    const cause = describeGeoError(err);
+    if (err instanceof GeoConfigError) return { kind: 'unavailable', reason: 'config_error', cause };
+    if (err instanceof GeoQuotaError) return { kind: 'unavailable', reason: 'quota', cause };
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      return { kind: 'unavailable', reason: 'timeout', cause };
+    }
+    return { kind: 'unavailable', reason: 'provider_error', cause };
+  }
+}
+
+const inFlight = new Map<string, Promise<PlaceResolution>>();
+
 /**
- * Server-side resolve of a composite address string to coordinates, cached in
- * Redis (#196). Google Geocoding when a key is configured, else Photon.
- * Returns null on any failure — callers must treat geocoding as best-effort.
+ * Resolves an address string to a place, cached in Redis, with the
+ * deployment's geocoder (`MAP_PROVIDER`). Never throws: a provider
+ * failure is an `unavailable` outcome and is not cached. Concurrent misses for
+ * the same query and options share one provider call.
+ */
+export async function resolvePlace(
+  query: string,
+  opts: ResolvePlaceOptions = {},
+): Promise<PlaceResolution> {
+  const q = query.trim();
+  if (!q) return { kind: 'not_found' };
+  // Options are part of the key: callers with different cap, timeout or retry
+  // settings must not share one provider call and its outcome.
+  const geocoder = getGeocoder();
+  const key = `${buildPlaceCacheKey(q, geocoder.name, geocodingConfig.country)}|${opts.dailyCap ?? ''}|${opts.spendBucket ?? ''}|${opts.timeoutMs ?? ''}|${opts.retryAttempts ?? ''}`;
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const pending = getCachedPlace(
+    q,
+    () => lookupLive(geocoder, q, opts),
+    geocoder.name,
+    geocodingConfig.country,
+  ).finally(() => inFlight.delete(key));
+  inFlight.set(key, pending);
+  return pending;
+}
+
+/**
+ * Resolves an address for item creation, counted against the `create` budget
+ * (`GEO_CREATE_DAILY_CAP`, unset = no cap). Never throws.
+ */
+export function resolvePlaceForCreate(query: string): Promise<PlaceResolution> {
+  const cap = geocodingConfig.create_daily_cap;
+  return resolvePlace(query, cap === undefined ? {} : { dailyCap: cap, spendBucket: 'create' });
+}
+
+/**
+ * Resolves a composite address string to coordinates. Returns null on any
+ * failure; callers must treat geocoding as best-effort.
  */
 export async function resolveCoordinates(query: string): Promise<Coordinates | null> {
-  const q = query.trim();
-  if (!q) return null;
-  return getCachedCoordinates(q, () => resolveFromProviderWithRetry(q), geocodingConfig.country);
+  const result = await resolvePlaceForCreate(query);
+  return result.kind === 'found' ? result.place.point : null;
 }
+
+export type PlacePrecision = 'postal_code' | 'locality' | 'city' | 'district';
+
+export interface ResolvedPlace {
+  point: Coordinates;
+  label: string;
+  precision: PlacePrecision;
+}
+

@@ -90,7 +90,9 @@ Current UI responsibilities:
 UI runtime envs:
 
 - `VITE_API_URL`: base URL of the API app
-- `VITE_MAP_PROVIDER`: active map provider, default `leaflet`
+- `VITE_MAP_PROVIDER`: active map provider (`leaflet`, `google-maps`, `mappls`), default `leaflet`
+- `VITE_MAP_PROVIDER_API_KEY`: browser key for `google-maps` / `mappls`
+- `VITE_MAP_TILES_URL` / `VITE_MAP_SEARCH_URL`: Leaflet tile and Photon servers (default: the public servers, with a console warning)
 - `VITE_GEOCODING_API_URL`: optional geocoding override
 
 ## Quick Start
@@ -165,7 +167,7 @@ SMS_TEMPLATE_ID=""
 # EXPORT_RATE_LIMIT_PER_HOUR=20
 
 # Max profiles a single user may hold (default 5). A network.json domain's
-# max_profiles_per_user overrides this per-domain.
+# profile_limits ({ live, total }) replaces this per-domain.
 MAX_PROFILES_PER_USER=5
 # XADD MAXLEN cap bounding the item-events Redis stream.
 INGEST_STREAM_MAXLEN=100000
