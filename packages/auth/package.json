@@ -17,12 +17,10 @@
   "license": "ISC",
   "packageManager": "pnpm@11.1.2",
   "devDependencies": {
-    "vitest": "^4.1.11",
-    "@vitest/coverage-v8": "^4.1.11"
+    "vitest": "^4.1.12",
+    "@vitest/coverage-v8": "^4.1.12"
   },
   "dependencies": {
-    "@better-auth/api-key": "~1.6.29",
-    "better-auth": "~1.6.29",
     "notification": "workspace:*",
     "schemas": "workspace:*"
   }

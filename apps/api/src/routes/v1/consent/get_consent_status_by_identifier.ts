@@ -1,6 +1,6 @@
 import {
   ConsentStatusByIdentifierQuerySchema,
-  ConsentStatusResponseSchema,
+  ConsentStatusByIdentifierResponseSchema,
 } from '@dpg/schemas';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -16,23 +16,26 @@ type Req = FastifyRequest<{
 
 const EMPTY_STATUSES = { statuses: { terms: [] as number[], privacy: [] as number[] } };
 
-// This endpoint is unauthenticated by design (pre-login consent check), so an
-// existing-vs-unknown user is distinguishable from the response. A per-IP fixed
-// window blunts the bulk-enumeration oracle the audit flagged (previously only
-// Kong's 10k/min global cap applied). Fail-open on a Redis blip: a rate-limit
-// backend outage must not break the login/consent flow for legitimate users.
+// Unauthenticated by design (pre-login consent check), so the response reveals
+// whether a user exists. A per-IP fixed window blunts bulk enumeration.
+// Fail-open on a Redis blip, so a limiter outage cannot break login.
 //
-// Keyed on `request.ip`, consistent with every other per-IP limiter in this API.
-// That resolves via `trustProxy` (app.ts) from the X-Forwarded-For chain, so it
-// is only as trustworthy as the edge's XFF handling. Where the instance sits
-// behind Kong, the Kong per-route plugin (limit_by: ip) is the spoof-proof one
-// because it sees the real socket IP — but not every deployment has an edge at
-// all, so this app-level limit is the portable control that travels with the
-// app, and the only one on a bare compose/single-node install. Both stack.
+// No `variant` in this response, unlike the authenticated `/consent/status`:
+// it would tell anyone holding a phone number that it belongs to a minor, and
+// the per-IP window does nothing against a targeted lookup. The pre-login gate
+// therefore shows the adult copy; a gated minor is routed to `U18GuardianFlow`
+// after authentication (`oidc-callback-page.tsx`), and the UI does not record
+// a pre-login acceptance for a known minor on a network with a U18 set
+// (`pre-login-consent.ts`).
+//
+// Keyed on `request.ip`, which comes from X-Forwarded-For via `trustProxy`, so
+// it is only as trustworthy as the edge. An edge per-route limit (e.g. Kong,
+// limit_by: ip) sees the real socket IP; this app-level limit is the portable
+// control, and the only one on a bare install. Both stack.
 const CONSENT_RL_WINDOW_SEC = 60;
 const CONSENT_RL_MAX_PER_WINDOW = 30;
 
-export const get_consent_status_by_identifier: FastifyPluginAsyncZod = async (fastify) => {
+export const get_consent_status_by_identifier: FastifyPluginAsyncZod = (fastify) => {
   fastify.route({
     url: '/status-by-identifier',
     method: 'GET',
@@ -40,11 +43,13 @@ export const get_consent_status_by_identifier: FastifyPluginAsyncZod = async (fa
       tags: ['consent'],
       querystring: ConsentStatusByIdentifierQuerySchema,
       response: {
-        200: ConsentStatusResponseSchema,
+        200: ConsentStatusByIdentifierResponseSchema,
       },
     },
     handler: get_consent_status_by_identifier_handler,
   });
+  // Plugins return a promise; nothing here awaits (the route registers synchronously).
+  return Promise.resolve();
 };
 
 export const get_consent_status_by_identifier_handler = async (
@@ -72,8 +77,7 @@ export const get_consent_status_by_identifier_handler = async (
   }
 
   try {
-    // Resolve the user from the identifier — no auth required (pre-login).
-    // A missing user is not an error: it just means a new user who needs consent.
+    // A missing user is not an error: a new user simply needs consent.
     const identifierConditions: SQL[] = [];
     if (email) identifierConditions.push(eq(user.email, email));
     if (phone) identifierConditions.push(eq(user.phoneNumber, phone));

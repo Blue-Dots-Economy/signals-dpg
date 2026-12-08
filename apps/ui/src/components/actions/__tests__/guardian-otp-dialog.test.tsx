@@ -13,6 +13,7 @@ vi.mock('@/contexts/auth-context', () => ({
 }));
 
 vi.mock('@/lib/action-api', () => ({
+  guardianSentToFromThrown: () => undefined,
   guardianOtpErrorFromThrown: (err: unknown) => {
     const code = (err as { code?: string } | null | undefined)?.code;
     const known = [
@@ -134,6 +135,32 @@ describe('Guardian-OTP challenge/response (ActionHandler + GuardianOtpDialog)', 
     expect(screen.getByText(OTP_DIALOG_TITLE)).toBeInTheDocument();
   });
 
+  it('an unclassified failure (e.g. network) says what happened, never "Incorrect code"', async () => {
+    const onActionSubmit = vi.fn(
+      async (
+        _type: string,
+        _schema: DotActionSchema,
+        _formData: Record<string, unknown>,
+        _targetId: string,
+        guardianOtp?: string,
+      ) => {
+        if (!guardianOtp) throw guardianOtpError('GUARDIAN_OTP_REQUIRED');
+        throw new TypeError('Failed to fetch');
+      },
+    );
+    await renderHandler(onActionSubmit);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(screen.getByText(OTP_DIALOG_TITLE)).toBeInTheDocument());
+
+    typeOtp('000000');
+
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't reach the server. Check your connection and try again.")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/incorrect code/i)).toBeNull();
+  });
+
   it('does not open the guardian OTP dialog for a normal (adult) success result', async () => {
     const onActionSubmit = vi.fn().mockResolvedValue(undefined);
     await renderHandler(onActionSubmit);
@@ -142,5 +169,19 @@ describe('Guardian-OTP challenge/response (ActionHandler + GuardianOtpDialog)', 
 
     await waitFor(() => expect(onActionSubmit).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(OTP_DIALOG_TITLE)).not.toBeInTheDocument();
+  });
+});
+
+describe('GuardianOtpDialog sentTo', () => {
+  it('names the masked guardian contact when the API reported one', async () => {
+    const { GuardianOtpDialog } = await import('../guardian-otp-dialog');
+    render(<GuardianOtpDialog open onOpenChange={() => {}} onSubmitOtp={async () => {}} sentTo="******7347" />);
+    expect(screen.getByText(/\*{6}7347/)).toBeInTheDocument();
+  });
+
+  it('falls back to the generic copy without one', async () => {
+    const { GuardianOtpDialog } = await import('../guardian-otp-dialog');
+    render(<GuardianOtpDialog open onOpenChange={() => {}} onSubmitOtp={async () => {}} />);
+    expect(screen.getByText(/We sent a code to your guardian\. Ask them/)).toBeInTheDocument();
   });
 });

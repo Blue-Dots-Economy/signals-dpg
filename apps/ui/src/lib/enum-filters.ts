@@ -8,16 +8,9 @@ import {
 import type { DotNetworkDomain } from '@/engine/types';
 
 /**
- * enum-filters.ts
- *
- * Generic helpers for deriving filter groups from JSON Schema enum fields.
- * Completely schema-driven — nothing is hardcoded to a specific network or
- * domain name. Works with any network that uses JSON Schema `enum` /
- * `type:"array" + items.enum` conventions.
+ * Derives filter groups from JSON Schema `enum` and `type: "array"` +
+ * `items.enum` fields. Schema-driven; nothing is network-specific.
  */
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
 export interface EnumFilterField {
   /** Property name from the JSON Schema, e.g. "looking_for". */
   key: string;
@@ -56,30 +49,18 @@ const BOOLEAN_OPTION_LABELS: Record<string, string> = {
   false: 'filters.option_no',
 };
 
-// ─── Humanization ─────────────────────────────────────────────────────────────
-
-/**
- * Convert a snake_case or camelCase key to Title Case.
- * Examples: "looking_for" → "Looking For", "providerCategory" → "Provider Category"
- */
+/** Converts a snake_case or camelCase key to Title Case ("looking_for" → "Looking For"). */
 export function humanizeKey(key: string): string {
-  // Split on underscores and camelCase boundaries
   return key
     .replaceAll('_', ' ')
     .replaceAll(/([a-z])([A-Z])/g, '$1 $2')
     .replaceAll(/\b\w/g, (c) => c.toUpperCase());
 }
 
-// ─── Detection ────────────────────────────────────────────────────────────────
-
 /**
- * Scan a single JSON Schema's `properties` for enum and array-of-enum fields.
- * Returns one `EnumFilterField` per matching property.
- *
- * Detection rules (generic — inspects JSON Schema `properties`):
- *   - `{ type: "string"|"number", enum: [...] }` → single-value enum (`isArray: false`)
- *   - `{ type: "array", items: { enum: [...] } }` → array-of-enum (`isArray: true`)
- *   - Any other shape is ignored.
+ * One `EnumFilterField` per property with a non-empty top-level `enum`
+ * (`isArray: false`) or `type: "array"` with `items.enum` (`isArray: true`).
+ * Other shapes are ignored.
  */
 function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
   const fields: EnumFilterField[] = [];
@@ -120,7 +101,6 @@ function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
     const enumWidget = includeValues ? ('radio' as const) : ('chips' as const);
     const enumExtras = includeValues ? { includeValues } : {};
 
-    // Single-value enum: string or number property with a top-level `enum` array
     if (Array.isArray(prop.enum) && prop.enum.length > 0) {
       const options = prop.enum
         .filter((v): v is string | number => typeof v === 'string' || typeof v === 'number')
@@ -131,7 +111,6 @@ function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
       continue;
     }
 
-    // Array-of-enum: `type: "array"` with `items.enum`
     if (
       prop.type === 'array' &&
       prop.items !== null &&
@@ -153,21 +132,12 @@ function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
   return fields;
 }
 
-// ─── Multi-schema union ────────────────────────────────────────────────────────
-
 /**
- * Derive enum filter fields from an array of JSON Schemas (e.g. all item_type
- * schemas from all visible domains).
- *
- * When the same `key` appears in multiple schemas:
- *   - The `label` from the first occurrence is used.
- *   - `options` are unioned (preserving first-seen order, deduped by value).
- *   - `isArray` from the first occurrence wins.
- *
- * Fields are returned in declaration order across schemas (first schema first).
+ * Derives enum filter fields from several schemas. For a key in more than one
+ * schema, the first `label` and `isArray` win and `options` are unioned in
+ * first-seen order. Fields keep declaration order across schemas.
  */
 export function getEnumFilterFields(schemas: RJSFSchema[]): EnumFilterField[] {
-  // Map from key → accumulated field (mutable during the loop)
   const byKey = new Map<
     string,
     {
@@ -197,7 +167,6 @@ export function getEnumFilterFields(schemas: RJSFSchema[]): EnumFilterField[] {
           includeValues: field.includeValues,
         });
       } else {
-        // Union options, preserving insertion order, deduping by value
         for (const opt of field.options) {
           if (!existing.optionsSet.has(opt)) {
             existing.optionsSet.add(opt);
@@ -223,10 +192,10 @@ export function getEnumFilterFields(schemas: RJSFSchema[]): EnumFilterField[] {
 }
 
 /**
- * Convenience helper: extract all item_schemas from the given visible domains,
- * then derive enum filter fields. Both the map and list views use this same
- * set: the schema's `filterable: true` fields when it marks any, else every
- * declared, non-private enum field (infra#57; see `getFilterFieldEntries`).
+ * Enum filter fields for every item schema (and `default_item_schemas.profile`)
+ * of the given domains. The map and list views use the same set: the schema's
+ * `filterable: true` fields when it marks any, else every declared, non-private
+ * enum field (infra#57; see `getFilterFieldEntries`).
  */
 export function getEnumFilterFieldsForDomains(domains: DotNetworkDomain[]): EnumFilterField[] {
   const schemas: RJSFSchema[] = [];
@@ -236,7 +205,6 @@ export function getEnumFilterFieldsForDomains(domains: DotNetworkDomain[]): Enum
         schemas.push(schema);
       }
     }
-    // Also check default_item_schemas for backwards-compat
     if (domain.default_item_schemas?.profile) {
       schemas.push(domain.default_item_schemas.profile);
     }
@@ -244,31 +212,17 @@ export function getEnumFilterFieldsForDomains(domains: DotNetworkDomain[]): Enum
   return getEnumFilterFields(schemas);
 }
 
-// ─── Filter application ───────────────────────────────────────────────────────
-
 /**
- * Apply `selectedFields` (a map of fieldKey → selected values[]) to a single
- * item's data object.
- *
- * Semantics:
- *   - AND across different field keys (item must pass every active field filter).
- *   - OR within a single field's selected values (match ANY selected value).
- *   - If the item does NOT have the field in its data → the item PASSES this
- *     field check (domain-safe: a provider field won't kill seeker items).
- *   - If the field is present:
- *       • Single value: passes if the item's value is in the selected set.
- *       • Array value:  passes if the item's array intersects the selected set.
- *
- * @param data           - The item's data object (from `item.data`).
- * @param selectedFields - Map of fieldKey → non-empty selected value arrays.
- * @param enumFields     - The field metadata (used to know `isArray`).
+ * Applies `selectedFields` (fieldKey → selected values) to one item's data:
+ * AND across fields, OR within a field. An item without the field passes that
+ * check, so a provider field does not exclude seeker items. An array value
+ * passes if it intersects the selection.
  */
 export function itemPassesEnumFilters(
   data: Record<string, unknown>,
   selectedFields: Record<string, string[]>,
   enumFields: EnumFilterField[],
 ): boolean {
-  // Build a quick lookup from key → metadata
   const fieldMeta = new Map<string, EnumFilterField>();
   for (const f of enumFields) {
     fieldMeta.set(f.key, f);
@@ -287,7 +241,7 @@ export function itemPassesEnumFilters(
       continue;
     }
 
-    // Absent field → passes (domain-safe)
+    // Absent field passes.
     if (!(key in data)) continue;
 
     const itemValue = data[key];
@@ -296,9 +250,8 @@ export function itemPassesEnumFilters(
     const wanted = meta ? expandFilterValues(meta, selectedValues).map(String) : selectedValues;
 
     if (isArray) {
-      // Array field: passes if any of the item's values is in the selected set
       if (!Array.isArray(itemValue)) {
-        // Malformed data — treat the single value as a one-element array
+        // Malformed data: treat the single value as a one-element array.
         const strVal = String(itemValue);
         if (!wanted.includes(strVal)) return false;
       } else {
@@ -307,7 +260,6 @@ export function itemPassesEnumFilters(
         if (!intersects) return false;
       }
     } else {
-      // Single-value field: passes if the item's value is in the selected set
       const strVal = itemValue === null || itemValue === undefined ? '' : String(itemValue);
       if (!wanted.includes(strVal)) return false;
     }

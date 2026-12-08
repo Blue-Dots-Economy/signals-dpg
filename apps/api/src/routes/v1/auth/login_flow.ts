@@ -89,6 +89,23 @@ export function clearFlowCookie(reply: FastifyReply): void {
   reply.clearCookie(FLOW_COOKIE, { path: FLOW_COOKIE_PATH });
 }
 
+/**
+ * Identifies the browser across its sign-ins, so `/session/switch` can tell a
+ * flow this browser started from one started elsewhere. Unlike the flow
+ * cookie, a second sign-in in the same browser keeps it.
+ */
+export const BROWSER_COOKIE = 'signin_browser';
+
+/** A session cookie (no `maxAge`): it only has to outlive the sign-ins in progress. */
+function browserCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: instance.INSTANCE_ENV !== 'development',
+    // Lax: `/session/switch` is a top-level GET from Keycloak's error page.
+    sameSite: 'lax' as const,
+    path: FLOW_COOKIE_PATH,
+  };
+}
 
 export interface StartLoginFlowInput {
   /** Path within the app to land on. Passed through `safeReturnTo`. */
@@ -120,6 +137,7 @@ export async function startLoginFlow(
   const self = requestOrigin(request);
   const redirectUri = `${self}/api/v1/auth/session/callback`;
 
+  const browser = request.cookies?.[BROWSER_COOKIE] || randomBytes(32).toString('base64url');
   await saveFlowState(state, {
     verifier,
     nonce,
@@ -127,6 +145,7 @@ export async function startLoginFlow(
     consentAttempt: input.consentAttempt,
     redirectUri,
     appOrigin: safeAppOrigin(input.appOrigin, self),
+    browser,
     ...(input.sso ? { sso: input.sso } : {}),
   });
 
@@ -134,6 +153,7 @@ export async function startLoginFlow(
   // redirect so it is already in place when Keycloak sends the user back,
   // however fast that round-trip is.
   reply.setCookie(FLOW_COOKIE, state, flowCookieOptions());
+  reply.setCookie(BROWSER_COOKIE, browser, browserCookieOptions());
 
   return buildAuthorizeUrl({
     redirectUri,

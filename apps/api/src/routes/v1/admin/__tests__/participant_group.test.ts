@@ -25,6 +25,7 @@ const {
   rowQueue,
   queries,
   orderings,
+  limits,
   dbState,
   configState,
   decryptImpl,
@@ -39,6 +40,8 @@ const {
     // routes return are read head-first by length-capped callers, so the sort
     // direction is part of the contract, not an incidental detail.
     orderings: [] as unknown[][],
+    // Every `.limit(n)` argument, in order.
+    limits: [] as unknown[],
     // Resettable failure switch — never monkey-patch the shared row queue, an
     // override there would leak into every later test in the file.
     dbState: { failWith: null as Error | null },
@@ -77,7 +80,10 @@ function thenable() {
   return {
     then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
       nextRows().then(res, rej),
-    limit: () => nextRows(),
+    limit: (n?: unknown) => {
+      limits.push(n);
+      return nextRows();
+    },
     orderBy: (...cols: unknown[]) => {
       orderings.push(cols);
       return thenable();
@@ -356,6 +362,7 @@ beforeEach(() => {
   rowQueue.length = 0;
   queries.length = 0;
   orderings.length = 0;
+  limits.length = 0;
   dbState.failWith = null;
   configState.served_domains = [{ network: 'blue_dot', domain: 'seeker' }];
   // Reset, or a version set by one test silently drives the next.
@@ -821,6 +828,50 @@ describe('participant_read_handler — item + consent projection', () => {
     });
   });
 
+  it('narrows the items read to the requested lifecycle statuses', async () => {
+    configState.served_domains = [];
+    rowQueue.push(onboarded);
+    rowQueue.push([{ age: 25 }]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com', network: 'blue_dot', lifecycle_status: 'live,draft' },
+    });
+
+    expect(JSON.stringify(queries[2].where)).toContain('items.lifecycle_status');
+    expect(JSON.stringify(queries[2].where)).toContain('"live","draft"');
+  });
+
+  it('keeps only the newest `limit` items, and adds no LIMIT when none is asked for', async () => {
+    const queue = () => {
+      rowQueue.push(onboarded);
+      rowQueue.push([{ age: 25 }]);
+      rowQueue.push([]);
+      rowQueue.push([]);
+    };
+    configState.served_domains = [];
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    queue();
+    await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com', network: 'blue_dot', limit: 20 },
+    });
+    expect(limits).toContain(20);
+
+    limits.length = 0;
+    queue();
+    await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com', network: 'blue_dot' },
+    });
+    expect(limits).not.toContain(20);
+    expect(limits.filter((n) => typeof n === 'number' && n > 1)).toEqual([]);
+  });
+
   // ---------------------------------------------------------------------------
   // #692 — the flags are version-scoped, and the U18 gate
   // ---------------------------------------------------------------------------
@@ -961,24 +1012,7 @@ describe('participant_read_handler — item + consent projection', () => {
     expect(items[0].profile_consent_accepted).toBe(true);
   });
 
-  it('rejects a minor for a voice caller with U18_NOT_ALLOWED', async () => {
-    rowQueue.push([
-      { id: 'u1', email: 'a@b.com', phoneNumber: null, onboardedByOrgId: 'org_x' },
-    ]);
-    rowQueue.push([{ age: 15 }]);
-
-    const reply = await call(participant_read_handler, {
-      acting_org: { org_id: 'org_voice', org_type: 'voice', service_user_id: 's' },
-      query: { email: 'a@b.com' },
-    });
-
-    expect(reply.statusCode).toBe(400);
-    expect((reply.body as { error: string }).error).toBe('U18_NOT_ALLOWED');
-    // Nothing beyond the user + age lookups is read.
-    expect(queries.map((q) => q.table)).toEqual(['user', 'user']);
-  });
-
-  it('rejects a minor for network_service too', async () => {
+  it('rejects a minor for network_service', async () => {
     rowQueue.push([
       { id: 'u1', email: 'a@b.com', phoneNumber: null, onboardedByOrgId: 'org_x' },
     ]);
@@ -1197,17 +1231,22 @@ describe('participant_read_handler — item + consent projection', () => {
     expect((reply.body as { error: string }).error).toBe('NETWORK_NOT_SERVED');
   });
 
-  it('admits a voice acting org (treated as a service org; retire via #518)', async () => {
+  it('rejects the retired `voice` acting org (#518)', async () => {
     const reply = await call(participant_read_handler, {
-      acting_org: { org_id: 'org_voice', org_type: 'voice', service_user_id: 's' },
+      acting_org: {
+        org_id: 'org_voice',
+        // `organization.type` is plain nullable text, so a surviving `voice`
+        // row is representable even though the union no longer admits it.
+        org_type: 'voice' as unknown as 'network_service',
+        service_user_id: 's',
+      },
       query: { email: 'a@b.com' },
     });
 
-    // voice is admitted alongside aggregator/network_service — voice-dpg is a
-    // platform layer, not a restricted actor. The redundant `voice` org type is
-    // tracked for removal (model voice-dpg as network_service) in signals-dpg#518.
-    expect(reply.statusCode).not.toBe(403);
-    expect(queries.length).toBeGreaterThan(0);
+    expect(reply.statusCode).toBe(403);
+    expect((reply.body as { error: string }).error).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
+    // Refused before any row is read.
+    expect(queries).toHaveLength(0);
   });
 
   it('propagates a DB failure instead of returning a 5xx body (no try/catch)', async () => {

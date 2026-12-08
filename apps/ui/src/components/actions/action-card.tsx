@@ -36,24 +36,26 @@ type StatusStyleShape = {
   icon: React.ReactNode;
 };
 
-// Status pill: dot + label on a soft tint. Semantic colours (not brand) so
-// state reads consistently across networks. Labels are i18n keys; the
-// component resolves them via t() so non-English locales render correctly.
+// Status pills use semantic colours, not brand, so state reads the same on
+// every network.
 const statusStyles: Record<string, StatusStyleShape> = {
-  created: { labelKey: 'actions.status_pill_pending', cls: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
-  pending: { labelKey: 'actions.status_pill_pending', cls: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
+  created: { labelKey: 'actions.status_pill_pending', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
+  pending: { labelKey: 'actions.status_pill_pending', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
+  // Still waiting on the receiver, like `created` — own labels, pending colour.
+  submitted: { labelKey: 'actions.status_pill_submitted', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
+  invited: { labelKey: 'actions.status_pill_invited', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
   new: { labelKey: 'actions.status_pill_new', cls: 'bg-primary/10 text-primary', dot: 'bg-primary', icon: <Sparkles className="h-3 w-3" /> },
-  accepted: { labelKey: 'actions.status_pill_accepted', cls: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500', icon: <Check className="h-3 w-3" /> },
-  completed: { labelKey: 'actions.status_pill_completed', cls: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500', icon: <CheckCircle2 className="h-3 w-3" /> },
-  rejected: { labelKey: 'actions.status_pill_rejected', cls: 'bg-red-50 text-red-700', dot: 'bg-red-500', icon: <X className="h-3 w-3" /> },
-  cancelled: { labelKey: 'actions.status_pill_cancelled', cls: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400', icon: <AlertCircle className="h-3 w-3" /> },
+  accepted: { labelKey: 'actions.status_pill_accepted', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', icon: <Check className="h-3 w-3" /> },
+  completed: { labelKey: 'actions.status_pill_completed', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', icon: <CheckCircle2 className="h-3 w-3" /> },
+  rejected: { labelKey: 'actions.status_pill_rejected', cls: 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300', dot: 'bg-red-500', icon: <X className="h-3 w-3" /> },
+  cancelled: { labelKey: 'actions.status_pill_cancelled', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-500/20 dark:text-slate-300', dot: 'bg-slate-400', icon: <AlertCircle className="h-3 w-3" /> },
 };
 
-function getStatusStyle(status: string): StatusStyleShape {
+export function getStatusStyle(status: string): StatusStyleShape {
   return (
     statusStyles[status] ?? {
       labelKey: null,
-      cls: 'bg-slate-100 text-slate-600',
+      cls: 'bg-slate-100 text-slate-600 dark:bg-slate-500/20 dark:text-slate-300',
       dot: 'bg-slate-400',
       icon: null,
     }
@@ -87,7 +89,6 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
 
   const status = getStatusStyle(action.action_status);
 
-  // Resolve the "other party" vs "me" from ownership.
   const otherParty =
     ownershipRole === 'initiated'
       ? {
@@ -119,9 +120,7 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
   // Avatar: first letter of a real name, else the role's initial.
   const initial = (hasRealName ? rawName : otherRole).charAt(0).toUpperCase() || '?';
 
-  // Both sides format as "<Subject> (<Role>)" so the brackets consistently
-  // contain the role on each end — avoids the mismatch where "You (Seeker)"
-  // had role-in-brackets while "Provider (Name)" had name-in-brackets.
+  // Both sides read "<Subject> (<Role>)".
   const meLabel = t('actions.you_label', { role: myRole });
   const otherLabel = `${rawName} (${otherRole})`;
   const fromLabel = ownershipRole === 'initiated' ? meLabel : otherLabel;
@@ -158,17 +157,17 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
               {status.labelKey ? t(status.labelKey) : action.action_status}
             </span>
             {action.match_score != null ? (
-              // #646: My Actions shows a connect-time relevance SNAPSHOT, not
-              // a browse-list metric — there is no sort here, so the basis is
-              // always the profile match. The column is 0-10 (see
-              // compute_match_score) while the pill renders 0-100.
-              <MatchScoreBadge
-                metric={{ kind: 'relevance', percent: action.match_score * 10 }}
-                basis="profile"
-                size="sm"
-              />
+              // A connect-time snapshot of the profile match. The column is
+              // 0-10 (compute_match_score); the pill takes 0-100.
+              <span data-tour="match-score" className="inline-flex">
+                <MatchScoreBadge
+                  metric={{ kind: 'relevance', percent: action.match_score * 10 }}
+                  basis="profile"
+                  size="sm"
+                />
+              </span>
             ) : (
-              <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+              <span data-tour="match-score" className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">
                 {t('actions.not_scored_yet', 'Not scored yet')}
               </span>
             )}
@@ -261,9 +260,9 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
           </>
         )}
 
-        {/* Reason attached to a rejected/cancelled action — the actor's remark,
-            or a system remark (e.g. counterparty retired, #347). Rendered at the
-            card level so it shows even when the action has no requirements. */}
+        {/* The remark on a rejected or cancelled action (the actor's, or a
+            system one such as a retired counterparty), shown even without
+            requirements. */}
         {action.remarks && (
           <div className="mb-3 rounded-xl border border-border bg-muted/40 p-3.5">
             <p className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -283,7 +282,7 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
         )}
 
         {action.distance_m != null && (
-          <div className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <div data-tour="action-distance" className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground">
             <MapPin className="h-3 w-3" />
             <span>{formatDistanceKm(action.distance_m)}</span>
           </div>
@@ -291,10 +290,9 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
 
         {/* Actions */}
         {!selectionMode && (
-        <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-          {/* Always available (both roles, every status): the counterparty's
-              profile — masked while pending, unmasked once PII is revealed
-              (accepted/completed). Handled inside ProfileCardModal. */}
+        <div data-tour="action-respond" className="flex flex-wrap items-center gap-2 border-t pt-3">
+          {/* Always available: the counterparty's profile, masked or revealed
+              as ProfileCardModal decides. */}
           <Button
             size="sm"
             variant="outline"

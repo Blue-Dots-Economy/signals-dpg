@@ -241,13 +241,20 @@
 /* ─── Constellation keyframe pulse ─── */
 
 @keyframes constellation-pulse {
-  0%, 100% { opacity: 0.7; r: 3; }
-  50% { opacity: 1; r: 4.5; }
+  0%, 100% { opacity: 0.7; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.5); }
 }
 
 @keyframes constellation-pulse-slow {
-  0%, 100% { opacity: 0.4; r: 2; }
-  50% { opacity: 0.8; r: 3; }
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.8; transform: scale(1.5); }
+}
+
+/* Scale each dot about its own centre, not the SVG origin. */
+.constellation-dot-pulse,
+.constellation-dot-pulse-slow {
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 .constellation-dot-pulse {
@@ -272,6 +279,8 @@
    blocks injected by the Vite plugin. */
 
 .dark {
+  /* Native controls (checkboxes, selects, scrollbars) follow the theme. */
+  color-scheme: dark;
   --background: oklch(0.14 0 0);
   --foreground: oklch(0.95 0 0);
   --card: oklch(0.18 0 0);

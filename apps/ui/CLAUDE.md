@@ -37,7 +37,7 @@ Both resolve independently through the same priority chain: `?query` param → `
 
 ## Data fetching
 
-No generated API client. `src/lib/api-client.ts` builds one shared `axios` instance with **two** interceptors — a request one attaching the per-session CSRF token on unsafe methods (the session itself rides an httpOnly cookie the browser sends automatically), and a response one that ends the session when the server says it is gone (see below) — and each `src/lib/*-api.ts` file (`auth-api`, `item-api`, `network-api`, `action-api`, `consent-api`, `wallet-api`, `digilocker-api`, `match-score-api`, `support-api`, `bulk-api`) wraps a specific set of endpoints by hand. React Query (`@tanstack/react-query`) is the caching layer, used via hooks (`use-network-config.ts`, `use-consent-config.ts`, `use-consent-gate.ts`, etc.) rather than context — `auth-context.tsx` is the only React Context in the app.
+No generated API client. `src/lib/api-client.ts` builds one shared `axios` instance with **two** interceptors — a request one attaching the per-session CSRF token on unsafe methods (the session itself rides an httpOnly cookie the browser sends automatically), and a response one that ends the session when the server says it is gone (see below) — and each `src/lib/*-api.ts` file (`auth-api`, `item-api`, `network-api`, `action-api`, `consent-api`, `match-score-api`, `support-api`, `bulk-api`) wraps a specific set of endpoints by hand. React Query (`@tanstack/react-query`) is the caching layer, used via hooks (`use-network-config.ts`, `use-consent-config.ts`, `use-consent-gate.ts`, etc.) rather than context — `auth-context.tsx` is the only React Context in the app.
 
 ## Session expiry is a two-part chain — both parts are required
 
@@ -50,8 +50,9 @@ context and the reactor needs the QueryClient:
    cookie session that code is `UNAUTHORIZED`, which an anonymous caller also
    receives, so the trigger additionally requires `getCsrfToken() !== null` —
    the non-React signal that this browser held a session.
-   `TOKEN_EXPIRED`/`NO_ACTIVE_SESSION` are kept for the betterauth and service
-   paths. Narrow on purpose: a 401 from a route the user merely may not call has
+   `TOKEN_EXPIRED` covers the Bearer-token path (`resolve_session.ts`), which
+   carries no CSRF token; `NO_ACTIVE_SESSION` is no longer emitted by the API
+   (#517 retired betterauth) and is matched only as a leftover. Narrow on purpose: a 401 from a route the user merely may not call has
    to stay an ordinary error, and a 5xx never qualifies (the API answers a
    dependency outage with 503 precisely so it does NOT read as a logout — see
    `bff-session.ts`'s `unknown`).

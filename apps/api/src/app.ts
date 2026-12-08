@@ -6,11 +6,10 @@ import {
   serializerCompiler,
   validatorCompiler,
 } from 'fastify-type-provider-zod';
-import AuthRoutes from '@/routes/auth';
 import {
   apiConfig,
   apiReferenceEnabled,
-  authConfig,
+  geocodingConfig,
   getCurrentApiBaseUrl,
   instance,
   uiHostBindings,
@@ -26,6 +25,7 @@ import {
   unknownBindingDomains,
 } from '@dpg/config';
 import v1_routes from '@/routes/v1/v1_routes';
+import { EXPORT_EXPOSED_HEADERS } from '@/services/action_export/headers';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
@@ -37,6 +37,7 @@ import {
 import { getEmailMessages } from '@/notifications/email/messages';
 import { getSmsTemplates } from '@/notifications/sms/templates';
 import { registerRawBodyCapture } from '@/plugins/raw_body';
+import { registerCompression } from '@/plugins/compression';
 import { reqLogSerializer } from '@/utils/log_redaction';
 
 const pkg = createRequire(import.meta.url)('../package.json') as {
@@ -45,12 +46,10 @@ const pkg = createRequire(import.meta.url)('../package.json') as {
 
 const baseJsonSchemaTransform = createJsonSchemaTransform({});
 
-// Operations served WITHOUT user auth (no preHandler on the route and no
-// group-level auth hook) — the spec-level default security is cleared for
-// these. Derived from the actual route wiring; keep in sync when a route's
-// preHandler changes (see apps/api/CLAUDE.md "Route auth wiring"). Failure
-// direction is safe: a forgotten entry documents auth on a public route — it
-// never hides auth on a protected one; runtime auth is untouched either way.
+// Operations served without user auth; the spec's default security is
+// cleared for these. Documentation only, so keep it in sync with the route
+// preHandlers (see apps/api/CLAUDE.md "Route auth wiring"). A missing entry
+// only over-documents auth on a public route; runtime auth is unaffected.
 const PUBLIC_OPERATION_URLS = new Set([
   '/',
   '/health/live',
@@ -60,12 +59,13 @@ const PUBLIC_OPERATION_URLS = new Set([
   '/api/v1/consent/status-by-identifier',
   '/api/v1/network/schemas',
   '/api/v1/network/item/fetch',
-  // The BFF login flow. Unauthenticated by definition — they are how a browser
-  // GETS a session — so the generated spec must not claim otherwise.
+  // The BFF login flow: how a browser obtains a session.
   '/api/v1/auth/session',
   '/api/v1/auth/session/login',
   '/api/v1/auth/session/callback',
   '/api/v1/auth/session/logout',
+  '/api/v1/auth/session/switch',
+  '/api/v1/auth/session/backchannel-logout',
   // Partner-portal SSO. /login is where the partner redirects the browser; the
   // /oidc routes are the identity provider Keycloak talks to (client-secret
   // authenticated at /token, not user-authenticated).
@@ -81,26 +81,23 @@ const PEER_OPERATION_URLS = new Set([
   '/api/v1/network/item/count_local',
   '/api/v1/network/item/fetch_local',
   '/api/v1/network/item/markers_local',
-  // Moved off the public list (AUTH-VULN-05): it asserts identity in its body,
-  // so it is peer-authenticated like the reads above.
+  // Asserts identity in its body, so it is peer-authenticated.
   '/api/v1/network/action/perform',
 ]);
 
-// Unauthenticated responses that still must not be cached (AUTH-VULN-02).
-// `status-by-identifier` answers "is this identifier registered?", so a shared
-// proxy holding that answer re-serves the enumeration oracle without the
-// request ever reaching us; `auth/config` describes the instance's auth wiring.
-// Both are public by design — it is the *caching* that is the finding, not the
-// access. Every other public route keeps its own caching semantics.
 import { setBrowserAllowedOrigins } from '@/services/auth/oidc_flow_state';
+import { loadCountryBoundary } from '@/services/geocoding/country_boundary';
 
+// Public responses that must still not be cached. `status-by-identifier`
+// answers "is this identifier registered?", so a shared proxy would re-serve
+// that enumeration answer; `auth/config` describes the instance's auth wiring.
+// Every other public route keeps its own caching semantics.
 const NO_STORE_PUBLIC_URLS = new Set([
   '/api/v1/auth/config',
   '/api/v1/consent/status-by-identifier',
-  // Carries `authenticated` and the per-session CSRF token, and resolves no
-  // `request.user` (it reads the cookie itself), so the authenticated-response
-  // branch of the no-store hook never fires for it. Without this a shared proxy
-  // could hand one user's CSRF token to the next — the AUTH-VULN-07 class.
+  // Carries the per-session CSRF token but resolves no `request.user` (it
+  // reads the cookie itself), so the authenticated branch of the no-store hook
+  // misses it; a shared proxy could otherwise hand one user's token to another.
   '/api/v1/auth/session',
 ]);
 
@@ -142,8 +139,8 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
 };
 
 /**
- * Builds the fully-wired Fastify app WITHOUT listening. Used by the server
- * entry (which listens), the OpenAPI dump script, and the openapi smoke test.
+ * Builds the fully wired Fastify app without listening. Used by the server
+ * entry, the OpenAPI dump script, and the OpenAPI smoke test.
  */
 export async function buildApp(): Promise<FastifyInstance> {
   const app = fastify({
@@ -151,19 +148,21 @@ export async function buildApp(): Promise<FastifyInstance> {
     // credentials (partner SSO links, OIDC codes) and must not reach the logs.
     logger: { serializers: { req: reqLogSerializer } },
     trustProxy: true,
-    // Correlation id: honour + length-cap an inbound `x-request-id`, mint one
-    // when absent, log it as `reqId` (see @/request_id).
+    // Honours and length-caps an inbound `x-request-id`, mints one when
+    // absent, and logs it as `reqId` (see @/request_id).
     ...requestIdOptions,
   });
 
-  // Echo the resolved correlation id back on every response.
   registerRequestIdEcho(app);
 
-  // UI_HOST_BINDINGS is parsed at module load, before a logger exists (#569),
-  // so its warnings surface here. Malformed entries were already dropped; this
-  // is the only signal an operator gets that a portal link is misconfigured.
+  // UI_HOST_BINDINGS is parsed at module load, before a logger exists, so its
+  // warnings surface here. Malformed entries were already dropped; this is the
+  // only signal an operator gets that a portal link is misconfigured.
   for (const warning of uiHostBindings.warnings) {
     app.log.warn(warning);
+  }
+  for (const warning of geocodingConfig.warnings) {
+    app.log.warn({ component: 'geocoding' }, warning);
   }
   const unknown = unknownBindingDomains(
     uiHostBindings.byDomain,
@@ -176,15 +175,12 @@ export async function buildApp(): Promise<FastifyInstance> {
     );
   }
 
-  // The schema cache lives on disk under tmpdir() and outlives a restart. In
-  // local mode the network is driven by NETWORK_CONFIG_LOCAL_FILE, so a stale
-  // cache from a previous network keeps being served after a switch. Wipe and
-  // rebuild on boot so local dev always reflects the configured network.
-  // Remote mode keeps the cache (schemas there are expensive to refetch).
-  // Rebuilding queries the `items` table (cacheReferencedItemSchemas), so it
-  // needs a reachable Postgres; SCHEMA_CACHE_WARMUP_ENABLED=false (used by
-  // the OpenAPI dump script) skips it — safe because route registration
-  // below is fully static and never reads the schema cache itself.
+  // The schema cache lives on disk under tmpdir() and survives restarts, so in
+  // local mode a cache from a previously configured network would keep being
+  // served. Wipe and rebuild on boot; remote mode keeps the cache because its
+  // schemas are expensive to refetch. Rebuilding queries the `items` table, so
+  // it needs Postgres; SCHEMA_CACHE_WARMUP_ENABLED=false (the OpenAPI dump)
+  // skips it, which is safe because route registration never reads the cache.
   if (
     apiConfig.network_config_source === 'local' &&
     apiConfig.schema_cache_warmup_enabled
@@ -193,21 +189,20 @@ export async function buildApp(): Promise<FastifyInstance> {
     await refreshConsumedSchemas();
   }
 
-  // Boot-time email-copy load (#529): the bundled defaults file is required,
-  // so a build defect there throws here — crash-loud at startup rather than
-  // surfacing lazily on the first attempted send. An ops override
-  // (EMAIL_MESSAGES_PATH) is also read here so per-key fallback warnings land
-  // in deploy logs immediately. Unlike the schema-cache warmup above this has
-  // no DB/Redis dependency (fs only), so it runs unconditionally — including
-  // in NETWORK_CONFIG_SOURCE=remote mode and in the OpenAPI dump, where
-  // SCHEMA_CACHE_WARMUP_ENABLED=false only gates the DB-backed warmup.
+  // Load email copy at boot: a defect in the required bundled defaults throws
+  // here rather than on the first send, and fallback warnings for an
+  // EMAIL_MESSAGES_PATH override land in deploy logs. Filesystem only, so it
+  // runs unconditionally.
   await getEmailMessages();
 
-  // SMS templates load on the same boot pass so a bad registry shows up in
-  // deploy logs immediately, not on the first send. Unlike the copy above this
-  // never throws — SMS is best-effort, and an unconfigured template just means
-  // dispatchSms skips it.
+  // Loaded at boot so a bad registry shows in deploy logs. Never throws: SMS
+  // is best-effort and dispatchSms skips an unconfigured template.
   await getSmsTemplates();
+
+  // Country boundary for the supplied-coordinate check, loaded at boot so a
+  // bad ConfigMap is a deploy-log warning. Never throws: an unloadable
+  // boundary only disables that check.
+  await loadCountryBoundary();
 
   const networkConfigs = await getNetworkConfigs();
 
@@ -227,24 +222,20 @@ export async function buildApp(): Promise<FastifyInstance> {
     networkAllowedOrigins
   );
 
-  // The BFF login validates `appOrigin` and the request Host against the same
-  // list, so anywhere the browser may CALL from is somewhere it may be SENT to,
-  // and the two cannot drift apart.
+  // The BFF login validates `appOrigin` and the request Host against the CORS
+  // list, so the origins a browser may call from and be redirected to match.
   setBrowserAllowedOrigins(corsAllowedOrigins);
 
-  // Add schema validator and serializer
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
   // Capture raw JSON bytes for peer_instance_guard (see plugins/raw_body.ts).
   registerRawBodyCapture(app);
+  await registerCompression(app);
 
-  // No-store on authenticated responses (AUTH-VULN-07). Any response produced
-  // for a request that resolved a user carries PII/session state, so it must not
-  // be cached by browsers or shared proxies. Public/unauthenticated responses
-  // (request.user unset) are left untouched so genuinely cacheable routes keep
-  // their own caching semantics — except the two listed in
-  // NO_STORE_PUBLIC_URLS below. A route that already set Cache-Control wins.
+  // Responses for a resolved user carry PII or session state, so they get
+  // no-store, as do NO_STORE_PUBLIC_URLS. Other public responses keep their own
+  // caching. A route that already set Cache-Control wins.
   app.addHook('onSend', async (request, reply, payload) => {
     const needsNoStore =
       request.user || NO_STORE_PUBLIC_URLS.has(request.url.split('?')[0]);
@@ -255,20 +246,15 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   /**
-   * Cookie parsing, for the BFF browser session (AUTH-VULN-03/04).
+   * Cookie parsing for the BFF browser session. Registered at the root scope
+   * before any route: registered later or in an encapsulated scope, the session
+   * routes and cookie auth channel silently see no cookies.
    *
-   * Registered at the ROOT scope and before any route, because it decorates
-   * `request.cookies` / `reply.setCookie`: registered later, or inside an
-   * encapsulated scope, the session routes and the cookie auth channel silently
-   * see no cookies at all rather than failing loudly.
-   *
-   * No `secret` is configured on purpose — the `sid` value is an opaque random
-   * id with no meaning outside Redis, so signing it would add a key to manage
-   * and prove nothing the session lookup does not already prove.
+   * No `secret`: `sid` is an opaque random id looked up in Redis, so signing
+   * it would prove nothing the lookup does not.
    */
   await app.register(cookie);
 
-  // CORS
   await app.register(cors, {
     origin: (origin, cb) => {
       if (!origin || corsAllowedOrigins.includes(origin)) {
@@ -279,14 +265,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+    // Lets the cross-origin UI read the export filename and counts.
+    exposedHeaders: [...EXPORT_EXPOSED_HEADERS],
   });
 
   // Query string parser - supports bracket notation (e.g. itemState[userId]=value)
   await app.register(fastifyQs, {});
 
-  // Documentation. Gated: the always-available reference is the
-  // bluedots-docs site, so this is a secure-by-default local/dev convenience
-  // (see apiReferenceEnabled in @/config).
+  // Off by default; the published reference is the bluedots-docs site (see
+  // apiReferenceEnabled in @/config).
   if (apiReferenceEnabled) {
     await app.register(fastifySwagger, {
       openapi: {
@@ -302,22 +289,12 @@ export async function buildApp(): Promise<FastifyInstance> {
             '`docs/operations/integrating-dpgs.md` for the full auth model.',
           version: pkg.version,
         },
-        // Default for every operation; exceptions are applied per-route in
-        // documentAuthTransform below.
-        /**
-         * Two alternatives, not three requirements: a caller presents EITHER an
-         * api key OR the session cookie, and the cookie alternative additionally
-         * carries the CSRF token. Pairing them here is what makes the header
-         * discoverable to a generated client — without it the spec described a
-         * cookie session that could authenticate reads but never perform a
-         * write, because nothing said the header existed. It is enforced only on
-         * unsafe methods (see the `csrfToken` scheme's description); sending it
-         * on a GET is simply ignored.
-         */
+        // Default for every operation; documentAuthTransform applies the
+        // exceptions. Two alternatives: an api key, or the session cookie plus
+        // the CSRF token (paired so generated clients discover the header; it
+        // is enforced only on unsafe methods).
         security: [{ apiKeyAuth: [] }, { sessionAuth: [], csrfToken: [] }],
-        // Tag descriptions make starlight-openapi emit one overview page per
-        // group in the published reference (tags without a description get
-        // sidebar-group-only treatment).
+        // Tag descriptions make starlight-openapi emit an overview page per group.
         tags: [
           { name: 'health', description: 'Liveness and readiness probes for orchestrators (unauthenticated).' },
           { name: 'item', description: 'Create, fetch, update and delete items, and manage their lifecycle status.' },
@@ -366,9 +343,9 @@ export async function buildApp(): Promise<FastifyInstance> {
                 'Opaque browser-session cookie issued by the BFF after sign-in, used by the web UI ' +
                 '(apps/api/plugins/auth/resolve_browser_session.ts). httpOnly, so script cannot ' +
                 'read it; the access and refresh tokens live server-side in Redis and never reach ' +
-                'the browser. Checked when x-api-key is absent, before the bearer path. Under ' +
-                'AUTH_PROVIDER=betterauth this channel is dormant and the session cookie is ' +
-                "better-auth's own `better-auth.session_token` instead. **Every unsafe method " +
+                'the browser. Checked when x-api-key is absent, before the bearer path. This is ' +
+                'the only session channel a browser has — #517 removed the better-auth cookie ' +
+                'that used to sit alongside it. **Every unsafe method ' +
                 '(anything but GET/HEAD/OPTIONS) additionally requires the `x-csrf-token` header ' +
                 'echoing the value from `GET /api/v1/auth/session`; without it the request is ' +
                 'refused with 403 CSRF_TOKEN_INVALID.**',
@@ -418,29 +395,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     },
   });
   app.register(health_routes);
-
-  /**
-   * better-auth's own HTTP surface (`/api/auth/*`) — mounted only when
-   * better-auth is the provider.
-   *
-   * Under `AUTH_PROVIDER=keycloak` this used to stay mounted, which meant
-   * `unified_otp`'s `verifyOtp` was still reachable and **still created users**
-   * (`packages/auth/plugins/unified_otp.ts`). Those users got a signals row with
-   * no Keycloak identity, landing them in the `user_not_found` /
-   * `already_registered` deadlock `services/auth/participant_identity.ts`
-   * documents. Nothing legitimate calls this mount under Keycloak: the UI uses it
-   * only for the OTP flow, sign-out and get-session (all replaced by the OIDC
-   * screen), api keys are minted by `scripts/seed_service_users.ts` writing
-   * directly, and `verifyApiKey` is an in-process call rather than a route — so
-   * `x-api-key` auth is unaffected.
-   *
-   * Not mounting beats guarding inside the handler: an absent route cannot be
-   * reached by a code path we failed to think of, whereas an in-handler check has
-   * to be correct for every one of better-auth's endpoints.
-   */
-  if (authConfig.betterauth_enabled) {
-    app.register(AuthRoutes);
-  }
 
   app.register(v1_routes, { prefix: '/api/v1' });
 

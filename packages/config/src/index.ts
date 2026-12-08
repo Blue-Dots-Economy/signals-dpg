@@ -8,6 +8,7 @@ export * from './network_config_loader';
 export * from './network_runtime';
 export * from './properties_file_io';
 export * from './secrets';
+export * from './time_zone';
 export * from './sms_templates_loader';
 export * from './sso_config';
 export * from './sso_mapping_loader';

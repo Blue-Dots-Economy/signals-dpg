@@ -1,22 +1,24 @@
 import * as React from 'react';
-import type { WidgetProps } from '@rjsf/utils';
+import { useTranslation } from 'react-i18next';
+import { errorId, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { getGeoProvider } from '@/lib/geo/provider';
+import { getActiveProvider } from '@/engine/map/map-registry';
+import { pickPoint } from '@/lib/geo/pick-point';
+import { GeoConfigError } from '@/lib/geo/geo-config-error';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import type { GeoComponents, GeoSuggestion } from '@/lib/geo/types';
 
-/** A selected place reported to the form: the exact point plus the address
- * components, so the page can coarsen a private field to its city centroid
- * (using the components) before submit. */
-export interface ResolvedPlace {
+/** A selected place reported to the form: the exact point plus its address components. */
+export interface PickedPlace {
   lat: number;
   lng: number;
   components?: GeoComponents;
 }
 
 interface LocationFormContext {
-  onLocationResolved?: (place: ResolvedPlace | null) => void;
+  onLocationResolved?: (place: PickedPlace | null) => void;
 }
 
 export function LocationAutocompleteWidget({
@@ -25,39 +27,38 @@ export function LocationAutocompleteWidget({
   disabled,
   readonly,
   onChange,
+  onBlur,
   rawErrors,
   registry,
   options,
 }: WidgetProps) {
-  // RJSF v6 no longer spreads `formContext` onto widget props — it lives only
-  // on the registry. Reading the (always undefined) prop silently disabled
-  // every callback below, so a picked suggestion's coordinate never reached
-  // the page and `ui:options.isPrimaryLocation` was inert (#506).
+  const { t } = useTranslation();
+  // RJSF v6 exposes `formContext` only on the registry, not as a widget prop.
   const ctx = (registry?.formContext ?? {}) as LocationFormContext;
   const isPrimary = (options as { isPrimaryLocation?: boolean } | undefined)?.isPrimaryLocation === true;
   const [text, setText] = React.useState<string>((value as string) ?? '');
   const [suggestions, setSuggestions] = React.useState<GeoSuggestion[]>([]);
   const [open, setOpen] = React.useState(false);
-  // Open the list upward when the input is near the bottom of the viewport
-  // (e.g. sitting just above the pinned action-bar footer), so the suggestions
-  // aren't hidden below the fold.
+  // Open the list upward near the viewport bottom (e.g. above the pinned
+  // action bar).
   const [dropUp, setDropUp] = React.useState(false);
+  // A pick failed because place search is misconfigured.
+  const [configError, setConfigError] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const provider = React.useMemo(() => getGeoProvider(), []);
+  const Attribution = React.useMemo(() => getActiveProvider().Attribution, []);
   const debounceRef = React.useRef<number | undefined>(undefined);
   const blurRef = React.useRef<number | undefined>(undefined);
   const abortRef = React.useRef<AbortController | null>(null);
+  // Bumped on every pick and keystroke, so a late point never overwrites newer input.
+  const pickRef = React.useRef(0);
 
-  // Keep the input in sync when RJSF pushes a new value (e.g. edit-mode
-  // prefill). This intentionally does NOT trigger a search — searching is
-  // driven only by user typing (see runSearch in handleInput), so selecting a
-  // suggestion (which calls onChange and updates `value`) never re-opens the
-  // dropdown.
+  // Sync the input when RJSF pushes a new value. No search here: only typing
+  // searches, so selecting a suggestion never re-opens the list.
   React.useEffect(() => {
     setText((value as string) ?? '');
   }, [value]);
 
-  // Cancel any pending work on unmount.
   React.useEffect(
     () => () => {
       window.clearTimeout(debounceRef.current);
@@ -84,8 +85,7 @@ export function LocationAutocompleteWidget({
         setSuggestions(results);
         setOpen(results.length > 0);
         if (results.length > 0) {
-          // ~260px covers the list height + the footer; if there's less room
-          // below the input than that, flip the list upward.
+          // ~260px covers the list plus the footer.
           const r = inputRef.current?.getBoundingClientRect();
           setDropUp(!!r && window.innerHeight - r.bottom < 260);
         }
@@ -95,36 +95,41 @@ export function LocationAutocompleteWidget({
 
   function handleInput(next: string) {
     setText(next);
-    // Emit `undefined` (not "") when cleared, so a required location field goes
-    // back to invalid — an empty string counts as "present" for JSON-Schema
-    // `required`, which let an emptied location slip past validation (a normal
-    // text widget clears to undefined, which is why other required fields did
-    // invalidate on clear but this one didn't).
+    // `undefined`, not "", when cleared: an empty string satisfies JSON Schema
+    // `required`.
     onChange(next === '' ? undefined : next);
-    // The freshly typed text is no longer a resolved place — drop prior coords
-    // so the submit-time fallback re-geocodes (or the next selection sets them).
-    // Only the primary field feeds item_locations.
+    // Typed text is unresolved, so drop prior coords; submit geocodes the
+    // text instead. Only the primary field feeds item_locations.
+    pickRef.current += 1;
+    setConfigError(false);
     if (isPrimary) ctx.onLocationResolved?.(null);
     runSearch(next);
   }
 
-  async function choose(s: GeoSuggestion) {
-    // Cancel any pending/in-flight search so selecting never re-opens the list.
+  function choose(s: GeoSuggestion) {
+    // Cancel any pending search so selecting never re-opens the list.
     window.clearTimeout(debounceRef.current);
     abortRef.current?.abort();
     setText(s.label);
     onChange(s.label);
     setSuggestions([]);
-    // Close the dropdown immediately — before any async work — so the UI stays
-    // responsive regardless of how long the coarse geocode takes.
     setOpen(false);
+    setConfigError(false);
 
-    // Report the selected place — exact point plus its address components. The
-    // page decides how to use it: for a public field the exact point is stored;
-    // for a PRIVATE field the page coarsens to the city centroid (via the
-    // components) at submit time, so the exact point never leaves the browser.
+    // The page submits the exact point; for a private field the server
+    // jitters it before storing.
     if (isPrimary) {
-      ctx.onLocationResolved?.({ lat: s.lat, lng: s.lng, components: s.components });
+      const pick = ++pickRef.current;
+      void pickPoint(provider, s)
+        .catch((err: unknown) => {
+          console.error('Place lookup failed; keeping the pick without a point:', err);
+          if (err instanceof GeoConfigError && pick === pickRef.current) setConfigError(true);
+          return null;
+        })
+        .then((point) => {
+          if (pick !== pickRef.current) return;
+          ctx.onLocationResolved?.(point ? { ...point, components: s.components } : null);
+        });
     }
   }
 
@@ -136,7 +141,7 @@ export function LocationAutocompleteWidget({
       onClose: () => setOpen(false),
       onSelect: (index) => {
         const s = suggestions[index];
-        if (s) void choose(s);
+        if (s) choose(s);
       },
       idPrefix: id,
     });
@@ -154,53 +159,58 @@ export function LocationAutocompleteWidget({
         aria-controls={listboxId}
         aria-autocomplete="list"
         aria-activedescendant={activeDescendantId}
+        {...(rawErrors && rawErrors.length > 0
+          ? { 'aria-invalid': true, 'aria-describedby': errorId(id) }
+          : {})}
         className={cn(rawErrors && rawErrors.length > 0 && 'border-destructive')}
         onChange={(e) => handleInput(e.target.value)}
         onKeyDown={onKeyDown}
         onFocus={() => setOpen(suggestions.length > 0)}
         onBlur={() => {
           // Delay the close so a suggestion mousedown still registers.
-          blurRef.current = window.setTimeout(() => setOpen(false), 150);
+          blurRef.current = window.setTimeout(() => {
+            setOpen(false);
+            onBlur(id, text);
+          }, 150);
         }}
       />
       {open && suggestions.length > 0 && (
-        <ul
-          id={listboxId}
-          role="listbox"
+        <div
           className={cn(
-            'absolute left-0 z-50 max-h-60 w-full overflow-auto rounded-md border bg-popover shadow-md',
+            'absolute left-0 z-50 w-full rounded-md border bg-popover shadow-md',
             dropUp ? 'bottom-full mb-1' : 'top-full mt-1',
           )}
         >
-          {suggestions.map((s, i) => (
-            // `role="option"` on the item itself, not a nested <button>: an
-            // option is what `aria-activedescendant` above can point at, and a
-            // listbox may only contain options. It keeps its own click handler,
-            // so a mouse behaves exactly as before.
-            <li
-              key={`${s.lat},${s.lng},${i}`}
-              id={optionId(i)}
-              role="option"
-              aria-selected={i === activeIndex}
-              className={cn(
-                'cursor-pointer px-3 py-2 text-sm',
-                i === activeIndex ? 'bg-accent' : 'hover:bg-accent',
-              )}
-              // onMouseDown (not onClick) so selection runs before the input's
-              // blur fires; preventDefault keeps focus from flicking away.
-              onMouseDown={(e) => {
-                e.preventDefault();
-                void choose(s);
-              }}
-              // Hovering moves the keyboard highlight too, so the two never
-              // disagree about which option Enter would take.
-              onMouseEnter={() => setActiveIndex(i)}
-            >
-              {s.label}
-            </li>
-          ))}
-        </ul>
+          <ul id={listboxId} role="listbox" className="max-h-60 overflow-auto">
+            {suggestions.map((s, i) => (
+              // `role="option"` on the item, not a nested <button>: a listbox may
+              // only contain options, and `aria-activedescendant` targets them.
+              <li
+                key={`${s.lat},${s.lng},${i}`}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === activeIndex}
+                className={cn(
+                  'cursor-pointer px-3 py-2 text-sm',
+                  i === activeIndex ? 'bg-accent' : 'hover:bg-accent',
+                )}
+                // onMouseDown so selection runs before the input's blur;
+                // preventDefault keeps focus in the input.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(s);
+                }}
+                // Hover moves the keyboard highlight, so Enter takes what is shown.
+                onMouseEnter={() => setActiveIndex(i)}
+              >
+                {s.label}
+              </li>
+            ))}
+          </ul>
+          <Attribution />
+        </div>
       )}
+      {configError && <p className="text-sm text-destructive">{t('location.config_error')}</p>}
       {rawErrors && rawErrors.length > 0 && (
         <p className="text-sm text-destructive">{rawErrors.join(', ')}</p>
       )}

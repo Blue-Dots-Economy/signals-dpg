@@ -17,7 +17,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "sid",
-        "description": "Opaque browser-session cookie issued by the BFF after sign-in, used by the web UI (apps/api/plugins/auth/resolve_browser_session.ts). httpOnly, so script cannot read it; the access and refresh tokens live server-side in Redis and never reach the browser. Checked when x-api-key is absent, before the bearer path. Under AUTH_PROVIDER=betterauth this channel is dormant and the session cookie is better-auth's own `better-auth.session_token` instead. **Every unsafe method (anything but GET/HEAD/OPTIONS) additionally requires the `x-csrf-token` header echoing the value from `GET /api/v1/auth/session`; without it the request is refused with 403 CSRF_TOKEN_INVALID.**"
+        "description": "Opaque browser-session cookie issued by the BFF after sign-in, used by the web UI (apps/api/plugins/auth/resolve_browser_session.ts). httpOnly, so script cannot read it; the access and refresh tokens live server-side in Redis and never reach the browser. Checked when x-api-key is absent, before the bearer path. This is the only session channel a browser has — #517 removed the better-auth cookie that used to sit alongside it. **Every unsafe method (anything but GET/HEAD/OPTIONS) additionally requires the `x-csrf-token` header echoing the value from `GET /api/v1/auth/session`; without it the request is refused with 403 CSRF_TOKEN_INVALID.**"
       },
       "csrfToken": {
         "type": "apiKey",
@@ -277,6 +277,9 @@
                       "type": "string"
                     },
                     "item_id": {
+                      "type": "string"
+                    },
+                    "message": {
                       "type": "string"
                     }
                   },
@@ -854,6 +857,9 @@
                         "updated_at"
                       ],
                       "additionalProperties": false
+                    },
+                    "message": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -1073,6 +1079,39 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                }
+              ]
+            },
+            "in": "query",
+            "name": "item_ids",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "in": "query",
+            "name": "q",
+            "required": false
+          },
+          {
+            "schema": {
               "default": "recent",
               "type": "string",
               "enum": [
@@ -1092,6 +1131,10 @@
               "items": {
                 "type": "object",
                 "properties": {
+                  "domain": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "field": {
                     "type": "string",
                     "minLength": 1
@@ -1112,6 +1155,32 @@
             },
             "in": "query",
             "name": "facets",
+            "required": false
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "counts",
+                    "column_fields"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "counts",
+                      "column_fields"
+                    ]
+                  }
+                }
+              ]
+            },
+            "in": "query",
+            "name": "include",
             "required": false
           },
           {
@@ -1174,6 +1243,10 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "domain": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
                                   "field": {
                                     "type": "string",
                                     "minLength": 1
@@ -1192,6 +1265,9 @@
                                 ],
                                 "additionalProperties": false
                               }
+                            },
+                            "q": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -1199,6 +1275,30 @@
                             "statuses",
                             "types",
                             "facets"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "counts": {
+                          "type": "object",
+                          "properties": {
+                            "all": {
+                              "type": "number"
+                            },
+                            "needs_response": {
+                              "type": "number"
+                            },
+                            "ready_to_export": {
+                              "type": "number"
+                            },
+                            "sent": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "all",
+                            "needs_response",
+                            "ready_to_export",
+                            "sent"
                           ],
                           "additionalProperties": false
                         }
@@ -1355,6 +1455,32 @@
                           "distance_m": {
                             "nullable": true,
                             "type": "number"
+                          },
+                          "counterparty": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "network": {
+                                "type": "string"
+                              },
+                              "domain": {
+                                "type": "string"
+                              },
+                              "item_type": {
+                                "type": "string"
+                              },
+                              "column_fields": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "network",
+                              "domain",
+                              "item_type",
+                              "column_fields"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -1616,6 +1742,15 @@
                               },
                               "message": {
                                 "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -1742,6 +1877,15 @@
                                 "minLength": 1
                               },
                               "message": {
+                                "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
                                 "type": "string"
                               }
                             },
@@ -1901,6 +2045,15 @@
                               },
                               "message": {
                                 "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -2027,6 +2180,15 @@
                                 "minLength": 1
                               },
                               "message": {
+                                "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
                                 "type": "string"
                               }
                             },
@@ -2177,6 +2339,15 @@
                                 "minLength": 1
                               },
                               "message": {
+                                "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
                                 "type": "string"
                               }
                             },
@@ -2328,6 +2499,15 @@
                               },
                               "message": {
                                 "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -2446,6 +2626,15 @@
                                 "minLength": 1
                               },
                               "message": {
+                                "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
                                 "type": "string"
                               }
                             },
@@ -2588,6 +2777,15 @@
                                 "minLength": 1
                               },
                               "message": {
+                                "type": "string"
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "sent_to": {
                                 "type": "string"
                               }
                             },
@@ -2832,6 +3030,196 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/action/export": {
+      "post": {
+        "tags": [
+          "action"
+        ],
+        "description": "Download the counterparty profiles of the caller’s engagements as an Excel workbook (.xlsx). Human session only. One counterparty type per file; only statuses the network reveals on are exportable, and private fields are revealed per row under the same gate as contact-details. Row and skip counts are in the X-Export-* response headers.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filters": {
+                    "default": {
+                      "ownership_role": "all"
+                    },
+                    "type": "object",
+                    "properties": {
+                      "action_type": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "action_status": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "ownership_role": {
+                        "default": "all",
+                        "type": "string",
+                        "enum": [
+                          "all",
+                          "initiated",
+                          "received"
+                        ]
+                      },
+                      "item_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "item_ids": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "q": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "counterparty_network": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "counterparty_domain": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "counterparty_item_type": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "action_ids": {
+                        "minItems": 1,
+                        "maxItems": 50000,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "facets": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "field": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "values": {
+                              "minItems": 1,
+                              "maxItems": 100,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "values"
+                          ]
+                        }
+                      },
+                      "updated_from": {},
+                      "updated_to": {}
+                    },
+                    "additionalProperties": false
+                  },
+                  "projection": {
+                    "default": {
+                      "fields": "*"
+                    },
+                    "type": "object",
+                    "properties": {
+                      "fields": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "*"
+                            ]
+                          },
+                          {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "include": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "match_score"
+                      ]
+                    }
+                  },
+                  "format": {
+                    "default": "xlsx",
+                    "type": "string",
+                    "enum": [
+                      "xlsx"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-acting-org-id",
+            "required": false,
+            "description": "Organization this request acts on behalf of. Optional: a non-admin actor can perform an action without acting for an org."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
           }
         }
       }
@@ -4735,7 +5123,7 @@
               "default": 200,
               "type": "integer",
               "minimum": 1,
-              "maximum": 25000
+              "maximum": 9007199254740991
             },
             "in": "query",
             "name": "limit",
@@ -4968,7 +5356,7 @@
                   "limit": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 25000
+                    "maximum": 9007199254740991
                   },
                   "offset": {
                     "type": "integer",
@@ -5840,11 +6228,11 @@
                   "email": {
                     "type": "string",
                     "format": "email",
-                    "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "phone_number": {
                     "type": "string",
-                    "pattern": "^\\+\\d{10,15}$"
+                    "pattern": "^\\+[1-9]\\d{9,14}$"
                   },
                   "name": {
                     "type": "string",
@@ -5904,7 +6292,7 @@
                     "minLength": 1
                   },
                   "domain": {
-                    "description": "domain within the network (default: 'seeker'). REQUIRED when acting on behalf of a non-aggregator org (voice / network_service): it selects which default aggregator owns the participant, so the 'seeker' fallback would mis-assign a provider signup. Omitting it there returns 400 DOMAIN_REQUIRED. Aggregator callers own their own onboards and may omit it.",
+                    "description": "domain within the network (default: 'seeker'). REQUIRED when acting on behalf of a non-aggregator org (network_service): it selects which default aggregator owns the participant, so the 'seeker' fallback would mis-assign a provider signup. Omitting it there returns 400 DOMAIN_REQUIRED. Aggregator callers own their own onboards and may omit it.",
                     "type": "string",
                     "minLength": 1
                   },
@@ -6067,6 +6455,9 @@
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
                     },
+                    "message": {
+                      "type": "string"
+                    },
                     "onboarded_by_org_id": {
                       "nullable": true,
                       "type": "string"
@@ -6098,7 +6489,7 @@
             "schema": {
               "type": "string",
               "format": "email",
-              "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
             },
             "in": "query",
             "name": "email",
@@ -6120,6 +6511,25 @@
             },
             "in": "query",
             "name": "network",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(draft|live|paused)(,(draft|live|paused))*$"
+            },
+            "in": "query",
+            "name": "lifecycle_status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "in": "query",
+            "name": "limit",
             "required": false
           },
           {
@@ -6988,6 +7398,13 @@
                         "privacy"
                       ],
                       "additionalProperties": false
+                    },
+                    "variant": {
+                      "type": "string",
+                      "enum": [
+                        "adult",
+                        "u18"
+                      ]
                     }
                   },
                   "required": [
@@ -7273,6 +7690,9 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
+                    },
+                    "message": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7371,12 +7791,21 @@
                     },
                     "guardianVerified": {
                       "type": "boolean"
+                    },
+                    "guardianContactType": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "phone",
+                        "email"
+                      ]
                     }
                   },
                   "required": [
                     "hasBirthData",
                     "isMinor",
-                    "guardianVerified"
+                    "guardianVerified",
+                    "guardianContactType"
                   ],
                   "additionalProperties": false
                 }
@@ -7574,6 +8003,9 @@
                   "properties": {
                     "otpSent": {
                       "type": "boolean"
+                    },
+                    "sent_to": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7651,6 +8083,9 @@
                     },
                     "promoted": {
                       "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7709,6 +8144,9 @@
                   "properties": {
                     "otpSent": {
                       "type": "boolean"
+                    },
+                    "sent_to": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7840,6 +8278,9 @@
                   "properties": {
                     "promoted": {
                       "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7876,7 +8317,7 @@
                   "email": {
                     "type": "string",
                     "format": "email",
-                    "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "phoneNumber": {
                     "type": "string",
@@ -7962,7 +8403,7 @@
                   "email": {
                     "type": "string",
                     "format": "email",
-                    "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "phoneNumber": {
                     "type": "string",
@@ -8034,7 +8475,6 @@
                     "authProvider": {
                       "type": "string",
                       "enum": [
-                        "betterauth",
                         "keycloak"
                       ]
                     },
@@ -8059,6 +8499,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "minorBulkActionsEnabled": {
+                      "type": "boolean"
+                    },
                     "externalApply": {
                       "nullable": true,
                       "type": "object",
@@ -8082,6 +8525,7 @@
                     "loginChannels",
                     "authProvider",
                     "keycloak",
+                    "minorBulkActionsEnabled",
                     "externalApply"
                   ],
                   "additionalProperties": false
@@ -8117,13 +8561,17 @@
                     "role": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "first_login": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "id",
                     "email",
                     "name",
-                    "role"
+                    "role",
+                    "first_login"
                   ],
                   "additionalProperties": false
                 }
@@ -8415,6 +8863,177 @@
         }
       }
     },
+    "/api/v1/auth/session/switch": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "flow",
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "302": {
+            "description": "Redirect (Location header).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ],
+                  "description": "Redirect (Location header)."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session/backchannel-logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "logout_token": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "logout_token"
+                ]
+              }
+            }
+          }
+        },
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The sessions were ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ],
+                  "description": "The sessions were ended."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/signup": {
       "post": {
         "tags": [
@@ -8435,11 +9054,12 @@
                   "email": {
                     "type": "string",
                     "format": "email",
-                    "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "phoneNumber": {
                     "type": "string",
-                    "minLength": 1
+                    "maxLength": 32,
+                    "pattern": "^\\+?[\\d\\s\\-().]+$"
                   },
                   "domain": {
                     "type": "string",
@@ -8676,11 +9296,12 @@
                   "email": {
                     "type": "string",
                     "format": "email",
-                    "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "phoneNumber": {
                     "type": "string",
-                    "minLength": 1
+                    "maxLength": 32,
+                    "pattern": "^\\+?[\\d\\s\\-().]+$"
                   }
                 },
                 "required": [
@@ -8798,6 +9419,150 @@
         }
       }
     },
+    "/api/v1/geo/resolve": {
+      "post": {
+        "tags": [
+          "geo"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "address"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "point": {
+                      "type": "object",
+                      "properties": {
+                        "lat": {
+                          "type": "number"
+                        },
+                        "lng": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "lat",
+                        "lng"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "precision": {
+                      "type": "string",
+                      "enum": [
+                        "postal_code",
+                        "locality",
+                        "city",
+                        "district"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "point",
+                    "precision"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/support/": {
       "post": {
         "tags": [
@@ -8819,12 +9584,10 @@
                     "type": "string",
                     "maxLength": 320,
                     "format": "email",
-                    "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
                   "phone": {
-                    "type": "string",
-                    "minLength": 3,
-                    "maxLength": 20
+                    "type": "string"
                   },
                   "type": {
                     "type": "string",

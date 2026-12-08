@@ -19,6 +19,7 @@ const {
   dispatchItemLifecycleNotification,
   resolveGoLiveGates,
   resolveLocationsForCreate,
+  assertSuppliedLocationsInCountry,
   getWardAge,
   guardianConsentRequired,
   getNetworkConfigById,
@@ -73,6 +74,7 @@ const {
     dispatchItemLifecycleNotification: vi.fn(),
     resolveGoLiveGates: vi.fn(),
     resolveLocationsForCreate: vi.fn(),
+    assertSuppliedLocationsInCountry: vi.fn(),
     getWardAge: vi.fn(),
     guardianConsentRequired: vi.fn(),
     getNetworkConfigById: vi.fn(),
@@ -131,7 +133,7 @@ vi.mock('@dpg/database', () => ({
 }));
 
 vi.mock('@dpg/schemas', () => ({
-  default: { object: () => ({}), string: () => ({}) },
+  default: { object: () => ({}), string: () => ({ optional: () => ({}) }) },
   CreateItemBodySchema: {},
 }));
 
@@ -157,12 +159,15 @@ vi.mock('@/utils/publish_item_event', () => ({
 }));
 
 vi.mock('@/services/item_service', () => ({
+  liveLimitMessage: (r: { blockedByLiveLimit?: boolean }) =>
+    r.blockedByLiveLimit ? { message: 'LIVE_LIMIT_DRAFT' } : {},
   ItemServiceError: FakeItemServiceError,
   createItemInternal: (...a: unknown[]) => {
     order.push('createItem');
     return createItemInternal(...a);
   },
   resolveGoLiveGates: (...a: unknown[]) => resolveGoLiveGates(...a),
+  assertSuppliedLocationsInCountry: (...a: unknown[]) => assertSuppliedLocationsInCountry(...a),
 }));
 
 // The create seam lazy-imports this; the mock intercepts the dynamic import.
@@ -228,6 +233,7 @@ function baseBody(over: Record<string, unknown> = {}) {
 async function call(req: {
   user?: { id: string; role?: string };
   headers?: Record<string, string>;
+  acting_org?: { org_id: string; org_type: string };
   body: Record<string, unknown>;
 }) {
   const reply = makeReply();
@@ -257,6 +263,7 @@ beforeEach(() => {
   isServedDomainBinding.mockReturnValue(true);
   ensureItemPartition.mockResolvedValue(undefined);
   resolveLocationsForCreate.mockResolvedValue([]);
+  assertSuppliedLocationsInCountry.mockResolvedValue(undefined);
   resolveConsentVersion.mockResolvedValue(3);
   // Default: the domain gates go-live on consent_required, so the create-time
   // CONSENT_REQUIRED guard is active (config-driven per #344 go_live_required).
@@ -618,6 +625,52 @@ describe('create_item_handler — lifecycle notification seam', () => {
     });
   });
 
+  it('a complete profile the live limit kept in draft: 201 with message, no email', async () => {
+    createItemInternal.mockResolvedValue({
+      itemId: 'item-1',
+      itemType: 'profile_1.0',
+      lifecycleStatus: 'draft',
+      blockedByLiveLimit: true,
+    });
+
+    const reply = await call({
+      user: { id: 'u1' },
+      body: baseBody({ consent: { category: 'profile_creation', version: 1 } }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+    expect(reply.body).toEqual({
+      item_type: 'profile_1.0',
+      item_id: 'item-1',
+      message: 'LIVE_LIMIT_DRAFT',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(dispatchItemLifecycleNotification).not.toHaveBeenCalled();
+  });
+
+  it('an aggregator create blocked by the live limit still sends the onboarding email', async () => {
+    createItemInternal.mockResolvedValue({
+      itemId: 'item-1',
+      itemType: 'profile_1.0',
+      lifecycleStatus: 'draft',
+      blockedByLiveLimit: true,
+    });
+
+    const reply = await call({
+      user: { id: 'admin1', role: 'admin' },
+      headers: { 'x-api-key': 'k' },
+      acting_org: { org_id: 'org_agg_1', org_type: 'aggregator' },
+      body: baseBody({ created_by: 'u2' }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+    await vi.waitFor(() => expect(dispatchItemLifecycleNotification).toHaveBeenCalledTimes(1));
+    expect(dispatchItemLifecycleNotification.mock.calls[0]![0]).toMatchObject({
+      op: 'create',
+      actingOrgType: 'aggregator',
+    });
+  });
+
   it('still returns 201 when the create notification rejects (best-effort)', async () => {
     dispatchItemLifecycleNotification.mockRejectedValueOnce(new Error('NS down'));
 
@@ -771,6 +824,26 @@ describe('consent capture and U18 gating', () => {
 describe('error mapping', () => {
   const consentBody = () =>
     baseBody({ consent: { category: 'profile_creation', version: 1 } });
+
+  it('400 LOCATION_OUTSIDE_COUNTRY for a supplied coordinate outside the country, nothing created (#789)', async () => {
+    assertSuppliedLocationsInCountry.mockRejectedValue(
+      new FakeItemServiceError(
+        400,
+        'LOCATION_OUTSIDE_COUNTRY',
+        'Location 23.81, 90.41 is outside the allowed region (IN).',
+      ),
+    );
+
+    const reply = await call({
+      user: { id: 'u1' },
+      body: { ...consentBody(), item_locations: [{ lat: 23.81, lng: 90.41 }] },
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('LOCATION_OUTSIDE_COUNTRY');
+    expect(bodyOf(reply).message).toBe('Location 23.81, 90.41 is outside the allowed region (IN).');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
 
   it('propagates an ItemServiceError status and error code verbatim', async () => {
     createItemInternal.mockRejectedValue(
