@@ -41,7 +41,7 @@ describe('Mappls script loaders', () => {
     void loadMapplsSearchPlugin('web-key-2');
     void loadMapplsSearchPlugin('web-key-2');
     expect(added).toHaveLength(1);
-    expect(added[0].src).toContain('libraries=search');
+    expect(added[0].src).toContain('libraries=search,getPinDetails');
   });
 
   it('rejects when the script fails to load, and retries on the next call', async () => {

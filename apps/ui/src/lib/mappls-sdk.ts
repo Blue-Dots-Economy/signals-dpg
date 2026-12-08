@@ -1,5 +1,6 @@
 const MAP_SDK_URL = 'https://sdk.mappls.com/map/sdk/web?v=3.0';
-const PLUGINS_URL = 'https://sdk.mappls.com/map/sdk/plugins?v=3.0&libraries=search';
+// getPinDetails must be named here: without it the plugin answers with no coordinates.
+const PLUGINS_URL = 'https://sdk.mappls.com/map/sdk/plugins?v=3.0&libraries=search,getPinDetails';
 
 /** The parts of a Mappls (MapLibre-based) map this app uses. */
 export interface MapplsMap {
@@ -34,9 +35,16 @@ export interface MapplsPluginPlace {
   eLoc?: string;
 }
 
+/** What `getPinDetails` answers; `data` is `{}` for an unknown eLoc. */
+export interface MapplsPinDetails {
+  data?: { eloc?: string; latitude?: unknown; longitude?: unknown };
+}
+
 interface MapplsNamespace {
   /** Search plugin: called with a query string, answers through `callback`. */
   search?: (query: string, options: { region?: string }, callback: (result: unknown) => void) => unknown;
+  /** Point of an eLoc, looked up with the browser (web app) key. */
+  getPinDetails?: (options: { pin: string }, callback: (details: MapplsPinDetails) => void) => unknown;
   /** Map styles this account may use, e.g. `[{ name: 'standard-day' }]`. */
   getStyles?: () => unknown;
   /** Switches every map on the page to the named account style. */
@@ -96,8 +104,8 @@ export function loadMapplsSdk(apiKey: string): Promise<MapplsNamespace> {
 }
 
 /**
- * Loads the Mappls search plugin with the browser (web app) key. It works
- * without the map SDK, so form pages without a map stay light.
+ * Loads the Mappls search plugin (search and getPinDetails) with the browser
+ * (web app) key. It works without the map SDK, so form pages without a map stay light.
  *
  * @throws Rejects when the script fails to load (bad key, network).
  */
