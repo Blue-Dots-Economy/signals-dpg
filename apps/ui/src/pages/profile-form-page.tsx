@@ -57,6 +57,7 @@ import {
 } from '@/lib/item-api';
 import { parseLocationFields, buildLocationQueries } from '@dpg/schemas/location_fields';
 import { getGeoProvider } from '@/lib/geo/provider';
+import { pickPointForForm } from '@/lib/geo/pick-point';
 import type { GeoComponents } from '@/lib/geo/types';
 
 function parseNetworkIds(networkEnv: string | undefined): string[] {
@@ -484,20 +485,33 @@ export function ProfileFormPage() {
 
       let item_locations: Array<{ lat: number; lng: number; label?: string }> = [];
 
-      if (resolvedLocations.length > 0) {
-        // A suggestion was picked in the widget.
+      // Multi-value picks carry their row label; a single-field pick does not.
+      const pickedByLabel = new Map(
+        resolvedLocations.flatMap((p) => (p.label ? [[p.label, p] as const] : [])),
+      );
+
+      if (resolvedLocations.length > 0 && pickedByLabel.size === 0) {
+        // A suggestion was picked in the single-value widget.
         for (const place of resolvedLocations) {
           item_locations.push(toPoint(place.lat, place.lng, place.label));
         }
       } else if (profileSchema) {
-        // No suggestion picked — geocode the marked field(s) from the typed text.
+        // Geocode the marked field(s) from the typed text, except multi-value
+        // rows that already have a picked point.
         const { primary } = parseLocationFields(profileSchema as Record<string, unknown>);
         const queries = buildLocationQueries(data, primary);
         // In parallel; results keep the queries' order.
         const provider = getGeoProvider();
-        const found = await Promise.all(queries.map(({ query }) => provider.suggest(query)));
-        found.forEach(([best], i) => {
-          if (best) item_locations.push(toPoint(best.lat, best.lng, queries[i].label));
+        const points = await Promise.all(
+          queries.map(async ({ query, label }) => {
+            const picked = label ? pickedByLabel.get(label) : undefined;
+            if (picked) return picked;
+            const [best] = await provider.suggest(query);
+            return best ? pickPointForForm(provider, best) : null;
+          }),
+        );
+        points.forEach((point, i) => {
+          if (point) item_locations.push(toPoint(point.lat, point.lng, queries[i].label));
         });
       }
 

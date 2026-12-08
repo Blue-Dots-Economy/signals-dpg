@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { WidgetProps } from '@rjsf/utils';
 import type { GeoSuggestion } from '@/lib/geo/types';
+import { GeoConfigError } from '@/lib/geo/geo-config-error';
 
 // The multi-location widget resolves a geo provider on mount and calls
 // `suggest()` on every (debounced) keystroke. Stub the module so no geocoding
@@ -13,10 +14,14 @@ const geo = vi.hoisted(() => ({
     (_query: string, _signal?: AbortSignal): Promise<GeoSuggestion[]> =>
       Promise.resolve([]),
   ),
+  resolve: vi.fn(
+    (_s: GeoSuggestion, _signal?: AbortSignal): Promise<{ lat: number; lng: number } | null> =>
+      Promise.resolve(null),
+  ),
 }));
 
 vi.mock('@/lib/geo/provider', () => ({
-  getGeoProvider: () => ({ suggest: geo.suggest }),
+  getGeoProvider: () => ({ suggest: geo.suggest, resolve: geo.resolve }),
 }));
 
 import { ReferenceAutocompleteWidget } from '@/components/forms/custom-widgets/reference-autocomplete-widget';
@@ -673,9 +678,11 @@ describe('MultiLocationAutocompleteWidget — geocoding', () => {
 
     expect(screen.getAllByRole('combobox')[0]).toHaveValue('Bengaluru, Karnataka, India');
     expect(onChange).toHaveBeenLastCalledWith(['Bengaluru, Karnataka, India']);
-    expect(onLocationsResolved).toHaveBeenLastCalledWith([
-      { lat: 12.97, lng: 77.59, label: 'Bengaluru, Karnataka, India' },
-    ]);
+    await waitFor(() =>
+      expect(onLocationsResolved).toHaveBeenLastCalledWith([
+        { lat: 12.97, lng: 77.59, label: 'Bengaluru, Karnataka, India' },
+      ]),
+    );
     // Picking closes the suggestion list.
     await waitFor(() =>
       expect(
@@ -699,6 +706,88 @@ describe('MultiLocationAutocompleteWidget — geocoding', () => {
     expect(onLocationsResolved).not.toHaveBeenCalled();
   });
 
+  it('resolves a suggestion without coordinates before reporting it', async () => {
+    geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);
+    geo.resolve.mockResolvedValue({ lat: 18.52, lng: 73.85 });
+    const { onChange, onLocationsResolved } = renderMultiLocation();
+
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Pune, Maharashtra' }));
+
+    expect(onChange).toHaveBeenLastCalledWith(['Pune, Maharashtra']);
+    await waitFor(() =>
+      expect(onLocationsResolved).toHaveBeenLastCalledWith([
+        { lat: 18.52, lng: 73.85, label: 'Pune, Maharashtra' },
+      ]),
+    );
+    expect(geo.resolve).toHaveBeenCalledWith(
+      { label: 'Pune, Maharashtra', ref: 'ELOC1' },
+      undefined,
+    );
+  });
+
+  it('reports no coordinate when the suggestion cannot be resolved', async () => {
+    geo.suggest.mockResolvedValue([{ label: 'Nowhere', ref: 'ELOC2' }]);
+    geo.resolve.mockResolvedValue(null);
+    const { onLocationsResolved } = renderMultiLocation();
+
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'Nowhere' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Nowhere' }));
+
+    await waitFor(() => expect(geo.resolve).toHaveBeenCalledTimes(1));
+    expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+  });
+
+  it('reports no coordinate when the place lookup fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);
+    geo.resolve.mockRejectedValue(new Error('lookup down'));
+    const { onChange, onLocationsResolved } = renderMultiLocation();
+
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Pune, Maharashtra' }));
+
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(onChange).toHaveBeenLastCalledWith(['Pune, Maharashtra']);
+    expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+    error.mockRestore();
+  });
+
+  it('shows an inline error when the pick fails on a configuration error, cleared by typing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);
+    geo.resolve.mockRejectedValue(new GeoConfigError('no coordinates'));
+    const { onLocationsResolved } = renderMultiLocation();
+
+    const input = screen.getAllByRole('combobox')[0];
+    fireEvent.change(input, { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Pune, Maharashtra' }));
+
+    expect(await screen.findByText(/place search is not configured correctly/i)).toBeInTheDocument();
+    expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+
+    fireEvent.change(input, { target: { value: 'Nashik' } });
+    expect(screen.queryByText(/place search is not configured correctly/i)).toBeNull();
+    error.mockRestore();
+  });
+
+  it('drops a late point when the row was edited after the pick', async () => {
+    let finish: (p: { lat: number; lng: number }) => void = () => undefined;
+    geo.suggest.mockResolvedValue([{ label: 'Pune, Maharashtra', ref: 'ELOC1' }]);
+    geo.resolve.mockReturnValue(new Promise((r) => (finish = r)));
+    const { onLocationsResolved } = renderMultiLocation();
+
+    const input = screen.getAllByRole('combobox')[0];
+    fireEvent.change(input, { target: { value: 'Pune' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Pune, Maharashtra' }));
+    fireEvent.change(input, { target: { value: 'Nashik' } });
+
+    finish({ lat: 18.52, lng: 73.85 });
+    await waitFor(() => expect(geo.resolve).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onLocationsResolved).toHaveBeenLastCalledWith([]);
+  });
+
   it('drops a resolved coordinate once the user edits the text again', async () => {
     geo.suggest.mockResolvedValue([
       { label: 'Bengaluru, Karnataka, India', lat: 12.97, lng: 77.59 },
@@ -710,9 +799,11 @@ describe('MultiLocationAutocompleteWidget — geocoding', () => {
     fireEvent.mouseDown(
       await screen.findByRole('option', { name: 'Bengaluru, Karnataka, India' }),
     );
-    expect(onLocationsResolved).toHaveBeenLastCalledWith([
-      { lat: 12.97, lng: 77.59, label: 'Bengaluru, Karnataka, India' },
-    ]);
+    await waitFor(() =>
+      expect(onLocationsResolved).toHaveBeenLastCalledWith([
+        { lat: 12.97, lng: 77.59, label: 'Bengaluru, Karnataka, India' },
+      ]),
+    );
 
     fireEvent.change(input, { target: { value: 'Bengal' } });
     expect(onLocationsResolved).toHaveBeenLastCalledWith([]);

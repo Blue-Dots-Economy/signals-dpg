@@ -18,7 +18,8 @@ const { store, get, set, incr, expire } = vi.hoisted(() => {
 vi.mock('@api/db/secondary/redis', () => ({ redis: { get, set, incr, expire } }));
 vi.mock('@/config', () => ({
   geocodingConfig: {
-    google_api_key: 'test-key',
+    provider: 'google-maps',
+    api_key: 'test-key',
     photon_url: 'https://photon.example',
     country: 'IN',
     cache_ttl_seconds: 2592000,
@@ -28,7 +29,8 @@ vi.mock('@/config', () => ({
   },
 }));
 
-import { resolvePlace, resolveCoordinates } from '../geo_resolver.js';
+import { resolvePlace, resolveCoordinates, getGeocoder } from '../geo_resolver.js';
+import { geocodingConfig } from '@/config';
 
 const googleBody = (formatted = 'Dharwad, Karnataka, India') => ({
   status: 'OK',
@@ -68,7 +70,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad')).toEqual(expected);
     expect(await resolvePlace(' dharwad ')).toEqual(expected);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(store.has('geo:place:v2:IN:dharwad')).toBe(true);
+    expect(store.has('geo:place:v3:google-maps:IN:dharwad')).toBe(true);
   });
 
   it('uses the trimmed query as label when the provider returns none', async () => {
@@ -84,7 +86,7 @@ describe('resolvePlace', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'ZERO_RESULTS', results: [] })));
 
     expect(await resolvePlace('Nowhereville')).toEqual({ kind: 'not_found' });
-    expect(store.get('geo:place:v2:IN:nowhereville')).toBe('__no_result__');
+    expect(store.get('geo:place:v3:google-maps:IN:nowhereville')).toBe('__no_result__');
   });
 
   it('returns not_found for an empty query without any I/O', async () => {
@@ -102,6 +104,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad', { retryAttempts: 1 })).toEqual({
       kind: 'unavailable',
       reason: 'provider_error',
+      cause: { error: 'google geocode status OVER_QUERY_LIMIT', error_type: 'Error' },
     });
     expect(set).not.toHaveBeenCalled();
   });
@@ -113,6 +116,7 @@ describe('resolvePlace', () => {
     expect(await resolvePlace('Dharwad', { timeoutMs: 1500, retryAttempts: 1 })).toEqual({
       kind: 'unavailable',
       reason: 'timeout',
+      cause: { error: 'timed out', error_type: 'TimeoutError' },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(set).not.toHaveBeenCalled();
@@ -195,7 +199,7 @@ describe('resolvePlace', () => {
       reason: 'spend_cap',
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(store.has('geo:place:v2:IN:hubli')).toBe(false);
+    expect(store.has('geo:place:v3:google-maps:IN:hubli')).toBe(false);
     expect((await resolvePlace('Dharwad', { dailyCap: 1 })).kind).toBe('found');
     expect(incr).toHaveBeenCalledTimes(2);
   });
@@ -225,5 +229,106 @@ describe('resolvePlace', () => {
 
     expect((await resolvePlace('Dharwad')).kind).toBe('found');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+type MutableConfig = { provider: string; create_daily_cap?: number };
+
+/** Runs `fn` with geocodingConfig fields overridden, then restores them. */
+async function withConfig(patch: Partial<MutableConfig>, fn: () => Promise<void> | void) {
+  const cfg = geocodingConfig as unknown as MutableConfig;
+  const saved = { ...cfg };
+  Object.assign(cfg, patch);
+  try {
+    await fn();
+  } finally {
+    Object.assign(cfg, saved);
+    if (!('create_daily_cap' in saved)) delete cfg.create_daily_cap;
+  }
+}
+
+describe('getGeocoder', () => {
+  it('follows MAP_PROVIDER', async () => {
+    expect(getGeocoder().name).toBe('google-maps');
+    await withConfig({ provider: 'leaflet' }, () => expect(getGeocoder().name).toBe('leaflet'));
+    await withConfig({ provider: 'mappls' }, () => expect(getGeocoder().name).toBe('mappls'));
+  });
+});
+
+describe('resolvePlace with Mappls', () => {
+  const mapplsBody = (extra: Record<string, unknown> = {}) => ({
+    copResults: {
+      formattedAddress: 'Koramangala, Bengaluru, Karnataka',
+      latitude: 12.935532,
+      longitude: 77.624496,
+      geocodeLevel: 'locality',
+      confidenceScore: 0.8,
+      ...extra,
+    },
+  });
+  const mapplsOk = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+
+  it('returns found and caches under the mappls key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(mapplsOk(mapplsBody()));
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ provider: 'mappls' }, async () => {
+      const result = await resolvePlace('Koramangala');
+      expect(result).toEqual({
+        kind: 'found',
+        place: {
+          point: { lat: 12.935532, lng: 77.624496 },
+          label: 'Koramangala, Bengaluru, Karnataka',
+          precision: 'locality',
+        },
+      });
+      expect([...store.keys()].some((k) => k.startsWith('geo:place:v3:mappls:IN:'))).toBe(true);
+    });
+  });
+
+  it('is config_error, not cached and not retried, when coordinates are missing', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(mapplsOk(mapplsBody({ latitude: undefined, longitude: undefined })));
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ provider: 'mappls' }, async () => {
+      expect(await resolvePlace('Koramangala')).toEqual({
+        kind: 'unavailable',
+        reason: 'config_error',
+        cause: { error: 'mappls geocode returned no coordinates', error_type: 'GeoConfigError' },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(set).not.toHaveBeenCalled();
+    });
+  });
+
+  it('is quota, not cached and not retried, when Mappls answers 403', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('{}', { status: 403, headers: { 'content-type': 'application/json' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ provider: 'mappls' }, async () => {
+      expect(await resolvePlace('Koramangala')).toMatchObject({
+        kind: 'unavailable',
+        reason: 'quota',
+        cause: { error_type: 'GeoQuotaError' },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(set).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('item-creation budget', () => {
+  it('counts against its own counter when GEO_CREATE_DAILY_CAP is set', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok(googleBody()));
+    vi.stubGlobal('fetch', fetchMock);
+    await withConfig({ create_daily_cap: 1 }, async () => {
+      await resolvePlace('Hubli', { dailyCap: 1 });
+      expect(await resolveCoordinates('Belagavi')).toEqual({ lat: 15.45, lng: 75.0 });
+      expect(await resolveCoordinates('Dharwad')).toBeNull();
+      const day = new Date().toISOString().slice(0, 10);
+      expect(store.get(`geo:spend:resolve:${day}`)).toBe('1');
+      expect(store.get(`geo:spend:create:${day}`)).toBe('2');
+    });
   });
 });

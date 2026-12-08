@@ -173,6 +173,12 @@ vi.mock('@/services/minor', () => ({
 
 vi.mock('@/services/geocoding/geo_resolver', () => ({
   resolveCoordinates: (q: string) => resolveCoordinates(q),
+  resolvePlaceForCreate: async (q: string) => {
+    const point = await resolveCoordinates(q);
+    return point
+      ? { kind: 'found', place: { point, label: q, precision: 'locality' } }
+      : { kind: 'not_found' };
+  },
 }));
 
 import { u18_precheck } from '@/routes/v1/auth/u18_precheck';

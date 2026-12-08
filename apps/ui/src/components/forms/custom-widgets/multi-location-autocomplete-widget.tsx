@@ -1,9 +1,13 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorId, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
 import { getGeoProvider } from '@/lib/geo/provider';
+import { getActiveProvider } from '@/engine/map/map-registry';
+import { pickPoint } from '@/lib/geo/pick-point';
+import { GeoConfigError } from '@/lib/geo/geo-config-error';
 import type { GeoSuggestion } from '@/lib/geo/types';
 
 interface LocationFormContext {
@@ -16,6 +20,8 @@ interface LocationRow {
   id: string;
   name: string;
   coord: { lat: number; lng: number; label?: string } | null;
+  /** The pick failed because place search is misconfigured. */
+  configError?: boolean;
 }
 
 interface RowSearchState {
@@ -79,6 +85,7 @@ function RowCombobox({
   onBlurClose,
   onChoose,
 }: Readonly<RowComboboxProps>) {
+  const Attribution = React.useMemo(() => getActiveProvider().Attribution, []);
   const { activeIndex, setActiveIndex, optionId, activeDescendantId, listboxId, onKeyDown } =
     useSuggestionKeyboard({
       items: suggestions,
@@ -113,33 +120,32 @@ function RowCombobox({
         onBlur={onBlurClose}
       />
       {open && suggestions.length > 0 && (
-        <ul
-          id={listboxId}
-          role="listbox"
-          className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md"
-        >
-          {suggestions.map((s, si) => (
-            // `role="option"` on the item; see LocationAutocompleteWidget.
-            <li
-              key={`${s.lat},${s.lng},${si}`}
-              id={optionId(si)}
-              role="option"
-              aria-selected={si === activeIndex}
-              className={cn(
-                'cursor-pointer px-3 py-2 text-sm',
-                si === activeIndex ? 'bg-accent' : 'hover:bg-accent',
-              )}
-              // onMouseDown so selection runs before the input's blur.
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onChoose(s);
-              }}
-              onMouseEnter={() => setActiveIndex(si)}
-            >
-              {s.label}
-            </li>
-          ))}
-        </ul>
+        <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md">
+          <ul id={listboxId} role="listbox">
+            {suggestions.map((s, si) => (
+              // `role="option"` on the item; see LocationAutocompleteWidget.
+              <li
+                key={`${s.lat},${s.lng},${si}`}
+                id={optionId(si)}
+                role="option"
+                aria-selected={si === activeIndex}
+                className={cn(
+                  'cursor-pointer px-3 py-2 text-sm',
+                  si === activeIndex ? 'bg-accent' : 'hover:bg-accent',
+                )}
+                // onMouseDown so selection runs before the input's blur.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onChoose(s);
+                }}
+                onMouseEnter={() => setActiveIndex(si)}
+              >
+                {s.label}
+              </li>
+            ))}
+          </ul>
+          <Attribution />
+        </div>
       )}
     </div>
   );
@@ -157,6 +163,7 @@ export function MultiLocationAutocompleteWidget({
   registry,
   options,
 }: WidgetProps) {
+  const { t } = useTranslation();
   // RJSF v6 exposes formContext only on the registry.
   const ctx = (registry?.formContext ?? {}) as LocationFormContext;
   const isPrimary = (options as { isPrimaryLocation?: boolean } | undefined)?.isPrimaryLocation === true;
@@ -173,6 +180,11 @@ export function MultiLocationAutocompleteWidget({
     typeof schema.maxItems === 'number' ? schema.maxItems : undefined;
 
   const [rows, setRows] = React.useState<LocationRow[]>(() => rowsFromValue(incoming));
+  // Latest rows for a point that arrives after the pick.
+  const rowsRef = React.useRef(rows);
+  React.useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
 
   // Per-row suggestions and open flag, kept the same length as `rows`.
   const [searches, setSearches] = React.useState<RowSearchState[]>(() =>
@@ -250,6 +262,7 @@ export function MultiLocationAutocompleteWidget({
 
   function updateRow(index: number, patch: Partial<LocationRow>) {
     const next = rows.map((r, i) => (i === index ? { ...r, ...patch } : r));
+    rowsRef.current = next;
     setRows(next);
     emitChanges(next);
   }
@@ -285,7 +298,7 @@ export function MultiLocationAutocompleteWidget({
 
   function handleInput(index: number, next: string) {
     // Typed text is unresolved, so clear the coord.
-    updateRow(index, { name: next, coord: null });
+    updateRow(index, { name: next, coord: null, configError: false });
     runSearch(index, next);
   }
 
@@ -295,11 +308,30 @@ export function MultiLocationAutocompleteWidget({
       window.clearTimeout(ref.debounce);
       ref.abort?.abort();
     }
-    updateRow(index, {
-      name: s.label,
-      coord: { lat: s.lat, lng: s.lng, label: s.label },
-    });
+    const rowId = rows[index]?.id;
+    updateRow(index, { name: s.label, coord: null, configError: false });
     updateSearch(index, { suggestions: [], open: false });
+
+    let configError = false;
+    void pickPoint(provider, s)
+      .catch((err: unknown) => {
+        console.error('Place lookup failed; keeping the pick without a point:', err);
+        configError = err instanceof GeoConfigError;
+        return null;
+      })
+      .then((point) => {
+        if (!point && !configError) return;
+        // Skip if the row was removed or edited while the point was on its way.
+        const current = rowsRef.current;
+        const at = current.findIndex((r) => r.id === rowId);
+        if (at < 0 || current[at].name !== s.label) return;
+        const next = current.map((r, i) =>
+          i === at ? { ...r, coord: point ? { ...point, label: s.label } : null, configError } : r,
+        );
+        rowsRef.current = next;
+        setRows(next);
+        emitChanges(next);
+      });
   }
 
   function addRow() {
@@ -367,6 +399,10 @@ export function MultiLocationAutocompleteWidget({
           </div>
         );
       })}
+
+      {rows.some((r) => r.configError) && (
+        <p className="text-sm text-destructive">{t('location.config_error')}</p>
+      )}
 
       <button
         type="button"
