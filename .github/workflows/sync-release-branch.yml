@@ -24,6 +24,6 @@ permissions: {}
 jobs:
   sync:
     permissions: { contents: read, pull-requests: write }
-    uses: Blue-Dots-Economy/bluedots-automation/.github/workflows/sync-release-branch.yml@3c4286ff7897b30c1507e82209929a3fb4f4088e # feature 2026-10-29 (bluedots-automation#297) -- repin to @main once promoted
+    uses: Blue-Dots-Economy/bluedots-automation/.github/workflows/sync-release-branch.yml@942d09ea744da2f8582f16f89af763fd7ae8a587 # feature 2026-10-29 (bluedots-automation#297) -- repin to @main once promoted
     with:
       automation-ref: 3c4286ff7897b30c1507e82209929a3fb4f4088e
