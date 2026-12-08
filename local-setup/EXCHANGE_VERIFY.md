@@ -1,8 +1,8 @@
 # Verify two connected exchanges locally
 
 Checks the exchange layer between two local Blue Dots stacks: the handshake,
-signed messages, suspend, re-admit and remove (R1.2), and records shared across
-exchanges through signals-search (R1.3).
+signed messages, suspend, re-admit and remove (R1.2), records shared across
+exchanges through signals-search (R1.3), and the sync job that copies them (R1.4).
 
 | Stack | Compose project | Exchange | Front door |
 |---|---|---|---|
@@ -18,7 +18,7 @@ sequenceDiagram
   A->>B: 5–6. verify, admit B
   B->>A: 5–6. verify, admit A
   A->>B: 8. signed discover
-  B->>A: ACK signed by B
+  B->>A: on_discover signed by B
 ```
 
 ## Before you start
@@ -27,6 +27,7 @@ sequenceDiagram
 |---|---|
 | Both stacks running | `LOCAL_SETUP.md` §8.1 |
 | For steps 12–16: signals-search on both stacks, the Adapter keys `A_KEY` and `B_KEY`, Keycloak and Mailpit on A | `LOCAL_SETUP.md` §8.4 |
+| For steps 17–21: the above, and each Adapter given its stack's key (`EXCHANGE_SIGNALS_SEARCH_API_KEY`) | `LOCAL_SETUP.md` §8.4, Sync |
 
 Run every command from `signals-dpg/local-setup`, in one terminal: the
 shortcuts in step 1 exist only in the shell that defines them.
@@ -271,14 +272,15 @@ J=../../bluedots-exchange/exchange-adapter/deploy/exchange/test/discover-a-to-b.
 curl -s -X POST localhost:8092/exchange/v1/caller/discover -H 'Content-Type: application/json' -d @$J
 ```
 
-Expected: `{"message":{"ack":{"status":"ACK"}}}`. B checked A's signature against
-A's entry in B's registry, passed the message on and answered with an ACK signed
-by B.
+Expected: an answer signed by B, with `"action":"on_discover"` in `context` and
+B's live job postings in `message.items` (`"items":[]` while B has none). B
+checked A's signature against A's entry in B's registry and the pack against
+its agreement with A, then answered from B's signals-search (step 18).
 
 | Where | Command | Shows |
 |---|---|---|
 | B's front door | `docker logs exchange-b-edge \| grep discover` | The call from A |
-| What B passed on | `docker logs exchange-b-stub-upstream` | The message B's receiver forwarded |
+| B's answer | `docker logs exchange-b-adapter \| grep exchangeSync` | `answered a sync for blue_dot/provider/job_posting_1.0` |
 
 B to A:
 
@@ -299,10 +301,10 @@ cache).
 | Row | Command (run on B) | A to B message gets |
 |---|---|---|
 | 1. Suspend A | `HB suspend --network-id exchange-a.local --direction requester`, then `HB suspend --network-id exchange-a.local --direction source` | `NACK`, `AUT_KEY_EXPIRED_OR_REVOKED`. B also purges A's copied records: `docker logs exchange-b-stub-upstream \| grep DELETE` |
-| 2. Admit A again | Both `HB admit` lines of step 6.2 | `ACK` |
+| 2. Admit A again | Both `HB admit` lines of step 6.2 | The `on_discover` answer of step 8 |
 | 3. Narrow the agreement | `HB admit --network-id exchange-a.local --direction requester --schema-packs https://exchange-b.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` | `AUT_UNAUTHORIZED_ACTION`: A asks for job postings, now outside the agreement |
 | 4. Remove A | `HB remove --network-id exchange-a.local` | `AUT_SUBSCRIBER_NOT_FOUND`; purge as in row 1 |
-| 5. Back to connected | Both `HB admit` lines of step 6.2 | `ACK` |
+| 5. Back to connected | Both `HB admit` lines of step 6.2 | The `on_discover` answer of step 8 |
 
 In full, replace `HB` with
 `docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake`.
@@ -480,6 +482,129 @@ answers `{"deleted":<n>}`.
 
 Connect B to A again afterwards: both `HB admit` lines of step 6.2.
 
+## Sync between exchanges (R1.4)
+
+Steps 17–21 check the sync job. Each Adapter copies the other exchange's live
+records into its own signals-search, every 15 minutes, or at once on request.
+A is the source and B stores A's records as copies.
+
+```mermaid
+sequenceDiagram
+  participant SB as signals-search B
+  participant AB as Adapter B
+  participant AA as Adapter A
+  participant SA as signals-search A
+  Note over SA: 17. job posting created in A's portal
+  AB->>AA: 18–19. signed discover, a page at a time
+  AA->>SA: sync discover (A's key)
+  SA->>AA: A's live records, public fields only
+  AA->>AB: on_discover signed by A
+  AB->>SB: publish each page, then complete (B's key)
+  Note over SB: 20. copies in exchange_items
+  Note over SB: 21. a withdrawn posting is deleted
+```
+
+Shortcuts for these steps, in the same terminal as step 1. The keys are read
+from each Adapter, so they are neither pasted nor printed:
+
+```bash
+A_KEY=$(docker exec exchange-a-adapter printenv SIGNALS_SEARCH_API_KEY)
+B_KEY=$(docker exec exchange-b-adapter printenv SIGNALS_SEARCH_API_KEY)
+
+# sqlA / sqlB "<query>": SQL on stack A's or B's database
+sqlA() { docker exec signals-postgres   sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
+sqlB() { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
+```
+
+## 17. Create a job posting in A's portal
+
+As in step 12: sign in at http://localhost:5173 (code in Mailpit,
+http://localhost:8025), create a job posting and publish it.
+
+```bash
+sqlA "SELECT item_id, lifecycle_status, item_state->>'title' AS title, updated_at
+      FROM items WHERE item_type = 'job_posting_1.0' ORDER BY updated_at DESC"
+```
+
+Expected: the posting with `lifecycle_status` `live`.
+
+## 18. Ask A for its records, as B's sync does
+
+B's Adapter signs the request and sends it to A. A checks the signature and its
+agreement with B, then answers from A's signals-search.
+
+```bash
+curl -s -X POST localhost:8093/exchange/v1/caller/discover -H 'Content-Type: application/json' -d '{
+ "context":{"action":"discover","version":"2.0.0",
+  "bapId":"exchange-b.local","bapUri":"https://exchange-b.local",
+  "bppId":"exchange-a.local","bppUri":"https://exchange-a.local",
+  "messageId":"manual-1","transactionId":"manual-1","timestamp":"2026-12-08T00:00:00Z","ttl":"PT30S",
+  "schemaContext":["https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/context.jsonld"]},
+ "message":{"intent":{},"pagination":{"limit":100,"offset":0}}}' | python3 -m json.tool
+```
+
+Expected: `"action":"on_discover"`, the posting from step 17 in `message.items`
+with public fields only, and `message.meta` as `{"total":…,"limit":100,"offset":0}`.
+
+## 19. Sync now
+
+Without this call, B copies A every 15 minutes (`federationRefreshSeconds`).
+
+```bash
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+curl -s -X POST localhost:8093/crawl/sync -H 'Content-Type: application/json' \
+  -d '{"exchangeId":"exchange-a.local"}'
+sleep 5
+docker logs --since $since exchange-b-adapter 2>&1 | grep 'exchange synced' | grep job_posting
+```
+
+| Answer | Meaning |
+|---|---|
+| `202` `{"exchangeId":"exchange-a.local","status":"started"}` | The sync started |
+| `409` | A sync is already running; try again when it ends |
+
+Expected log line: `exchange synced networkId=exchange-a.local … pages=1
+accepted=1 unchanged=0 deleted=0 rejected=0 skipped=0`. A posting already
+copied counts as `unchanged`.
+
+For A to copy B, call port `8092` with `"exchangeId":"exchange-b.local"` and
+read `exchange-a-adapter`'s log.
+
+## 20. Check the copies in B's database
+
+```bash
+sqlB "SELECT exchange_id, item_type, item_id, lifecycle_status, item_state->>'title' AS title,
+             updated_at, expires_at
+      FROM exchange_items WHERE exchange_id = 'exchange-a.local' ORDER BY updated_at DESC"
+```
+
+Expected: one row per live posting in A, with the same `item_id` as in step 17.
+`expires_at` is `projectionTtl` ahead (one hour here) and moves forward on every
+sync.
+
+The two counts match:
+
+```bash
+sqlA "SELECT count(*) FROM items WHERE item_type = 'job_posting_1.0' AND lifecycle_status = 'live'"
+sqlB "SELECT count(*) FROM exchange_items WHERE exchange_id = 'exchange-a.local' AND item_type = 'job_posting_1.0'"
+```
+
+A copy shows in B's discover (step 15) only once B's worker has embedded it,
+which needs B's embedding server running.
+
+## 21. Withdraw a posting
+
+| Step | Action | Expected |
+|---|---|---|
+| 1 | Pause the posting in A's portal | - |
+| 2 | Step 19 | `deleted=1` |
+| 3 | Step 20 | The row is gone |
+| 4 | Publish the posting again in A's portal, then step 19 | `accepted=1`; the row is back |
+
+A record in B that A no longer holds is deleted only after a complete walk of
+A. A failed walk or publish deletes nothing: the copies stay until
+`expires_at`.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -488,7 +613,11 @@ Connect B to A again afterwards: both `HB admit` lines of step 6.2.
 | `command not found: HA` or `B` | New terminal: shortcuts exist only in the shell that defined them | Define them again (step 1) |
 | `reaching the registry … Connection refused` | Registry still starting | Wait about a minute |
 | `run.sh: exchange-b-adapter is not running` | Stack B not running | `LOCAL_SETUP.md` §8.1 |
-| `ACK` right after suspend or remove | 60-second registry cache | Wait a minute and send again |
+| An answer right after suspend or remove | 60-second registry cache | Wait a minute and send again |
 | `register` fails: the registry did not store the key | Vault recreated with a new key | Reset in `LOCAL_SETUP.md` §8.5 |
 | `FORBIDDEN_CALLER` on sync, publish or purge | Key is not that stack's Adapter key | Use the key of the stack you call (`A_KEY` on 3100, `B_KEY` on 3101) |
 | `curl localhost:3100/health` (or `3101`) fails | signals-search not running on that stack | `LOCAL_SETUP.md` §8.4 |
+| `UNAUTHORIZED` `valid x-api-key required` from search | The key is not known in that stack (another stack's key, or an old one) | Use that stack's key; after a change, recreate the Adapter (`LOCAL_SETUP.md` §8.4, Sync) |
+| No `exchange synced` line after step 19 | The sync stopped; nothing was deleted | `docker logs exchange-b-adapter 2>&1 \| grep catalogcrawler \| tail` shows why |
+| `exchange synced` with `accepted=0` and no row in step 20 | A holds no live job posting, or the posting is not shareable | Step 17; check A's answer in step 18 |
+| `202` for an exchange id that is not admitted | `/crawl/sync` accepts any id; nothing is copied | Use an id from `HB list` |
