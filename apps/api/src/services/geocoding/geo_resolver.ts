@@ -37,7 +37,7 @@ export type PlaceResolution =
     };
 
 /** Which caller's daily budget a live provider call counts against. */
-export type SpendBucket = 'resolve' | 'create' | 'place';
+export type SpendBucket = 'resolve' | 'create';
 
 export interface ResolvePlaceOptions {
   /** Per provider call. Unset means no timeout (item-creation behaviour). */

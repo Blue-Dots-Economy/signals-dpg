@@ -489,16 +489,6 @@ export const GeocodingSecretsSchema = z
       blankToUndefined,
       z.coerce.number().int().min(1).optional(),
     ),
-    // Coordinates of a place picked in the browser (Mappls): provider calls
-    // per UTC day, and per signed-in user per minute.
-    GEO_PLACE_DAILY_CAP: z.preprocess(
-      blankToUndefined,
-      z.coerce.number().int().min(1).default(20000),
-    ),
-    GEO_PLACE_USER_PER_MINUTE: z.coerce.number().int().min(1).default(60),
-    // Per-call timeout for that lookup. Longer than GEO_RESOLVE_TIMEOUT_MS:
-    // Mappls place details can take a few seconds.
-    GEO_PLACE_TIMEOUT_MS: z.coerce.number().int().min(1).default(4000),
   })
   .refine((c) => c.PII_LOCATION_JITTER_MIN_METERS <= c.PII_LOCATION_JITTER_MAX_METERS, {
     message: 'PII_LOCATION_JITTER_MIN_METERS must be <= PII_LOCATION_JITTER_MAX_METERS',
