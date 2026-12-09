@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 /** One signed field entry: the keyed hash and whether the field was required when signed. */
 export type VerifiedAttribute = { hash: string; required: boolean };
@@ -41,9 +41,12 @@ export const item_verification = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    index('item_verification_active_idx')
-      .on(table.network, table.domain, table.itemType, table.itemId)
+    uniqueIndex('item_verification_active_idx')
+      .on(table.itemId)
       .where(sql`${table.recordStatus} = 'active'`),
+    index('item_verification_last_invalid_idx')
+      .on(table.itemId, table.updatedAt.desc())
+      .where(sql`${table.recordStatus} = 'invalid'`),
     check('item_verification_status_allowed', sql`${table.recordStatus} IN ('active', 'superseded', 'invalid')`),
     check('item_verification_source_allowed', sql`${table.source} IN ('individual', 'bulk_upload')`),
     check('item_verification_level_allowed', sql`${table.level} IN ('verification')`),

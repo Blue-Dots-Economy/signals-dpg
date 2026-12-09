@@ -9,7 +9,7 @@ const FieldNameSchema = z
 const VerificationOnSchema = z
   .object({
     enabled: z.literal(true),
-    level: z.literal('verification'),
+    level: z.literal('verification').default('verification'),
     bulk_upload_confirmation: z.enum(['mandatory', 'optional']).default('mandatory'),
     fields: z
       .object({

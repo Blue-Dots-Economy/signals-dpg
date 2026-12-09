@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, type SQL } from 'drizzle-orm';
+import { items } from '@dpg/database';
 import type { EnabledVerificationSettings } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_verification, type VerifiedAttribute } from '@api/db/postgres/schema';
@@ -22,6 +23,11 @@ export type VerificationBlock = {
   verified_at: string | null;
   to_sign: { attributes: Record<string, VerifiedAttribute> } | null;
 };
+
+/** The partition-pruned match for one profile's row in `items`. */
+export function itemKeyMatch(key: ItemKey): SQL | undefined {
+  return and(eq(items.item_network, key.network), eq(items.item_domain, key.domain), eq(items.item_type, key.itemType), eq(items.item_id, key.itemId));
+}
 
 /** Top-level properties of an item schema, from the network config. */
 export async function itemSchemaProperties(key: Omit<ItemKey, 'itemId'>): Promise<Record<string, unknown>> {

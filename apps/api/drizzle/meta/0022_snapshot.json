@@ -1,6 +1,6 @@
 {
-  "id": "82a365ee-cafe-44e2-ae62-f60fba2d0223",
-  "prevId": "1a4a5a8a-f70b-485a-b4b8-8a38f431f037",
+  "id": "ab0545a9-e34e-4446-a3bc-639cdcbdd0e0",
+  "prevId": "692c68df-c4d6-4d77-9bd7-dcd0d325640d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1461,34 +1461,38 @@
           "name": "item_verification_active_idx",
           "columns": [
             {
-              "expression": "network",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "domain",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "item_type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
               "expression": "item_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "with": {},
           "method": "btree",
           "where": "\"item_verification\".\"record_status\" = 'active'",
+          "concurrently": false
+        },
+        "item_verification_last_invalid_idx": {
+          "name": "item_verification_last_invalid_idx",
+          "columns": [
+            {
+              "expression": "item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "\"item_verification\".\"record_status\" = 'invalid'",
           "concurrently": false
         }
       },
