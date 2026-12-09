@@ -968,6 +968,12 @@ export function ProfileFormPage() {
         {/* Form card, flush to the hero strip. */}
         <Card className="rounded-t-none border-t-0 shadow-lg">
           <CardContent className="pt-6">
+            {ownVerification?.status === 'pending' && (
+              <div role="note" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                <p className="text-sm font-semibold">{t('verification.pending_title')}</p>
+                <p className="mt-0.5 text-xs">{t('verification.pending_desc')}</p>
+              </div>
+            )}
             {/* "Why complete your profile" prompt: per-domain from network.json,
                 with a generic i18n fallback. */}
             {showCompletionPrompt && selectedDomain && (

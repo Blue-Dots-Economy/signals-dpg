@@ -141,6 +141,18 @@ function readVerificationContext(formContext: unknown, id: string, value: unknow
   return {
     requiredForVerification: requiredFields.includes(field),
     verified,
-    changed: verified && JSON.stringify(original ?? null) !== JSON.stringify(value ?? null),
+    changed: verified && comparable(original) !== comparable(value),
   };
+}
+
+/** A value in the shape the server hashes (trimmed, case-folded text; sorted lists and keys), so a no-op edit isn't flagged. */
+function comparable(value: unknown): string {
+  const norm = (v: unknown): unknown => {
+    if (typeof v === 'string') return v.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (Array.isArray(v)) return v.map(norm).map((x) => JSON.stringify(x)).sort();
+    if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, norm(x)]));
+    return v ?? null;
+  };
+  const n = norm(value);
+  return JSON.stringify(n === '' || (Array.isArray(n) && n.length === 0) ? null : n);
 }
