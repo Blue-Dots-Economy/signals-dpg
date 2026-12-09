@@ -91,6 +91,21 @@ const { dispatchItemLifecycleNotification } = vi.hoisted(() => ({
   dispatchItemLifecycleNotification: vi.fn(async (..._a: unknown[]) => {}),
 }));
 // update_item lazy-imports this; the mock intercepts the dynamic import.
+vi.mock('@/services/verification/edit_check', () => ({
+  applyVerificationEditCheck: vi.fn(async () => 'none'),
+  invalidateActiveVerification: vi.fn(async () => undefined),
+}));
+vi.mock('@/services/verification/records', () => ({
+  loadVerificationRows: vi.fn(async () => new Map()),
+  buildVerificationBlock: vi.fn(async () => null),
+  settingsFor: vi.fn(async () => null),
+  itemSchemaProperties: vi.fn(async () => ({})),
+}));
+vi.mock('@/feature_configs', () => ({
+  getFeatureConfig: vi.fn(async () => null),
+  getVerificationSettings: vi.fn(async () => null),
+}));
+
 vi.mock('@/notifications/notify_item_lifecycle', () => ({
   dispatchItemLifecycleNotification: (...a: unknown[]) => dispatchItemLifecycleNotification(...a),
 }));
@@ -127,13 +142,18 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 vi.mock('@dpg/schemas', () => {
-  const leaf = { array: () => leaf };
+  const leaf: Record<string, unknown> = {};
+  leaf.array = () => leaf;
+  leaf.optional = () => leaf;
+  leaf.extend = () => leaf;
   return {
     default: {
-      object: (shape: unknown) => ({ shape }),
+      object: (shape: unknown) => ({ shape, optional: () => leaf }),
       number: () => leaf,
       null: () => leaf,
-      string: () => ({ optional: () => leaf }),
+      string: () => leaf,
+      enum: () => leaf,
+      array: () => leaf,
     },
     ItemResponseSchema: leaf,
     UpdateItemBodySchema: { kind: 'update-body' },
