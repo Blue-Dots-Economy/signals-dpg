@@ -1,3 +1,5 @@
+import { compareCodeUnits } from './compare_code_units';
+
 /** The `x-show-if` keyword: control field name → values that reveal the dependent field. */
 export type ShowIfRule = Record<string, unknown[]>;
 
@@ -38,5 +40,5 @@ export function hiddenFields(properties: Record<string, unknown>, state: Record<
     if (next.size === hidden.size && [...next].every((n) => hidden.has(n))) break;
     hidden = next;
   }
-  return [...hidden].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return [...hidden].sort(compareCodeUnits);
 }

@@ -378,7 +378,7 @@ export const VerificationSecretsSchema = z.object({
       .regex(/^[A-Za-z0-9.-]+(:\d+)?$/, 'VERIFICATION_DID_HOST must be host or host:port')
       .optional()
   ),
-  VERIFICATION_DID_FETCH_BASE_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
+  VERIFICATION_DID_FETCH_BASE_URL: z.preprocess(blankToUndefined, z.url().optional()),
 });
 
 export const PiiCryptoSecretsSchema = z.object({

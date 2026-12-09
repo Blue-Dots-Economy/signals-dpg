@@ -1,4 +1,5 @@
 import z, {
+  compareCodeUnits,
   FetchItemsQuerySchema,
   ItemResponseSchema,
 } from '@dpg/schemas';
@@ -159,7 +160,7 @@ async function withOwnerVerification(response: ReturnType<typeof normalizeFetchI
       const recheck = new Set(active.fieldsToCheckAgain);
       const verified_fields = Object.keys(active.attributes)
         .filter((field) => !recheck.has(field) && is_populated(item.item_state[field]))
-        .sort();
+        .sort(compareCodeUnits);
       return { ...item, verification: { status: 'verified' as const, verified_fields } };
     }),
   );
