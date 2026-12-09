@@ -413,7 +413,7 @@ One row per signed record, linked to the profile. Profile data and schemas don't
 | `created_at`, `updated_at` | timestamps | Row times |
 
 **Rules**
-- At most one `active` row per profile, enforced when a row is saved (the profile row is locked), not by a unique key, so a later phase can allow more than one.
+- At most one `active` row per profile, enforced when a row is saved (the profile row is locked) and by a unique partial index on `item_id` where `record_status = 'active'`, which stops a second active row even if a path forgets the lock. A later phase that allows more than one drops that index.
 - Rows are never deleted or rewritten; only `record_status`, `status_reason`, `changed_fields` and `fields_to_check_again` change.
 - No personal data in the table.
 - Index on active rows by profile, for the coordinator's list and the edit check.
@@ -425,6 +425,8 @@ One row per signed record, linked to the profile. Profile data and schemas don't
 - Adding a column with a default doesn't rewrite the table, so it is quick on a large `items` table.
 - Index: `items (network, domain, type, verification_status) WHERE lifecycle_status = 'live'`.
 - "Not applicable" (verification off for the domain) comes from `config.json`, not from the column.
+
+**The upload a profile came from:** `items.source_id` (nullable text). `/admin/participant` sets it to the request's `source_id` when it creates or updates a profile. Attach check 3 compares a bulk-upload draft's `upload_id` with it, so a participant who already had an account still verifies from a later upload. It never appears in an item response or a request body.
 
 ## 10. Trusting the organisation's DID
 
