@@ -3,7 +3,8 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { OctagonX } from 'lucide-react';
+import { Clock, OctagonX, ShieldCheck } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import type { RJSFSchema } from '@rjsf/utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -31,6 +32,8 @@ import { useAuth } from '@/contexts/auth-context';
 import { getServedScope } from '@/lib/served-binding';
 import { useNetworkConfigs, useResolvedNetwork } from '@/hooks/use-network-config';
 import { useEditItem } from '@/hooks/use-edit-item';
+import { useVerificationSettings } from '@/hooks/use-verification-settings';
+import type { VerificationFormContext } from '@/components/forms/custom-field-template';
 import { queryKeys } from '@/lib/query-keys';
 import { getStoredSignupDomain, clearStoredSignupDomain } from '@/lib/signup-domain';
 import { getUserDomains } from '@/lib/user-api';
@@ -184,6 +187,16 @@ export function ProfileFormPage() {
 
   // Existing profile for edit mode.
   const editItem = useEditItem(network, isEdit ? (id ?? null) : null);
+  const verificationSettings = useVerificationSettings(network?.id ?? '', selectedDomain ?? undefined);
+  const ownVerification = verificationSettings ? editItem.data?.verification : undefined;
+  const verificationFormContext: VerificationFormContext | undefined = verificationSettings
+    ? {
+        requiredFields: verificationSettings.fields.required,
+        verifiedValues: Object.fromEntries(
+          (ownVerification?.verified_fields ?? []).map((field) => [field, editItem.data?.item_state[field]]),
+        ),
+      }
+    : undefined;
 
   // Edit-mode loading screen through the networks-list and network-resolve
   // phases and while the item loads. False on a list or resolve error, so the
@@ -932,6 +945,23 @@ export function ProfileFormPage() {
                 {selectedDomainInfo?.description ?? t('profile.fill_details')}
               </p>
             </div>
+            {ownVerification && ownVerification.status !== 'not_applicable' && (
+              <span
+                className={cn(
+                  'ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                  ownVerification.status === 'verified'
+                    ? 'bg-white text-green-700'
+                    : 'bg-white/20 text-white ring-1 ring-white/30',
+                )}
+              >
+                {ownVerification.status === 'verified' ? (
+                  <ShieldCheck className="size-3" aria-hidden="true" />
+                ) : (
+                  <Clock className="size-3" aria-hidden="true" />
+                )}
+                {t(ownVerification.status === 'verified' ? 'verification.status_verified' : 'verification.status_pending')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -983,6 +1013,7 @@ export function ProfileFormPage() {
                 domainId={selectedDomain ?? undefined}
                 networkId={network?.id}
                 formContext={{
+                  verification: verificationFormContext,
                   onLocationResolved: (
                     place: { lat: number; lng: number; components?: GeoComponents } | null,
                   ) => setResolvedLocations(place ? [place] : []),

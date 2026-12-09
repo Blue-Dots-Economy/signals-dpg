@@ -27,6 +27,12 @@
       "@dpg/schemas/location_fields": [
         "../../packages/schemas/src/location_fields"
       ],
+      "@dpg/schemas/feature_config": [
+        "../../packages/schemas/src/feature_config"
+      ],
+      "@dpg/schemas/show_if": [
+        "../../packages/schemas/src/show_if"
+      ],
       "@dpg/schemas/uri_fields": [
         "../../packages/schemas/src/uri_fields"
       ],
