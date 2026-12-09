@@ -29,6 +29,7 @@ import { EXPORT_EXPOSED_HEADERS } from '@/services/action_export/headers';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
+import { getFeatureConfig } from '@/feature_configs';
 import {
   clearNetworkSchemaCache,
   refreshConsumedSchemas,
@@ -182,6 +183,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await loadCountryBoundary();
 
   const networkConfigs = await getNetworkConfigs();
+  await getFeatureConfig();
 
   const networkAllowedOrigins = networkConfigs.flatMap((networkConfig) =>
     getAllowedInstanceOriginsFromNetworkConfig(

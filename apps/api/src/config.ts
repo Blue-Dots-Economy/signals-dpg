@@ -22,6 +22,7 @@ export const {
   schemaRegistry,
   geocoding,
   signalsSearch,
+  verification,
 } = loadEnv();
 
 // Fails hard in production, warns elsewhere, if CREATE_TEST_OTP is on.
@@ -58,6 +59,14 @@ export const apiConfig = {
  * warnings are logged by `buildApp`, which is the first point a logger exists.
  */
 export const uiHostBindings = parseUiHostBindings(notification.UI_HOST_BINDINGS);
+
+export const verificationConfig = {
+  hash_key: verification.VERIFICATION_HASH_KEY,
+  did_host: verification.VERIFICATION_DID_HOST,
+  did_fetch_base_url: verification.VERIFICATION_DID_FETCH_BASE_URL,
+  hash_key_version: 1,
+  normalisation_version: 1,
+};
 
 export const peerConfig = {
   shared_secret: networkRuntime.INSTANCE_SHARED_SECRET,

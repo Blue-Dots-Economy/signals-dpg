@@ -57,6 +57,8 @@ export type ItemFetchFilters = {
    * Defaults to returning all lifecycle states when undefined.
    */
   lifecycle_filter?: 'live_only' | 'all';
+  /** Only profiles whose stored verification status is `verified`. */
+  verified?: boolean;
   /**
   /**
    * Excludes `retired` items. Opt-in, because contact-details must still
@@ -79,6 +81,7 @@ const itemResponseColumns = {
   created_at: items.created_at,
   updated_at: items.updated_at,
   lifecycle_status: items.lifecycle_status,
+  verification_status: items.verification_status,
 };
 
 /**
@@ -159,6 +162,9 @@ async function buildWhereClause(
   conditions.push(eq(items.item_domain, filters.item_domain));
 
   // Opt-in: contact-details must still resolve a retired item.
+  if (filters.verified) {
+    conditions.push(eq(items.verification_status, 'verified'));
+  }
   if (filters.exclude_retired) {
     conditions.push(ne(items.lifecycle_status, 'retired'));
   }

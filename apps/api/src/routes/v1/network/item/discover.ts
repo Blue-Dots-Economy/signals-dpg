@@ -201,7 +201,13 @@ function buildSearchInput(input: {
     limit: body.limit,
     offset: body.offset,
     anchorItemId: body.anchor_item_id,
+    verified: body.verified,
   };
+}
+
+/** Drops rows without a Verified status when the caller asked for Verified only (an older signals-search ignores the filter). */
+function keepVerifiedWhenAsked(searchItems: SignalsSearchItem[], verified: boolean | undefined): SignalsSearchItem[] {
+  return verified ? searchItems.filter((item) => item.verification_status === 'verified') : searchItems;
 }
 
 function mapSignalsSearchItemToDiscoverItem(item: SignalsSearchItem) {
@@ -218,6 +224,7 @@ function mapSignalsSearchItemToDiscoverItem(item: SignalsSearchItem) {
     created_at: item.created_at,
     updated_at: item.updated_at,
     lifecycle_status: item.lifecycle_status,
+    verification_status: item.verification_status,
     score: item.score,
     distanceMeters: item.distanceMeters,
   };
@@ -241,6 +248,7 @@ function mapNativeItemToDiscoverItem(item: NativeItem) {
     created_at: item.created_at,
     updated_at: item.updated_at,
     lifecycle_status: item.lifecycle_status,
+    verification_status: item.verification_status,
   };
 }
 
@@ -365,6 +373,7 @@ const discover_items_handler = async (
           limit: body.limit,
           offset: body.offset,
           lifecycle_filter: 'live_only',
+          verified: body.verified,
           item_state:
             allowedFilters.length > 0
               ? Object.fromEntries(
@@ -422,7 +431,7 @@ const discover_items_handler = async (
       }
 
       // signals-search's order is the ranked order; no local re-read by id.
-      const items = searchResult.items.map(mapSignalsSearchItemToDiscoverItem);
+      const items = keepVerifiedWhenAsked(searchResult.items, body.verified).map(mapSignalsSearchItemToDiscoverItem);
 
       return reply.code(200).send({
         meta: {
@@ -477,7 +486,7 @@ const discover_items_handler = async (
             anchorItemId: undefined,
           });
 
-          const items = retryResult.items.map(mapSignalsSearchItemToDiscoverItem);
+          const items = keepVerifiedWhenAsked(retryResult.items, body.verified).map(mapSignalsSearchItemToDiscoverItem);
 
           return reply.code(200).send({
             meta: {
