@@ -1,10 +1,10 @@
 import { createHmac } from 'node:crypto';
-import { hiddenFields, normalizeE164Phone } from '@dpg/schemas';
+import { compareCodeUnits, hiddenFields, normalizeE164Phone } from '@dpg/schemas';
 import type { EnabledVerificationSettings } from '@dpg/schemas';
 import type { VerifiedAttribute } from '@api/db/postgres/schema';
 import { is_populated } from '@/services/metrics/profile_completion.js';
 
-const PHONE_PATTERN = '^\\+[1-9][0-9]{9,14}$';
+const PHONE_PATTERN = String.raw`^\+[1-9][0-9]{9,14}$`;
 
 type FieldSchema = Record<string, unknown>;
 
@@ -15,8 +15,9 @@ function asFieldSchema(value: unknown): FieldSchema {
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
   if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+    const entries = Object.entries(value).sort(([a], [b]) => compareCodeUnits(a, b));
+    const members = entries.map(([k, v]) => JSON.stringify(k) + ':' + canonicalJson(v));
+    return `{${members.join(',')}}`;
   }
   return JSON.stringify(value);
 }
@@ -40,7 +41,7 @@ export function normaliseValue(value: unknown, fieldSchema: unknown, version: nu
   if (Array.isArray(value)) {
     const itemSchema = asFieldSchema(schema.items);
     return canonicalJson(
-      value.map((v) => (typeof v === 'string' ? normaliseText(v, itemSchema) : canonicalJson(v))).sort()
+      value.map((v) => (typeof v === 'string' ? normaliseText(v, itemSchema) : canonicalJson(v))).sort(compareCodeUnits)
     );
   }
   return canonicalJson(value);

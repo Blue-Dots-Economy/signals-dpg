@@ -29,12 +29,18 @@ class IssuerFetchError extends Error {
   }
 }
 
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') end -= 1;
+  return url.slice(0, end);
+}
+
 async function fetchDidDocument(did: string, organisationId: string, fetchBaseUrl: string) {
   const cached = didDocCache.get(did);
   if (cached && Date.now() - cached.at < DID_DOC_CACHE_MS) return cached.doc;
   let res: Response;
   try {
-    res = await fetch(`${fetchBaseUrl.replace(/\/+$/, '')}/${encodeURIComponent(organisationId)}/did.json`, {
+    res = await fetch(`${withoutTrailingSlashes(fetchBaseUrl)}/${encodeURIComponent(organisationId)}/did.json`, {
       signal: AbortSignal.timeout(DID_DOC_TIMEOUT_MS),
     });
   } catch {
@@ -75,12 +81,12 @@ export async function checkSignedRecord(input: {
     if (err instanceof IssuerFetchError) return { ok: false, error: err.kind, message: err.message };
     throw err;
   }
-  const documentLoader = async (url: string) => {
-    if (url === suiteContext.CONTEXT_URL) return { contextUrl: null, documentUrl: url, document: suiteContext.CONTEXT };
-    if (url === did) return { contextUrl: null, documentUrl: url, document: didDoc };
+  const documentLoader = (url: string) => {
+    if (url === suiteContext.CONTEXT_URL) return Promise.resolve({ contextUrl: null, documentUrl: url, document: suiteContext.CONTEXT });
+    if (url === did) return Promise.resolve({ contextUrl: null, documentUrl: url, document: didDoc });
     const method = didDoc.verificationMethod.find((vm) => vm.id === url);
-    if (method) return { contextUrl: null, documentUrl: url, document: method };
-    throw new Error(`refusing to load ${url}`);
+    if (method) return Promise.resolve({ contextUrl: null, documentUrl: url, document: method });
+    return Promise.reject(new Error(`refusing to load ${url}`));
   };
   const result = await jsigs.verify(input.record, {
     suite: new Ed25519Signature2020(),

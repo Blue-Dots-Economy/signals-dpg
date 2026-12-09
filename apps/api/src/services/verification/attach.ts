@@ -1,5 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import z from '@dpg/schemas';
+import z, { compareCodeUnits } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { user } from '@api/db/postgres/schema/auth';
@@ -70,7 +70,7 @@ function diffAttributes(signed: Record<string, VerifiedAttribute>, current: Reco
   const names = new Set([...Object.keys(signed), ...Object.keys(current)]);
   return [...names]
     .filter((n) => signed[n]?.hash !== current[n]?.hash || signed[n]?.required !== current[n]?.required)
-    .sort();
+    .sort(compareCodeUnits);
 }
 
 /**
@@ -148,7 +148,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       key: hashKey,
       normalisationVersion: verificationConfig.normalisation_version,
     });
-    const changed = now.missingRequired.length > 0 ? [...now.missingRequired].sort() : diffAttributes(record.attributes, now.attributes);
+    const changed = now.missingRequired.length > 0 ? [...now.missingRequired].sort(compareCodeUnits) : diffAttributes(record.attributes, now.attributes);
     if (changed.length > 0) return fail(409, 'DETAILS_CHANGED', 'the profile changed after it was signed', changed);
 
     const [active] = await tx
@@ -156,7 +156,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       .from(item_verification)
       .where(and(eq(item_verification.itemId, key.itemId), eq(item_verification.recordStatus, 'active')))
       .limit(1);
-    if (active && active.fieldsToCheckAgain.length === 0) {
+    if (active?.fieldsToCheckAgain.length === 0) {
       return fail(409, 'NOTHING_TO_CHECK', 'the profile is already verified with nothing new to check');
     }
     if (active) {

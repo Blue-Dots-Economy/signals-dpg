@@ -6,7 +6,7 @@ import type {
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics } from '../../../../db/postgres/schema/metrics.js';
 import { readConfiguredDomains } from '@/utils/org_metadata';
-import { eq, and, sql, desc, getTableColumns, inArray } from 'drizzle-orm';
+import { eq, and, sql, desc, getTableColumns, inArray, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   resolve_private_display_names,
@@ -121,8 +121,9 @@ export const aggregator_dashboard_handler = async (
   const any_refreshed = staleness.some((s) => s.refreshed);
 
   const by_domain: Record<string, unknown> = {};
+  const blockOptions: DomainBlockOptions = { page, limit, status, lifecycle, verificationTab: verification, log: request.log };
   for (const d of scope) {
-    by_domain[d] = await build_domain_block(acting.org_id, d, page, limit, status, lifecycle, verification, request.log);
+    by_domain[d] = await build_domain_block(acting.org_id, d, blockOptions); // NOSONAR typescript:S9382 domains run one at a time to bound DB load
   }
 
   return {
@@ -135,22 +136,28 @@ export const aggregator_dashboard_handler = async (
   };
 };
 
-async function build_domain_block(
-  org_id: string,
-  domain: string,
-  page: number,
-  limit: number,
-  status: string | undefined,
-  lifecycle: string | undefined,
-  verificationTab: 'all' | 'needs_review' | 'verified',
-  log?: NameResolutionLog,
-) {
+interface DomainBlockOptions {
+  page: number;
+  limit: number;
+  status: string | undefined;
+  lifecycle: string | undefined;
+  verificationTab: 'all' | 'needs_review' | 'verified';
+  log?: NameResolutionLog;
+}
+
+function verificationTabWhere(verificationOn: boolean, tab: DomainBlockOptions['verificationTab'], verified: SQL, needsReview: SQL): SQL | undefined {
+  if (!verificationOn || tab === 'all') return undefined;
+  return tab === 'verified' ? verified : needsReview;
+}
+
+async function build_domain_block(org_id: string, domain: string, options: DomainBlockOptions) {
+  const { page, limit, status, lifecycle, verificationTab, log } = options;
   const network = apiConfig.served_domains.find((b) => b.domain === domain)?.network;
   const verificationOn = network ? (await getVerificationSettings(network, domain)) !== null : false;
   const hasActive = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id = ${item_metrics.itemId}::uuid AND iv.record_status = 'active')`;
   const hasNewDetail = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id = ${item_metrics.itemId}::uuid AND iv.record_status = 'active' AND cardinality(iv.fields_to_check_again) > 0)`;
   const needsReview = sql`((${item_metrics.lifecycleStatus} = 'live' AND NOT ${hasActive}) OR ${hasNewDetail})`;
-  const tabWhere = !verificationOn || verificationTab === 'all' ? undefined : verificationTab === 'verified' ? hasActive : needsReview;
+  const tabWhere = verificationTabWhere(verificationOn, verificationTab, hasActive, needsReview);
   // Resolve the requested lifecycle set (comma-list → known values, default
   // live+draft). `lifecycleList` is the SQL fragment for the raw rollup/mode
   // queries; `lifecycleFilter` drives the query-builder `inArray` below.

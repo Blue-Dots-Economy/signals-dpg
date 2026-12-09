@@ -51,7 +51,7 @@ export const aggregator_verification_attach: FastifyPluginAsync = async (app) =>
 
 async function attachHandler(request: AttachRequest, reply: FastifyReply) {
   const acting = request.acting_org;
-  if (!acting || acting.org_type !== 'aggregator') {
+  if (acting?.org_type !== 'aggregator') {
     return reply.code(403).send({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED', message: 'an aggregator acting organisation is required' });
   }
   const body = request.body;

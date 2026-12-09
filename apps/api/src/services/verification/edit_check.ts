@@ -1,4 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
+import { compareCodeUnits } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { item_verification } from '@api/db/postgres/schema';
 import { verificationConfig } from '@/config';
@@ -49,7 +50,7 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
   if (changedRequired.length > 0) {
     await tx
       .update(item_verification)
-      .set({ recordStatus: 'invalid', statusReason: 'edited', changedFields: changedRequired.sort(), updatedAt: new Date() })
+      .set({ recordStatus: 'invalid', statusReason: 'edited', changedFields: [...changedRequired].sort(compareCodeUnits), updatedAt: new Date() })
       .where(eq(item_verification.recordId, active.recordId));
     await tx
       .update(items)
@@ -57,7 +58,7 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
       .where(itemKeyMatch(key));
     return 'invalidated';
   }
-  const next = [...toCheck].sort();
+  const next = [...toCheck].sort(compareCodeUnits);
   if (next.length === active.fieldsToCheckAgain.length) return 'none';
   await tx
     .update(item_verification)

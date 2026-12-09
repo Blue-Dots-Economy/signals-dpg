@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, or, type SQL } from 'drizzle-orm';
 import { items } from '@dpg/database';
+import { compareCodeUnits } from '@dpg/schemas';
 import type { EnabledVerificationSettings } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_verification, type VerifiedAttribute } from '@api/db/postgres/schema';
@@ -95,9 +96,9 @@ export async function buildVerificationBlock(input: {
   const changed = rows?.lastInvalid?.statusReason === 'edited' ? rows.lastInvalid.changedFields : [];
   return {
     status: active ? 'verified' : 'pending',
-    required: [...settings.fields.required].sort(),
-    optional: [...settings.fields.optional].sort(),
-    missing_required: fields.missingRequired.sort(),
+    required: [...settings.fields.required].sort(compareCodeUnits),
+    optional: [...settings.fields.optional].sort(compareCodeUnits),
+    missing_required: [...fields.missingRequired].sort(compareCodeUnits),
     changed_fields: active ? [] : changed,
     fields_to_check_again: active?.fieldsToCheckAgain ?? [],
     verified_by: active?.verifiedBy ?? null,
