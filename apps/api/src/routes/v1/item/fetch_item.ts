@@ -10,6 +10,9 @@ import {
   replyForUnservedDomain,
 } from '@/utils/served_domain_guard';
 import { fetchLocalItems } from '@/utils/item_fetch_runtime';
+import { loadVerificationRows } from '@/services/verification/records';
+import { getVerificationSettings } from '@/feature_configs';
+import { is_populated } from '@/services/metrics/profile_completion.js';
 import { getCachedLocalItemFetch } from '@/utils/item_fetch_cache';
 
 type FetchItemsRequest = FastifyRequest<{
@@ -31,7 +34,14 @@ export const fetch_items: FastifyPluginAsyncZod = async function (fastify) {
             limit: z.number(),
             offset: z.number(),
           }),
-          items: ItemResponseSchema.array(),
+          items: ItemResponseSchema.extend({
+            verification: z
+              .object({
+                status: z.enum(['pending', 'verified', 'not_applicable']),
+                verified_fields: z.array(z.string()),
+              })
+              .optional(),
+          }).array(),
         }),
       },
     },
@@ -98,7 +108,7 @@ const fetch_items_handler = async (
       fetchLocalItems(filters)
     );
 
-    return reply.code(200).send(normalizeFetchItemsResponse(result));
+    return reply.code(200).send(await withOwnerVerification(normalizeFetchItemsResponse(result)));
   } catch (err) {
     request.log.error({ err, query: request.query }, 'Failed to fetch items');
 
@@ -126,4 +136,32 @@ function normalizeFetchItemsResponse(
           : new Date(item.updated_at),
     })),
   };
+}
+
+/**
+ * Adds the owner's view of verification: the status and the ticked fields only.
+ * Who verified, when, hashes and the record are never returned to the participant.
+ */
+async function withOwnerVerification(response: ReturnType<typeof normalizeFetchItemsResponse>) {
+  const keys = response.items.map((item) => ({
+    network: item.item_network,
+    domain: item.item_domain,
+    itemType: item.item_type,
+    itemId: item.item_id,
+  }));
+  const records = await loadVerificationRows(keys);
+  const items = await Promise.all(
+    response.items.map(async (item) => {
+      const settings = await getVerificationSettings(item.item_network, item.item_domain);
+      if (!settings) return { ...item, verification: { status: 'not_applicable' as const, verified_fields: [] } };
+      const active = records.get(item.item_id)?.active;
+      if (!active) return { ...item, verification: { status: 'pending' as const, verified_fields: [] } };
+      const recheck = new Set(active.fieldsToCheckAgain);
+      const verified_fields = Object.keys(active.attributes)
+        .filter((field) => !recheck.has(field) && is_populated(item.item_state[field]))
+        .sort();
+      return { ...item, verification: { status: 'verified' as const, verified_fields } };
+    }),
+  );
+  return { ...response, items };
 }

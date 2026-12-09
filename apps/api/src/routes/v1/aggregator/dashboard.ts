@@ -21,6 +21,10 @@ import {
   check_and_refresh_if_stale,
   TTL_SECONDS,
 } from '@/services/metrics/staleness';
+import { item_verification } from '@api/db/postgres/schema';
+import { getVerificationSettings } from '@/feature_configs';
+import { apiConfig } from '@/config';
+import { loadVerificationRows } from '@/services/verification/records';
 
 /**
  * GET /api/v1/aggregator/dashboard
@@ -92,7 +96,7 @@ export const aggregator_dashboard_handler = async (
     });
   }
 
-  const { page, limit, domain: requested_domain, status, refresh, lifecycle } = request.query;
+  const { page, limit, domain: requested_domain, status, refresh, lifecycle, verification } = request.query;
   let scope: string[] = configured_domains;
   if (requested_domain) {
     if (!configured_domains.includes(requested_domain)) {
@@ -118,7 +122,7 @@ export const aggregator_dashboard_handler = async (
 
   const by_domain: Record<string, unknown> = {};
   for (const d of scope) {
-    by_domain[d] = await build_domain_block(acting.org_id, d, page, limit, status, lifecycle, request.log);
+    by_domain[d] = await build_domain_block(acting.org_id, d, page, limit, status, lifecycle, verification, request.log);
   }
 
   return {
@@ -138,8 +142,15 @@ async function build_domain_block(
   limit: number,
   status: string | undefined,
   lifecycle: string | undefined,
+  verificationTab: 'all' | 'needs_review' | 'verified',
   log?: NameResolutionLog,
 ) {
+  const network = apiConfig.served_domains.find((b) => b.domain === domain)?.network;
+  const verificationOn = network ? (await getVerificationSettings(network, domain)) !== null : false;
+  const hasActive = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id::text = ${item_metrics.itemId} AND iv.record_status = 'active')`;
+  const hasNewDetail = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id::text = ${item_metrics.itemId} AND iv.record_status = 'active' AND cardinality(iv.fields_to_check_again) > 0)`;
+  const needsReview = sql`((${item_metrics.lifecycleStatus} = 'live' AND NOT ${hasActive}) OR ${hasNewDetail})`;
+  const tabWhere = !verificationOn || verificationTab === 'all' ? undefined : verificationTab === 'verified' ? hasActive : needsReview;
   // Resolve the requested lifecycle set (comma-list → known values, default
   // live+draft). `lifecycleList` is the SQL fragment for the raw rollup/mode
   // queries; `lifecycleFilter` drives the query-builder `inArray` below.
@@ -151,9 +162,11 @@ async function build_domain_block(
     eq(item_metrics.itemDomain, domain),
     inArray(item_metrics.lifecycleStatus, lifecycleFilter),
   );
-  const filter_where = status
-    ? and(base_where, eq(item_metrics.profileStatus, status))
-    : base_where;
+  const filter_where = and(
+    base_where,
+    status ? eq(item_metrics.profileStatus, status) : undefined,
+    tabWhere,
+  );
 
   // Per-(direction,bucket) integer extraction from the jsonb action maps.
   const jint = (col: AnyPgColumn, bucket: string) =>
@@ -191,7 +204,9 @@ async function build_domain_block(
       COALESCE(SUM(${rowTotal}), 0)::int AS total_actions,
       COUNT(DISTINCT ${item_metrics.ownerUserId}) FILTER (
         WHERE ${rowTotal} > 0
-      )::int AS engaged_users
+      )::int AS engaged_users,
+      COUNT(*) FILTER (WHERE ${needsReview})::int AS v_needs_review,
+      COUNT(*) FILTER (WHERE ${hasActive})::int AS v_verified
     FROM ${item_metrics}
     WHERE ${item_metrics.onboardedByOrgId} = ${org_id}
       AND ${item_metrics.itemDomain} = ${domain}
@@ -246,6 +261,9 @@ async function build_domain_block(
     avg_items_per_user: total_users > 0 ? total_items / total_users : 0,
     avg_actions_per_user: engaged_users > 0 ? total_actions / engaged_users : 0,
     mode_wise_counts,
+    ...(verificationOn
+      ? { verification: { needs_review: rollupRow.v_needs_review ?? 0, verified: rollupRow.v_verified ?? 0 } }
+      : {}),
   };
 
   const total_rows = (await db
@@ -267,6 +285,11 @@ async function build_domain_block(
   // display name needs no further authorization — same entitlement rule
   // as GET /admin/participant.
   const private_names = await resolve_private_display_names(list_rows, log);
+  const verificationRows = verificationOn
+    ? await loadVerificationRows(
+        list_rows.map((r) => ({ network: r.itemNetwork, domain: r.itemDomain, itemType: r.itemType, itemId: r.itemId })),
+      )
+    : new Map();
 
   const items_out = list_rows.map((r) => ({
     profile_item_id: r.itemId,
@@ -293,6 +316,8 @@ async function build_domain_block(
     last_received_at: r.lastReceivedAt ?? {},
 
     actionable_tags: r.actionableTags ?? [],
+
+    ...(verificationOn ? { verification: rowVerification(r.lifecycleStatus, verificationRows.get(r.itemId)) } : {}),
   }));
 
   return {
@@ -304,3 +329,19 @@ async function build_domain_block(
 }
 
 export default aggregator_dashboard;
+
+type RowRecords = { active?: typeof item_verification.$inferSelect; lastInvalid?: typeof item_verification.$inferSelect };
+
+/** The per-row verification block: read from the records, never from the timed metrics. */
+function rowVerification(lifecycle: string | null, records: RowRecords | undefined) {
+  const active = records?.active;
+  const lastInvalid = records?.lastInvalid;
+  return {
+    status: active ? ('verified' as const) : ('pending' as const),
+    can_verify: lifecycle === 'live' && (!active || active.fieldsToCheckAgain.length > 0),
+    changed_fields: !active && lastInvalid?.statusReason === 'edited' ? lastInvalid.changedFields : [],
+    fields_to_check_again: active?.fieldsToCheckAgain ?? [],
+    verified_at: active?.signatureCheckedAt.toISOString() ?? null,
+    verified_by: active?.verifiedBy ?? null,
+  };
+}

@@ -27,6 +27,7 @@ import {
 } from './aggregator/default_aggregator.js';
 import { hasAcceptedProfileConsent } from './consent_acceptance.js';
 import { is_populated } from './metrics/profile_completion.js';
+import { applyVerificationEditCheck, type EditCheckResult } from './verification/edit_check.js';
 import { decryptPiiBlob, encryptPiiBlob, getPiiKey } from '@dpg/auth';
 import { items } from '@dpg/database';
 import { user, consent_record } from '@api/db/postgres/schema';
@@ -573,6 +574,8 @@ export interface UpdateItemInternalResult {
   blockedByLiveLimit: boolean;
   /** Fields, locations or lifecycle status changed; false for a no-op save. */
   changed: boolean;
+  /** What the save did to the profile's active verification record. */
+  verificationEdit: EditCheckResult;
 }
 
 /** Whether a domain's configured gate set includes the `owner_required` gate. */
@@ -1033,6 +1036,8 @@ export async function updateItemInternal(
   // overwritten (a retire's scrubbed PII must not come back).
   let expectedStatus: string | undefined;
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
+  let verificationState: Record<string, unknown> | undefined;
+  let verificationEdit: EditCheckResult = 'none';
 
   // The schema is needed to merge/validate state, classify lifecycle, and
   // jitter a private location field.
@@ -1114,6 +1119,7 @@ export async function updateItemInternal(
     expectedStatus = existingItem.lifecycle_status;
     if (body.item_state) {
       const state = mergedFullState;
+      verificationState = state;
       reclassify = async (tx) => {
         const lifecycle = await classifyStateUpdate(tx, existingItem, itemSchema, state);
         updateValues.lifecycle_status = lifecycle.lifecycle_status;
@@ -1128,7 +1134,16 @@ export async function updateItemInternal(
   // no connection or owner lock is held across those external calls.
   const updateResult = await exec.transaction(async (tx) => {
     if (reclassify) await reclassify(tx);
-    return writeItemUpdate(tx, updateValues, ownershipFilter, expectedStatus);
+    const written = await writeItemUpdate(tx, updateValues, ownershipFilter, expectedStatus);
+    const savedRow = written[0];
+    if (savedRow && verificationState) {
+      verificationEdit = await applyVerificationEditCheck(
+        tx,
+        { network: savedRow.item_network, domain: savedRow.item_domain, itemType: savedRow.item_type, itemId: savedRow.item_id },
+        verificationState,
+      );
+    }
+    return written;
   });
 
   if (updateResult.length === 0) {
@@ -1142,7 +1157,7 @@ export async function updateItemInternal(
   }
   const row = updateResult[0];
 
-  return { row, blockedByLiveLimit, changed };
+  return { row, blockedByLiveLimit, changed, verificationEdit };
 }
 
 /** The edit's column write, only from `expectedStatus` when the item was read first. */

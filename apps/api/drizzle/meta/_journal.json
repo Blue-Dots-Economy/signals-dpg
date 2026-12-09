@@ -148,6 +148,20 @@
       "when": 1790703401450,
       "tag": "0020_app_first_login_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796798058134,
+      "tag": "0021_item_verification",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796798058705,
+      "tag": "0022_items_verification_status",
+      "breakpoints": true
     }
   ]
 }
