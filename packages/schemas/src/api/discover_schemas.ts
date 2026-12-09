@@ -56,6 +56,7 @@ const DiscoverItemsBodyBase = z.object({
   // The viewer's own profile item_id, forwarded to signals-search as the Beckn
   // `intent.item.id` anchor for profile-relevance ranking.
   anchor_item_id: z.string().uuid().optional(),
+  verified: z.boolean().optional(),
   // Matches the signals-search /v1/search page limit; oversized requests are
   // rejected rather than clamped.
   limit: z.number().int().min(1).max(100).default(20),

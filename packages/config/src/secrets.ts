@@ -356,6 +356,22 @@ export const DatabaseSecretsSchema = z.object({
   INGEST_STREAM_MAXLEN: z.coerce.number().int().positive().default(100_000),
 });
 
+export const VerificationSecretsSchema = z.object({
+  VERIFICATION_HASH_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9+/=]+$/, 'VERIFICATION_HASH_KEY must be base64')
+    .refine(
+      (s) => Buffer.from(s, 'base64').length >= 32,
+      'VERIFICATION_HASH_KEY must be base64-encoded and at least 32 bytes'
+    )
+    .optional(),
+  VERIFICATION_DID_HOST: z
+    .string()
+    .regex(/^[A-Za-z0-9.-]+(:\d+)?$/, 'VERIFICATION_DID_HOST must be host or host:port')
+    .optional(),
+  VERIFICATION_DID_FETCH_BASE_URL: z.string().url().optional(),
+});
+
 export const PiiCryptoSecretsSchema = z.object({
   SIGNALS_PII_KEY: z
     .string()
