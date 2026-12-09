@@ -855,7 +855,6 @@
   "verification.card_tag": "सत्यापित",
   "verification.status_verified": "सत्यापित",
   "verification.status_pending": "सत्यापन लंबित",
-  "verification.status_pending_short": "लंबित",
   "verification.required_label": "सत्यापन के लिए आवश्यक",
   "verification.field_verified": "सत्यापित",
   "verification.edit_warning_required": "यह विवरण सत्यापित है। इसे बदलने पर आपकी प्रोफ़ाइल तब तक \"सत्यापन लंबित\" दिखाएगी, जब तक आपके समन्वयक इसे फिर से जाँच नहीं लेते।",

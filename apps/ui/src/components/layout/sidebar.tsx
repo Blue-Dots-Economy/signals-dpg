@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/sidebar';
 import { SidebarBrandFooter } from './sidebar-brand-footer';
 import { PortalHeader } from './portal-header';
-import { LayoutGrid, Plus, Network, ChevronRight, Activity, ShieldCheck } from 'lucide-react';
+import { LayoutGrid, Plus, Network, ChevronRight, Activity, ShieldCheck, Clock } from 'lucide-react';
 import { usePendingActionsCount } from '@/hooks/use-actions';
 import { getServedScope } from '@/lib/served-binding';
 
@@ -323,21 +323,22 @@ export function AppSidebar({
                                       )}
                                       {profile.verification && profile.verification.status !== 'not_applicable' && (
                                         <span
+                                          title={t(profile.verification.status === 'verified' ? 'verification.status_verified' : 'verification.status_pending')}
                                           className={[
-                                            'inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none',
+                                            'inline-flex size-4 shrink-0 items-center justify-center rounded-full',
                                             profile.verification.status === 'verified'
                                               ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-300'
                                               : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
                                           ].join(' ')}
                                         >
-                                          {profile.verification.status === 'verified' && (
+                                          {profile.verification.status === 'verified' ? (
                                             <ShieldCheck className="size-2.5" aria-hidden="true" />
+                                          ) : (
+                                            <Clock className="size-2.5" aria-hidden="true" />
                                           )}
-                                          {t(
-                                            profile.verification.status === 'verified'
-                                              ? 'verification.status_verified'
-                                              : 'verification.status_pending_short',
-                                          )}
+                                          <span className="sr-only">
+                                            {t(profile.verification.status === 'verified' ? 'verification.status_verified' : 'verification.status_pending')}
+                                          </span>
                                         </span>
                                       )}
                                     </SidebarMenuButton>

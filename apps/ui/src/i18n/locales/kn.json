@@ -855,7 +855,6 @@
   "verification.card_tag": "ಪರಿಶೀಲಿಸಲಾಗಿದೆ",
   "verification.status_verified": "ಪರಿಶೀಲಿಸಲಾಗಿದೆ",
   "verification.status_pending": "ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ",
-  "verification.status_pending_short": "ಬಾಕಿ",
   "verification.required_label": "ಪರಿಶೀಲನೆಗೆ ಅಗತ್ಯ",
   "verification.field_verified": "ಪರಿಶೀಲಿಸಲಾಗಿದೆ",
   "verification.edit_warning_required": "ಈ ವಿವರವನ್ನು ಪರಿಶೀಲಿಸಲಾಗಿದೆ. ಇದನ್ನು ಬದಲಿಸಿದರೆ, ನಿಮ್ಮ ಸಂಯೋಜಕರು ಮತ್ತೆ ಪರಿಶೀಲಿಸುವವರೆಗೆ ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ \"ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ\" ಎಂದು ತೋರಿಸುತ್ತದೆ.",
