@@ -858,5 +858,18 @@
   "home.bulk_partial_reselected": "The ones that failed are still selected so you can try again.",
   "auth.otp_verify_failed_title": "Couldn't check your code",
   "auth.post_verify_failed_title": "Couldn't finish signing in",
-  "consent.agree_required_error": "Tick the box to agree before you continue."
+  "consent.agree_required_error": "Tick the box to agree before you continue.",
+  "verification.card_tag": "Verified",
+  "verification.status_verified": "Verified",
+  "verification.status_pending": "Pending verification",
+  "verification.status_pending_short": "Pending",
+  "verification.required_label": "Required for verification",
+  "verification.field_verified": "Verified",
+  "verification.edit_warning_required": "This detail is verified. If you change it, your profile will show \"Pending verification\" until your coordinator checks it again.",
+  "verification.edit_warning_optional": "This detail is verified. If you change it, it loses its tick until your coordinator checks it again.",
+  "verification.pending_title": "Your profile is pending verification",
+  "verification.pending_desc": "Your coordinator checks the details marked \"Required for verification\". Fill them all in so your profile can be verified.",
+  "filters.group_verification": "Verification",
+  "filters.verified_only": "Verified only",
+  "filters.chip_verified": "Verified"
 }

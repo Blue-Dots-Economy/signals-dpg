@@ -851,5 +851,18 @@
   "u18.dob_error_generic": "आपका जन्म वर्ष सहेजा नहीं जा सका। कृपया फिर से प्रयास करें।",
   "u18.dob_error_invalid": "यह जन्म वर्ष मान्य नहीं लगता।",
   "u18.guardian_error_contact_required": "अपने अभिभावक का ईमेल या फ़ोन नंबर दर्ज करें।",
-  "u18.otp_error_generic_title": "कोड की पुष्टि नहीं हो सकी"
+  "u18.otp_error_generic_title": "कोड की पुष्टि नहीं हो सकी",
+  "verification.card_tag": "सत्यापित",
+  "verification.status_verified": "सत्यापित",
+  "verification.status_pending": "सत्यापन लंबित",
+  "verification.status_pending_short": "लंबित",
+  "verification.required_label": "सत्यापन के लिए आवश्यक",
+  "verification.field_verified": "सत्यापित",
+  "verification.edit_warning_required": "यह विवरण सत्यापित है। इसे बदलने पर आपकी प्रोफ़ाइल तब तक \"सत्यापन लंबित\" दिखाएगी, जब तक आपके समन्वयक इसे फिर से जाँच नहीं लेते।",
+  "verification.edit_warning_optional": "यह विवरण सत्यापित है। इसे बदलने पर इसका टिक तब तक हट जाएगा, जब तक आपके समन्वयक इसे फिर से जाँच नहीं लेते।",
+  "verification.pending_title": "आपकी प्रोफ़ाइल का सत्यापन लंबित है",
+  "verification.pending_desc": "आपके समन्वयक \"सत्यापन के लिए आवश्यक\" चिह्नित विवरणों की जाँच करते हैं। इन्हें भरें ताकि आपकी प्रोफ़ाइल सत्यापित हो सके।",
+  "filters.group_verification": "सत्यापन",
+  "filters.verified_only": "केवल सत्यापित",
+  "filters.chip_verified": "सत्यापित"
 }

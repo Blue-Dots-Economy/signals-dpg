@@ -32,6 +32,8 @@ interface UseInfiniteBrowseItemsOpts {
   area?: BrowseArea;
   // Explicit ordering; part of the query key.
   sort?: BrowseSort;
+  // Only Verified profiles (list view). Routes to discover; part of the key.
+  verified?: boolean;
 }
 
 interface UseInfiniteBrowseItemsResult {
@@ -108,7 +110,8 @@ export function useInfiniteBrowseItems(
 
   const q = opts?.q?.trim() ?? '';
   const filters = opts?.filters ?? [];
-  const useDiscover = q.length > 0 || filters.length > 0 || (opts?.relevance ?? false);
+  const verified = opts?.verified ?? false;
+  const useDiscover = q.length > 0 || filters.length > 0 || verified || (opts?.relevance ?? false);
   const anchorItemId = opts?.anchorItemId;
   const area = opts?.area ?? DEFAULT_BROWSE_AREA;
   const sort = opts?.sort ?? 'relevance';
@@ -160,6 +163,7 @@ export function useInfiniteBrowseItems(
     mode: useDiscover ? ('discover' as const) : ('native' as const),
     q,
     filters,
+    verified,
     // Only coordinates that reach the request belong in the key. On the
     // discover path the user's location affects only `nearest`, and then through
     // `ordering`, so keying on it would refetch when geolocation resolves; the native path orders by proximity.
@@ -195,6 +199,7 @@ export function useInfiniteBrowseItems(
             ...orderingCenter,
             sort,
             ...(anchorItemId ? { anchor_item_id: anchorItemId } : {}),
+            ...(verified ? { verified: true } : {}),
           },
           signal,
         );

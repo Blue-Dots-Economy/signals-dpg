@@ -237,6 +237,7 @@ export interface FetchDiscoverQuery {
   // nearest-first without bounding it.
   ordering_latitude?: number;
   ordering_longitude?: number;
+  verified?: boolean;
 }
 
 export type DiscoverSource = 'signals_search' | 'native_fallback';
@@ -291,6 +292,7 @@ const OPTIONAL_DISCOVER_BODY_KEYS = [
   'sort',
   'ordering_latitude',
   'ordering_longitude',
+  'verified',
 ] as const satisfies readonly (keyof FetchDiscoverQuery)[];
 
 /**
