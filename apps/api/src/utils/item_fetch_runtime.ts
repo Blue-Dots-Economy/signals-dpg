@@ -161,10 +161,10 @@ async function buildWhereClause(
   conditions.push(eq(items.item_network, filters.item_network));
   conditions.push(eq(items.item_domain, filters.item_domain));
 
-  // Opt-in: contact-details must still resolve a retired item.
   if (filters.verified) {
     conditions.push(eq(items.verification_status, 'verified'));
   }
+  // Opt-in: contact-details must still resolve a retired item.
   if (filters.exclude_retired) {
     conditions.push(ne(items.lifecycle_status, 'retired'));
   }

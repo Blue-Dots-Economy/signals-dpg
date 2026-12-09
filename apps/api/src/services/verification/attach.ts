@@ -8,7 +8,7 @@ import { verificationConfig } from '@/config';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { servedNetworks } from '@/routes/v1/admin/_participant_items.js';
 import { computeVerificationFields } from './hashing.js';
-import { itemSchemaProperties, settingsFor, type VerificationRow } from './records.js';
+import { itemKeyMatch, itemSchemaProperties, settingsFor, type VerificationRow } from './records.js';
 import { checkSignedRecord } from './signature.js';
 
 export const SignedRecordSchema = z
@@ -87,7 +87,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       itemPrivateState: items.item_private_state,
       lifecycle: items.lifecycle_status,
       onboardedBy: user.onboardedByOrgId,
-      onboardedSourceId: user.onboardedSourceId,
+      sourceId: items.source_id,
     })
     .from(items)
     .innerJoin(user, eq(user.id, items.created_by))
@@ -103,7 +103,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   if (item.onboardedBy !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
 
   const draftFromUpload =
-    item.lifecycle === 'draft' && input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.onboardedSourceId;
+    item.lifecycle === 'draft' && input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.sourceId;
   if (item.lifecycle !== 'live' && !draftFromUpload) return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
 
   const parsed = SignedRecordSchema.safeParse(input.signedRecord);
@@ -128,23 +128,29 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   });
   if (!signature.ok) return fail(signature.error === 'ISSUER_UNREACHABLE' ? 503 : 422, signature.error, signature.message);
 
-  const { mergedState } = decryptItemPrivate({ item_state: item.itemState, item_private_state: item.itemPrivateState });
-  const now = computeVerificationFields({
-    state: mergedState,
-    properties: await itemSchemaProperties(key),
-    settings,
-    key: verificationConfig.hash_key,
-    normalisationVersion: verificationConfig.normalisation_version,
-  });
-  const changed = now.missingRequired.length > 0 ? [...now.missingRequired].sort() : diffAttributes(record.attributes, now.attributes);
-  if (changed.length > 0) return fail(409, 'DETAILS_CHANGED', 'the profile changed after it was signed', changed);
+  const properties = await itemSchemaProperties(key);
+  const hashKey = verificationConfig.hash_key;
 
   return db.transaction(async (tx) => {
-    await tx
-      .select({ id: items.item_id })
+    const [locked] = await tx
+      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status })
       .from(items)
-      .where(and(eq(items.item_network, key.network), eq(items.item_domain, key.domain), eq(items.item_type, key.itemType), eq(items.item_id, key.itemId)))
+      .where(itemKeyMatch(key))
       .for('update');
+    if (!locked || (locked.lifecycle !== 'live' && !(draftFromUpload && locked.lifecycle === 'draft'))) {
+      return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
+    }
+    const { mergedState } = decryptItemPrivate({ item_state: locked.itemState, item_private_state: locked.itemPrivateState });
+    const now = computeVerificationFields({
+      state: mergedState,
+      properties,
+      settings,
+      key: hashKey,
+      normalisationVersion: verificationConfig.normalisation_version,
+    });
+    const changed = now.missingRequired.length > 0 ? [...now.missingRequired].sort() : diffAttributes(record.attributes, now.attributes);
+    if (changed.length > 0) return fail(409, 'DETAILS_CHANGED', 'the profile changed after it was signed', changed);
+
     const [active] = await tx
       .select()
       .from(item_verification)
@@ -189,7 +195,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
     await tx
       .update(items)
       .set({ verification_status: 'verified' })
-      .where(and(eq(items.item_network, key.network), eq(items.item_domain, key.domain), eq(items.item_type, key.itemType), eq(items.item_id, key.itemId)));
+      .where(itemKeyMatch(key));
     return { ok: true, created: true, network: key.network, domain: key.domain, body: successBody(row, active?.recordId ?? null) };
   });
 }

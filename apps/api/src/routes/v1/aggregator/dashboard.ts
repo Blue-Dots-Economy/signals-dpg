@@ -147,8 +147,8 @@ async function build_domain_block(
 ) {
   const network = apiConfig.served_domains.find((b) => b.domain === domain)?.network;
   const verificationOn = network ? (await getVerificationSettings(network, domain)) !== null : false;
-  const hasActive = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id::text = ${item_metrics.itemId} AND iv.record_status = 'active')`;
-  const hasNewDetail = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id::text = ${item_metrics.itemId} AND iv.record_status = 'active' AND cardinality(iv.fields_to_check_again) > 0)`;
+  const hasActive = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id = ${item_metrics.itemId}::uuid AND iv.record_status = 'active')`;
+  const hasNewDetail = sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id = ${item_metrics.itemId}::uuid AND iv.record_status = 'active' AND cardinality(iv.fields_to_check_again) > 0)`;
   const needsReview = sql`((${item_metrics.lifecycleStatus} = 'live' AND NOT ${hasActive}) OR ${hasNewDetail})`;
   const tabWhere = !verificationOn || verificationTab === 'all' ? undefined : verificationTab === 'verified' ? hasActive : needsReview;
   // Resolve the requested lifecycle set (comma-list → known values, default

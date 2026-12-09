@@ -31,6 +31,8 @@ export interface CreateProfileItemInput {
    * address is never persisted.
    */
   item_locations?: ItemLocation[];
+  /** The partner's batch id (a bulk upload) this profile comes from. */
+  source_id?: string;
 }
 
 export interface CreateProfileItemResult {
@@ -60,6 +62,7 @@ export const create_profile_item = async (
     item_state: input.payload,
     item_locations,
     created_by: input.user_id,
+    source_id: input.source_id,
   });
 
   return { item_id: result.itemId, blockedByLiveLimit: result.blockedByLiveLimit };

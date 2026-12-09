@@ -184,6 +184,9 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   const networkConfigs = await getNetworkConfigs();
   await getFeatureConfig();
+  if (apiConfig.network_config_source !== 'local') {
+    app.log.warn({ component: 'verification' }, 'config.json is read only with NETWORK_CONFIG_SOURCE=local; profile verification is off');
+  }
 
   const networkAllowedOrigins = networkConfigs.flatMap((networkConfig) =>
     getAllowedInstanceOriginsFromNetworkConfig(

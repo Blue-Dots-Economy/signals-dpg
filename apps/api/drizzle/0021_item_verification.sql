@@ -30,4 +30,5 @@ CREATE TABLE "item_verification" (
 	CONSTRAINT "item_verification_level_allowed" CHECK ("item_verification"."level" IN ('verification'))
 );
 --> statement-breakpoint
-CREATE INDEX "item_verification_active_idx" ON "item_verification" USING btree ("network","domain","item_type","item_id") WHERE "item_verification"."record_status" = 'active';
+CREATE UNIQUE INDEX "item_verification_active_idx" ON "item_verification" USING btree ("item_id") WHERE "item_verification"."record_status" = 'active';--> statement-breakpoint
+CREATE INDEX "item_verification_last_invalid_idx" ON "item_verification" USING btree ("item_id","updated_at" DESC NULLS LAST) WHERE "item_verification"."record_status" = 'invalid';

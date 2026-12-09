@@ -910,6 +910,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         item_type,
         payload: body.item_state ?? {},
         item_locations: body.item_locations,
+        source_id: body.source_id,
       });
       const { item_id } = created;
       insertedItemId = item_id;
@@ -1003,6 +1004,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         item_type,
         payload: body.item_state ?? {},
         item_locations: body.item_locations,
+        source_id: body.source_id,
       });
       onboarded_item_id = item_id;
 

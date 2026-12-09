@@ -4,7 +4,7 @@ import { item_verification } from '@api/db/postgres/schema';
 import { verificationConfig } from '@/config';
 import type { DbOrTx } from '@/services/db_types';
 import { computeVerificationFields } from './hashing.js';
-import { itemSchemaProperties, settingsFor, type ItemKey } from './records.js';
+import { itemKeyMatch, itemSchemaProperties, settingsFor, type ItemKey } from './records.js';
 
 export type EditCheckResult = 'none' | 'invalidated' | 'flagged';
 
@@ -12,7 +12,8 @@ export type EditCheckResult = 'none' | 'invalidated' | 'flagged';
  * Compares a saved profile with its active verification record, inside the save's
  * transaction. A changed, emptied or hidden required field invalidates the record and
  * sets the profile back to pending. A changed optional field, or a verification field
- * not in the record that now has a value, is added to `fields_to_check_again`.
+ * not in the record that now has a value, is added to `fields_to_check_again`; an
+ * optional field that is now empty or hidden just loses its tick.
  */
 export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state: Record<string, unknown>): Promise<EditCheckResult> {
   const settings = await settingsFor(key);
@@ -36,9 +37,10 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
   const changedRequired: string[] = [];
   const toCheck = new Set(active.fieldsToCheckAgain);
   for (const [field, signed] of Object.entries(active.attributes)) {
-    if (current[field]?.hash === signed.hash) continue;
+    const now = current[field];
+    if (now?.hash === signed.hash) continue;
     if (signed.required) changedRequired.push(field);
-    else toCheck.add(field);
+    else if (now) toCheck.add(field);
   }
   for (const field of Object.keys(current)) {
     if (!(field in active.attributes)) toCheck.add(field);
@@ -52,7 +54,7 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
     await tx
       .update(items)
       .set({ verification_status: 'pending' })
-      .where(and(eq(items.item_network, key.network), eq(items.item_domain, key.domain), eq(items.item_type, key.itemType), eq(items.item_id, key.itemId)));
+      .where(itemKeyMatch(key));
     return 'invalidated';
   }
   const next = [...toCheck].sort();

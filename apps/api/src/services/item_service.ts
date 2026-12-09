@@ -201,6 +201,8 @@ export interface CreateItemServiceParams {
    * only; every request-driven create path is capped.
    */
   skip_profile_limit?: boolean;
+  /** The partner's batch id (a bulk upload) the profile was created from, if any. */
+  source_id?: string;
 }
 
 export interface UpdateItemServiceBody {
@@ -526,6 +528,7 @@ export async function createItemInternal(
       item_locations: itemLocations,
       created_by: params.created_by,
       lifecycle_status: classification.lifecycle_status,
+      source_id: params.source_id ?? null,
     })
     .onConflictDoNothing({
       target: [
