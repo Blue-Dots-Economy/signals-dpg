@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: '@dpg/schemas/show_if', replacement: path.resolve(__dirname, '../../packages/schemas/src/show_if.ts') },
+      { find: '@dpg/schemas/compare_code_units', replacement: path.resolve(__dirname, '../../packages/schemas/src/compare_code_units.ts') },
       {
         find: '@dpg/schemas/location_fields',
         replacement: path.resolve(__dirname, '../../packages/schemas/src/location_fields.ts'),
