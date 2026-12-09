@@ -862,7 +862,6 @@
   "verification.card_tag": "Verified",
   "verification.status_verified": "Verified",
   "verification.status_pending": "Pending verification",
-  "verification.status_pending_short": "Pending",
   "verification.required_label": "Required for verification",
   "verification.field_verified": "Verified",
   "verification.edit_warning_required": "This detail is verified. If you change it, your profile will show \"Pending verification\" until your coordinator checks it again.",

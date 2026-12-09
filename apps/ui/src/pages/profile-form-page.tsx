@@ -944,24 +944,24 @@ export function ProfileFormPage() {
               <p className="mt-0.5 text-xs text-white/70 leading-snug">
                 {selectedDomainInfo?.description ?? t('profile.fill_details')}
               </p>
+              {ownVerification && ownVerification.status !== 'not_applicable' && (
+                <span
+                  className={cn(
+                    'mt-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                    ownVerification.status === 'verified'
+                      ? 'bg-white text-green-700'
+                      : 'bg-white/20 text-white ring-1 ring-white/30',
+                  )}
+                >
+                  {ownVerification.status === 'verified' ? (
+                    <ShieldCheck className="size-3" aria-hidden="true" />
+                  ) : (
+                    <Clock className="size-3" aria-hidden="true" />
+                  )}
+                  {t(ownVerification.status === 'verified' ? 'verification.status_verified' : 'verification.status_pending')}
+                </span>
+              )}
             </div>
-            {ownVerification && ownVerification.status !== 'not_applicable' && (
-              <span
-                className={cn(
-                  'ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold',
-                  ownVerification.status === 'verified'
-                    ? 'bg-white text-green-700'
-                    : 'bg-white/20 text-white ring-1 ring-white/30',
-                )}
-              >
-                {ownVerification.status === 'verified' ? (
-                  <ShieldCheck className="size-3" aria-hidden="true" />
-                ) : (
-                  <Clock className="size-3" aria-hidden="true" />
-                )}
-                {t(ownVerification.status === 'verified' ? 'verification.status_verified' : 'verification.status_pending')}
-              </span>
-            )}
           </div>
         </div>
 
