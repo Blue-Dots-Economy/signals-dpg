@@ -487,6 +487,7 @@ export async function getInstanceCount(input: {
     max_lat: input.filters.max_lat,
     max_lng: input.filters.max_lng,
     lifecycle_filter: input.filters.lifecycle_filter,
+    verified: input.filters.verified,
   };
 
   const count =
