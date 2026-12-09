@@ -33,6 +33,9 @@
       "@dpg/schemas/show_if": [
         "../../packages/schemas/src/show_if"
       ],
+      "@dpg/schemas/compare_code_units": [
+        "../../packages/schemas/src/compare_code_units"
+      ],
       "@dpg/schemas/uri_fields": [
         "../../packages/schemas/src/uri_fields"
       ],

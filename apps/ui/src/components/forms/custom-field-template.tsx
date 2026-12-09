@@ -1,6 +1,7 @@
 import { type FieldTemplateProps, getTemplate, getUiOptions } from '@rjsf/utils';
 import { useTranslation } from 'react-i18next';
 import { Check, CircleAlert } from 'lucide-react';
+import { compareCodeUnits } from '@dpg/schemas/compare_code_units';
 
 import { cn } from '@/lib/utils';
 
@@ -95,15 +96,14 @@ export default function CustomFieldTemplate({
         )}
         {children}
         {verification?.verified && verification.changed && (
-          <div
-            role="status"
+          <output
             className="flex gap-2 rounded-md bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm ring-1 ring-amber-300"
           >
             <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
             <span>
               {t(verification.requiredForVerification ? 'verification.edit_warning_required' : 'verification.edit_warning_optional')}
             </span>
-          </div>
+          </output>
         )}
         {displayLabel && rawDescription && !isCheckbox && (
           <span
@@ -149,8 +149,8 @@ function readVerificationContext(formContext: unknown, id: string, value: unknow
 function comparable(value: unknown): string {
   const norm = (v: unknown): unknown => {
     if (typeof v === 'string') return v.trim().replace(/\s+/g, ' ').toLowerCase();
-    if (Array.isArray(v)) return v.map(norm).map((x) => JSON.stringify(x)).sort();
-    if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, norm(x)]));
+    if (Array.isArray(v)) return v.map(norm).map((x) => JSON.stringify(x)).sort(compareCodeUnits);
+    if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).sort(([a], [b]) => compareCodeUnits(a, b)).map(([k, x]) => [k, norm(x)]));
     return v ?? null;
   };
   const n = norm(value);
