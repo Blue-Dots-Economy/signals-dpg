@@ -264,16 +264,14 @@ async function collectProfiles(
         rows.map((r) => ({ network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id })),
       )
     : new Map();
-  const snapshots = await Promise.all(
-    rows.map((r) => {
-      const mergedState = decryptRowSafe(r, log);
-      return mergedState ? buildSnapshot(r, mergedState, opts, verificationRows, log) : null;
-    }),
-  );
-  snapshots.forEach((snapshot, i) => {
-    if (snapshot) profiles.push(snapshot);
-    else failedIds.push(rows[i].item_id);
-  });
+  for (const r of rows) {
+    const mergedState = decryptRowSafe(r, log);
+    if (mergedState) {
+      profiles.push(await buildSnapshot(r, mergedState, opts, verificationRows, log)); // NOSONAR typescript:S9382 item_ids is unbounded, so rows are built one at a time
+    } else {
+      failedIds.push(r.item_id);
+    }
+  }
   return { profiles, failedIds };
 }
 
