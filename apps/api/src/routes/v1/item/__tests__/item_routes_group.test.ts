@@ -159,6 +159,7 @@ vi.mock('@dpg/schemas', () => {
     UpdateItemBodySchema: { kind: 'update-body' },
     UpdateItemParamsSchema: { kind: 'item-params' },
     FetchItemsQuerySchema: { kind: 'fetch-query' },
+    compareCodeUnits: (a: string, b: string) => (a < b ? -1 : Number(a > b)),
   };
 });
 
@@ -765,6 +766,35 @@ describe('fetch_items_handler', () => {
     expect(filters.limit).toBe(10);
     // The loader closure is what actually hits the DB path.
     expect(fetchLocalItems).toHaveBeenCalledWith(filters);
+  });
+
+  it('adds the owner view of verification: not applicable, pending, or verified with unchanged filled fields', async () => {
+    const { getVerificationSettings } = await import('@/feature_configs');
+    const { loadVerificationRows } = await import('@/services/verification/records');
+    const settings = { enabled: true, level: 'verification', bulk_upload_confirmation: 'mandatory', fields: { required: ['name'], optional: ['email', 'trade'] } };
+    vi.mocked(getVerificationSettings).mockImplementation(async (_n: string, domain: string) => (domain === 'student' ? settings : null) as never);
+    vi.mocked(loadVerificationRows).mockResolvedValueOnce(
+      new Map([['v', { active: { attributes: { trade: {}, name: {}, email: {} }, fieldsToCheckAgain: ['email'] } }]]) as never,
+    );
+    fetchLocalItems.mockImplementation(async () => ({
+      meta: { total: 3, limit: 10, offset: 0 },
+      items: [
+        { item_id: 'v', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'student', item_type: 'profile_1.0', item_state: { name: 'A', email: 'a@x.in', trade: 'Welding' } },
+        { item_id: 'p', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'student', item_type: 'profile_1.0', item_state: { name: 'B' } },
+        { item_id: 'n', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'mentor', item_type: 'profile_1.0', item_state: {} },
+      ],
+    }));
+
+    const reply = await callFetch({ query, user: { id: 'user-1' } });
+
+    expect(reply.statusCode).toBe(200);
+    const byId = Object.fromEntries(
+      (reply.body as { items: Array<{ item_id: string; verification: unknown }> }).items.map((i) => [i.item_id, i.verification]),
+    );
+    expect(byId.v).toEqual({ status: 'verified', verified_fields: ['name', 'trade'] });
+    expect(byId.p).toEqual({ status: 'pending', verified_fields: [] });
+    expect(byId.n).toEqual({ status: 'not_applicable', verified_fields: [] });
+    vi.mocked(getVerificationSettings).mockResolvedValue(null);
   });
 
   it('keeps retired items when include_retired is set (login-redirect check)', async () => {
