@@ -4,7 +4,7 @@ import type {
   FastifyRequest,
 } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { eq, or } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureItemPartition, items } from '@dpg/database';
 import { user } from '../../../../db/postgres/schema/auth.js';
@@ -830,6 +830,19 @@ async function handleUpdateItem(
         );
         itemWritten = true;
         blockedByLiveLimit = updated.blockedByLiveLimit;
+      }
+      if (body.source_id) {
+        await tx
+          .update(items)
+          .set({ source_id: body.source_id })
+          .where(
+            and(
+              eq(items.item_network, namedItem.item_network),
+              eq(items.item_domain, namedItem.item_domain),
+              eq(items.item_type, namedItem.item_type),
+              eq(items.item_id, item_id),
+            ),
+          );
       }
       const consent = await recordParticipantConsent(tx, {
         compliance: body.compliance,
