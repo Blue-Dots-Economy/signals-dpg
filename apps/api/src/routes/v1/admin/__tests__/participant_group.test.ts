@@ -91,6 +91,17 @@ function thenable() {
   };
 }
 
+vi.mock('@/services/verification/records', () => ({
+  loadVerificationRows: vi.fn(async () => new Map()),
+  buildVerificationBlock: vi.fn(async () => null),
+  settingsFor: vi.fn(async () => null),
+  itemSchemaProperties: vi.fn(async () => ({})),
+}));
+vi.mock('@/feature_configs', () => ({
+  getFeatureConfig: vi.fn(async () => null),
+  getVerificationSettings: vi.fn(async () => null),
+}));
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     select: () => {

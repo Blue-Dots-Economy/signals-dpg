@@ -477,6 +477,25 @@
             "in": "query",
             "name": "include_retired",
             "required": false
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "verified",
+            "required": false
           }
         ],
         "responses": {
@@ -609,6 +628,37 @@
                               "paused",
                               "retired"
                             ]
+                          },
+                          "verification_status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "verified"
+                            ]
+                          },
+                          "verification": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "verified",
+                                  "not_applicable"
+                                ]
+                              },
+                              "verified_fields": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "status",
+                              "verified_fields"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -840,6 +890,13 @@
                             "live",
                             "paused",
                             "retired"
+                          ]
+                        },
+                        "verification_status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "verified"
                           ]
                         }
                       },
@@ -2996,6 +3053,13 @@
                                 "paused",
                                 "retired"
                               ]
+                            },
+                            "verification_status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "verified"
+                              ]
                             }
                           },
                           "required": [
@@ -3877,6 +3941,13 @@
                           "retired"
                         ]
                       },
+                      "verification_status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "verified"
+                        ]
+                      },
                       "item_latitude": {
                         "nullable": true,
                         "type": "number",
@@ -3962,6 +4033,13 @@
                           "live",
                           "paused",
                           "retired"
+                        ]
+                      },
+                      "verification_status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "verified"
                         ]
                       },
                       "item_latitude": {
@@ -4171,6 +4249,18 @@
             },
             "in": "query",
             "name": "schema_url",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "include_config",
             "required": false
           }
         ],
@@ -4406,6 +4496,25 @@
             "in": "query",
             "name": "include_retired",
             "required": false
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "verified",
+            "required": false
           }
         ],
         "security": [],
@@ -4550,6 +4659,13 @@
                               "paused",
                               "retired"
                             ]
+                          },
+                          "verification_status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "verified"
+                            ]
                           }
                         },
                         "required": [
@@ -4660,6 +4776,20 @@
                     "enum": [
                       "true",
                       "false"
+                    ]
+                  },
+                  "verified": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "true",
+                          "false"
+                        ]
+                      }
                     ]
                   }
                 },
@@ -4794,6 +4924,20 @@
                     "enum": [
                       "true",
                       "false"
+                    ]
+                  },
+                  "verified": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "true",
+                          "false"
+                        ]
+                      }
                     ]
                   },
                   "order_by": {
@@ -4948,6 +5092,13 @@
                               "live",
                               "paused",
                               "retired"
+                            ]
+                          },
+                          "verification_status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "verified"
                             ]
                           }
                         },
@@ -5610,6 +5761,9 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
+                  "verified": {
+                    "type": "boolean"
+                  },
                   "limit": {
                     "default": 20,
                     "type": "integer",
@@ -5786,6 +5940,13 @@
                           },
                           "lifecycle_status": {
                             "type": "string"
+                          },
+                          "verification_status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "verified"
+                            ]
                           },
                           "score": {
                             "type": "number"
@@ -6729,6 +6890,9 @@
                   },
                   "include_locations": {
                     "type": "boolean"
+                  },
+                  "verification": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -6875,6 +7039,100 @@
                               "additionalProperties": false
                             }
                           },
+                          "verification": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "verified",
+                                  "not_applicable"
+                                ]
+                              },
+                              "required": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "optional": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "missing_required": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "changed_fields": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "fields_to_check_again": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "verified_by": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "verified_at": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              "to_sign": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "attributes": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "hash": {
+                                          "type": "string"
+                                        },
+                                        "required": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "hash",
+                                        "required"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "attributes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "status",
+                              "required",
+                              "optional",
+                              "missing_required",
+                              "changed_fields",
+                              "fields_to_check_again",
+                              "verified_by",
+                              "verified_at",
+                              "to_sign"
+                            ],
+                            "additionalProperties": false
+                          },
                           "created_at": {
                             "type": "string",
                             "format": "date-time",
@@ -7003,6 +7261,20 @@
           },
           {
             "schema": {
+              "default": "all",
+              "type": "string",
+              "enum": [
+                "all",
+                "needs_review",
+                "verified"
+              ]
+            },
+            "in": "query",
+            "name": "verification",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "header",
@@ -7086,6 +7358,22 @@
                                 "additionalProperties": {
                                   "type": "number"
                                 }
+                              },
+                              "verification": {
+                                "type": "object",
+                                "properties": {
+                                  "needs_review": {
+                                    "type": "number"
+                                  },
+                                  "verified": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "needs_review",
+                                  "verified"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -7206,6 +7494,51 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "verification": {
+                                  "type": "object",
+                                  "properties": {
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "pending",
+                                        "verified",
+                                        "not_applicable"
+                                      ]
+                                    },
+                                    "can_verify": {
+                                      "type": "boolean"
+                                    },
+                                    "changed_fields": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "fields_to_check_again": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "verified_at": {
+                                      "nullable": true,
+                                      "type": "string"
+                                    },
+                                    "verified_by": {
+                                      "nullable": true,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "status",
+                                    "can_verify",
+                                    "changed_fields",
+                                    "fields_to_check_again",
+                                    "verified_at",
+                                    "verified_by"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "required": [
@@ -7345,6 +7678,332 @@
         "responses": {
           "200": {
             "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/aggregator/item/verification/attach": {
+      "post": {
+        "tags": [
+          "aggregator"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "individual",
+                      "bulk_upload"
+                    ]
+                  },
+                  "upload_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "signed_record": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "source",
+                  "signed_record"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-acting-org-id",
+            "required": true,
+            "description": "Organization this request acts on behalf of. Required for admin/aggregator operations."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "record_id": {
+                      "type": "string"
+                    },
+                    "item_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "verified"
+                      ]
+                    },
+                    "verified_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "verified_by": {
+                      "type": "string"
+                    },
+                    "superseded_record_id": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "record_id",
+                    "item_id",
+                    "status",
+                    "verified_at",
+                    "verified_by",
+                    "superseded_record_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "record_id": {
+                      "type": "string"
+                    },
+                    "item_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "verified"
+                      ]
+                    },
+                    "verified_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "verified_by": {
+                      "type": "string"
+                    },
+                    "superseded_record_id": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "record_id",
+                    "item_id",
+                    "status",
+                    "verified_at",
+                    "verified_by",
+                    "superseded_record_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "changed_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "changed_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "changed_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "changed_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "changed_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "changed_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         }
       }
