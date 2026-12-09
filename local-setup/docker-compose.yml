@@ -312,6 +312,9 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       SIGNALS_PII_KEY: ${SIGNALS_PII_KEY:?SIGNALS_PII_KEY must be a base64-encoded 32-byte key}
+      VERIFICATION_HASH_KEY: ${VERIFICATION_HASH_KEY:-}
+      VERIFICATION_DID_HOST: ${VERIFICATION_DID_HOST:-}
+      VERIFICATION_DID_FETCH_BASE_URL: ${VERIFICATION_DID_FETCH_BASE_URL:-}
       # D6 inter-instance peer auth (HMAC). Required by NetworkRuntimeSecretsSchema
       # (min 32 chars). Must be IDENTICAL across peers in a multi-instance setup.
       # No default: since network/action/perform became peer-authenticated, this
