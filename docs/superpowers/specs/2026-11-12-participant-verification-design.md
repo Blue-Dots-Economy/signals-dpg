@@ -90,7 +90,7 @@ Everything is set per domain in a new `config.json`, kept beside `network.json` 
 - **Going live never depends on verification.** There is no verification condition in `go_live_required`, so a live profile whose required field is edited stays live and shows Pending, and profiles already live at switch-on stay live.
 
 **Who reads it**
-- **Signals:** the whole file (field lists, edit checks, tabs, attach), loaded the same way as `network.json`, from disk or from the schema registry. The Signals UI gets it through API 7 when it asks for it.
+- **Signals:** the whole file (field lists, edit checks, tabs, attach), read from disk, from the file mounted beside `network.json`. With a remote network config (`NETWORK_CONFIG_SOURCE` not `local`) Signals does not read it, and verification stays off. The Signals UI gets it through API 7 when it asks for it.
 - **aggregator-dpg:** `enabled`, `level` and `bulk_upload_confirmation` (the Verify action and the upload checkbox), loaded next to `network.json` by its existing network-config package. The field lists come from Signals (API 1), so aggregator-dpg never needs them.
 - Everything in `config.json` is visible to the browser, like `network.json`, so secrets never go in it.
 
@@ -100,9 +100,12 @@ Everything is set per domain in a new `config.json`, kept beside `network.json` 
 - a field is in both `required` and `optional`;
 - `enabled` is `true` with no required field;
 - a value isn't allowed, or `level` is `"vc"` (no VC adapter in v1);
-- `enabled` is `true` and the hash key is missing (section 7.4).
+- `enabled` is `false` with any other key beside it;
+- `enabled` is `true` and the hash key or the DID host is missing (section 7.4).
 
-aggregator-dpg refuses a malformed file.
+To turn verification off, a domain's block is exactly `"verification": { "enabled": false }`. Flipping `enabled` to `false` and leaving the other settings in place stops Signals on purpose: a wrong `config.json` fails the deployment instead of running with settings nobody meant.
+
+aggregator-dpg reads only `enabled`, `level` and `bulk_upload_confirmation` and does not repeat these checks. Signals is the check, so a wrong file is caught when Signals starts.
 
 ## 4. Statuses and who can verify what
 
@@ -280,6 +283,19 @@ The map's keys are the verified fields, and `required` records which were requir
 
 - One secret per deployment, given to Signals like its other secrets (`VERIFICATION_HASH_KEY`).
 - Signals refuses to start with verification on and no key.
+
+**Other deployment settings.** Values are set at deploy time; all are blank while verification is off.
+
+| App | Setting | What it is |
+|---|---|---|
+| Signals | `VERIFICATION_DID_HOST` | Host (and port) of the DIDs Signals trusts. Required with verification on |
+| Signals | `VERIFICATION_DID_FETCH_BASE_URL` | Where Signals fetches DID documents from. Blank means `https://<VERIFICATION_DID_HOST>`; set it for an in-cluster address |
+| aggregator-dpg | `CREDENTIAL_SERVICE` | `sunbird-rc`. Required with verification on |
+| aggregator-dpg | `SUNBIRD_RC_URL` | Sunbird RC address used for signing and creating DIDs |
+| aggregator-dpg | `SUNBIRD_RC_DID_HOST` | Host of the DIDs aggregator-dpg creates |
+| aggregator-dpg | `SUNBIRD_RC_TIMEOUT_MS`, `BULK_VERIFY_ATTEMPTS`, `BULK_VERIFY_RETRY_BASE_MS` | Timeout and bulk retries; defaults 5000, 3 and 1000 |
+
+Signals `VERIFICATION_DID_HOST`, aggregator-dpg `SUNBIRD_RC_DID_HOST` and the host of Sunbird RC's `WEB_DID_BASE_URL` must be the same value. If they differ, every verify is refused as an untrusted issuer.
 - The key is never logged, never sent to aggregator-dpg and never put in the record.
 
 **Changing the key.** Every stored hash was made with the old key; hashing the same values with a new key gives different hashes, so every Verified profile would look edited. Each row stores the key version it was hashed with (`hash_key_version`), and edit checks use that key. v1 runs with one key. If a key ever has to change (for example after a leak), support for keeping the previous key beside the new one, with profiles moving over as they are re-verified, is added then; this is the same approach Signals takes for its PII key, whose stored values carry a version for a future rotation. The version is not in the signed record.
@@ -793,7 +809,7 @@ The package follows the Credential-Service interface of the high-level design (i
 **Signals (participant)**
 - Verified / Pending status on their own profile.
 - A tick next to each field in `verified_fields`.
-- "Required for verification" label on the required verification fields (from `config.json`, API 7), in the profile form and on the profile.
+- "Required for verification" label on the required verification fields (from `config.json`, API 7), in the profile form.
 - A warning in the profile form when they change a field in `verified_fields`: the Verified tag will be removed until their coordinator checks the profile again (required field), or the field will lose its tick (optional field).
 - A "Verified only" chip in the list view's Filters panel (a new "Verification" group, existing chip style; Signals has no switch component), with the usual applied-filter chip. Not in the map view.
 - The warning before editing a verified field is inline, under that field, and appears only once its value differs from the verified value (gone again if changed back). No confirmation dialog on save.
