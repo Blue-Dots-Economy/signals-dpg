@@ -29,20 +29,20 @@ describe('CustomFieldTemplate verification', () => {
   it('shows nothing extra without a verification context', () => {
     renderField('root_name', 'Ganga', {});
     expect(screen.queryByText('verification.required_label')).toBeNull();
-    expect(screen.queryByText('verification.field_verified')).toBeNull();
+    expect(screen.queryByText('verification.status_verified')).toBeNull();
   });
 
   it('labels a required field and ticks an unchanged verified value, ignoring spacing and case', () => {
     renderField('root_name', ' ganga devi ');
     expect(screen.getByText('verification.required_label')).toBeTruthy();
-    expect(screen.getByText('verification.field_verified')).toBeTruthy();
+    expect(screen.getByText('verification.status_verified')).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('warns with the required copy when a required verified field changes', () => {
     const { container } = renderField('root_name', 'Gangamma');
     expect(container.querySelector('output')?.textContent).toBe('verification.edit_warning_required');
-    expect(screen.queryByText('verification.field_verified')).toBeNull();
+    expect(screen.queryByText('verification.status_verified')).toBeNull();
   });
 
   it('warns with the optional copy when an optional verified field changes', () => {
@@ -61,7 +61,7 @@ describe('CustomFieldTemplate verification', () => {
   it('ignores a field that was never verified and ids outside the root', () => {
     const fresh = renderField('root_trade', 'Welding');
     expect(fresh.container.querySelector('output')).toBeNull();
-    expect(screen.queryByText('verification.field_verified')).toBeNull();
+    expect(screen.queryByText('verification.status_verified')).toBeNull();
     fresh.unmount();
     const nested = renderField('address_city', 'Mumbai');
     expect(nested.container.querySelector('output')).toBeNull();

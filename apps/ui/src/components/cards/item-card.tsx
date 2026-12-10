@@ -290,7 +290,7 @@ export function ItemCard({
               {verified && (
                 <Badge className="gap-1 border-0 bg-green-100 px-1.5 py-0 text-[10px] font-semibold text-green-700 ring-1 ring-green-200 hover:bg-green-100">
                   <ShieldCheck className="size-3" aria-hidden="true" />
-                  {t('verification.card_tag')}
+                  {t('verification.status_verified')}
                 </Badge>
               )}
             </div>
