@@ -51,6 +51,10 @@ A coordinator in the aggregator portal checks a participant's key details and cl
 | Warning before editing on the voice bot | A spoken warning needs its own conversation design |
 | Verifiable credentials (VC) and wallets | Level 2, in v2. The Credential-Service interface already declares the VC operations (12.1) |
 
+**Known limits in v1:**
+- A schema change that alters which answer shows a field (`x-show-if`) takes effect on a profile's stored "new detail to check" list only when the profile is next saved. Until then the aggregator dashboard can still list it under Needs Review, while the verify screen shows nothing new; verifying it again is harmless. Why: the stored list is rewritten only by the edit check on save, and nothing re-runs it on a schema deploy.
+- The aggregator portal names verification fields by the titles of the domain's first profile type. Every domain has one profile type today; a domain with a second type would show the first type's titles. Why: the portal reads the titles from the aggregator config, which carries one item schema per domain.
+
 ## 3. Configuration
 
 Everything is set per domain in a new `config.json`, kept beside `network.json` (like `consent.json`). `network.json` keeps what the network is (domains, schemas, actions); `config.json` holds feature settings, grouped by domain so all of a domain's settings sit together. v1 adds only the `verification` block; moving existing settings out of `network.json` is a separate task.
