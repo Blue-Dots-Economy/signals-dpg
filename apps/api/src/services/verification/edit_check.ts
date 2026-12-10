@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { compareCodeUnits } from '@dpg/schemas';
+import { compareCodeUnits, hiddenFields } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { item_verification } from '@api/db/postgres/schema';
 import { verificationConfig } from '@/config';
@@ -11,10 +11,11 @@ export type EditCheckResult = 'none' | 'invalidated' | 'flagged';
 
 /**
  * Compares a saved profile with its active verification record, inside the save's
- * transaction. A changed, emptied or hidden required field invalidates the record and
- * sets the profile back to pending. A changed optional field, or a verification field
- * not in the record that now has a value, is added to `fields_to_check_again`; an
- * optional field that is now empty or hidden just loses its tick.
+ * transaction. A changed or emptied required field invalidates the record and sets the
+ * profile back to pending. A changed optional field, or a verification field not in the
+ * record that now has a value, is added to `fields_to_check_again`. A field hidden by
+ * `x-show-if`, or an optional field that is now empty, just loses its tick and is never
+ * flagged.
  */
 export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state: Record<string, unknown>): Promise<EditCheckResult> {
   const settings = await settingsFor(key);
@@ -27,17 +28,20 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
     .limit(1);
   if (!active) return 'none';
 
+  const properties = await itemSchemaProperties(key);
+  const hidden = new Set(hiddenFields(properties, state));
   const current = computeVerificationFields({
     state,
-    properties: await itemSchemaProperties(key),
+    properties,
     settings: { ...settings, fields: { required: [], optional: [...settings.fields.required, ...settings.fields.optional] } },
     key: hashKey,
     normalisationVersion: active.normalisationVersion,
   }).attributes;
 
   const changedRequired: string[] = [];
-  const toCheck = new Set(active.fieldsToCheckAgain);
+  const toCheck = new Set(active.fieldsToCheckAgain.filter((field) => !hidden.has(field)));
   for (const [field, signed] of Object.entries(active.attributes)) {
+    if (hidden.has(field)) continue;
     const now = current[field];
     if (now?.hash === signed.hash) continue;
     if (signed.required) changedRequired.push(field);
@@ -59,7 +63,8 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
     return 'invalidated';
   }
   const next = [...toCheck].sort(compareCodeUnits);
-  if (next.length === active.fieldsToCheckAgain.length) return 'none';
+  const previous = [...active.fieldsToCheckAgain].sort(compareCodeUnits);
+  if (next.length === previous.length && next.every((field, i) => field === previous[i])) return 'none';
   await tx
     .update(item_verification)
     .set({ fieldsToCheckAgain: next, updatedAt: sql`now()` })
