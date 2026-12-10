@@ -141,7 +141,8 @@ vi.mock('drizzle-orm', () => ({
   and: (...parts: unknown[]) => ({ op: 'and', parts }),
 }));
 
-vi.mock('@dpg/schemas', () => {
+vi.mock('@dpg/schemas', async () => {
+  const { hiddenFields } = await vi.importActual<{ hiddenFields: typeof import('@dpg/schemas').hiddenFields }>('@dpg/schemas/show_if');
   const leaf: Record<string, unknown> = {};
   leaf.array = () => leaf;
   leaf.optional = () => leaf;
@@ -160,6 +161,7 @@ vi.mock('@dpg/schemas', () => {
     UpdateItemParamsSchema: { kind: 'item-params' },
     FetchItemsQuerySchema: { kind: 'fetch-query' },
     compareCodeUnits: (a: string, b: string) => (a < b ? -1 : Number(a > b)),
+    hiddenFields,
   };
 });
 
@@ -795,6 +797,26 @@ describe('fetch_items_handler', () => {
     expect(byId.p).toEqual({ status: 'pending', verified_fields: [] });
     expect(byId.n).toEqual({ status: 'not_applicable', verified_fields: [] });
     vi.mocked(getVerificationSettings).mockResolvedValue(null);
+  });
+
+  it('leaves a signed field hidden by x-show-if out of the ticked fields', async () => {
+    const { getVerificationSettings } = await import('@/feature_configs');
+    const { itemSchemaProperties, loadVerificationRows } = await import('@/services/verification/records');
+    const settings = { enabled: true, level: 'verification', bulk_upload_confirmation: 'mandatory', fields: { required: ['name', 'years'], optional: [] } };
+    vi.mocked(getVerificationSettings).mockResolvedValueOnce(settings as never);
+    vi.mocked(itemSchemaProperties).mockResolvedValueOnce({ work: { type: 'string' }, years: { type: 'string', 'x-show-if': { work: ['Worked before'] } } });
+    vi.mocked(loadVerificationRows).mockResolvedValueOnce(new Map([['v', { active: { attributes: { name: {}, years: {} }, fieldsToCheckAgain: [] } }]]) as never);
+    fetchLocalItems.mockImplementation(async () => ({
+      meta: { total: 1, limit: 10, offset: 0 },
+      items: [
+        { item_id: 'v', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'student', item_type: 'profile_1.0', item_state: { name: 'A', work: 'Fresher', years: '2 Years' } },
+      ],
+    }));
+
+    const reply = await callFetch({ query, user: { id: 'user-1' } });
+
+    const [item] = (reply.body as { items: Array<{ verification: unknown }> }).items;
+    expect(item?.verification).toEqual({ status: 'verified', verified_fields: ['name'] });
   });
 
   it('keeps retired items when include_retired is set (login-redirect check)', async () => {
