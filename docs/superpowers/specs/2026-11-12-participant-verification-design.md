@@ -650,7 +650,7 @@ The "Required for verification" labels come from `config.json` (API 7). The warn
 
 ### API 6: aggregator-dpg routes (called by the aggregator portal)
 
-All check the `profiles.verify` permission, added to the Coordinator role in v1 (section 2), and act only on the signed-in coordinator's own participants. Network Admin and Org Onboarder also hold the permission, but these are coordinator routes, and Signals accepts a record only from the coordinator who onboarded the participant.
+6a and 6b check the `profiles.verify` permission, added to the Coordinator role in v1 (section 2), and act only on the signed-in coordinator's own participants. 6c, 6d and 6e keep their existing permissions (below). Network Admin and Org Onboarder also hold the permission, but these are coordinator routes, and Signals accepts a record only from the coordinator who onboarded the participant.
 
 **6a. `GET /v1/participants/:itemId/verification` (new): the verify screen.** Calls API 1. Returns `item_id`, `values`, `status`, `required`, `optional`, `missing_required`, `changed_fields`, `fields_to_check_again`, `verified_by`, `verified_at`, and `review_version` (an opaque marker of exactly what the screen showed). `to_sign` stays on the server. Errors: 401, 403, 404.
 
@@ -665,7 +665,7 @@ All check the `profiles.verify` permission, added to the Coordinator role in v1 
 | 503 `VERIFICATION_UNAVAILABLE` | Signing or attaching failed after the retry: "Couldn't verify right now, try again" |
 | 401 / 403 / 404 | As 6a |
 
-**6c. `POST /v1/bulk-uploads/:id/start` (changed): the checkbox.** New field `verification_confirmed: true | false` beside `attestation`, only when verification is on for the participant type.
+**6c. `POST /v1/bulk-uploads/:id/start` (changed): the checkbox.** New field `verification_confirmed: true | false` beside `attestation`, only when verification is on for the participant type. Ticking it verifies every complete row, but it needs no separate check: only a coordinator can start an upload, and every coordinator holds `profiles.verify` through the base role it gets by membership, so anyone who can upload can verify. If coordinators ever stop holding `profiles.verify` by default, the start must then refuse a ticked upload from someone without it.
 - `mandatory` and not `true` → 400 `VERIFICATION_CONFIRMATION_REQUIRED`.
 - `optional` and `false` → rows are onboarded and stay Pending.
 - Recorded in the consent ledger like the attestation (wording version, uploader), and on the upload row for the worker.
