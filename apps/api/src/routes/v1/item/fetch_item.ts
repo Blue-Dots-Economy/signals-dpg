@@ -1,5 +1,6 @@
 import z, {
   compareCodeUnits,
+  hiddenFields,
   FetchItemsQuerySchema,
   ItemResponseSchema,
 } from '@dpg/schemas';
@@ -11,7 +12,7 @@ import {
   replyForUnservedDomain,
 } from '@/utils/served_domain_guard';
 import { fetchLocalItems } from '@/utils/item_fetch_runtime';
-import { loadVerificationRows } from '@/services/verification/records';
+import { itemSchemaProperties, loadVerificationRows } from '@/services/verification/records';
 import { getVerificationSettings } from '@/feature_configs';
 import { is_populated } from '@/services/metrics/profile_completion.js';
 import { getCachedLocalItemFetch } from '@/utils/item_fetch_cache';
@@ -157,9 +158,11 @@ async function withOwnerVerification(response: ReturnType<typeof normalizeFetchI
       if (!settings) return { ...item, verification: { status: 'not_applicable' as const, verified_fields: [] } };
       const active = records.get(item.item_id)?.active;
       if (!active) return { ...item, verification: { status: 'pending' as const, verified_fields: [] } };
+      const properties = await itemSchemaProperties({ network: item.item_network, domain: item.item_domain, itemType: item.item_type });
+      const hidden = new Set(hiddenFields(properties, item.item_state));
       const recheck = new Set(active.fieldsToCheckAgain);
       const verified_fields = Object.keys(active.attributes)
-        .filter((field) => !recheck.has(field) && is_populated(item.item_state[field]))
+        .filter((field) => !recheck.has(field) && !hidden.has(field) && is_populated(item.item_state[field]))
         .sort(compareCodeUnits);
       return { ...item, verification: { status: 'verified' as const, verified_fields } };
     }),
