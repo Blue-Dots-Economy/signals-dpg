@@ -613,6 +613,67 @@ A record in B that A no longer holds is deleted only after a complete walk of
 A. A failed walk or publish deletes nothing: the copies stay until
 `expires_at`.
 
+## Masked records only (R1.6)
+
+Steps 22–24 check what leaves an exchange: public `item_state` fields, plus the
+masks of private fields that reveal nothing beyond a first letter (the name
+and location masks are shared; phone and email are held back), no location label of
+a private location field, and no profile of an owner aged 18 or under, or of
+unknown age.
+
+## 22. Add two test seeker profiles on A
+
+Test data: an adult (age 30) and a minor (age 16), each with masked private
+fields (`name`, `phone`, `location`) and a labelled location. The `seeker`
+partition is created if A has no seeker profile yet.
+
+```bash
+sqlA "BEGIN;
+CREATE TABLE IF NOT EXISTS i_p_bluedot_seeker PARTITION OF i_p_bluedot FOR VALUES IN ('seeker');
+INSERT INTO \"user\" (id, name, email_verified, created_at, updated_at, age) VALUES
+  ('r16-adult', 'R1.6 test adult', false, now(), now(), 30),
+  ('r16-minor', 'R1.6 test minor', false, now(), now(), 16) ON CONFLICT (id) DO NOTHING;
+INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url,
+                   item_state, item_locations, created_by, lifecycle_status) VALUES
+  ('blue_dot','seeker','profile_1.0','16000000-0000-4000-8000-00000000000a','http://localhost:2742',
+   'http://localhost:2742/api/v1/network/schema/blue_dot/seeker/profile_1.0',
+   '{\"name\":\"R***\",\"phone\":\"98******10\",\"location\":\"K***\",\"gender\":\"female\",\"age\":30,\"nameOfJobRolesInterestedIn\":\"Data entry operator\"}',
+   '[{\"lat\":12.9367,\"lng\":77.6261,\"label\":\"4th Cross, Koramangala\"}]', 'r16-adult', 'live'),
+  ('blue_dot','seeker','profile_1.0','16000000-0000-4000-8000-00000000000b','http://localhost:2742',
+   'http://localhost:2742/api/v1/network/schema/blue_dot/seeker/profile_1.0',
+   '{\"name\":\"M***\",\"phone\":\"97******22\",\"location\":\"J***\",\"gender\":\"male\",\"age\":16,\"nameOfJobRolesInterestedIn\":\"Helper\"}',
+   '[{\"lat\":12.9101,\"lng\":77.5912,\"label\":\"Jayanagar 4th Block\"}]', 'r16-minor', 'live')
+ON CONFLICT DO NOTHING;
+COMMIT;"
+```
+
+## 23. A's sync answer and B's copy
+
+```bash
+curl -s -X POST localhost:3100/v2/discover -H "x-api-key: $A_KEY" -H 'content-type: application/json' \
+  -d '{"context":{"messageId":"r16","networkId":"blue_dot","domain":"seeker","itemType":"profile_1.0"},"message":{"intent":{}}}' \
+  | python3 -m json.tool
+curl -s -X POST localhost:8093/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-a.local"}'
+sqlB "SELECT item_id, created_by, item_state, item_locations FROM items
+      WHERE item_network = 'exchange-a.local' AND item_domain = 'seeker'"
+```
+
+| Check | Expected |
+|---|---|
+| A's answer | One item, `…000a` (the adult). `item_state` holds `name: "R***"` and `location: "K***"` (the masks), `gender`, `age`, `nameOfJobRolesInterestedIn`: no `phone`. `item_locations` has `lat` and `lng`, no `label`. No `created_by`. |
+| Log line for the seeker pack | `accepted=1` |
+| B's copy | The same fields, `created_by = system`. The minor (`…000b`) is not there. |
+
+## 24. Remove the test profiles
+
+```bash
+sqlA "DELETE FROM items WHERE item_id IN ('16000000-0000-4000-8000-00000000000a','16000000-0000-4000-8000-00000000000b');
+      DELETE FROM \"user\" WHERE id IN ('r16-adult','r16-minor')"
+curl -s -X POST localhost:8093/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-a.local"}'
+```
+
+Expected: the seeker pack's log line shows `deleted=1`; B holds no seeker copy of A.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
