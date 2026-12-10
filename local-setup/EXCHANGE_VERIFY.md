@@ -385,24 +385,25 @@ docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 
 ## 13. Sync: read A's shareable records
 
-The call B's sync job makes to A in R1.4. Only A's Adapter key may make it.
+The call B's sync job makes to A in R1.4. `/v2/discover` answers with a sync
+when the key is A's Adapter key; no purpose is sent.
 
 ```bash
 SYNC='{"context":{"messageId":"m1","networkId":"blue_dot","domain":"provider","itemType":"job_posting_1.0"},
-       "message":{"intent":{},"scope":{"purpose":"sync"}}}'
-curl -s -X POST localhost:3100/v1/discover -H "x-api-key: $A_KEY" -H 'content-type: application/json' \
+       "message":{"intent":{}}}'
+curl -s -X POST localhost:3100/v2/discover -H "x-api-key: $A_KEY" -H 'content-type: application/json' \
   -d "$SYNC" > /tmp/a-sync.json
 python3 -m json.tool /tmp/a-sync.json
 ```
 
-Expected: `message.items` lists A's live job postings with `"exchange_id":
-"exchange-a.local"`. `item_state` holds public fields only, for example `role`,
+Expected: `message.items` lists A's live job postings (`"item_network":
+"blue_dot"`, no `created_by`). `item_state` holds public fields only, for example `role`,
 `title`, `positions`, `natureOfJob`, `jobProviderName`. Private fields
 (`jobProviderLocation`, the hiring manager's name, phone and email) are not
 there.
 
-With B's key instead of A's, the answer is `FORBIDDEN_CALLER`: `only the
-Exchange Adapter may sync`.
+With B's key instead of A's, the answer is `401 UNAUTHORIZED`: B's key is not
+known on A. Any other key known on A gets an ordinary search, not the sync.
 
 ## 14. Publish: store A's records in B as copies
 
@@ -414,8 +415,6 @@ key may make it.
 python3 - <<'EOF' > /tmp/b-publish.json
 import json, uuid
 items = json.load(open('/tmp/a-sync.json'))['message']['items']
-for item in items:
-    item.pop('exchange_id', None)
 print(json.dumps({
     'sourceExchangeId': 'exchange-a.local',
     'syncRunId': str(uuid.uuid4()),
@@ -431,35 +430,42 @@ curl -s -X POST localhost:3101/v1/publish -H "x-api-key: $B_KEY" -H 'content-typ
 
 Expected: `{"accepted":1,"unchanged":0,"deleted":0,"rejected":[]}` (one per
 record). A body naming B itself as `sourceExchangeId` answers
-`PUBLISH_FROM_SELF`.
+`PUBLISH_FROM_SELF`; a network id such as `blue_dot` answers
+`INVALID_EXCHANGE_ID`. A record whose `item_id` B already holds as its own, or
+as a copy from another exchange, is listed in `rejected` with `ID_IN_USE`.
 
 The copies in B's database:
 
 ```bash
-docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT exchange_id, item_id, expires_at FROM exchange_items"'
+docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT item_network, item_id, created_by, expires_at FROM items WHERE item_network = '"'"'exchange-a.local'"'"'"'
 ```
 
 ## 15. Discover on B: local records and A's copies (not yet verified)
 
-B's worker indexes each copy (embedding it) into `exchange_item_search`. Wait
-until the count matches step 14:
+B's worker indexes each copy (embedding it) into `item_search`. Wait until the
+count matches step 14:
 
 ```bash
-docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM exchange_item_search"'
+docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM item_search WHERE item_network = '"'"'exchange-a.local'"'"'"'
 ```
 
 Then discover as a user search would:
 
 ```bash
-curl -s -X POST localhost:3101/v1/discover -H "x-api-key: $B_KEY" -H 'content-type: application/json' -d '{
+curl -s -X POST localhost:3101/v2/discover -H "x-api-key: $SEARCH_KEY_B" -H 'content-type: application/json' -d '{
   "context":{"messageId":"m2","networkId":"blue_dot","domain":"provider","itemType":"job_posting_1.0"},
   "message":{"intent":{}}}' | python3 -m json.tool
 ```
 
-Expected: A's job posting in `message.items` with `"exchange_id":
-"exchange-a.local"`, and `meta.totalOther` counting A's copies (`totalLocal`:
-B's own records). Add `"includeOtherExchanges": false` to the request to leave
-the copies out.
+`$SEARCH_KEY_B` is any key of stack B other than its Adapter key (for example
+signals-dpg's `SIGNALS_SEARCH_API_KEY`); with the Adapter key the answer is
+B's own sync instead.
+
+Expected: A's job posting in `message.items` as B stores it,
+`"item_network": "exchange-a.local"` and `"created_by": "system"`, and
+`meta.totalOther` counting A's copies (`totalLocal`: B's own records). Add
+`"includeOtherExchanges": false` to `intent` to leave the copies out. The same
+body on `/v1/search` returns B's own records only.
 
 ## 16. Purge: remove A on B deletes A's copies
 
@@ -472,8 +478,8 @@ export EXCHANGE_SIGNALS_SEARCH_API_KEY=$B_KEY
 HB remove --network-id exchange-a.local          # prints: purged exchange-a.local's records in signals-search
 unset EXCHANGE_SIGNALS_SEARCH_URL EXCHANGE_SIGNALS_SEARCH_API_KEY
 
-docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM exchange_items WHERE exchange_id = '"'"'exchange-a.local'"'"'"'
-# 0
+docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM items WHERE item_network = '"'"'exchange-a.local'"'"'"'
+# 0  (the partition i_p_exchangealocal is dropped)
 ```
 
 The purge endpoint on its own: `curl -s -X DELETE
@@ -500,7 +506,7 @@ sequenceDiagram
   SA->>AA: A's live records, public fields only
   AA->>AB: on_discover signed by A
   AB->>SB: publish each page, then complete (B's key)
-  Note over SB: 20. copies in exchange_items
+  Note over SB: 20. copies in items, under exchange-a.local
   Note over SB: 21. a withdrawn posting is deleted
 ```
 
@@ -573,20 +579,22 @@ read `exchange-a-adapter`'s log.
 ## 20. Check the copies in B's database
 
 ```bash
-sqlB "SELECT exchange_id, item_type, item_id, lifecycle_status, item_state->>'title' AS title,
+sqlB "SELECT item_network, item_type, item_id, created_by, lifecycle_status, item_state->>'title' AS title,
              updated_at, expires_at
-      FROM exchange_items WHERE exchange_id = 'exchange-a.local' ORDER BY updated_at DESC"
+      FROM items WHERE item_network = 'exchange-a.local' ORDER BY updated_at DESC"
 ```
 
 Expected: one row per live posting in A, with the same `item_id` as in step 17.
-`expires_at` is `projectionTtl` ahead (one hour here) and moves forward on every
-sync.
+A copy is stored under the id of the exchange it came from (`item_network =
+exchange-a.local`, in partition `i_p_exchangealocal`) and is owned by the
+`system` user (`created_by = system`). `expires_at` is `projectionTtl` ahead
+(one hour here) and moves forward on every sync; B's own records have it empty.
 
 The two counts match:
 
 ```bash
-sqlA "SELECT count(*) FROM items WHERE item_type = 'job_posting_1.0' AND lifecycle_status = 'live'"
-sqlB "SELECT count(*) FROM exchange_items WHERE exchange_id = 'exchange-a.local' AND item_type = 'job_posting_1.0'"
+sqlA "SELECT count(*) FROM items WHERE item_network = 'blue_dot' AND item_type = 'job_posting_1.0' AND lifecycle_status = 'live'"
+sqlB "SELECT count(*) FROM items WHERE item_network = 'exchange-a.local' AND item_type = 'job_posting_1.0'"
 ```
 
 A copy shows in B's discover (step 15) only once B's worker has embedded it,

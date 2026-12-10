@@ -10,7 +10,7 @@ import {
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getNetworkConfigs, refreshNetworkConfigs } from '@/network_configs';
 import { refreshConsentConfigs } from '@/consent_configs';
 
@@ -205,10 +205,15 @@ async function cacheConsentConfigs() {
   }
 }
 
-async function cacheReferencedItemSchemas() {
+// Only items of the configured networks: a record copied from another
+// exchange is stored under that exchange's id as item_network, and its
+// item_schema_url points at the other exchange, which is never fetched here.
+async function cacheReferencedItemSchemas(networkIds: string[]) {
+  if (networkIds.length === 0) return;
   const referencedSchemas = await db
     .selectDistinct({ item_schema_url: items.item_schema_url })
-    .from(items);
+    .from(items)
+    .where(inArray(items.item_network, networkIds));
 
   for (const entry of referencedSchemas) {
     if (!entry.item_schema_url) {
@@ -248,7 +253,7 @@ export async function refreshConsumedSchemas() {
 
   await cacheConsentConfigs();
 
-  await cacheReferencedItemSchemas();
+  await cacheReferencedItemSchemas(networkConfigs.map((config) => config.id));
 
   return getCachedSchemas();
 }

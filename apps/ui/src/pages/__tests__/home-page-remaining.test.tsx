@@ -294,6 +294,8 @@ const state = {
   browse: {} as Record<string, BrowseEntry>,
   markers: [] as NetworkMarker[],
   detail: { item: null as Item | null, isLoading: false },
+  /** Network and item reference each `useItemDetail` call asked for. */
+  detailCalls: [] as Array<{ network: string | null; ref: { item_id: string } | null }>,
   /** Marker `data` handed to `resolveMarkerLabel`, keyed by item id. */
   labelData: {} as Record<string, Record<string, unknown>>,
   consentConfig: null as ConsentConfigDocument | null,
@@ -443,7 +445,10 @@ vi.mock('@/hooks/use-map-markers', () => ({
 }));
 
 vi.mock('@/hooks/use-item-detail', () => ({
-  useItemDetail: () => ({ item: state.detail.item, isLoading: state.detail.isLoading }),
+  useItemDetail: (network: string | null, ref: { item_id: string } | null) => {
+    state.detailCalls.push({ network, ref });
+    return { item: state.detail.item, isLoading: state.detail.isLoading };
+  },
 }));
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -765,6 +770,7 @@ beforeEach(() => {
   state.browse = {};
   state.markers = [];
   state.detail = { item: null, isLoading: false };
+  state.detailCalls = [];
   state.labelData = {};
   state.consentConfig = null;
   state.consentedProfileIds = new Set<string>();
@@ -896,6 +902,60 @@ describe('HomePage — map popup actions', () => {
       item_type: 'job_posting_1.0',
       item_instance_url: 'https://peer.example.org',
     });
+  });
+
+  it('opens another exchange’s copy by fetching it under its own item_network, tagged and without actions', async () => {
+    const user = userEvent.setup();
+    signedInSeeker();
+    // A copy's marker carries the exchange it is stored under (R1.5 T13, T22).
+    state.markers = [{
+      item_id: 'c1',
+      item_domain: 'provider',
+      item_instance_url: 'https://exchange-a.local',
+      item_locations: [{ lat: 12.93, lng: 77.63 }],
+      item_type: 'job_posting_1.0',
+      item_state: { company: 'Marker Co' },
+      item_network: 'exchange-a.local',
+    }];
+    state.detail = {
+      item: { ...mkItem('c1', 'provider', 'job_posting_1.0', { company: 'Fetched Co' }), item_network: 'exchange-a.local' },
+      isLoading: false,
+    };
+    renderHome('/?view=map');
+
+    await user.click(screen.getByRole('button', { name: 'report viewport' }));
+    await user.click(await screen.findByRole('button', { name: 'marker c1' }));
+
+    const map = screen.getByTestId('map-view');
+    // Fetched by the copy's own key, not the browsed network.
+    expect(state.detailCalls.at(-1)).toMatchObject({ network: 'exchange-a.local', ref: { item_id: 'c1' } });
+    expect(within(map).getAllByText('Fetched Co').length).toBeGreaterThan(0);
+    expect(within(map).getAllByText('from exchange-a.local').length).toBeGreaterThan(0);
+    // Read-only: no connect CTA on a copy.
+    expect(within(map).queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+  });
+
+  it('shows a copy’s marker fields while its fetch is still loading', async () => {
+    const user = userEvent.setup();
+    signedInSeeker();
+    state.markers = [{
+      item_id: 'c1',
+      item_domain: 'provider',
+      item_instance_url: 'https://exchange-a.local',
+      item_locations: [{ lat: 12.93, lng: 77.63 }],
+      item_type: 'job_posting_1.0',
+      item_state: { company: 'Marker Co' },
+      item_network: 'exchange-a.local',
+    }];
+    state.detail = { item: null, isLoading: true };
+    renderHome('/?view=map');
+
+    await user.click(screen.getByRole('button', { name: 'report viewport' }));
+    await user.click(await screen.findByRole('button', { name: 'marker c1' }));
+
+    const map = screen.getByTestId('map-view');
+    expect(within(map).getAllByText('Marker Co').length).toBeGreaterThan(0);
+    expect(within(map).queryByText('Loading details...')).not.toBeInTheDocument();
   });
 
   it('says the details are unavailable when the marker’s item cannot be fetched', async () => {

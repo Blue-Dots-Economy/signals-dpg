@@ -173,7 +173,7 @@ describe('searchSignals — HTTP call + response mapping', () => {
     vi.unstubAllGlobals();
   });
 
-  it('POSTs to {url}/v1/search with content-type + x-api-key headers, and a reasonable timeout signal', async () => {
+  it('POSTs to {url}/v2/discover with content-type + x-api-key headers, and a reasonable timeout signal', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -186,7 +186,7 @@ describe('searchSignals — HTTP call + response mapping', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [target, options] = fetchMock.mock.calls[0];
-    expect(String(target)).toBe('https://signals-search.example.com/v1/search');
+    expect(String(target)).toBe('https://signals-search.example.com/v2/discover');
     expect(options.method).toBe('POST');
     expect(options.headers['content-type']).toBe('application/json');
     expect(options.headers['x-api-key']).toBe('test-key');
@@ -194,6 +194,38 @@ describe('searchSignals — HTTP call + response mapping', () => {
 
     const body = JSON.parse(options.body as string);
     expect(body.context.networkId).toBe('blue_dot');
+  });
+
+  it('keeps a copy as stored: its exchange in item_network, created_by system', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        context: {},
+        message: {
+          items: [
+            {
+              item_network: 'exchange-b.local',
+              item_domain: 'provider',
+              item_type: 'job_posting_1.0',
+              item_id: 'b1',
+              item_state: {},
+              item_locations: [],
+              item_instance_url: null,
+              item_schema_url: null,
+              created_at: '2026-01-01T00:00:00.000Z',
+              updated_at: '2026-01-01T00:00:00.000Z',
+              created_by: 'system',
+              lifecycle_status: 'live',
+            },
+          ],
+          meta: { total: 1, limit: 20, offset: 0, totalLocal: 0, totalOther: 1 },
+        },
+      }),
+    });
+
+    const result = await searchSignals(baseInput);
+
+    expect(result.items[0]).toMatchObject({ item_network: 'exchange-b.local', created_by: 'system' });
   });
 
   it('parses and returns full items (incl. item_instance_url etc.) + meta from a successful response', async () => {
@@ -372,6 +404,15 @@ describe('searchSignals — HTTP call + response mapping', () => {
 //
 // Contract: docs/superpowers/plans/2026-09-03-list-view-wire-contract.md
 // §1 (envelope) and §5.1 (discover → envelope mapping).
+
+describe('buildSignalsSearchRequest — own records only', () => {
+  it('sends intent.includeOtherExchanges false only when asked', () => {
+    expect(buildSignalsSearchRequest(baseInput).message.intent).not.toHaveProperty('includeOtherExchanges');
+    expect(
+      buildSignalsSearchRequest({ ...baseInput, includeOtherExchanges: false }).message.intent.includeOtherExchanges,
+    ).toBe(false);
+  });
+});
 
 describe('buildSignalsSearchRequest — sort and ordering centre (#644)', () => {
   it('places sort INSIDE intent, so the upstream cache key covers it', () => {

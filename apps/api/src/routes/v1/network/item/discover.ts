@@ -22,6 +22,8 @@ import {
   type SignalsSearchFacetInput,
 } from '@/services/signals_search_client';
 import { fetchItemsAcrossInstances } from '@/utils/inter_instance_fetch';
+import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
+import { exchangeCopiesFor } from '@/utils/exchange_copies';
 import { signalsSearchConfig } from '@/config';
 
 // Mirrors signals-search's default `s_dwithin` radius. Used only to report
@@ -272,6 +274,12 @@ const discover_items_handler = async (
   try {
     const networkConfig = await getNetworkConfigById(body.item_network);
 
+    // The Exchange Adapter gets this exchange's own records only, never copies
+    // of other exchanges' records (R1.5 T21). Everyone else gets both.
+    const adapterCaller = await isExchangeAdapterCaller(request);
+    const ownOnly = <T extends { item_network: string }>(items: T[]): T[] =>
+      adapterCaller ? items.filter((item) => item.item_network === body.item_network) : items;
+
     // Validate item_type up front: an unknown one otherwise throws inside
     // resolveAllowedFacetFilters and becomes a 500 that logs the client's body
     // at error level.
@@ -328,14 +336,17 @@ const discover_items_handler = async (
       hasOrderingCenter: hasOrderingCenter || hasRadiusCenter,
     });
 
-    const searchInput = buildSearchInput({
-      body,
-      filters: allowedFilters,
-      sortApplied,
-      hasBbox,
-      hasRadiusCenter,
-      hasOrderingCenter,
-    });
+    const searchInput = {
+      ...buildSearchInput({
+        body,
+        filters: allowedFilters,
+        sortApplied,
+        hasBbox,
+        hasRadiusCenter,
+        hasOrderingCenter,
+      }),
+      ...(adapterCaller ? { includeOtherExchanges: false } : {}),
+    };
 
     // Native fallback for a timeout, a non-2xx/invalid response, or an
     // unconfigured signals-search: an outage must never surface as a 5xx. `q`
@@ -355,9 +366,13 @@ const discover_items_handler = async (
         'signals-search unavailable; falling back to native item fetch for discover (search/filters applied natively, no ranking)'
       );
 
+      // Copies of other exchanges' records, by the /v2/discover rule, when this
+      // exchange's network is browsed (EXCHANGE_NETWORK_ID).
+      const exchangeCopies = adapterCaller ? undefined : await exchangeCopiesFor(body.item_network);
       const nativeResult = await fetchItemsAcrossInstances({
         networkConfig,
         filters: {
+          ...(exchangeCopies ? { exchange_copies: exchangeCopies } : {}),
           item_network: body.item_network,
           item_domain: body.item_domain,
           item_type: body.item_type,
@@ -385,7 +400,7 @@ const discover_items_handler = async (
         log: request.log,
       });
 
-      const items = nativeResult.items.map(mapNativeItemToDiscoverItem);
+      const items = ownOnly(nativeResult.items.map(mapNativeItemToDiscoverItem));
 
       return reply.code(200).send({
         meta: {
@@ -422,7 +437,7 @@ const discover_items_handler = async (
       }
 
       // signals-search's order is the ranked order; no local re-read by id.
-      const items = searchResult.items.map(mapSignalsSearchItemToDiscoverItem);
+      const items = ownOnly(searchResult.items.map(mapSignalsSearchItemToDiscoverItem));
 
       return reply.code(200).send({
         meta: {
@@ -477,7 +492,7 @@ const discover_items_handler = async (
             anchorItemId: undefined,
           });
 
-          const items = retryResult.items.map(mapSignalsSearchItemToDiscoverItem);
+          const items = ownOnly(retryResult.items.map(mapSignalsSearchItemToDiscoverItem));
 
           return reply.code(200).send({
             meta: {

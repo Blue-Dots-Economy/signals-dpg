@@ -182,6 +182,12 @@ export const MarkerResponseSchema = z.object({
   item_domain: z.string(),
   item_instance_url: z.url().nullable(),
   item_locations: ItemLocationsArray,
+  // Another exchange's record (from signals-search /v2/discover) carries what
+  // its popup shows, since it cannot be fetched by id, and its item_network:
+  // the id of the exchange that holds it. Own markers carry none of these.
+  item_type: z.string().optional(),
+  item_state: z.record(z.string(), z.unknown()).optional(),
+  item_network: z.string().optional(),
 });
 
 export const UpdateItemParamsSchema = z.object({

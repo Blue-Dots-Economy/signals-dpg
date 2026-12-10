@@ -53,6 +53,11 @@ interface MarkerPopupCardProps {
    * browse card, for the phone map's bottom sheet.
    */
   cardVariant?: 'popup' | 'list';
+  /**
+   * Set for another exchange's record: shows "from <name>" in place of Share,
+   * and no actions or match score (R1.5 T12).
+   */
+  originExchangeName?: string;
 }
 
 export function MarkerPopupCard({
@@ -68,13 +73,15 @@ export function MarkerPopupCard({
   cardConfig,
   domains,
   cardVariant = 'popup',
+  originExchangeName,
 }: Readonly<MarkerPopupCardProps>) {
   const { t } = useTranslation();
   const precisionInfo = getPrecisionInfo(marker.precision);
   const [modalOpen, setModalOpen] = React.useState(false);
 
-  const canMatch = !!localItem && !!networkItem;
-  const canConnect = actions.length > 0 && !!onConnect;
+  const isCopy = !!originExchangeName;
+  const canMatch = !isCopy && !!localItem && !!networkItem;
+  const canConnect = !isCopy && actions.length > 0 && !!onConnect;
   const actionLabel = actions[0]
     ? actions[0].action_type.charAt(0).toUpperCase() + actions[0].action_type.slice(1)
     : t('map.connect');
@@ -120,7 +127,7 @@ export function MarkerPopupCard({
           </span>
         )}
       </>
-    ) : onViewDetails ? (
+    ) : onViewDetails && !isCopy ? (
       <Button
         variant="link"
         size="sm"
@@ -144,10 +151,20 @@ export function MarkerPopupCard({
         precisionLabel={t(precisionInfo.labelKey)}
         actions={actionButtons}
         headerAction={
-          <ShareProfileButton
-            item={networkItem}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
-          />
+          isCopy ? (
+            <span
+              data-testid="exchange-origin"
+              className="max-w-[10rem] truncate rounded-full bg-white/20 px-2 py-0.5 text-xs font-medium text-white"
+              title={t('cards.from_exchange', 'from {{name}}', { name: originExchangeName })}
+            >
+              {t('cards.from_exchange', 'from {{name}}', { name: originExchangeName })}
+            </span>
+          ) : (
+            <ShareProfileButton
+              item={networkItem}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
+            />
+          )
         }
       />
 

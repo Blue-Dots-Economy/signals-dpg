@@ -1,4 +1,5 @@
 import type { RJSFSchema } from '@rjsf/utils';
+import { useTranslation } from 'react-i18next';
 import type { DotActionSchema, DotCardConfig } from '@/engine/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ItemCard } from './item-card';
@@ -46,6 +47,12 @@ interface DomainCardProps {
   /** Disable the action CTAs: an open action already exists for this pair. */
   actionsDisabled?: boolean;
   actionsDisabledReason?: string;
+  /**
+   * Set for another exchange's record: shows "from <name>" in the header in
+   * place of the Share button (the public page serves only this exchange's
+   * records).
+   */
+  originExchangeName?: string;
 }
 
 export function DomainCard({
@@ -70,7 +77,9 @@ export function DomainCard({
   shareItem,
   actionsDisabled = false,
   actionsDisabledReason,
+  originExchangeName,
 }: Readonly<DomainCardProps>) {
+  const { t } = useTranslation();
   if (loading) {
     return (
       <div className="flex h-full flex-col overflow-hidden rounded-2xl bg-background shadow-sm">
@@ -155,10 +164,20 @@ export function DomainCard({
       onClick={selectionMode ? undefined : onClick}
       actions={footer}
       headerAction={
-        <ShareProfileButton
-          item={shareItem}
-          className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
-        />
+        originExchangeName ? (
+          <span
+            data-testid="exchange-origin"
+            className="max-w-[10rem] truncate rounded-full bg-white/20 px-2 py-0.5 text-xs font-medium text-white"
+            title={t('cards.from_exchange', 'from {{name}}', { name: originExchangeName })}
+          >
+            {t('cards.from_exchange', 'from {{name}}', { name: originExchangeName })}
+          </span>
+        ) : (
+          <ShareProfileButton
+            item={shareItem}
+            className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
+          />
+        )
       }
     />
   );

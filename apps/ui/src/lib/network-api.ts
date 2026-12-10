@@ -105,6 +105,12 @@ export interface Marker {
   item_domain: string;
   item_instance_url: string | null;
   item_locations: ItemLocation[];
+  // Set only on another exchange's record, from signals-search /v2/discover:
+  // its popup uses these instead of a by-id fetch (R1.5 T13). item_network is
+  // the id of the exchange that holds it.
+  item_type?: string;
+  item_state?: Record<string, unknown>;
+  item_network?: string;
 }
 
 export interface MarkersResponse {

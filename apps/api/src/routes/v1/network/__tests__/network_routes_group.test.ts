@@ -12,6 +12,7 @@ const {
   isServedDomainBinding,
   replyForUnservedDomain,
   getNetworkConfigById,
+  getNetworkConfigs,
   fetchItemsAcrossInstances,
   countLocalItems,
   fetchLocalItems,
@@ -63,6 +64,9 @@ const {
       id: 'blue_dot',
       domains: [{ id: 'student' }, { id: 'mentor' }],
     })),
+    getNetworkConfigs: vi.fn(async () => [
+      { id: 'blue_dot', domains: [{ id: 'student' }, { id: 'mentor' }] },
+    ]),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     fetchItemsAcrossInstances: vi.fn(async (_input: any) => ({
       meta: {
@@ -216,11 +220,25 @@ vi.mock('@/config', () => ({
 
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: pass(getNetworkConfigById),
+  getNetworkConfigs: pass(getNetworkConfigs),
 }));
 
 vi.mock('@/utils/served_domain_guard', () => ({
   isServedDomainBinding: pass(isServedDomainBinding),
   replyForUnservedDomain: pass(replyForUnservedDomain),
+}));
+
+const { exchangeCopyFetchFor, isExchangeAdapterCaller } = vi.hoisted(() => ({
+  exchangeCopyFetchFor: vi.fn(async (_network: string, _domain: string) => undefined as unknown),
+  isExchangeAdapterCaller: vi.fn(async () => false),
+}));
+
+vi.mock('@/utils/exchange_copies', () => ({
+  exchangeCopyFetchFor: (network: string, domain: string) => exchangeCopyFetchFor(network, domain),
+}));
+
+vi.mock('@/utils/exchange_adapter_caller', () => ({
+  isExchangeAdapterCaller: () => isExchangeAdapterCaller(),
 }));
 
 vi.mock('@/utils/inter_instance_fetch', () => ({
@@ -963,8 +981,67 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
     expect(log.error).toHaveBeenCalled();
   });
 
-  it('500 INTERNAL_SERVER_ERROR when the network config cannot be loaded', async () => {
-    getNetworkConfigById.mockRejectedValue(new Error('no such network'));
+  it('403 UNSERVED_DOMAIN_BINDING for a network that is not configured (another exchange id)', async () => {
+    const reply = await call(routeFor('/item/fetch').handler, {
+      query: { ...query, item_network: 'exchange-b.local' },
+    });
+
+    expect(reply.statusCode).toBe(403);
+    expect((reply.body as { error: string }).error).toBe(
+      'UNSERVED_DOMAIN_BINDING',
+    );
+    expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
+  });
+
+  describe('a copy fetched by its own key (R1.5 T22)', () => {
+    const copyQuery = { ...query, item_network: 'exchange-a.local', item_domain: 'provider', item_id: 'c1' };
+    const copies = { configured_networks: ['blue_dot'], only: true };
+
+    beforeEach(() => {
+      exchangeCopyFetchFor.mockReset();
+      isExchangeAdapterCaller.mockReset();
+      isExchangeAdapterCaller.mockResolvedValue(false);
+      fetchLocalItems.mockReset();
+    });
+
+    it('returns the copy from the local database, never asking peers', async () => {
+      exchangeCopyFetchFor.mockResolvedValue(copies);
+      fetchLocalItems.mockResolvedValue({
+        meta: { total: 1, limit: 10, offset: 0 },
+        items: [{ item_id: 'c1', item_network: 'exchange-a.local', created_by: 'system' }],
+      } as never);
+
+      const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
+
+      expect(reply.statusCode).toBe(200);
+      expect(exchangeCopyFetchFor).toHaveBeenCalledWith('exchange-a.local', 'provider');
+      expect(fetchLocalItems.mock.calls[0][0]).toMatchObject({
+        item_id: 'c1', item_network: 'exchange-a.local', lifecycle_filter: 'live_only', exchange_copies: copies,
+      });
+      expect(reply.body).toMatchObject({ items: [{ item_id: 'c1' }], meta: { partial: false } });
+      expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
+    });
+
+    it('403 as before when the copy rule does not apply (setting unset, or no item_id)', async () => {
+      exchangeCopyFetchFor.mockResolvedValue(undefined);
+      const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
+      expect(reply.statusCode).toBe(403);
+      const noId = await call(routeFor('/item/fetch').handler, { query: { ...copyQuery, item_id: undefined } });
+      expect(noId.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
+    });
+
+    it('403 for the Exchange Adapter: it never gets a copy (T21)', async () => {
+      exchangeCopyFetchFor.mockResolvedValue(copies);
+      isExchangeAdapterCaller.mockResolvedValue(true);
+      const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
+      expect(reply.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
+    });
+  });
+
+  it('500 INTERNAL_SERVER_ERROR when the network configs cannot be loaded', async () => {
+    getNetworkConfigs.mockRejectedValue(new Error('config source down'));
 
     const reply = await call(routeFor('/item/fetch').handler, { query });
 

@@ -238,8 +238,16 @@ function MarkerDetailPopup({
   // owning-instance URL.
   const itemDomain = marker.domain ?? sourceMarker?.item_domain;
 
+  // Another exchange's record is fetched by its own key: the exchange id it is
+  // stored under (R1.5 T22). Its marker's public fields show until then
+  // (T13). Kept once seen, as the markers array churns while the viewport
+  // refetches.
+  const copyRef = React.useRef<NetworkMarker | null>(null);
+  if (sourceMarker?.item_network && sourceMarker.item_network !== networkId) copyRef.current = sourceMarker;
+  const copy = copyRef.current?.item_id === baseItemId ? copyRef.current : null;
+
   const { item, isLoading } = useItemDetail(
-    networkId,
+    copy?.item_network ?? networkId,
     itemDomain
       ? {
           item_id: baseItemId,
@@ -253,8 +261,27 @@ function MarkerDetailPopup({
   );
 
   React.useEffect(() => {
-    if (item) onItemResolved?.(item);
-  }, [item, onItemResolved]);
+    // A copy has no actions, so it is never a connect target.
+    if (item && !copy) onItemResolved?.(item);
+  }, [item, copy, onItemResolved]);
+
+  if (copy) {
+    // The fetched copy when it arrived, else the marker's fields; no actions.
+    const copyState = (item?.item_state as Record<string, unknown> | undefined) ?? copy.item_state ?? {};
+    const copyTitle = cardConfig?.title_field
+      ? String(copyState[cardConfig.title_field] ?? '').trim()
+      : '';
+    return (
+      <MarkerPopupCard
+        marker={{ ...marker, data: copyState, label: copyTitle || marker.label }}
+        schema={schema}
+        cardConfig={cardConfig}
+        domains={popupNetworkConfig?.domains}
+        cardVariant={cardVariant}
+        originExchangeName={copy.item_network || t('cards.other_exchange', 'another exchange')}
+      />
+    );
+  }
 
   if (isLoading) {
     return (

@@ -133,61 +133,18 @@ CREATE INDEX IF NOT EXISTS item_search_geo_gist
 CREATE INDEX IF NOT EXISTS item_search_live
   ON item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
 
--- ── exchange_items, exchange_item_search (Blue Dots Exchange) ──────────────
--- Records copied from other exchanges and their search index, written by the
--- signals-search service. Each copies its source table (items, item_search) and
--- adds exchange_id, the exchange that holds the record; exchange_id is in the
--- key because every exchange writes the same item_network. Differences from
--- items: expires_at (a copy is served only until it expires); created_by is
--- nullable with no FK (the owner is a user on another exchange);
--- item_private_state is always '' (private fields never leave the home
--- exchange); not partitioned.
-CREATE TABLE IF NOT EXISTS exchange_items (
-  exchange_id        text NOT NULL,
-  item_network       text NOT NULL,
-  item_domain        text NOT NULL,
-  item_type          text NOT NULL,
-  item_id            uuid NOT NULL,
-  item_instance_url  text NOT NULL,
-  item_schema_url    text NOT NULL,
-  item_state         jsonb NOT NULL DEFAULT '{}'::jsonb,
-  item_private_state text NOT NULL DEFAULT '',
-  item_locations     jsonb NOT NULL DEFAULT '[]'::jsonb,
-  created_by         text,
-  lifecycle_status   text NOT NULL DEFAULT 'draft',
-  created_at         timestamptz NOT NULL DEFAULT now(),
-  updated_at         timestamptz NOT NULL DEFAULT now(),
-  expires_at         timestamptz NOT NULL,
-  PRIMARY KEY (exchange_id, item_network, item_domain, item_type, item_id)
-);
+-- ── Copies from other Blue Dots exchanges (drizzle/0021_items_copies.sql) ────
+-- A record copied from another exchange is a row of items with item_network =
+-- that exchange's id (its own partition, created by signals-search),
+-- created_by = 'system' and expires_at set; local records have expires_at NULL.
+-- created_by keeps its NOT NULL and foreign key, so the 'system' user row is
+-- seeded here: it stands for "created by an internal system" and has no
+-- organization membership, API key, login, email or phone.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS expires_at timestamptz;
 
-CREATE INDEX IF NOT EXISTS exchange_items_scope
-  ON exchange_items (exchange_id, item_network, item_domain, item_type);
-CREATE INDEX IF NOT EXISTS exchange_items_expires_at
-  ON exchange_items (expires_at);
-
-CREATE TABLE IF NOT EXISTS exchange_item_search (
-  exchange_id       text NOT NULL,
-  item_network      text NOT NULL,
-  item_domain       text NOT NULL,
-  item_type         text NOT NULL,
-  item_id           uuid NOT NULL,
-  embedding         vector(1024),
-  geo               geography(MultiPoint, 4326),
-  lifecycle_status  text NOT NULL DEFAULT 'draft',
-  model_version     text,
-  content_hash      text,
-  indexed_at        timestamptz NOT NULL DEFAULT now(),
-  source_updated_at timestamptz,
-  PRIMARY KEY (exchange_id, item_network, item_domain, item_type, item_id)
-);
-
-CREATE INDEX IF NOT EXISTS exchange_item_search_embedding_hnsw
-  ON exchange_item_search USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX IF NOT EXISTS exchange_item_search_geo_gist
-  ON exchange_item_search USING gist (geo);
-CREATE INDEX IF NOT EXISTS exchange_item_search_live
-  ON exchange_item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
+INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+VALUES ('system', 'System', NULL, false, now(), now())
+ON CONFLICT (id) DO NOTHING;
 
 -- ─── core/create_actions_events.sql ───
 

@@ -660,10 +660,19 @@ More detail: `bluedots-exchange/exchange-adapter/docs/exchange/`.
 ### 8.4 Records from other exchanges (signals-search)
 
 With exchange on, signals-search serves this exchange's shareable records to
-the Adapter (`/v1/discover` with `scope.purpose: sync`), stores records copied
+the Adapter (`/v2/discover` called with the Adapter key), stores records copied
 from other exchanges (`/v1/publish`), deletes them on purge, and includes them in
-`/v1/discover` results. Copies are kept in `exchange_items` and
-`exchange_item_search`, created by `signals-bootstrap`.
+`/v2/discover` results; `/v1/search` returns this exchange's records only.
+Copies are kept in `items` and `item_search`, with `item_network` set to the
+source exchange's id (one partition per exchange, created by signals-search on
+the first publish) and `created_by = 'system'`.
+
+The portal shows them: signals-api's discover and map call signals-search
+`/v2/discover` with signals-api's own key (`SIGNALS_SEARCH_API_KEY`), and the
+web app tags another exchange's record "from <exchange id>" and hides its
+actions. The Adapter is not on this path (web app through the Adapter is a
+later phase).
+With `EXCHANGE_NETWORK_ID=blue_dot` in `.env.search`, signals-api's fallback (signals-search down or not set) also shows the copies, by the same rule as `/v2/discover`.
 
 For the two-stack checks in `EXCHANGE_VERIFY.md`, A is the source and B stores
 copies: A runs the search API (a sync needs no embeddings), B runs the API, the
@@ -713,7 +722,7 @@ B `.env.search.exchange.b` (`SEARCH_EXCHANGE_ENV_FILE` in `stack-b.env`).
 | Setting | A | B | Use |
 |---|---|---|---|
 | `EXCHANGE_ENABLED` | `true` | `true` | Turns on publish, sync, purge and copies in discover (default `false`) |
-| `EXCHANGE_ID` | `exchange-a.local` | `exchange-b.local` | This exchange's id; local results carry it as `exchange_id` |
+| `EXCHANGE_ID` | `exchange-a.local` | `exchange-b.local` | This exchange's id; publish refuses it as a source |
 | `EXCHANGE_ADAPTER_USER_ID` | A's `user_id` | B's `user_id` | Only this key owner may call sync, publish and purge |
 | `DISCOVER_RESULT_ORDER` | - | optional | `merged` (default): one ranking; `own_first`: local results, then copies |
 | `EMBEDDING_TIMEOUT_MS` | - | `60000` on Apple Silicon | At the 5 s default every emulated embed times out and copies stay unindexed |
