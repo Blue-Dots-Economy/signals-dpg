@@ -1,7 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { compareCodeUnits, hiddenFields } from '@dpg/schemas';
 import { items } from '@dpg/database';
-import { item_verification } from '@api/db/postgres/schema';
+import { item_verification, type VerifiedAttribute } from '@api/db/postgres/schema';
 import { verificationConfig } from '@/config';
 import type { DbOrTx } from '@/services/db_types';
 import { computeVerificationFields } from './hashing.js';
@@ -38,18 +38,7 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
     normalisationVersion: active.normalisationVersion,
   }).attributes;
 
-  const changedRequired: string[] = [];
-  const toCheck = new Set(active.fieldsToCheckAgain.filter((field) => !hidden.has(field)));
-  for (const [field, signed] of Object.entries(active.attributes)) {
-    if (hidden.has(field)) continue;
-    const now = current[field];
-    if (now?.hash === signed.hash) continue;
-    if (signed.required) changedRequired.push(field);
-    else if (now) toCheck.add(field);
-  }
-  for (const field of Object.keys(current)) {
-    if (!(field in active.attributes)) toCheck.add(field);
-  }
+  const { changedRequired, toCheck } = compareWithRecord(active.attributes, current, hidden, active.fieldsToCheckAgain);
 
   if (changedRequired.length > 0) {
     await tx
@@ -70,6 +59,28 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
     .set({ fieldsToCheckAgain: next, updatedAt: sql`now()` })
     .where(eq(item_verification.recordId, active.recordId));
   return 'flagged';
+}
+
+/** Splits the fields that differ from the signed record into changed required fields and fields to check again. */
+function compareWithRecord(
+  signedAttributes: Record<string, VerifiedAttribute>,
+  current: Record<string, VerifiedAttribute>,
+  hidden: Set<string>,
+  previousToCheck: string[]
+): { changedRequired: string[]; toCheck: Set<string> } {
+  const changedRequired: string[] = [];
+  const toCheck = new Set(previousToCheck.filter((field) => !hidden.has(field)));
+  for (const [field, signed] of Object.entries(signedAttributes)) {
+    if (hidden.has(field)) continue;
+    const now = current[field];
+    if (now?.hash === signed.hash) continue;
+    if (signed.required) changedRequired.push(field);
+    else if (now) toCheck.add(field);
+  }
+  for (const field of Object.keys(current)) {
+    if (!(field in signedAttributes)) toCheck.add(field);
+  }
+  return { changedRequired, toCheck };
 }
 
 /** Marks a profile's active record invalid for a reason other than an edit (retire). */
