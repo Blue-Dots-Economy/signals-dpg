@@ -5,7 +5,7 @@ const SETTINGS = {
   enabled: true as const,
   level: 'verification' as const,
   bulk_upload_confirmation: 'mandatory' as const,
-  fields: { required: ['phone', 'name'], optional: ['email'] },
+  fields: { required: ['phone', 'name', 'years'], optional: ['email', 'trade'] },
 };
 
 const state = vi.hoisted(() => ({ rows: [] as unknown[], config: { hash_key: '', normalisation_version: 1 } }));
@@ -20,7 +20,18 @@ vi.mock('@/network_configs', () => ({
     domains: [
       {
         id: 'seeker',
-        item_schemas: { profile: { properties: { name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } } } },
+        item_schemas: {
+          profile: {
+            properties: {
+              name: { type: 'string' },
+              phone: { type: 'string' },
+              email: { type: 'string' },
+              work: { type: 'string' },
+              years: { type: 'string', 'x-show-if': { work: ['Worked before'] } },
+              trade: { type: 'string', 'x-show-if': { work: ['Worked before'] } },
+            },
+          },
+        },
       },
       { id: 'provider', item_schemas: { profile: 'not-an-object' } },
     ],
@@ -51,7 +62,7 @@ describe('verification records', () => {
   });
 
   it('reads schema properties, and none for an unknown or malformed schema', async () => {
-    expect(Object.keys(await itemSchemaProperties(KEY_OF_ITEM))).toEqual(['name', 'phone', 'email']);
+    expect(Object.keys(await itemSchemaProperties(KEY_OF_ITEM))).toEqual(['name', 'phone', 'email', 'work', 'years', 'trade']);
     expect(await itemSchemaProperties({ ...KEY_OF_ITEM, domain: 'provider' })).toEqual({});
     expect(await itemSchemaProperties({ ...KEY_OF_ITEM, domain: 'missing' })).toEqual({});
   });
@@ -111,6 +122,24 @@ describe('verification records', () => {
       verified_at: '2026-12-09T10:00:00.000Z',
     });
     expect(Object.keys(block.to_sign?.attributes ?? {}).sort()).toEqual(['name', 'phone']);
+  });
+
+  it('leaves hidden fields out of every list, even with a stored value or an old flag', async () => {
+    const block = await buildVerificationBlock({
+      key: KEY_OF_ITEM,
+      state: { name: 'Ganga', work: 'Fresher', years: '2 Years', trade: 'Welding' },
+      settings: SETTINGS,
+      rows: { lastInvalid: row({ recordStatus: 'invalid', statusReason: 'edited', changedFields: ['name', 'years'] }) as never },
+    });
+    expect(block).toMatchObject({ required: ['name', 'phone'], optional: ['email'], missing_required: ['phone'], changed_fields: ['name'] });
+
+    const verified = await buildVerificationBlock({
+      key: KEY_OF_ITEM,
+      state: { name: 'Ganga', phone: '+919876543210', work: 'Fresher', trade: 'Welding' },
+      settings: SETTINGS,
+      rows: { active: row({ fieldsToCheckAgain: ['email', 'trade'] }) as never },
+    });
+    expect(verified.fields_to_check_again).toEqual(['email']);
   });
 
   it('reads settings for the profile domain', async () => {
