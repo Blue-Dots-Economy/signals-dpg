@@ -89,7 +89,7 @@ export default function CustomFieldTemplate({
             {verification?.verified && !verification.changed && (
               <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-semibold text-green-700">
                 <Check className="size-3.5" aria-hidden="true" />
-                {t('verification.field_verified')}
+                {t('verification.status_verified')}
               </span>
             )}
           </label>

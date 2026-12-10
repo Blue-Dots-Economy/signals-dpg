@@ -36,7 +36,7 @@ export function useVerifiedOnlyFilter({ networkId, domain, isListView, searchPar
     [available, selected, onChange],
   );
   const chip = React.useMemo(
-    () => (control ? { ...control, label: t('filters.chip_verified') } : undefined),
+    () => (control ? { ...control, label: t('verification.status_verified') } : undefined),
     [control, t],
   );
   return { selected, control, chip };

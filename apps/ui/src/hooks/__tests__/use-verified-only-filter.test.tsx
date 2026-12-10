@@ -35,7 +35,7 @@ describe('useVerifiedOnlyFilter', () => {
     settings.value = { enabled: true };
     const { hook, params } = setup('verified=1');
     expect(hook.result.current.selected).toBe(true);
-    expect(hook.result.current.chip).toMatchObject({ selected: true, label: 'filters.chip_verified' });
+    expect(hook.result.current.chip).toMatchObject({ selected: true, label: 'verification.status_verified' });
     act(() => hook.result.current.control?.onChange(false));
     expect(params.has('verified')).toBe(false);
     act(() => hook.result.current.control?.onChange(true));
