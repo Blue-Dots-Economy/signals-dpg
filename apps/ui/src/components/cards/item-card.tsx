@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ShieldCheck } from 'lucide-react';
 import type { RJSFSchema } from '@rjsf/utils';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -24,6 +24,8 @@ export interface ItemCardProps {
   domainLabel?: string;
   /** Small location/precision line (e.g. "Exact location"). */
   precisionLabel?: string;
+  /** Shows the Verified tag beside the badge. */
+  verified?: boolean;
   /** Action buttons (Connect / See Match Score) rendered in the footer. */
   actions?: React.ReactNode;
   /** Optional node rendered top-right of the coloured header (e.g. a Share button). */
@@ -150,6 +152,7 @@ export function ItemCard({
   title,
   domainLabel,
   precisionLabel,
+  verified = false,
   actions,
   headerAction,
   avatarImageUrl,
@@ -277,10 +280,20 @@ export function ItemCard({
           <p className="truncate text-sm font-bold leading-tight text-white sm:text-[15px]">
             {heading}
           </p>
-          {domainLabel && (
-            <Badge className="mt-1 border-0 bg-white/25 px-1.5 py-0 text-[10px] font-semibold text-white hover:bg-white/25">
-              {domainLabel}
-            </Badge>
+          {(domainLabel || verified) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              {domainLabel && (
+                <Badge className="border-0 bg-white/25 px-1.5 py-0 text-[10px] font-semibold text-white hover:bg-white/25">
+                  {domainLabel}
+                </Badge>
+              )}
+              {verified && (
+                <Badge className="gap-1 border-0 bg-green-100 px-1.5 py-0 text-[10px] font-semibold text-green-700 ring-1 ring-green-200 hover:bg-green-100">
+                  <ShieldCheck className="size-3" aria-hidden="true" />
+                  {t('verification.status_verified')}
+                </Badge>
+              )}
+            </div>
           )}
           {precisionLabel && (
             <p className="mt-1 text-[10px] leading-none text-white/85">

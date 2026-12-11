@@ -386,6 +386,15 @@ export default defineConfig(({ mode }) => {
         },
         // Dependency-free subpath, as above.
         {
+          find: '@dpg/schemas/show_if',
+          replacement: path.resolve(__dirname, '../../packages/schemas/src/show_if.ts'),
+        },
+        {
+          find: '@dpg/schemas/compare_code_units',
+          replacement: path.resolve(__dirname, '../../packages/schemas/src/compare_code_units.ts'),
+        },
+        // Dependency-free subpath, as above.
+        {
           find: '@dpg/schemas/uri_fields',
           replacement: path.resolve(
             __dirname,

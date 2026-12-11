@@ -19,6 +19,7 @@ import {
 import { SidebarBrandFooter } from './sidebar-brand-footer';
 import { PortalHeader } from './portal-header';
 import { LayoutGrid, Plus, Network, ChevronRight, Activity } from 'lucide-react';
+import { ProfileVerificationIcon } from '@/components/verification/profile-verification';
 import { usePendingActionsCount } from '@/hooks/use-actions';
 import { getServedScope } from '@/lib/served-binding';
 
@@ -321,6 +322,7 @@ export function AppSidebar({
                                           )}
                                         </span>
                                       )}
+                                      <ProfileVerificationIcon verification={profile.verification} />
                                     </SidebarMenuButton>
                                     {/* Per-profile actions, always visible. */}
                                     <ProfileRowActions

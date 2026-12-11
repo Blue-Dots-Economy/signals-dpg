@@ -1,35 +1,10 @@
 import type { RJSFSchema } from '@rjsf/utils';
 
-/** The custom keyword: control field name → values that reveal the dependent field. */
-type ShowIfMap = Record<string, unknown[]>;
+import { isFieldVisible } from '@dpg/schemas/show_if';
 
-interface FieldSchema {
-  'x-show-if'?: ShowIfMap;
-  [key: string]: unknown;
-}
+export { isFieldVisible };
 
-/**
- * True when a field's `x-show-if` is satisfied by the current formData.
- * AND across keys: every (controlField → allowed) entry must match.
- * A field without `x-show-if` is always visible.
- */
-export function isFieldVisible(
-  fieldSchema: FieldSchema,
-  formData: Record<string, unknown>,
-): boolean {
-  const rule = fieldSchema['x-show-if'];
-  if (!rule || typeof rule !== 'object') return true;
-  return Object.entries(rule).every(([controlField, allowed]) => {
-    if (!Array.isArray(allowed)) return false;
-    const value = formData[controlField];
-    if (Array.isArray(value)) {
-      // Multi-select control: visible if any selected value is allowed.
-      return value.some((v) => allowed.includes(v));
-    }
-    if (value === undefined || value === null || value === '') return false;
-    return allowed.includes(value);
-  });
-}
+type FieldSchema = Record<string, unknown>;
 
 export interface ResolveResult {
   /** Schema with hidden properties removed from `properties` and `required`. */

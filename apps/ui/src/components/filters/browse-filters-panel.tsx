@@ -34,6 +34,11 @@ export interface BrowseFiltersPanelProps {
   /** Current browse view — tailors the help text (map markers vs listings). */
   viewMode?: ViewMode;
   /**
+   * The "Verified only" chip, shown in the list view only (the map's markers are
+   * not filtered). Omitted when verification is off for the domain.
+   */
+  verifiedOnly?: { selected: boolean; onChange: (selected: boolean) => void };
+  /**
    * Where the trigger is mounted. `'toolbar'` matches the Sort and Location
    * pills beside it; `'overlay'` is the raised, blurred chip for floating over
    * map tiles.
@@ -100,6 +105,7 @@ export function BrowseFiltersPanel({
   onFieldsChange,
   viewMode = 'map',
   trigger = 'toolbar',
+  verifiedOnly,
 }: Readonly<BrowseFiltersPanelProps>) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -113,16 +119,18 @@ export function BrowseFiltersPanel({
   );
 
   const showEnumGroups = enumFilterFields.length > 0;
+  const showVerified = viewMode === 'list' && verifiedOnly !== undefined;
 
   const enumActiveCount = Object.values(selectedFields).reduce(
     (sum, vals) => sum + vals.length,
     0,
   );
 
-  const activeCount = enumActiveCount;
+  const activeCount = enumActiveCount + (showVerified && verifiedOnly.selected ? 1 : 0);
 
   const handleClearAll = () => {
     onFieldsChange({});
+    if (showVerified) verifiedOnly.onChange(false);
   };
 
   const toggleEnumValue = (fieldKey: string, value: string) => {
@@ -139,7 +147,7 @@ export function BrowseFiltersPanel({
     onFieldsChange(updated);
   };
 
-  if (!showEnumGroups) return null;
+  if (!showEnumGroups && !showVerified) return null;
 
   const renderTrigger = (onClick?: () => void) => (
     <Button
@@ -214,6 +222,15 @@ export function BrowseFiltersPanel({
 
       {/* Filter groups */}
       <div className="max-h-[75dvh] space-y-5 overflow-y-auto px-4 py-4">
+        {showVerified && (
+          <FilterGroup title={t('filters.group_verification')}>
+            <Chip
+              label={t('filters.verified_only')}
+              selected={verifiedOnly.selected}
+              onToggle={() => verifiedOnly.onChange(!verifiedOnly.selected)}
+            />
+          </FilterGroup>
+        )}
         {enumFilterFields.map((field) => {
           const fieldSelected = selectedFields[field.key] ?? [];
 
