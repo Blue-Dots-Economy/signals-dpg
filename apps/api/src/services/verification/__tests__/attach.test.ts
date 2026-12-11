@@ -166,6 +166,11 @@ describe('attachVerification', () => {
     expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'RECORD_NOT_ACTIVE' });
   });
 
+  it('names the changed fields when the stored record was invalidated by an edit', async () => {
+    state.selects = [[itemRow()], [{ recordId: RECORD_ID, itemId: ITEM_ID, recordStatus: 'invalid', statusReason: 'edited', changedFields: ['name'] }]];
+    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'RECORD_NOT_ACTIVE', changed_fields: ['name'] });
+  });
+
   it('400s when the record id is already used by another profile', async () => {
     state.selects = [[itemRow()], [{ recordId: RECORD_ID, itemId: 'other' }]];
     expect(await attachVerification(input())).toMatchObject({ status: 400, error: 'INVALID_RECORD' });

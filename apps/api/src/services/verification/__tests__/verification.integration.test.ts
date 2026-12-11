@@ -296,7 +296,7 @@ describeIf('profile verification (real database)', () => {
     const invalid = (await recordRows()).find((r) => r.recordId === active?.recordId);
     expect(invalid).toMatchObject({ recordStatus: 'invalid', statusReason: 'edited', changedFields: [requiredField] });
     if (!active) throw new Error('no active record before the edit');
-    expect(await attach(active.signedRecord)).toMatchObject({ ok: false, status: 409, error: 'RECORD_NOT_ACTIVE' });
+    expect(await attach(active.signedRecord)).toMatchObject({ ok: false, status: 409, error: 'RECORD_NOT_ACTIVE', changed_fields: [requiredField] });
   });
 
   it('a required field edit still un-verifies after verification is switched off', async () => {
