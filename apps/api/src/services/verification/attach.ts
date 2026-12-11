@@ -115,7 +115,10 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   const [existing] = await db.select().from(item_verification).where(eq(item_verification.recordId, record.id)).limit(1);
   if (existing) {
     if (existing.itemId !== input.itemId) return fail(400, 'INVALID_RECORD', 'this record id belongs to another profile');
-    if (existing.recordStatus !== 'active') return fail(409, 'RECORD_NOT_ACTIVE', 'this record is no longer the profile\'s active verification');
+    if (existing.recordStatus !== 'active') {
+      const changed = existing.statusReason === 'edited' ? existing.changedFields : undefined;
+      return fail(409, 'RECORD_NOT_ACTIVE', 'this record is no longer the profile\'s active verification', changed);
+    }
     return { ok: true, created: false, network: key.network, domain: key.domain, body: successBody(existing, null) };
   }
 
