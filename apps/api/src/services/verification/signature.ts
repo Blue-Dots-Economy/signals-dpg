@@ -3,7 +3,7 @@ import { Ed25519Signature2020, suiteContext } from '@digitalbazaar/ed25519-signa
 import z from '@dpg/schemas';
 
 const DID_DOC_TIMEOUT_MS = 5_000;
-const DID_DOC_CACHE_MS = 10 * 60_000;
+const DID_DOC_CACHE_MS = 60_000;
 
 export type SignatureCheck =
   | { ok: true }

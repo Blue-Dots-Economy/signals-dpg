@@ -66,7 +66,7 @@ export type VerificationFieldState = {
 export function computeVerificationFields(input: {
   state: Record<string, unknown>;
   properties: Record<string, unknown>;
-  settings: EnabledVerificationSettings;
+  fields: EnabledVerificationSettings['fields'];
   key: string;
   normalisationVersion: number;
 }): VerificationFieldState {
@@ -77,12 +77,12 @@ export function computeVerificationFields(input: {
     const normalised = normaliseValue(input.state[field], input.properties[field], input.normalisationVersion);
     attributes[field] = { hash: hashField(field, normalised, input.key), required };
   };
-  for (const field of input.settings.fields.required) {
+  for (const field of input.fields.required) {
     if (hidden.has(field)) continue;
     if (is_populated(input.state[field])) add(field, true);
     else missingRequired.push(field);
   }
-  for (const field of input.settings.fields.optional) {
+  for (const field of input.fields.optional) {
     if (!hidden.has(field) && is_populated(input.state[field])) add(field, false);
   }
   return { missingRequired, attributes: missingRequired.length > 0 ? {} : attributes };

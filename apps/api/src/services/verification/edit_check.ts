@@ -1,6 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { compareCodeUnits, hiddenFields } from '@dpg/schemas';
 import { items } from '@dpg/database';
+import { db } from '@api/db/postgres/drizzle_config';
 import { item_verification, type VerifiedAttribute } from '@api/db/postgres/schema';
 import { verificationConfig } from '@/config';
 import type { DbOrTx } from '@/services/db_types';
@@ -18,9 +19,8 @@ export type EditCheckResult = 'none' | 'invalidated' | 'flagged';
  * flagged.
  */
 export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state: Record<string, unknown>): Promise<EditCheckResult> {
-  const settings = await settingsFor(key);
   const hashKey = verificationConfig.hash_key;
-  if (!settings || !hashKey) return 'none';
+  if (!hashKey) return 'none';
   const [active] = await tx
     .select()
     .from(item_verification)
@@ -28,12 +28,14 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
     .limit(1);
   if (!active) return 'none';
 
+  const settings = await settingsFor(key);
+  const configured = settings ? [...settings.fields.required, ...settings.fields.optional] : [];
   const properties = await itemSchemaProperties(key);
   const hidden = new Set(hiddenFields(properties, state));
   const current = computeVerificationFields({
     state,
     properties,
-    settings: { ...settings, fields: { required: [], optional: [...settings.fields.required, ...settings.fields.optional] } },
+    fields: { required: [], optional: [...new Set([...Object.keys(active.attributes), ...configured])] },
     key: hashKey,
     normalisationVersion: active.normalisationVersion,
   }).attributes;
@@ -83,8 +85,19 @@ function compareWithRecord(
   return { changedRequired, toCheck };
 }
 
-/** Marks a profile's active record invalid for a reason other than an edit (retire). */
-export async function invalidateActiveVerification(tx: DbOrTx, itemId: string, reason: 'retired'): Promise<void> {
+/** Refuses to start when verified profiles exist but `VERIFICATION_HASH_KEY` is unset, since their edits could not be checked. */
+export async function assertHashKeyCoversActiveRecords(): Promise<void> {
+  if (verificationConfig.hash_key) return;
+  const [row] = await db
+    .select({ recordId: item_verification.recordId })
+    .from(item_verification)
+    .where(eq(item_verification.recordStatus, 'active'))
+    .limit(1);
+  if (row) throw new Error('verified profiles exist, but VERIFICATION_HASH_KEY is not set');
+}
+
+/** Marks a profile's active record invalid for a reason other than an edit (retire or delete). */
+export async function invalidateActiveVerification(tx: DbOrTx, itemId: string, reason: 'retired' | 'deleted'): Promise<void> {
   await tx
     .update(item_verification)
     .set({ recordStatus: 'invalid', statusReason: reason, updatedAt: new Date() })

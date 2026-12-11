@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadFeatureConfig } from '../feature_config_loader';
 
 let dir: string;
@@ -16,8 +16,38 @@ afterEach(async () => {
 const networkFile = () => join(dir, 'network.json');
 
 describe('loadFeatureConfig', () => {
-  it('returns null in remote mode', async () => {
-    expect(await loadFeatureConfig({ source: 'remote', networkLocalFile: networkFile() })).toBeNull();
+  describe('remote mode', () => {
+    const networkUrl = 'https://schemas.example.org/blue_dot/up-gzb/network.json';
+    const config = { domains: { seeker: { verification: { enabled: false } } } };
+
+    it('fetches config.json from the folder the network was fetched from', async () => {
+      const fetchFn = vi.fn(async () => new Response(JSON.stringify(config), { status: 200 }));
+      expect(await loadFeatureConfig({ source: 'remote', networkSourceUrl: networkUrl, fetchFn })).toMatchObject(config);
+      expect(fetchFn).toHaveBeenCalledWith('https://schemas.example.org/blue_dot/up-gzb/config.json');
+    });
+
+    it('returns null when there is no config.json at the remote folder', async () => {
+      const fetchFn = vi.fn(async () => new Response('not found', { status: 404 }));
+      expect(await loadFeatureConfig({ source: 'remote', networkSourceUrl: networkUrl, fetchFn })).toBeNull();
+    });
+
+    it('throws when the fetch fails for any other reason', async () => {
+      const failing = vi.fn(async () => new Response('down', { status: 503 }));
+      await expect(loadFeatureConfig({ source: 'remote', networkSourceUrl: networkUrl, fetchFn: failing })).rejects.toThrow();
+      const unreachable = vi.fn(async () => {
+        throw new TypeError('fetch failed');
+      });
+      await expect(loadFeatureConfig({ source: 'remote', networkSourceUrl: networkUrl, fetchFn: unreachable })).rejects.toThrow();
+    });
+
+    it('throws on a fetched file that does not match the schema', async () => {
+      const fetchFn = vi.fn(async () => new Response(JSON.stringify({ domains: { seeker: { verification: { enabled: 'yes' } } } })));
+      await expect(loadFeatureConfig({ source: 'remote', networkSourceUrl: networkUrl, fetchFn })).rejects.toThrow();
+    });
+
+    it('throws when the network has no source URL', async () => {
+      await expect(loadFeatureConfig({ source: 'remote', networkSourceUrl: undefined })).rejects.toThrow(/source URL/);
+    });
   });
 
   it('returns null when there is no config.json beside network.json', async () => {

@@ -24,13 +24,14 @@ vi.mock('../records.js', () => ({
 }));
 
 const { applyVerificationEditCheck } = await import('../edit_check.js');
+const records = await import('../records.js');
 const { computeVerificationFields } = await import('../hashing.js');
 
 const KEY_OF_ITEM = { network: 'blue_dot', domain: 'seeker', itemType: 'profile', itemId: 'item-1' };
 const SIGNED_STATE = { name: 'Ganga', email: 'ganga@example.com' };
 
 function signedAttributes(state: Record<string, unknown>) {
-  return computeVerificationFields({ state, properties: PROPERTIES, settings: SETTINGS, key: KEY, normalisationVersion: 1 }).attributes;
+  return computeVerificationFields({ state, properties: PROPERTIES, fields: SETTINGS.fields, key: KEY, normalisationVersion: 1 }).attributes;
 }
 
 function fakeTx(signedState: Record<string, unknown> = SIGNED_STATE, fieldsToCheckAgain: string[] = []) {
@@ -63,6 +64,30 @@ describe('applyVerificationEditCheck', () => {
   it('asks for a check when a new optional field gets a value', async () => {
     const { tx } = fakeTx();
     expect(await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...SIGNED_STATE, trade: 'Welding' })).toBe('flagged');
+  });
+
+  describe('with verification switched off for the domain', () => {
+    beforeEach(() => vi.mocked(records.settingsFor).mockResolvedValue(null));
+
+    it('still invalidates the record when a signed required field changes', async () => {
+      const { tx, updates } = fakeTx();
+      const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Gangamma', email: 'ganga@example.com' });
+      expect(result).toBe('invalidated');
+      expect(updates[0]).toMatchObject({ recordStatus: 'invalid', changedFields: ['name'] });
+      expect(updates[1]).toEqual({ verification_status: 'pending' });
+    });
+
+    it('still asks for a check when a signed optional field changes', async () => {
+      const { tx, updates } = fakeTx();
+      expect(await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Ganga', email: 'g@example.com' })).toBe('flagged');
+      expect(updates[0]).toMatchObject({ fieldsToCheckAgain: ['email'] });
+    });
+
+    it('does not flag a field the record never signed', async () => {
+      const { tx, updates } = fakeTx();
+      expect(await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...SIGNED_STATE, trade: 'Welding' })).toBe('none');
+      expect(updates).toEqual([]);
+    });
   });
 
   it('invalidates the record when a required field changes', async () => {

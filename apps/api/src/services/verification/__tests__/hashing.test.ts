@@ -57,7 +57,7 @@ describe('computeVerificationFields', () => {
     fields: { required: ['name', 'phone', 'qualification', 'iti_trade'], optional: ['email', 'languages'] },
   };
   const compute = (state: Record<string, unknown>) =>
-    computeVerificationFields({ state, properties, settings, key: KEY, normalisationVersion: 1 });
+    computeVerificationFields({ state, properties, fields: settings.fields, key: KEY, normalisationVersion: 1 });
 
   it('signs every required field and only the filled optional ones', () => {
     const result = compute({ name: 'Ganga', phone: '+919845012345', qualification: 'ITI', iti_trade: 'Welder', email: 'g@x.in', languages: [] });

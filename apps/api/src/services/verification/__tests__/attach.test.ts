@@ -65,7 +65,7 @@ const signature = await import('../signature.js');
 const PROFILE = { name: 'Ganga', email: 'ganga@example.com' };
 
 function attributesFor(profile: Record<string, unknown>) {
-  return computeVerificationFields({ state: profile, properties: PROPERTIES, settings: SETTINGS, key: KEY, normalisationVersion: 1 } as never)
+  return computeVerificationFields({ state: profile, properties: PROPERTIES, fields: SETTINGS.fields, key: KEY, normalisationVersion: 1 })
     .attributes;
 }
 
@@ -155,10 +155,15 @@ describe('attachVerification', () => {
   });
 
   it('returns the stored record again for a repeated attach', async () => {
-    const existing = { recordId: RECORD_ID, itemId: ITEM_ID, signatureCheckedAt: new Date('2026-12-09T10:01:00Z'), verifiedBy: 'org-1' };
+    const existing = { recordId: RECORD_ID, itemId: ITEM_ID, recordStatus: 'active', signatureCheckedAt: new Date('2026-12-09T10:01:00Z'), verifiedBy: 'org-1' };
     state.selects = [[itemRow()], [existing]];
     const result = await attachVerification(input());
     expect(result).toMatchObject({ ok: true, created: false, body: { record_id: RECORD_ID, superseded_record_id: null } });
+  });
+
+  it.each(['invalid', 'superseded'])('409s a repeated attach whose stored record is now %s', async (recordStatus) => {
+    state.selects = [[itemRow()], [{ recordId: RECORD_ID, itemId: ITEM_ID, recordStatus }]];
+    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'RECORD_NOT_ACTIVE' });
   });
 
   it('400s when the record id is already used by another profile', async () => {

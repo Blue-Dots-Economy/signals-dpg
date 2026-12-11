@@ -16,6 +16,7 @@ import {
   publishItemEvents,
   type ItemEventKey,
 } from '@/utils/publish_item_event';
+import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
   UpsertParticipantRequest,
   UpsertParticipantResponse,
@@ -883,6 +884,11 @@ async function handleUpdateItem(
     'upsert',
     request.log,
   );
+  if (itemWritten) {
+    await invalidateItemFetchCache(namedItem.item_network, namedItem.item_domain).catch(
+      (err) => request.log.warn({ err }, 'cache invalidation after participant update failed'),
+    );
+  }
 
   return existingUserOk(reply, existing.id, consent_recorded, blockedByLiveLimit);
 }
