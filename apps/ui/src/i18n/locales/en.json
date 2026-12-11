@@ -221,6 +221,9 @@
   "filters.search_placeholder": "Search {{field}}…",
   "filters.selected": "{{count}} selected",
   "filters.title": "Filters",
+  "filters.source": "Source",
+  "filters.source_local": "This network",
+  "filters.source_other": "Other exchanges",
   "header.listings_one": "{{count}} listing",
   "header.listings_other": "{{count}} listings",
   "header.no_profile_prompt": "You're browsing as a visitor. Create a profile to connect with others.",
@@ -854,5 +857,7 @@
   "home.bulk_partial_reselected": "The ones that failed are still selected so you can try again.",
   "auth.otp_verify_failed_title": "Couldn't check your code",
   "auth.post_verify_failed_title": "Couldn't finish signing in",
-  "consent.agree_required_error": "Tick the box to agree before you continue."
+  "consent.agree_required_error": "Tick the box to agree before you continue.",
+  "cards.from_exchange": "from {{name}}",
+  "cards.other_exchange": "another exchange"
 }

@@ -1,0 +1,19 @@
+# Blue Dots local stack plus the exchange layer (Exchange Adapter, Vault,
+# Sunbird RC registry), so both run on one network.
+#
+#   docker compose -f docker-compose.exchange.yml build exchange-adapter   # first time
+#   docker compose -f docker-compose.exchange.yml up -d                    # stack A
+#   docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env \
+#     -f docker-compose.exchange.yml --profile keycloak up -d              # stack B
+# (LOCAL_SETUP.md §8: create the shared network and CA volume first.)
+#
+# The exchange layer lives in the exchange-adapter repository, which must be
+# cloned next to signals-dpg:
+#   <parent>/signals-dpg
+#   <parent>/bluedots-exchange/exchange-adapter
+# Profiles work as usual, e.g. add --profile search.
+name: signals-dpg
+
+include:
+  - docker-compose.yml
+  - ../../bluedots-exchange/exchange-adapter/deploy/exchange/docker-compose.yml

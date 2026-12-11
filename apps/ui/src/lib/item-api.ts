@@ -56,6 +56,15 @@ export interface Item {
   distanceMeters?: number;
 }
 
+/** Another exchange's record, held here as a read-only copy (R1.5): stored
+ *  under the id of the exchange that holds it, not the network browsed. */
+export function isOtherExchangeItem(
+  item: Pick<Item, 'item_network'> | null | undefined,
+  networkId: string | null | undefined,
+): boolean {
+  return Boolean(item && networkId && item.item_network !== networkId);
+}
+
 export interface FetchItemsResponse {
   meta: {
     total: number;

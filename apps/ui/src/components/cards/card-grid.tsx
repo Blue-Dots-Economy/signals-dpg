@@ -5,7 +5,7 @@ import type { DotActionSchema, DotCardConfig } from '@/engine/types';
 import { DomainCard } from './domain-card';
 import { MatchScoreCard } from '@/components/match-score';
 import { EmptyState } from '@/components/empty-state';
-import type { Item } from '@/lib/item-api';
+import { isOtherExchangeItem, type Item } from '@/lib/item-api';
 import { shouldRenderMatchScoreCard } from '@/lib/match-score-config';
 import { SelectableCard } from '@/components/selection/selectable-card';
 import { useEqualRowHeights } from '@/hooks/use-equal-row-heights';
@@ -108,7 +108,29 @@ export function CardGrid({
 
         const actionsDisabled = openActionItemIds?.has(item.id) ?? false;
 
-        const cardElement =
+        // Another exchange's record (R1.5): shown with where it comes from,
+        // and read-only until acting across exchanges arrives (R2.3). It has
+        // no actions, no match score (signals-search scores only records it
+        // indexed itself), no Share and no bulk select.
+        const fromOtherExchange = isOtherExchangeItem(fullItem, networkId);
+
+        const cardElement = fromOtherExchange ? (
+          <DomainCard
+            schema={schema}
+            schemaName={schemaName}
+            schemaDescription={schemaDescription}
+            cardConfig={cardConfig}
+            data={item.data}
+            selectionMode={selection?.selectMode ?? false}
+            onClick={() => onItemClick?.(item.id)}
+            shareItem={null}
+            networkItem={networkItem}
+            localItem={localItem ?? null}
+            sortApplied={sortApplied}
+            relevanceBasis={relevanceBasis}
+            originExchangeName={fullItem?.item_network}
+          />
+        ) :
           shouldRenderMatchScoreCard(localItem, networkItem) ? (
             <MatchScoreCard
               schema={schema}
@@ -158,7 +180,9 @@ export function CardGrid({
             selected={selection?.isSelected(item.id) ?? false}
             // Not selectable when an action is already open for the pair, like
             // the CTA.
-            selectable={(selection?.canSelect(selectedDomain ?? '') ?? true) && !actionsDisabled}
+            selectable={
+              (selection?.canSelect(selectedDomain ?? '') ?? true) && !actionsDisabled && !fromOtherExchange
+            }
             onToggle={(id) => selection?.toggle(id, selectedDomain ?? '')}
           >
             {cardElement}

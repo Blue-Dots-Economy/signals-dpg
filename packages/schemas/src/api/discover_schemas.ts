@@ -56,6 +56,11 @@ const DiscoverItemsBodyBase = z.object({
   // The viewer's own profile item_id, forwarded to signals-search as the Beckn
   // `intent.item.id` anchor for profile-relevance ranking.
   anchor_item_id: z.string().uuid().optional(),
+  // Blue Dots exchange: which records to return when the exchange layer is on
+  // for this network (R1.5 T24). `all` (default) this network's records and
+  // copies from other exchanges, `local` this network's only, `other` copies
+  // only. Ignored where the exchange layer is off.
+  exchange_scope: z.enum(['all', 'local', 'other']).optional(),
   // Matches the signals-search /v1/search page limit; oversized requests are
   // rejected rather than clamped.
   limit: z.number().int().min(1).max(100).default(20),
@@ -170,6 +175,12 @@ export const DiscoverResponseSchema = z.object({
      * is rejected.
      */
     anchor_applied: z.boolean(),
+    // Blue Dots exchange: this network's records and copies from other
+    // exchanges matching the request, whatever `exchange_scope` returned.
+    // Present when signals-search served the request with the exchange layer
+    // on; absent on the native fallback.
+    totalLocal: z.number().optional(),
+    totalOther: z.number().optional(),
   }),
   items: DiscoverResponseItemSchema.array(),
 });

@@ -230,6 +230,15 @@ describe('fetchNetworkMarkers', () => {
     });
   });
 
+  it('sends exchange_scope when set (R1.5 T24)', async () => {
+    const { mod, get } = await loadNetworkApi();
+    get.mockResolvedValue({ data: { meta: {}, markers: [] } });
+
+    await mod.fetchNetworkMarkers({ item_network: 'blue_dot', item_domain: 'provider', exchange_scope: 'other' });
+
+    expect(paramsOf(get).get('exchange_scope')).toBe('other');
+  });
+
   it('sends the radius triple on the distance path', async () => {
     const { mod, get } = await loadNetworkApi();
     get.mockResolvedValue({ data: { meta: {}, markers: [] } });

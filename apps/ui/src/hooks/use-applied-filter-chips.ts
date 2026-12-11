@@ -18,6 +18,8 @@ export interface UseAppliedFilterChipsInput {
   fieldLabels: Record<string, string>;
   area: BrowseArea;
   setArea: (next: BrowseArea) => void;
+  /** Blue Dots exchange (R1.5 T24): the SOURCE filter and its localized label. */
+  source?: { label: string; clear: () => void };
 }
 
 export interface UseAppliedFilterChipsResult {
@@ -50,6 +52,7 @@ export function useAppliedFilterChips(
     fieldLabels,
     area,
     setArea,
+    source,
   } = input;
 
   const chips = React.useMemo<AppliedChip[]>(() => {
@@ -68,8 +71,10 @@ export function useAppliedFilterChips(
       });
     }
 
+    if (source) out.push({ kind: 'source', id: 'source', label: source.label, removable: true });
+
     return out;
-  }, [search, activeFieldFilters, fieldLabels]);
+  }, [search, activeFieldFilters, fieldLabels, source]);
 
   const onRemove = React.useCallback(
     (chip: AppliedChip) => {
@@ -88,21 +93,25 @@ export function useAppliedFilterChips(
         case 'area':
           setArea(DEFAULT_BROWSE_AREA);
           break;
+        case 'source':
+          source?.clear();
+          break;
         default:
           // 'domain' is not removable — the list always needs exactly one.
           break;
       }
     },
-    [setSearch, setFieldFilters, activeFieldFilters, setArea],
+    [setSearch, setFieldFilters, activeFieldFilters, setArea, source],
   );
 
   const onClearAll = React.useCallback(() => {
     setSearch('');
     setFieldFilters({});
     setArea(DEFAULT_BROWSE_AREA);
+    source?.clear();
     // Sort is not reset: a list always has some order, and reordering results
     // while clearing filters is a change the user did not ask for.
-  }, [setSearch, setFieldFilters, setArea]);
+  }, [setSearch, setFieldFilters, setArea, source]);
 
   // Sort does not count, since there is no unsorted state to clear back to.
   const canClearAll = chips.length > 0 || area.mode !== 'anywhere';

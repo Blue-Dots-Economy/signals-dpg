@@ -9,12 +9,30 @@ import {
   isServedDomainBinding,
   replyForUnservedDomain,
 } from '@/utils/served_domain_guard';
-import { fetchLocalMarkers } from '@/utils/item_fetch_runtime';
-import { getNetworkConfigById } from '@/network_configs';
+import { fetchLocalItems, fetchLocalMarkers } from '@/utils/item_fetch_runtime';
+import { exchangeCopiesFor } from '@/utils/exchange_copies';
+import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
+import { getNetworkConfigById, getNetworkConfigs } from '@/network_configs';
 import { fetchMarkersAcrossInstances } from '@/utils/inter_instance_fetch';
 import { peer_instance_guard } from '@/middleware/peer_instance_guard';
-import { resolveTextSearchFields } from '@/utils/facet_guard';
-import { apiConfig } from '@/config';
+import {
+  resolveAllowedFacetFilters,
+  resolveTextSearchFields,
+} from '@/utils/facet_guard';
+import { apiConfig, signalsSearchConfig } from '@/config';
+import {
+  searchSignals,
+  type FacetValue,
+  type SearchSignalsInput,
+} from '@/services/signals_search_client';
+
+// signals-search's page size: other exchanges' records on the map are capped
+// at one page per view (R1.5 T12).
+const EXCHANGE_COPY_MARKER_LIMIT = 100;
+
+type MarkersQuery = z.infer<typeof MarkersQuerySchema>;
+type MarkerResponse = z.infer<typeof MarkerResponseSchema>;
+type NetworkConfig = Awaited<ReturnType<typeof getNetworkConfigById>>;
 
 type FetchMarkersAggregateRequest = FastifyRequest<{
   Querystring: z.infer<typeof MarkersQuerySchema>;
@@ -95,17 +113,40 @@ const fetch_network_markers_handler = async (
   } = request.query;
 
   try {
-    const networkConfig = await getNetworkConfigById(item_network);
-    const domainExists = networkConfig.domains.some(
-      (domain: (typeof networkConfig.domains)[number]) =>
-        domain.id === item_domain
+    // An unknown network (e.g. another exchange's id, under which its copies
+    // are stored) is unserved, not a server error; a config load failure
+    // still throws to the 500 below.
+    const networkConfig = (await getNetworkConfigs()).find(
+      (config) => config.id === item_network
+    );
+    const domainExists = networkConfig?.domains.some(
+      (domain) => domain.id === item_domain
     );
 
-    if (!domainExists) {
+    if (!networkConfig || !domainExists) {
       return await replyForUnservedDomain(reply, item_network, item_domain);
     }
 
-    const result = await fetchMarkersAcrossInstances({
+    // Other exchanges' records come from signals-search /v2/discover,
+    // alongside this network's own markers (R1.5 T13). `exchange_scope` keeps
+    // own markers only (`local`) or copies only (`other`) (R1.5 T24).
+    const scope = request.query.exchange_scope ?? 'all';
+    const copiesPromise = scope === 'local'
+      ? Promise.resolve([])
+      : fetchExchangeCopyMarkers(request, networkConfig);
+
+    const result = scope === 'other'
+      ? {
+          meta: {
+            total: 0,
+            limit: Math.min(limit, apiConfig.markers_max_limit),
+            offset,
+            partial: false,
+            unavailable_instances: [] as string[],
+          },
+          markers: [] as MarkerResponse[],
+        }
+      : await fetchMarkersAcrossInstances({
       networkConfig,
       filters: {
         item_id,
@@ -133,8 +174,19 @@ const fetch_network_markers_handler = async (
       log: request.log,
     });
 
+    const ownIds = new Set(result.markers.map((marker) => marker.item_id));
+    const copies = (await copiesPromise).filter((copy) => !ownIds.has(copy.item_id));
+
     reply.header('x-network-partial', String(result.meta.partial));
-    return reply.code(200).send(result);
+    return reply.code(200).send(
+      copies.length === 0
+        ? result
+        : {
+            ...result,
+            meta: { ...result.meta, total: result.meta.total + copies.length },
+            markers: [...result.markers, ...copies],
+          }
+    );
   } catch (err) {
     request.log.error(
       { err, query: request.query },
@@ -147,6 +199,152 @@ const fetch_network_markers_handler = async (
     });
   }
 };
+
+// At most one discover page of copies per view, as from signals-search.
+const COPY_MARKERS_LIMIT = 100;
+
+type CopyRecord = {
+  item_id: string;
+  item_domain: string;
+  item_instance_url: string | null;
+  item_locations: MarkerResponse['item_locations'];
+  item_type: string;
+  item_state: Record<string, unknown>;
+  item_network: string;
+};
+
+/** A copy marker carries what its popup shows; it is stored under the id of
+ *  the exchange that holds it. */
+function toCopyMarkers(records: CopyRecord[], network: string): MarkerResponse[] {
+  return records
+    .filter((item) => item.item_network !== network && item.item_locations.length > 0)
+    .map((item) => ({
+      item_id: item.item_id,
+      item_domain: item.item_domain,
+      item_instance_url: item.item_instance_url,
+      item_locations: item.item_locations,
+      item_type: item.item_type,
+      item_state: item.item_state,
+      item_network: item.item_network,
+    }));
+}
+
+/**
+ * Other exchanges' records in the map's area, with what their popup shows:
+ * from signals-search /v2/discover, or, when signals-search is not configured
+ * or fails, from this instance's own copies by the same rule (EXCHANGE_NETWORK_ID).
+ * Empty when the request cannot be expressed as a discover (no item type, or a
+ * filter on one record or instance), or when neither source has copies: the
+ * map then shows this network's own markers only.
+ */
+async function fetchExchangeCopyMarkers(
+  request: FetchMarkersAggregateRequest,
+  networkConfig: NetworkConfig
+): Promise<MarkerResponse[]> {
+  const query = request.query;
+  if (!query.item_type || query.item_id || query.item_instance_url || query.item_schema_url) {
+    return [];
+  }
+  // The Exchange Adapter gets this exchange's own records only (R1.5 T21).
+  if (await isExchangeAdapterCaller(request)) {
+    return [];
+  }
+  if (signalsSearchConfig.url && signalsSearchConfig.api_key) {
+    try {
+      const input = buildCopySearchInput(query, query.item_type, networkConfig);
+      const result = await searchSignals(input);
+      return toCopyMarkers(result.items, query.item_network);
+    } catch (err) {
+      request.log.warn(
+        { err, itemNetwork: query.item_network, itemDomain: query.item_domain },
+        'signals-search discover failed; other exchanges\' records for the map read from this instance'
+      );
+    }
+  }
+  return fetchLocalCopyMarkers(request, networkConfig, query.item_type);
+}
+
+/** This instance's copies of other exchanges' records in the map's area. */
+async function fetchLocalCopyMarkers(
+  request: FetchMarkersAggregateRequest,
+  networkConfig: NetworkConfig,
+  itemType: string
+): Promise<MarkerResponse[]> {
+  const query = request.query;
+  const exchangeCopies = await exchangeCopiesFor(query.item_network, { only: true });
+  if (!exchangeCopies) return [];
+  try {
+    const result = await fetchLocalItems(
+      {
+        exchange_copies: exchangeCopies,
+        item_network: query.item_network,
+        item_domain: query.item_domain,
+        item_type: itemType,
+        item_state: query.item_state,
+        item_latitude: query.item_latitude,
+        item_longitude: query.item_longitude,
+        radius_meters: query.radius_meters,
+        min_lat: query.min_lat,
+        min_lng: query.min_lng,
+        max_lat: query.max_lat,
+        max_lng: query.max_lng,
+        limit: COPY_MARKERS_LIMIT,
+        offset: 0,
+        lifecycle_filter: 'live_only',
+        text_search: query.q
+          ? { q: query.q, fields: resolveTextSearchFields(networkConfig, query.item_domain, itemType) }
+          : undefined,
+      },
+      request.log
+    );
+    return toCopyMarkers(result.items as CopyRecord[], query.item_network);
+  } catch (err) {
+    request.log.warn(
+      { err, itemNetwork: query.item_network, itemDomain: query.item_domain },
+      'Other exchanges\' records not added to the map: reading this instance\'s copies failed'
+    );
+    return [];
+  }
+}
+
+function buildCopySearchInput(
+  query: MarkersQuery,
+  itemType: string,
+  networkConfig: NetworkConfig
+): SearchSignalsInput {
+  const selections = Object.entries(query.item_state ?? {}).flatMap(([field, value]) => {
+    const values = (Array.isArray(value) ? value : [value]).filter(
+      (entry): entry is FacetValue =>
+        typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean'
+    );
+    return values.length > 0 ? [{ field, values }] : [];
+  });
+  const hasBbox = query.min_lat !== undefined;
+  const hasCenter = query.item_latitude !== undefined && query.item_longitude !== undefined;
+  const hasRadius = hasCenter && query.radius_meters !== undefined;
+
+  return {
+    network: query.item_network,
+    domain: query.item_domain,
+    itemType,
+    ...(query.q ? { q: query.q } : {}),
+    filters: resolveAllowedFacetFilters(networkConfig, query.item_domain, itemType, selections),
+    ...(hasBbox
+      ? { minLat: query.min_lat, minLng: query.min_lng, maxLat: query.max_lat, maxLng: query.max_lng }
+      : {}),
+    // A centre with a radius filters; a centre alone only orders, as for own markers.
+    ...(hasRadius
+      ? { lat: query.item_latitude, lng: query.item_longitude, distanceMeters: query.radius_meters }
+      : {}),
+    ...(hasCenter && !hasRadius
+      ? { orderingLat: query.item_latitude, orderingLng: query.item_longitude }
+      : {}),
+    // Copies only: own records come from this instance's own markers.
+    exchangeScope: 'other' as const,
+    limit: EXCHANGE_COPY_MARKER_LIMIT,
+    offset: 0,
+  };
+}
 
 const fetch_local_markers_handler = async (
   request: FetchMarkersLocalRequest,

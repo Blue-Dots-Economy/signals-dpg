@@ -195,8 +195,15 @@ vi.mock('@/utils/inter_instance_fetch', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   fetchMarkersAcrossInstances: (...a: any[]) => fetchMarkersAcrossInstances(...a),
 }));
+// Public callers: the Exchange Adapter check needs no database here.
+vi.mock('@/utils/exchange_adapter_caller', () => ({ isExchangeAdapterCaller: async () => false }));
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: (id: string) => getNetworkConfigById(id),
+  // The markers handler reads the full list; each test's single config is it.
+  getNetworkConfigs: async () => {
+    const config = await getNetworkConfigById('');
+    return config ? [config] : [];
+  },
 }));
 vi.mock('@/utils/facet_guard', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -210,7 +217,11 @@ vi.mock('@/config', () => ({
   notification: cfgNotification,
   uiHostBindings: cfgUiHostBindings,
   apiConfig: { markers_max_limit: 25000 },
+  // No signals-search: markers adds no other exchanges' records here.
+  signalsSearchConfig: {},
 }));
+// markers.ts imports it for other exchanges' records (R1.5).
+vi.mock('@/services/signals_search_client', () => ({ searchSignals: vi.fn() }));
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => getNotificationClient(),
 }));

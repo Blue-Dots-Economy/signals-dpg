@@ -483,6 +483,7 @@ export async function getInstanceCount(input: {
     max_lat: input.filters.max_lat,
     max_lng: input.filters.max_lng,
     lifecycle_filter: input.filters.lifecycle_filter,
+    exchange_copies: input.filters.exchange_copies,
   };
 
   const count =
@@ -511,12 +512,18 @@ async function fetchInstancePage(input: {
   return fetchRemotePage(input.instanceUrl, input.filters);
 }
 
+/** A peer's body: exchange copies are this instance's local rows only. */
+function forPeer<T extends { exchange_copies?: unknown }>(filters: T): Omit<T, 'exchange_copies'> {
+  const { exchange_copies: _local, ...rest } = filters;
+  return rest;
+}
+
 async function fetchRemoteCount(
   instanceUrl: string,
   filters: Omit<ItemFetchFilters, 'limit' | 'offset'>
 ) {
   const target = new URL('/api/v1/network/item/count_local', instanceUrl);
-  const requestBody = JSON.stringify(filters);
+  const requestBody = JSON.stringify(forPeer(filters));
   const response = await fetch(target, {
     method: 'POST',
     headers: {
@@ -539,7 +546,7 @@ async function fetchRemoteCount(
 
 async function fetchRemotePage(instanceUrl: string, filters: ItemFetchFilters) {
   const target = new URL('/api/v1/network/item/fetch_local', instanceUrl);
-  const requestBody = JSON.stringify(filters);
+  const requestBody = JSON.stringify(forPeer(filters));
   const response = await fetch(target, {
     method: 'POST',
     headers: {
@@ -582,7 +589,7 @@ async function fetchRemoteMarkers(instanceUrl: string, filters: ItemFetchFilters
   // non-private field allowlist. Without it the peer returns
   // every marker in the viewport.
   const requestBody = JSON.stringify({
-    ...filters,
+    ...forPeer(filters),
     ...(filters.text_search?.q ? { q: filters.text_search.q } : {}),
   });
   const response = await fetch(target, {

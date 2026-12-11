@@ -175,6 +175,9 @@
   "filters.search_placeholder": "{{field}} खोजें…",
   "filters.selected": "{{count}} चुने गए",
   "filters.title": "फ़िल्टर",
+  "filters.source": "स्रोत",
+  "filters.source_local": "यह नेटवर्क",
+  "filters.source_other": "अन्य एक्सचेंज",
   "header.listings_one": "{{count}} लिस्टिंग",
   "header.listings_other": "{{count}} लिस्टिंग",
   "header.no_profile_prompt": "आप विज़िटर के रूप में ब्राउज़ कर रहे हैं। दूसरों से जुड़ने के लिए प्रोफ़ाइल बनाएं।",
@@ -847,5 +850,7 @@
   "u18.dob_error_generic": "आपका जन्म वर्ष सहेजा नहीं जा सका। कृपया फिर से प्रयास करें।",
   "u18.dob_error_invalid": "यह जन्म वर्ष मान्य नहीं लगता।",
   "u18.guardian_error_contact_required": "अपने अभिभावक का ईमेल या फ़ोन नंबर दर्ज करें।",
-  "u18.otp_error_generic_title": "कोड की पुष्टि नहीं हो सकी"
+  "u18.otp_error_generic_title": "कोड की पुष्टि नहीं हो सकी",
+  "cards.from_exchange": "{{name}} से",
+  "cards.other_exchange": "दूसरा एक्सचेंज"
 }

@@ -57,7 +57,7 @@ services:
       context: ./infra
       dockerfile: postgres.Dockerfile
     image: signals-dpg/postgres:17-postgis-pgvector
-    container_name: signals-postgres
+    container_name: ${STACK_PREFIX:-signals}-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -76,7 +76,7 @@ services:
   # signals-dpg REQUIRES a Redis password.
   redis:
     image: redis:7.2-alpine
-    container_name: signals-redis
+    container_name: ${STACK_PREFIX:-signals}-redis
     restart: unless-stopped
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     environment:
@@ -116,7 +116,7 @@ services:
   keycloak:
     profiles: ["keycloak"]
     image: quay.io/keycloak/keycloak:26.5.5
-    container_name: signals-keycloak
+    container_name: ${STACK_PREFIX:-signals}-keycloak
     restart: unless-stopped
     entrypoint: ["/opt/keycloak/render-realm.sh"]
     command: ["start-dev", "--import-realm"]
@@ -214,7 +214,7 @@ services:
   mailpit:
     profiles: ["keycloak"]
     image: axllent/mailpit:latest
-    container_name: signals-mailpit
+    container_name: ${STACK_PREFIX:-signals}-mailpit
     restart: unless-stopped
     ports:
       - "${MAILPIT_UI_PORT:-8025}:8025"
@@ -238,7 +238,7 @@ services:
   keycloak-init:
     profiles: ["keycloak"]
     image: alpine:3.20
-    container_name: signals-keycloak-init
+    container_name: ${STACK_PREFIX:-signals}-keycloak-init
     depends_on:
       keycloak:
         condition: service_healthy
@@ -271,7 +271,7 @@ services:
     build:
       context: ..
       dockerfile: local-setup/infra/signals-bootstrap.Dockerfile
-    container_name: signals-bootstrap
+    container_name: ${STACK_PREFIX:-signals}-bootstrap
     command:
       - sh
       - -lc
@@ -287,6 +287,9 @@ services:
       INSTANCE_ENV: development
       API_DOMAIN: http://localhost
       API_PORT: "2742"
+      # Extra browser origins (CORS and login callback). Stack B adds its own
+      # API and UI addresses in stack-b.env; empty keeps the localhost defaults.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env}
       AUTH_MIDDLEWARE_ENABLED: "true"
       CREATE_TEST_OTP: "true"
@@ -353,7 +356,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
     image: ${SIGNALS_API_IMAGE:-ghcr.io/blue-dots-economy/signals-dpg/api:main}
-    container_name: signals-api
+    container_name: ${STACK_PREFIX:-signals}-api
     restart: unless-stopped
     # Inherits the exact same env as the bootstrap step.
     environment: *signals-env
@@ -389,16 +392,20 @@ services:
         # and the UI cannot disagree with the API. Set AUTH_PROVIDER on the API
         # side instead.
     image: ${SIGNALS_UI_IMAGE:-ghcr.io/blue-dots-economy/signals-dpg/ui:main}
-    container_name: signals-ui
+    container_name: ${STACK_PREFIX:-signals}-ui
     restart: unless-stopped
     environment:
       UI_VARIANT: signals
     ports:
-      # MUST be 5173 on the host — the Signals API's CORS allow-list is
-      # 3000/5173/2742 only. Container side stays 80: the hardened image runs
+      # 5173 on the host (stack B: 3000, UI_PORT in stack-b.env) — the Signals
+      # API's CORS allow-list is 3000/5173/2742 only. Container side stays 80: the hardened image runs
       # as uid 65532, which can still bind 80 because the hosts set
       # net.ipv4.ip_unprivileged_port_start=0 (see apps/ui/Dockerfile).
-      - "5173:80"
+      - "${UI_PORT:-5173}:80"
+    volumes:
+      # Runtime config (window.__DPG_UI_CONFIG__). Default: empty, so the
+      # build-time API URL applies. Stack B points it at B's API (stack-b.env).
+      - ${UI_CONFIG_JS:-./ui-config.js}:/usr/share/nginx/html/config.js:ro
     depends_on:
       signals-api:
         condition: service_started
@@ -430,7 +437,7 @@ services:
     # not OOM-killed. Expect embeddings to be slower than on amd64 — fine for
     # local development, and there is no native alternative to switch to.
     platform: linux/amd64
-    container_name: tei-embeddings
+    container_name: ${TEI_CONTAINER_NAME:-tei-embeddings}
     restart: unless-stopped
     command:
       - "--model-id"
@@ -462,7 +469,7 @@ services:
     #   SEARCH_PLATFORM=linux/arm64
     # signals-search's Dockerfile builds cleanly on arm64, so that path is real.
     platform: ${SEARCH_PLATFORM:-linux/amd64}
-    container_name: signals-search-api
+    container_name: ${STACK_PREFIX:-signals}-search-api
     restart: unless-stopped
     environment: &search-env
       # The SAME database signals-dpg uses: signals-search reads `apikey`,
@@ -487,6 +494,13 @@ services:
       API_PORT: "3100"
       # The reranker is off in production too, and would need its own ~4-6 GB.
       RERANK_DEFAULT: "false"
+    # Blue Dots Exchange settings (EXCHANGE_*), only when running the exchange
+    # layer: copy .env.search.exchange.example -> .env.search.exchange. A file,
+    # not entries above, because an empty EXCHANGE_ID fails validation.
+    env_file: &search-exchange-env
+      # Per stack: stack B sets SEARCH_EXCHANGE_ENV_FILE in stack-b.env.
+      - path: ${SEARCH_EXCHANGE_ENV_FILE:-.env.search.exchange}
+        required: false
     volumes:
       # The same network.json signals-api serves, so both agree on which
       # domains exist and which interactions are permitted.
@@ -513,12 +527,13 @@ services:
     #   SEARCH_PLATFORM=linux/arm64
     # signals-search's Dockerfile builds cleanly on arm64, so that path is real.
     platform: ${SEARCH_PLATFORM:-linux/amd64}
-    container_name: signals-search-worker
+    container_name: ${STACK_PREFIX:-signals}-search-worker
     restart: unless-stopped
     command: ["node", "dist/worker/main.js"]
     environment:
       <<: *search-env
       WORKER_HEALTH_PORT: "3101"
+    env_file: *search-exchange-env
     volumes:
       - ../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:/networks/network.json:ro
     depends_on:

@@ -272,6 +272,10 @@ export const SignalsSearchSecretsSchema = z.object({
   // Radius in meters sent to signals-search as `distance_meters`. Unset sends
   // none and signals-search applies its own ~30 km default.
   SIGNALS_SEARCH_DISTANCE_METERS: z.coerce.number().int().positive().optional(),
+  // Blue Dots exchange: the network this exchange serves. When set, the native
+  // fallback of discover and markers also returns copies of other exchanges'
+  // records of that network, by the same rule as signals-search /v2/discover.
+  EXCHANGE_NETWORK_ID: z.string().min(1).optional(),
 });
 
 export const SchemaRegistrySecretsSchema = z.object({

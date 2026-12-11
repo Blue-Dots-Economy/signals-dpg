@@ -25,9 +25,11 @@ const mockKeycloakConfig = {
 };
 
 const mockApiConfig = { minor_bulk_actions_enabled: true };
+const mockSignalsSearchConfig: { exchange_network_id?: string } = {};
 
 vi.mock('@/config', () => ({
   apiConfig: mockApiConfig,
+  signalsSearchConfig: mockSignalsSearchConfig,
   authConfig: mockAuthConfig,
   keycloakConfig: mockKeycloakConfig,
 }));
@@ -92,6 +94,14 @@ describe('GET /api/v1/auth/config', () => {
     expect((await get()).json().minorBulkActionsEnabled).toBe(false);
     mockApiConfig.minor_bulk_actions_enabled = true;
     expect((await get()).json().minorBulkActionsEnabled).toBe(true);
+  });
+
+  it('names the network with other exchanges\' records, or null without the exchange layer (R1.5 T24)', async () => {
+    delete mockSignalsSearchConfig.exchange_network_id;
+    expect((await get()).json().exchangeNetworkId).toBeNull();
+    mockSignalsSearchConfig.exchange_network_id = 'blue_dot';
+    expect((await get()).json().exchangeNetworkId).toBe('blue_dot');
+    delete mockSignalsSearchConfig.exchange_network_id;
   });
 
   it('withholds Keycloak details when the mode is on but no URL is configured', async () => {

@@ -102,3 +102,24 @@ describe('useAppliedFilterChips', () => {
     expect(hook.result.current.chips[0].label).toBe('"welder"');
   });
 });
+
+describe('useAppliedFilterChips — SOURCE filter (R1.5 T24)', () => {
+  it('shows a removable source chip that clears the filter, and clear-all clears it too', () => {
+    const clear = vi.fn();
+    const { hook } = setup({ source: { label: 'Other exchanges', clear } });
+
+    const chip = hook.result.current.chips.find((c) => c.kind === 'source');
+    expect(chip).toMatchObject({ id: 'source', label: 'Other exchanges', removable: true });
+    expect(hook.result.current.canClearAll).toBe(true);
+
+    hook.result.current.onRemove(chip!);
+    expect(clear).toHaveBeenCalledTimes(1);
+    hook.result.current.onClearAll();
+    expect(clear).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds no source chip without the filter', () => {
+    const { hook } = setup();
+    expect(hook.result.current.chips.some((c) => c.kind === 'source')).toBe(false);
+  });
+});

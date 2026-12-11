@@ -1,4 +1,4 @@
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, notInArray, or, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
 import { decryptItemPrivate } from './item_decrypt';
@@ -63,6 +63,16 @@ export type ItemFetchFilters = {
    * resolve a retired item to message the counterparty.
    */
   exclude_retired?: boolean;
+  /**
+   * Blue Dots exchange copies, for the native fallback of discover and markers
+   * only (utils/exchange_copies.ts). A copy is a row whose item_network is none
+   * of `configured_networks` (it is another exchange's id) and whose expires_at
+   * is in the future: the rule signals-search /v2/discover uses. Included with
+   * the browsed network's records, or alone with `only`; with `only` and an
+   * `item_network` that is an exchange id, that exchange's copies only. Local
+   * query only: never sent to peers.
+   */
+  exchange_copies?: { configured_networks: string[]; only?: boolean };
 };
 
 const itemResponseColumns = {
@@ -155,7 +165,24 @@ async function buildWhereClause(
     conditions.push(eq(items.item_id, filters.item_id));
   }
 
-  conditions.push(eq(items.item_network, filters.item_network));
+  if (filters.exchange_copies && filters.exchange_copies.configured_networks.length > 0) {
+    // expires_at is set by signals-search and is not in the Drizzle model.
+    const copies = and(
+      notInArray(items.item_network, filters.exchange_copies.configured_networks),
+      sql`"items"."expires_at" > now()`
+    );
+    const configured = filters.exchange_copies.configured_networks;
+    if (filters.exchange_copies.only && !configured.includes(filters.item_network)) {
+      // One exchange's copies, asked for by that exchange's id (R1.5 T22).
+      conditions.push(and(eq(items.item_network, filters.item_network), copies));
+    } else {
+      conditions.push(
+        filters.exchange_copies.only ? copies : or(eq(items.item_network, filters.item_network), copies)
+      );
+    }
+  } else {
+    conditions.push(eq(items.item_network, filters.item_network));
+  }
   conditions.push(eq(items.item_domain, filters.item_domain));
 
   // Opt-in: contact-details must still resolve a retired item.

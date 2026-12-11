@@ -14,7 +14,9 @@ import {
   countLocalItems,
   fetchLocalItems,
 } from '@/utils/item_fetch_runtime';
-import { getNetworkConfigById } from '@/network_configs';
+import { getNetworkConfigs } from '@/network_configs';
+import { exchangeCopyFetchFor } from '@/utils/exchange_copies';
+import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
 import { fetchItemsAcrossInstances } from '@/utils/inter_instance_fetch';
 import { peer_instance_guard } from '@/middleware/peer_instance_guard';
 import { public_rate_limit } from '@/middleware/public_rate_limit';
@@ -113,12 +115,39 @@ const fetch_network_item_handler = async (
   } = request.query;
 
   try {
-    const networkConfig = await getNetworkConfigById(item_network);
-    const domainExists = networkConfig.domains.some(
-      (domain: (typeof networkConfig.domains)[number]) =>
-        domain.id === item_domain
+    // An unknown network (e.g. another exchange's id, under which its copies
+    // are stored) is unserved, not a server error; a config load failure
+    // still throws to the 500 below.
+    const networkConfig = (await getNetworkConfigs()).find(
+      (config) => config.id === item_network
+    );
+    const domainExists = networkConfig?.domains.some(
+      (domain) => domain.id === item_domain
     );
 
+    if (!networkConfig) {
+      // A copy of another exchange's record, asked for by its own key: the
+      // exchange id it is stored under, and its id (R1.5 T22). Local only,
+      // live and unexpired, as stored; never for the Exchange Adapter (T21).
+      const copies = item_id ? await exchangeCopyFetchFor(item_network, item_domain) : undefined;
+      if (copies && !(await isExchangeAdapterCaller(request))) {
+        const local = await fetchLocalItems({
+          item_id,
+          item_network,
+          item_type,
+          item_domain,
+          limit,
+          offset,
+          lifecycle_filter: 'live_only',
+          exchange_copies: copies,
+        });
+        return reply.code(200).send({
+          ...local,
+          meta: { ...local.meta, partial: false, unavailable_instances: [] },
+        });
+      }
+      return await replyForUnservedDomain(reply, item_network, item_domain);
+    }
     if (!domainExists) {
       return await replyForUnservedDomain(reply, item_network, item_domain);
     }

@@ -44,6 +44,8 @@ vi.mock('drizzle-orm', () => {
     eq: (col: unknown, val: unknown) => ({ op: 'eq', col, val }),
     ne: (col: unknown, val: unknown) => ({ op: 'ne', col, val }),
     and: (...conds: unknown[]) => ({ op: 'and', conds }),
+    or: (...conds: unknown[]) => ({ op: 'or', conds }),
+    notInArray: (col: unknown, vals: unknown[]) => ({ op: 'notIn', col, vals }),
   };
 });
 
@@ -145,6 +147,8 @@ function render(node: unknown): string {
       return `${render(n.col)} ${n.op as string} ${render(n.val)}`;
     }
     if (n.op === 'and') return (n.conds as unknown[]).map(render).join(' AND ');
+    if (n.op === 'or') return `(${(n.conds as unknown[]).map(render).join(' OR ')})`;
+    if (n.op === 'notIn') return `${render(n.col)} notIn [${(n.vals as unknown[]).map(render).join(',')}]`;
   }
   if (typeof node === 'string') return `'${node}'`;
   return String(node);
@@ -242,6 +246,61 @@ describe('buildWhereClause partition pruning', () => {
     });
 
     expect(conditions()).toHaveLength(2);
+  });
+});
+
+// --- Blue Dots exchange copies (native fallback) ---------------------------
+
+describe('exchange_copies', () => {
+  const copies = { configured_networks: ['blue_dot', 'purple_dot'] };
+
+  it('adds copies to the browsed network: any non-configured network not yet expired', async () => {
+    await countLocalItems({ ...base, exchange_copies: copies });
+
+    expect(whereText()).toBe(
+      "(items.item_network eq 'blue_dot' OR items.item_network notIn ['blue_dot','purple_dot'] AND \"items\".\"expires_at\" > now()) AND items.item_domain eq 'student'"
+    );
+  });
+
+  it('returns copies alone with only', async () => {
+    await countLocalItems({ ...base, exchange_copies: { ...copies, only: true } });
+
+    expect(whereText()).toBe(
+      "items.item_network notIn ['blue_dot','purple_dot'] AND \"items\".\"expires_at\" > now() AND items.item_domain eq 'student'"
+    );
+  });
+
+  it('with only and an exchange id, returns that exchange\'s copies only (R1.5 T22)', async () => {
+    await countLocalItems({
+      ...base,
+      item_network: 'exchange-a.local',
+      exchange_copies: { ...copies, only: true },
+    });
+
+    expect(whereText()).toBe(
+      "items.item_network eq 'exchange-a.local' AND items.item_network notIn ['blue_dot','purple_dot'] AND \"items\".\"expires_at\" > now() AND items.item_domain eq 'student'"
+    );
+  });
+
+  it('keeps every other filter on copies too', async () => {
+    await countLocalItems({
+      ...base,
+      exchange_copies: copies,
+      item_type: 'profile_1.0',
+      lifecycle_filter: 'live_only',
+    });
+
+    const text = whereText();
+    expect(text).toContain("items.item_type eq 'profile_1.0'");
+    expect(text).toContain("items.lifecycle_status eq 'live'");
+  });
+
+  it('without the option, or with no configured network, stays on the browsed network only', async () => {
+    await countLocalItems(base);
+    await countLocalItems({ ...base, exchange_copies: { configured_networks: [] } });
+
+    expect(whereText(0)).toBe("items.item_network eq 'blue_dot' AND items.item_domain eq 'student'");
+    expect(whereText(1)).toBe("items.item_network eq 'blue_dot' AND items.item_domain eq 'student'");
   });
 });
 

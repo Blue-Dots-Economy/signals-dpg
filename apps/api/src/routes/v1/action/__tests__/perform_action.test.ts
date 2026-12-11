@@ -505,6 +505,24 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     expect(fetchCalls).toHaveLength(0);
   });
 
+  it('422 INVALID_ACTION_REQUEST, not a 500, when the target is a copy from another exchange', async () => {
+    // A copy is stored under its source exchange's id as item_network, which
+    // no network config knows: getNetworkConfigById throws for it.
+    const { getNetworkConfigById } = await import('@/network_configs');
+    (getNetworkConfigById as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('Network "exchange-b.local" is not configured.'),
+    );
+    const app = buildApp(undefined, { id: 'usr_agg_owned' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/perform/bulk',
+      payload: [{ ...VALID_BODY, target_item: { ...VALID_BODY.target_item, item_network: 'exchange-b.local' } }],
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'INVALID_ACTION_REQUEST' });
+    expect(fetchCalls).toHaveLength(0);
+  });
+
   describe('initiator consent gate', () => {
     it('422 CONSENT_REQUIRED when interaction declares reveals_pii_on_status but body has no consent', async () => {
       const { getActionInteraction } = await import('@dpg/schemas');
