@@ -91,7 +91,7 @@ export async function buildVerificationBlock(input: {
   const fields = computeVerificationFields({
     state: input.state,
     properties,
-    settings,
+    fields: settings.fields,
     key: verificationConfig.hash_key,
     normalisationVersion: verificationConfig.normalisation_version,
   });

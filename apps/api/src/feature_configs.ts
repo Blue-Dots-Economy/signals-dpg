@@ -11,6 +11,10 @@ function schemaPropertyNames(schema: unknown): string[] {
   return typeof properties === 'object' && properties !== null ? Object.keys(properties) : [];
 }
 
+function servedNetwork(networks: NetworkConfigDocument[]): NetworkConfigDocument | undefined {
+  return networks.find((n) => apiConfig.served_domains.some((b) => b.network === n.id));
+}
+
 /**
  * Checks `config.json` against the served network: every domain exists, every
  * verification field is a property of one of the domain's item schemas, and the
@@ -23,7 +27,7 @@ export function assertFeatureConfigValid(
   networks: NetworkConfigDocument[],
   secrets: { hashKey: string | undefined; didHost: string | undefined }
 ): void {
-  const network = networks.find((n) => apiConfig.served_domains.some((b) => b.network === n.id));
+  const network = servedNetwork(networks);
   if (!network) throw new Error('config.json: no served network to check it against');
   let anyEnabled = false;
   for (const [domainId, domainConfig] of Object.entries(config.domains)) {
@@ -43,11 +47,13 @@ export function assertFeatureConfigValid(
 }
 
 async function loadAndCheck(): Promise<FeatureConfig | null> {
-  const config = await loadFeatureConfig({
-    source: apiConfig.network_config_source,
-    networkLocalFile: apiConfig.network_config_local_file,
-  });
-  if (config) assertFeatureConfigValid(config, await getNetworkConfigs(), {
+  const networks = await getNetworkConfigs();
+  const config = await loadFeatureConfig(
+    apiConfig.network_config_source === 'local'
+      ? { source: 'local', networkLocalFile: apiConfig.network_config_local_file }
+      : { source: 'remote', networkSourceUrl: servedNetwork(networks)?.source_url }
+  );
+  if (config) assertFeatureConfigValid(config, networks, {
     hashKey: verificationConfig.hash_key,
     didHost: verificationConfig.did_host,
   });

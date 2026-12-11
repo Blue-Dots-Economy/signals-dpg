@@ -221,6 +221,10 @@ vi.mock('@/services/participant_consent', () => ({
   })),
 }));
 
+vi.mock('@/utils/item_fetch_cache_invalidate', () => ({
+  invalidateItemFetchCache: vi.fn(async () => {}),
+}));
+
 vi.mock('@/utils/publish_item_event', () => {
   const publishItemEvent = vi.fn(async (..._a: unknown[]) => {});
   return {

@@ -87,13 +87,14 @@ const {
   };
 });
 
-const { dispatchItemLifecycleNotification } = vi.hoisted(() => ({
+const { dispatchItemLifecycleNotification, invalidateActiveVerification } = vi.hoisted(() => ({
   dispatchItemLifecycleNotification: vi.fn(async (..._a: unknown[]) => {}),
+  invalidateActiveVerification: vi.fn(async (..._a: unknown[]) => {}),
 }));
 // update_item lazy-imports this; the mock intercepts the dynamic import.
 vi.mock('@/services/verification/edit_check', () => ({
   applyVerificationEditCheck: vi.fn(async () => 'none'),
-  invalidateActiveVerification: vi.fn(async () => undefined),
+  invalidateActiveVerification: (...a: unknown[]) => invalidateActiveVerification(...a),
 }));
 vi.mock('@/services/verification/records', () => ({
   loadVerificationRows: vi.fn(async () => new Map()),
@@ -110,8 +111,8 @@ vi.mock('@/notifications/notify_item_lifecycle', () => ({
   dispatchItemLifecycleNotification: (...a: unknown[]) => dispatchItemLifecycleNotification(...a),
 }));
 
-vi.mock('@api/db/postgres/drizzle_config', () => ({
-  db: {
+vi.mock('@api/db/postgres/drizzle_config', () => {
+  const tx = {
     delete: (table: unknown) => ({
       where: (where: unknown) => ({
         returning: (cols: unknown) => {
@@ -121,8 +122,9 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
         },
       }),
     }),
-  },
-}));
+  };
+  return { db: { ...tx, transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } };
+});
 
 vi.mock('@dpg/database', () => ({
   DatabaseError,
@@ -635,6 +637,7 @@ describe('delete_item_handler', () => {
     expect(reply.body).toBeUndefined();
     expect(publishItemEvent.mock.calls[0][0]).toEqual({ ...deletedRow, op: 'delete' });
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('yellow_dot', 'student');
+    expect(invalidateActiveVerification).toHaveBeenCalledWith(expect.anything(), 'item-1', 'deleted');
   });
 
   it('scopes the delete to the caller-owned row (no admin bypass)', async () => {
@@ -669,6 +672,7 @@ describe('delete_item_handler', () => {
     });
     expect(publishItemEvent).not.toHaveBeenCalled();
     expect(invalidateItemFetchCache).not.toHaveBeenCalled();
+    expect(invalidateActiveVerification).not.toHaveBeenCalled();
   });
 
   it('still returns 204 when cache invalidation fails, logging a warning', async () => {

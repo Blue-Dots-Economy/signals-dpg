@@ -81,6 +81,10 @@ vi.mock('@dpg/database', async (importOriginal) => {
 });
 
 // --- mock publishItemEvent so Redis is never touched in unit tests ---
+vi.mock('@/utils/item_fetch_cache_invalidate', () => ({
+  invalidateItemFetchCache: vi.fn(async () => {}),
+}));
+
 vi.mock('@/utils/publish_item_event', () => {
   const publishItemEvent = vi.fn(async () => {});
   return {
