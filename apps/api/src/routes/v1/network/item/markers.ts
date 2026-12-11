@@ -128,10 +128,25 @@ const fetch_network_markers_handler = async (
     }
 
     // Other exchanges' records come from signals-search /v2/discover,
-    // alongside this network's own markers (R1.5 T13).
-    const copiesPromise = fetchExchangeCopyMarkers(request, networkConfig);
+    // alongside this network's own markers (R1.5 T13). `exchange_scope` keeps
+    // own markers only (`local`) or copies only (`other`) (R1.5 T24).
+    const scope = request.query.exchange_scope ?? 'all';
+    const copiesPromise = scope === 'local'
+      ? Promise.resolve([])
+      : fetchExchangeCopyMarkers(request, networkConfig);
 
-    const result = await fetchMarkersAcrossInstances({
+    const result = scope === 'other'
+      ? {
+          meta: {
+            total: 0,
+            limit: Math.min(limit, apiConfig.markers_max_limit),
+            offset,
+            partial: false,
+            unavailable_instances: [] as string[],
+          },
+          markers: [] as MarkerResponse[],
+        }
+      : await fetchMarkersAcrossInstances({
       networkConfig,
       filters: {
         item_id,
@@ -324,6 +339,8 @@ function buildCopySearchInput(
     ...(hasCenter && !hasRadius
       ? { orderingLat: query.item_latitude, orderingLng: query.item_longitude }
       : {}),
+    // Copies only: own records come from this instance's own markers.
+    exchangeScope: 'other' as const,
     limit: EXCHANGE_COPY_MARKER_LIMIT,
     offset: 0,
   };

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { SlidersHorizontal, X } from 'lucide-react';
+import { Globe, SlidersHorizontal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -39,6 +39,20 @@ export interface BrowseFiltersPanelProps {
    * map tiles.
    */
   trigger?: 'toolbar' | 'overlay';
+  /**
+   * Blue Dots exchange (R1.5 T24): the SOURCE group, shown first when the
+   * browsed network has other exchanges' records. `value` absent = both.
+   */
+  source?: SourceFilter;
+}
+
+/** The SOURCE group's state: this network's records or other exchanges'. */
+export interface SourceFilter {
+  value?: 'local' | 'other';
+  onChange: (next: 'local' | 'other' | undefined) => void;
+  /** Counts from the last list page, when known. */
+  totalLocal?: number;
+  totalOther?: number;
 }
 
 interface ChipProps {
@@ -47,9 +61,10 @@ interface ChipProps {
   onToggle: () => void;
   title?: string;
   ariaLabel?: string;
+  icon?: React.ReactNode;
 }
 
-function Chip({ label, selected, onToggle, title, ariaLabel }: Readonly<ChipProps>) {
+function Chip({ label, selected, onToggle, title, ariaLabel, icon }: Readonly<ChipProps>) {
   return (
     <button
       type="button"
@@ -66,6 +81,7 @@ function Chip({ label, selected, onToggle, title, ariaLabel }: Readonly<ChipProp
           : 'border-border bg-muted text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-accent-foreground',
       )}
     >
+      {icon}
       {label}
     </button>
   );
@@ -100,6 +116,7 @@ export function BrowseFiltersPanel({
   onFieldsChange,
   viewMode = 'map',
   trigger = 'toolbar',
+  source,
 }: Readonly<BrowseFiltersPanelProps>) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -112,18 +129,24 @@ export function BrowseFiltersPanel({
     [filterFieldDomains, domains],
   );
 
-  const showEnumGroups = enumFilterFields.length > 0;
+  const showEnumGroups = enumFilterFields.length > 0 || source !== undefined;
 
   const enumActiveCount = Object.values(selectedFields).reduce(
     (sum, vals) => sum + vals.length,
     0,
   );
 
-  const activeCount = enumActiveCount;
+  const activeCount = enumActiveCount + (source?.value ? 1 : 0);
 
   const handleClearAll = () => {
     onFieldsChange({});
+    source?.onChange(undefined);
   };
+
+  // One choice at a time; choosing the selected one again clears it (both).
+  const toggleSource = (value: 'local' | 'other') =>
+    source?.onChange(source.value === value ? undefined : value);
+  const withCount = (label: string, count?: number) => (count === undefined ? label : `${label} (${count})`);
 
   const toggleEnumValue = (fieldKey: string, value: string) => {
     const current = selectedFields[fieldKey] ?? [];
@@ -214,6 +237,21 @@ export function BrowseFiltersPanel({
 
       {/* Filter groups */}
       <div className="max-h-[75dvh] space-y-5 overflow-y-auto px-4 py-4">
+        {source && (
+          <FilterGroup title={t('filters.source', 'Source')}>
+            <Chip
+              label={withCount(t('filters.source_local', 'This network'), source.totalLocal)}
+              selected={source.value === 'local'}
+              onToggle={() => toggleSource('local')}
+            />
+            <Chip
+              label={withCount(t('filters.source_other', 'Other exchanges'), source.totalOther)}
+              selected={source.value === 'other'}
+              onToggle={() => toggleSource('other')}
+              icon={<Globe className="mr-1 size-3" aria-hidden="true" />}
+            />
+          </FilterGroup>
+        )}
         {enumFilterFields.map((field) => {
           const fieldSelected = selectedFields[field.key] ?? [];
 

@@ -47,8 +47,8 @@ describe('MarkerPopupCard for another exchange\'s record (R1.5 T12)', () => {
       />,
     );
 
-    expect(screen.getByTestId('exchange-origin')).toHaveTextContent('from Exchange A');
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    // The globe badge is the only control: no actions, no Share.
+    expect(screen.getAllByRole('button')).toEqual([screen.getByRole('button', { name: 'from Exchange A' })]);
   });
 
   it('keeps Share and the actions for this exchange\'s own record', () => {

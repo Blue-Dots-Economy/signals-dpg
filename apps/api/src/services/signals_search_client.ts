@@ -72,10 +72,11 @@ export interface SearchSignalsInput {
   orderingLat?: number;
   orderingLng?: number;
   /**
-   * `false` asks signals-search for this exchange's own records only, without
-   * copies of other exchanges' records (sent as `intent.includeOtherExchanges`).
+   * Which records to return when the exchange layer is on (sent as
+   * `intent.exchangeScope`): `all` (signals-search's default), `local` this
+   * network's own only, `other` copies of other exchanges' records only.
    */
-  includeOtherExchanges?: boolean;
+  exchangeScope?: 'all' | 'local' | 'other';
 }
 
 const SignalsSearchFilterClauseSchema = z.object({
@@ -146,7 +147,7 @@ const SignalsSearchRequestSchema = z.object({
       // intent; on `message` two different sorts would share a cache entry.
       sort: z.enum(['relevance', 'newest', 'nearest']).optional(),
       orderingCenter: SignalsSearchOrderingCenterSchema.optional(),
-      includeOtherExchanges: z.boolean().optional(),
+      exchangeScope: z.enum(['all', 'local', 'other']).optional(),
     }),
     pagination: z.object({
       limit: z.number().int().min(1).max(MAX_PAGE_SIZE),
@@ -197,6 +198,9 @@ const SignalsSearchResponseSchema = z.object({
       // signals-search deployments omit it; the BFF then assumes the sort it
       // requested.
       sort_applied: z.enum(['relevance', 'newest', 'nearest']).optional(),
+      // Exchange layer on: this network's records and copies, both counted.
+      totalLocal: z.number().optional(),
+      totalOther: z.number().optional(),
     }),
   }),
 });
@@ -209,6 +213,9 @@ export interface SearchSignalsResult {
     offset: number;
     /** Absent from signals-search versions without sort support. */
     sort_applied?: DiscoverSort;
+    /** Present when the exchange layer is on: both parts counted. */
+    totalLocal?: number;
+    totalOther?: number;
   };
 }
 
@@ -318,7 +325,7 @@ export function buildSignalsSearchRequest(
         ...(input.anchorItemId ? { item: { id: input.anchorItemId } } : {}),
         ...(input.sort ? { sort: input.sort } : {}),
         ...(orderingCenter ? { orderingCenter } : {}),
-        ...(input.includeOtherExchanges === false ? { includeOtherExchanges: false } : {}),
+        ...(input.exchangeScope ? { exchangeScope: input.exchangeScope } : {}),
       },
       pagination: {
         limit: clampLimit(input.limit),

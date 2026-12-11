@@ -206,6 +206,14 @@ function buildSearchInput(input: {
   };
 }
 
+/** signals-search's counts of this network's records and copies, for the
+ *  Source filter (R1.5 T24). Absent when the exchange layer is off. */
+function exchangeTotals(meta: { totalLocal?: number; totalOther?: number }) {
+  return meta.totalLocal !== undefined && meta.totalOther !== undefined
+    ? { totalLocal: meta.totalLocal, totalOther: meta.totalOther }
+    : {};
+}
+
 function mapSignalsSearchItemToDiscoverItem(item: SignalsSearchItem) {
   return {
     item_id: item.item_id,
@@ -345,7 +353,10 @@ const discover_items_handler = async (
         hasRadiusCenter,
         hasOrderingCenter,
       }),
-      ...(adapterCaller ? { includeOtherExchanges: false } : {}),
+      // The Adapter always gets this exchange's own records (T21).
+      ...(adapterCaller
+        ? { exchangeScope: 'local' as const }
+        : body.exchange_scope ? { exchangeScope: body.exchange_scope } : {}),
     };
 
     // Native fallback for a timeout, a non-2xx/invalid response, or an
@@ -368,7 +379,11 @@ const discover_items_handler = async (
 
       // Copies of other exchanges' records, by the /v2/discover rule, when this
       // exchange's network is browsed (EXCHANGE_NETWORK_ID).
-      const exchangeCopies = adapterCaller ? undefined : await exchangeCopiesFor(body.item_network);
+      // `exchange_scope` picks local records, copies or both (R1.5 T24).
+      const scope = adapterCaller ? 'local' : body.exchange_scope ?? 'all';
+      const exchangeCopies = scope === 'local'
+        ? undefined
+        : await exchangeCopiesFor(body.item_network, scope === 'other' ? { only: true } : undefined);
       const nativeResult = await fetchItemsAcrossInstances({
         networkConfig,
         filters: {
@@ -445,6 +460,7 @@ const discover_items_handler = async (
           limit: searchResult.meta.limit,
           offset: searchResult.meta.offset,
           source: 'signals_search' as const,
+          ...exchangeTotals(searchResult.meta),
           degraded: false,
           distance_meters: effectiveDistanceMeters,
           // Reached only when signals-search did NOT reject the anchor, so an
@@ -500,6 +516,7 @@ const discover_items_handler = async (
               limit: retryResult.meta.limit,
               offset: retryResult.meta.offset,
               source: 'signals_search' as const,
+              ...exchangeTotals(retryResult.meta),
               degraded: false,
               distance_meters: effectiveDistanceMeters,
               // The only way the caller can tell the anchor was dropped.

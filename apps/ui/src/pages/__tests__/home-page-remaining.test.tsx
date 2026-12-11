@@ -275,6 +275,7 @@ interface BrowseEntry {
 
 interface BrowseOpts {
   enabled?: boolean;
+  exchangeScope?: 'local' | 'other';
   q?: string;
   filters?: DiscoverFacetFilter[];
   relevance?: boolean;
@@ -294,6 +295,10 @@ const state = {
   browse: {} as Record<string, BrowseEntry>,
   markers: [] as NetworkMarker[],
   detail: { item: null as Item | null, isLoading: false },
+  /** `exchangeNetworkId` from the auth config (R1.5 T24). */
+  exchangeNetworkId: null as string | null,
+  /** The `exchangeScope` each `useMapMarkers` call received. */
+  markersScopes: [] as Array<string | undefined>,
   /** Network and item reference each `useItemDetail` call asked for. */
   detailCalls: [] as Array<{ network: string | null; ref: { item_id: string } | null }>,
   /** Marker `data` handed to `resolveMarkerLabel`, keyed by item id. */
@@ -435,12 +440,26 @@ vi.mock('@/hooks/use-map-markers', () => ({
     _network: DotNetworkSchema | null,
     _domains: DotNetworkDomain[],
     viewport: MapViewport | null,
-  ) => ({
+    _filters?: Record<string, unknown>,
+    _search?: string,
+    exchangeScope?: string,
+  ) => {
+    state.markersScopes.push(exchangeScope);
+    return {
     markers: viewport ? state.markers : [],
     total: viewport ? state.markers.length : 0,
     partial: false,
     truncated: false,
     isLoading: false,
+    };
+  },
+}));
+
+vi.mock('@/hooks/use-auth-config', () => ({
+  useAuthConfig: () => ({
+    config: { exchangeNetworkId: state.exchangeNetworkId },
+    isLoading: false,
+    isKeycloakLogin: false,
   }),
 }));
 
@@ -771,6 +790,8 @@ beforeEach(() => {
   state.markers = [];
   state.detail = { item: null, isLoading: false };
   state.detailCalls = [];
+  state.exchangeNetworkId = null;
+  state.markersScopes = [];
   state.labelData = {};
   state.consentConfig = null;
   state.consentedProfileIds = new Set<string>();
@@ -869,6 +890,30 @@ describe('HomePage — single action submit', () => {
   });
 });
 
+describe('HomePage — SOURCE filter (R1.5 T24)', () => {
+  it('sends ?source=other to the list and the map when the exchange layer is on for the network', async () => {
+    const user = userEvent.setup();
+    signedInSeeker();
+    state.exchangeNetworkId = 'blue_dot';
+    renderHome('/?view=list&domain=provider&source=other');
+
+    await waitFor(() => expect(browseOptsFor('provider')?.exchangeScope).toBe('other'));
+
+    state.markersScopes = [];
+    renderHome('/?view=map&source=other');
+    await user.click(screen.getAllByRole('button', { name: 'report viewport' }).at(-1)!);
+    await waitFor(() => expect(state.markersScopes.at(-1)).toBe('other'));
+  });
+
+  it('ignores ?source where the exchange layer is off', async () => {
+    signedInSeeker();
+    renderHome('/?view=list&domain=provider&source=other');
+
+    await waitFor(() => expect(browseOptsFor('provider')).toBeDefined());
+    expect(browseOptsFor('provider')?.exchangeScope).toBeUndefined();
+  });
+});
+
 describe('HomePage — map popup actions', () => {
   it('connects to a map-only item using the detail the popup itself fetched', async () => {
     const user = userEvent.setup();
@@ -930,7 +975,7 @@ describe('HomePage — map popup actions', () => {
     // Fetched by the copy's own key, not the browsed network.
     expect(state.detailCalls.at(-1)).toMatchObject({ network: 'exchange-a.local', ref: { item_id: 'c1' } });
     expect(within(map).getAllByText('Fetched Co').length).toBeGreaterThan(0);
-    expect(within(map).getAllByText('from exchange-a.local').length).toBeGreaterThan(0);
+    expect(within(map).getByRole('button', { name: 'from exchange-a.local' })).toBeInTheDocument();
     // Read-only: no connect CTA on a copy.
     expect(within(map).queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
   });

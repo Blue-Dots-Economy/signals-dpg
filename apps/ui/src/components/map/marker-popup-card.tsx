@@ -10,6 +10,7 @@ import { MatchScoreModal } from '@/components/match-score/match-score-modal';
 import { ItemCard } from '@/components/cards/item-card';
 import { ShareProfileButton } from '@/components/share/share-profile-button';
 import { formatDomainLabel } from '@/lib/domain-icons';
+import { ExchangeOriginBadge } from '@/components/cards/exchange-origin-badge';
 
 interface PrecisionInfo {
   labelKey: string;
@@ -152,13 +153,7 @@ export function MarkerPopupCard({
         actions={actionButtons}
         headerAction={
           isCopy ? (
-            <span
-              data-testid="exchange-origin"
-              className="max-w-[10rem] truncate rounded-full bg-white/20 px-2 py-0.5 text-xs font-medium text-white"
-              title={t('cards.from_exchange', 'from {{name}}', { name: originExchangeName })}
-            >
-              {t('cards.from_exchange', 'from {{name}}', { name: originExchangeName })}
-            </span>
+            <ExchangeOriginBadge exchange={originExchangeName!} />
           ) : (
             <ShareProfileButton
               item={networkItem}

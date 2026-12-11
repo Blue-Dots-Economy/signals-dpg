@@ -123,6 +123,7 @@ import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
 import { GuardianOtpPurpose } from '@/components/consent/u18/guardian-otp-purpose';
 import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
+import { useAuthConfig } from '@/hooks/use-auth-config';
 
 type TriggerAction = Parameters<React.ComponentProps<typeof ActionHandler>['children']>[0];
 
@@ -509,6 +510,12 @@ function pickNetworksForShell(
 }
 
 /** `?map_domains=seeker,provider` → the map's domain selection. */
+/** `?source=local|other` → the SOURCE filter (R1.5 T24); absent or other values = both. */
+function parseSourceParam(searchParams: URLSearchParams): 'local' | 'other' | undefined {
+  const raw = searchParams.get('source');
+  return raw === 'local' || raw === 'other' ? raw : undefined;
+}
+
 function parseMapDomainsParam(searchParams: URLSearchParams): string[] {
   const raw = searchParams.get('map_domains');
   if (!raw) return [];
@@ -607,6 +614,11 @@ export function HomePage() {
   const [mapSelectedDomains, setMapSelectedDomains] = React.useState<string[]>(() =>
     parseMapDomainsParam(searchParams),
   );
+  // SOURCE filter (?source=local|other): this network's records or other
+  // exchanges' copies (R1.5 T24). Applies to the list and the map.
+  const [sourceParam, setSourceParam] = React.useState<'local' | 'other' | undefined>(() =>
+    parseSourceParam(searchParams),
+  );
   // Map enum-field filters, one param per field (?f_<key>=value1,value2).
   const [mapSelectedFields, setMapSelectedFields] = React.useState<Record<string, string[]>>(() =>
     parseFacetParams(searchParams),
@@ -676,6 +688,19 @@ export function HomePage() {
 
   const { data: resolvedNetwork } = useResolvedNetwork(selectedNetworkId);
   const network = resolvedNetwork;
+  // The SOURCE filter exists only where the browse includes other exchanges'
+  // records (the API's EXCHANGE_NETWORK_ID); elsewhere `?source` is ignored.
+  const { config: authConfigForSource } = useAuthConfig();
+  const sourceAvailable = !!network && authConfigForSource?.exchangeNetworkId === network.id;
+  const exchangeScope = sourceAvailable ? sourceParam : undefined;
+  const handleSourceChange = React.useCallback((next: 'local' | 'other' | undefined) => {
+    setSourceParam(next);
+    setSearchParams((prev) => {
+      if (next) prev.set('source', next);
+      else prev.delete('source');
+      return prev;
+    });
+  }, [setSearchParams]);
 
   // My profiles across domains and their profile-consent status.
   const { data: myItems, isFetched: myItemsFetched } = useMyItems(network);
@@ -1052,6 +1077,7 @@ export function HomePage() {
     mapViewport,
     activeFieldFilters,
     search,
+    exchangeScope,
   );
 
   // Per-target-domain profile anchor: `anchorItemIdForTarget` consults the
@@ -1151,8 +1177,9 @@ export function HomePage() {
       relevance: browseParams.relevance,
       area: browseParams.area,
       sort: browseParams.sort,
+      exchangeScope,
     }),
-    [browseParams],
+    [browseParams, exchangeScope],
   );
   // True when the discover BFF serves the feed (q, filters or relevance); the
   // server already filtered, so `buildFilteredCardsForDomain` skips its own.
@@ -1485,6 +1512,14 @@ export function HomePage() {
     fieldLabels: facetFieldLabels,
     area,
     setArea,
+    source: exchangeScope
+      ? {
+          label: exchangeScope === 'local'
+            ? t('filters.source_local', 'This network')
+            : t('filters.source_other', 'Other exchanges'),
+          clear: () => handleSourceChange(undefined),
+        }
+      : undefined,
   });
 
   // The map applies facets and search text but not `area` or `sort`, so
@@ -1492,7 +1527,8 @@ export function HomePage() {
   const handleClearFacetsOnly = React.useCallback(() => {
     setSearch('');
     handleMapFieldsChange({});
-  }, [setSearch, handleMapFieldsChange]);
+    handleSourceChange(undefined);
+  }, [setSearch, handleMapFieldsChange, handleSourceChange]);
 
   // Only the domains this viewer can browse; a non-interacting domain is not
   // rendered at all (a permanently disabled button reads as broken).
@@ -1984,6 +2020,16 @@ export function HomePage() {
     );
   };
 
+  // The SOURCE group (R1.5 T24), with counts from the last list page.
+  const sourceFilter = sourceAvailable
+    ? {
+        value: exchangeScope,
+        onChange: handleSourceChange,
+        totalLocal: singleDomainList.totalLocal,
+        totalOther: singleDomainList.totalOther,
+      }
+    : undefined;
+
   const filtersPanel = (
     <BrowseFiltersPanel
       // The map's own copy, shown only while maximized (the toolbar is behind
@@ -1994,6 +2040,7 @@ export function HomePage() {
       selectedFields={mapSelectedFields}
       onFieldsChange={handleMapFieldsChange}
       viewMode={viewMode}
+      source={sourceFilter}
     />
   );
 
@@ -2006,6 +2053,7 @@ export function HomePage() {
       selectedFields={mapSelectedFields}
       onFieldsChange={handleMapFieldsChange}
       viewMode={viewMode}
+      source={sourceFilter}
     />
   );
 

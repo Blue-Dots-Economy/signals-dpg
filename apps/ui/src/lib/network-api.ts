@@ -150,6 +150,9 @@ export interface FetchNetworkMarkersQuery {
   limit?: number;
   offset?: number;
   cache_ttl_seconds?: number;
+  // Blue Dots exchange (R1.5 T24): own markers only (`local`), other
+  // exchanges' copies only (`other`); absent for both.
+  exchange_scope?: ExchangeScope;
 }
 
 export async function fetchNetworkMarkers(
@@ -199,6 +202,7 @@ export async function fetchNetworkMarkers(
   if (query.cache_ttl_seconds !== undefined) {
     params.set('cache_ttl_seconds', String(query.cache_ttl_seconds));
   }
+  if (query.exchange_scope) params.set('exchange_scope', query.exchange_scope);
 
   const response = await networkApiClient.get<MarkersResponse>(
     '/api/v1/network/item/markers',
@@ -243,7 +247,13 @@ export interface FetchDiscoverQuery {
   // nearest-first without bounding it.
   ordering_latitude?: number;
   ordering_longitude?: number;
+  // Blue Dots exchange (R1.5 T24): this network's records only (`local`) or
+  // other exchanges' copies only (`other`); absent for both.
+  exchange_scope?: ExchangeScope;
 }
+
+/** Which records a browse shows when the exchange layer is on (R1.5 T24). */
+export type ExchangeScope = 'all' | 'local' | 'other';
 
 export type DiscoverSource = 'signals_search' | 'native_fallback';
 
@@ -273,6 +283,11 @@ export interface DiscoverResponse {
      * (nothing to embed), which is a normal state, not an edge case.
      */
     anchor_applied: boolean;
+    // Blue Dots exchange: this network's records and other exchanges' copies
+    // matching the request, whatever `exchange_scope` returned. Absent without
+    // the exchange layer and on the native fallback.
+    totalLocal?: number;
+    totalOther?: number;
   };
 }
 
@@ -297,6 +312,7 @@ const OPTIONAL_DISCOVER_BODY_KEYS = [
   'sort',
   'ordering_latitude',
   'ordering_longitude',
+  'exchange_scope',
 ] as const satisfies readonly (keyof FetchDiscoverQuery)[];
 
 /**

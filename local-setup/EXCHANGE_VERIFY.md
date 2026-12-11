@@ -464,8 +464,9 @@ B's own sync instead.
 Expected: A's job posting in `message.items` as B stores it,
 `"item_network": "exchange-a.local"` and `"created_by": "system"`, and
 `meta.totalOther` counting A's copies (`totalLocal`: B's own records). Add
-`"includeOtherExchanges": false` to `intent` to leave the copies out. The same
-body on `/v1/search` returns B's own records only.
+`"exchangeScope": "local"` to `intent` for B's own records only, or `"other"` for
+the copies only; `totalLocal` and `totalOther` keep counting both. The same body
+on `/v1/search` returns B's own records only.
 
 ## 16. Purge: remove A on B deletes A's copies
 

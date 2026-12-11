@@ -15,10 +15,10 @@ vi.mock('@/components/share/share-profile-button', () => ({
 const schema = { type: 'object' as const, properties: { title: { type: 'string' as const } } };
 
 describe('DomainCard exchange origin (R1.5)', () => {
-  it('shows "from <name>" in place of the Share button', () => {
+  it('shows the globe badge, named "from <name>", in place of the Share button', () => {
     render(<DomainCard schema={schema} data={{ title: 'Driver' }} originExchangeName="Exchange B" />);
 
-    expect(screen.getByTestId('exchange-origin')).toHaveTextContent('from Exchange B');
+    expect(screen.getByRole('button', { name: 'from Exchange B' })).toBe(screen.getByTestId('exchange-origin'));
     expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();
   });
 

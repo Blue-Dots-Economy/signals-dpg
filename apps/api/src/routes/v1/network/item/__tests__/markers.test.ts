@@ -363,6 +363,30 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
     });
   });
 
+  it('exchange_scope local: own markers only, discover not asked for copies (T24)', async () => {
+    const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX, exchange_scope: 'local' }) });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).markers).toEqual([OWN]);
+    expect(searchSignalsMock).not.toHaveBeenCalled();
+  });
+
+  it('exchange_scope other: copies only, own markers not read (T24)', async () => {
+    const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX, exchange_scope: 'other' }) });
+
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.markers.map((m: { item_id: string }) => m.item_id)).toEqual([COPY_ID]);
+    expect(body.meta.total).toBe(1);
+    expect(fetchMarkersAcrossInstancesMock).not.toHaveBeenCalled();
+    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'other' });
+  });
+
+  it('rejects an unknown exchange_scope', async () => {
+    const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, exchange_scope: 'mine' }) });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('asks discover for the map area, q and allowed filters, one page of 100', async () => {
     await app.inject({
       method: 'GET',

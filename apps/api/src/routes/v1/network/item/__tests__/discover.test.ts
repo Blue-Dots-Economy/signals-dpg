@@ -1833,7 +1833,7 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
 
     const res = await discoverOnce({ 'x-api-key': 'sk_signals_other_service' });
 
-    expect(searchSignalsMock.mock.calls[0][0]).not.toHaveProperty('includeOtherExchanges');
+    expect(searchSignalsMock.mock.calls[0][0]).not.toHaveProperty('exchangeScope');
     const items = (res.json() as { items: Array<Record<string, unknown>> }).items;
     expect(items.map((i) => i.item_network)).toEqual([OWN.item_network, 'exchange-b.local']);
   });
@@ -1848,7 +1848,7 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
     const res = await discoverOnce({ 'x-api-key': 'sk_signals_adapter' });
 
     expect(res.statusCode).toBe(200);
-    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ includeOtherExchanges: false });
+    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'local' });
     const items = (res.json() as { items: Array<Record<string, unknown>> }).items;
     expect(items.map((i) => i.item_network)).toEqual([OWN.item_network]);
   });
@@ -1873,6 +1873,63 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
       expect(fetchItemsAcrossInstancesMock.mock.calls[0][0].filters).not.toHaveProperty('exchange_copies');
       const items = (res.json() as { items: Array<Record<string, unknown>> }).items;
       expect(items.map((i) => i.item_network)).toEqual([FULL_ITEM_A.item_network]);
+    } finally {
+      delete config.exchange_network_id;
+    }
+  });
+
+  it('passes exchange_scope to signals-search and its local/other totals back (T24)', async () => {
+    searchSignalsMock.mockResolvedValueOnce({
+      items: [COPY_FROM_B],
+      meta: { total: 1, limit: 20, offset: 0, sort_applied: 'newest', totalLocal: 4, totalOther: 1 },
+    });
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: 'other' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'other' });
+    expect((res.json() as { meta: Record<string, unknown> }).meta).toMatchObject({ total: 1, totalLocal: 4, totalOther: 1 });
+  });
+
+  it('the Exchange Adapter is kept to local even when it asks for other exchanges\' records', async () => {
+    isAdapterCallerMock.mockResolvedValue(true);
+    searchSignalsMock.mockResolvedValueOnce({ items: [OWN], meta: { total: 1, limit: 20, offset: 0, sort_applied: 'newest' } });
+
+    await app.inject({
+      method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: 'other' },
+      headers: { 'x-api-key': 'sk_signals_adapter' },
+    });
+
+    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'local' });
+  });
+
+  it('rejects an unknown exchange_scope', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: 'mine' },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('fallback follows exchange_scope: local adds no copies, other asks for copies only', async () => {
+    const config = signalsSearchConfig as { exchange_network_id?: string };
+    config.exchange_network_id = NET;
+    try {
+      for (const [scope, expected] of [['local', undefined], ['other', true]] as const) {
+        searchSignalsMock.mockReset();
+        fetchItemsAcrossInstancesMock.mockReset();
+        searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
+        fetchItemsAcrossInstancesMock.mockResolvedValueOnce({ items: [], meta: { total: 0, limit: 20, offset: 0 } });
+
+        await app.inject({
+          method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: scope },
+        });
+
+        const filters = fetchItemsAcrossInstancesMock.mock.calls[0][0].filters as { exchange_copies?: { only?: boolean } };
+        if (expected === undefined) expect(filters).not.toHaveProperty('exchange_copies');
+        else expect(filters.exchange_copies?.only).toBe(true);
+      }
     } finally {
       delete config.exchange_network_id;
     }

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { fetchNetworkMarkers, MAP_FETCH_LIMIT } from '@/lib/network-api';
+import { fetchNetworkMarkers, MAP_FETCH_LIMIT, type ExchangeScope } from '@/lib/network-api';
 import type { Marker, MarkersResponse } from '@/lib/network-api';
 import type { DotNetworkSchema, DotNetworkDomain, MapViewport } from '@/engine/types';
 import { queryKeys } from '@/lib/query-keys';
@@ -105,6 +105,8 @@ export function useMapMarkers(
   viewport: MapViewport | null,
   filters: Record<string, unknown> = {},
   search: string = '',
+  // Blue Dots exchange (R1.5 T24): own markers only or copies only; part of the key.
+  exchangeScope?: Exclude<ExchangeScope, 'all'>,
 ): UseMapMarkersResult {
   const q = search.trim();
   const active = network && viewport ? domains : [];
@@ -204,6 +206,7 @@ export function useMapMarkers(
             satisfiable: routed.satisfiable,
             q,
             limit,
+            exchangeScope: exchangeScope ?? null,
           }
         : {
             latBucket,
@@ -213,6 +216,7 @@ export function useMapMarkers(
             satisfiable: routed.satisfiable,
             q,
             limit,
+            exchangeScope: exchangeScope ?? null,
           };
       return {
         queryKey: queryKeys.markers(network!.id, domain.id, keyFilters),
@@ -240,6 +244,7 @@ export function useMapMarkers(
               ...(q ? { q } : {}),
               limit,
               cache_ttl_seconds: MAP_CACHE_TTL_SECONDS,
+              ...(exchangeScope ? { exchange_scope: exchangeScope } : {}),
             },
             signal,
           ),
