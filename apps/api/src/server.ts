@@ -4,9 +4,11 @@
 import 'dotenv/config';
 import { apiConfig } from '@/config';
 import { buildApp } from '@/app';
+import { assertHashKeyCoversActiveRecords } from '@/services/verification/edit_check';
 import { pool } from '@api/db/postgres/drizzle_config';
 import { redis } from '@api/db/secondary/redis';
 
+await assertHashKeyCoversActiveRecords();
 const app = await buildApp();
 
 await app

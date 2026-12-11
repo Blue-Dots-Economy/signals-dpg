@@ -38,6 +38,8 @@ export const items = pgTable(
       .$defaultFn(() => /* @__PURE__ */ new Date())
       .notNull(),
     lifecycle_status: text('lifecycle_status').notNull().default('draft'),
+    verification_status: text('verification_status').$type<'pending' | 'verified'>().notNull().default('pending'),
+    source_id: text('source_id'),
   },
   (table) => [
     primaryKey({

@@ -356,6 +356,31 @@ export const DatabaseSecretsSchema = z.object({
   INGEST_STREAM_MAXLEN: z.coerce.number().int().positive().default(100_000),
 });
 
+const blankToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
+export const VerificationSecretsSchema = z.object({
+  VERIFICATION_HASH_KEY: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9+/=]+$/, 'VERIFICATION_HASH_KEY must be base64')
+      .refine(
+        (s) => Buffer.from(s, 'base64').length >= 32,
+        'VERIFICATION_HASH_KEY must be base64-encoded and at least 32 bytes'
+      )
+      .optional()
+  ),
+  VERIFICATION_DID_HOST: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9.-]+(:\d+)?$/, 'VERIFICATION_DID_HOST must be host or host:port')
+      .optional()
+  ),
+  VERIFICATION_DID_FETCH_BASE_URL: z.preprocess(blankToUndefined, z.url().optional()),
+});
+
 export const PiiCryptoSecretsSchema = z.object({
   SIGNALS_PII_KEY: z
     .string()
@@ -367,9 +392,6 @@ export const PiiCryptoSecretsSchema = z.object({
 });
 
 const PUBLIC_PHOTON_URL = 'https://photon.komoot.io';
-
-const blankToUndefined = (v: unknown) =>
-  typeof v === 'string' && v.trim() === '' ? undefined : v;
 
 /** The server geocoder settings; each provider checks its own at API startup. */
 export interface GeocoderSettings {

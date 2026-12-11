@@ -87,16 +87,32 @@ const {
   };
 });
 
-const { dispatchItemLifecycleNotification } = vi.hoisted(() => ({
+const { dispatchItemLifecycleNotification, invalidateActiveVerification } = vi.hoisted(() => ({
   dispatchItemLifecycleNotification: vi.fn(async (..._a: unknown[]) => {}),
+  invalidateActiveVerification: vi.fn(async (..._a: unknown[]) => {}),
 }));
 // update_item lazy-imports this; the mock intercepts the dynamic import.
+vi.mock('@/services/verification/edit_check', () => ({
+  applyVerificationEditCheck: vi.fn(async () => 'none'),
+  invalidateActiveVerification: (...a: unknown[]) => invalidateActiveVerification(...a),
+}));
+vi.mock('@/services/verification/records', () => ({
+  loadVerificationRows: vi.fn(async () => new Map()),
+  buildVerificationBlock: vi.fn(async () => null),
+  settingsFor: vi.fn(async () => null),
+  itemSchemaProperties: vi.fn(async () => ({})),
+}));
+vi.mock('@/feature_configs', () => ({
+  getFeatureConfig: vi.fn(async () => null),
+  getVerificationSettings: vi.fn(async () => null),
+}));
+
 vi.mock('@/notifications/notify_item_lifecycle', () => ({
   dispatchItemLifecycleNotification: (...a: unknown[]) => dispatchItemLifecycleNotification(...a),
 }));
 
-vi.mock('@api/db/postgres/drizzle_config', () => ({
-  db: {
+vi.mock('@api/db/postgres/drizzle_config', () => {
+  const tx = {
     delete: (table: unknown) => ({
       where: (where: unknown) => ({
         returning: (cols: unknown) => {
@@ -106,8 +122,9 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
         },
       }),
     }),
-  },
-}));
+  };
+  return { db: { ...tx, transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } };
+});
 
 vi.mock('@dpg/database', () => ({
   DatabaseError,
@@ -126,19 +143,27 @@ vi.mock('drizzle-orm', () => ({
   and: (...parts: unknown[]) => ({ op: 'and', parts }),
 }));
 
-vi.mock('@dpg/schemas', () => {
-  const leaf = { array: () => leaf };
+vi.mock('@dpg/schemas', async () => {
+  const { hiddenFields } = await vi.importActual<{ hiddenFields: typeof import('@dpg/schemas').hiddenFields }>('@dpg/schemas/show_if');
+  const leaf: Record<string, unknown> = {};
+  leaf.array = () => leaf;
+  leaf.optional = () => leaf;
+  leaf.extend = () => leaf;
   return {
     default: {
-      object: (shape: unknown) => ({ shape }),
+      object: (shape: unknown) => ({ shape, optional: () => leaf }),
       number: () => leaf,
       null: () => leaf,
-      string: () => ({ optional: () => leaf }),
+      string: () => leaf,
+      enum: () => leaf,
+      array: () => leaf,
     },
     ItemResponseSchema: leaf,
     UpdateItemBodySchema: { kind: 'update-body' },
     UpdateItemParamsSchema: { kind: 'item-params' },
     FetchItemsQuerySchema: { kind: 'fetch-query' },
+    compareCodeUnits: (a: string, b: string) => (a < b ? -1 : Number(a > b)),
+    hiddenFields,
   };
 });
 
@@ -612,6 +637,7 @@ describe('delete_item_handler', () => {
     expect(reply.body).toBeUndefined();
     expect(publishItemEvent.mock.calls[0][0]).toEqual({ ...deletedRow, op: 'delete' });
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('yellow_dot', 'student');
+    expect(invalidateActiveVerification).toHaveBeenCalledWith(expect.anything(), 'item-1', 'deleted');
   });
 
   it('scopes the delete to the caller-owned row (no admin bypass)', async () => {
@@ -646,6 +672,7 @@ describe('delete_item_handler', () => {
     });
     expect(publishItemEvent).not.toHaveBeenCalled();
     expect(invalidateItemFetchCache).not.toHaveBeenCalled();
+    expect(invalidateActiveVerification).not.toHaveBeenCalled();
   });
 
   it('still returns 204 when cache invalidation fails, logging a warning', async () => {
@@ -745,6 +772,55 @@ describe('fetch_items_handler', () => {
     expect(filters.limit).toBe(10);
     // The loader closure is what actually hits the DB path.
     expect(fetchLocalItems).toHaveBeenCalledWith(filters);
+  });
+
+  it('adds the owner view of verification: not applicable, pending, or verified with unchanged filled fields', async () => {
+    const { getVerificationSettings } = await import('@/feature_configs');
+    const { loadVerificationRows } = await import('@/services/verification/records');
+    const settings = { enabled: true, level: 'verification', bulk_upload_confirmation: 'mandatory', fields: { required: ['name'], optional: ['email', 'trade'] } };
+    vi.mocked(getVerificationSettings).mockImplementation(async (_n: string, domain: string) => (domain === 'student' ? settings : null) as never);
+    vi.mocked(loadVerificationRows).mockResolvedValueOnce(
+      new Map([['v', { active: { attributes: { trade: {}, name: {}, email: {} }, fieldsToCheckAgain: ['email'] } }]]) as never,
+    );
+    fetchLocalItems.mockImplementation(async () => ({
+      meta: { total: 3, limit: 10, offset: 0 },
+      items: [
+        { item_id: 'v', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'student', item_type: 'profile_1.0', item_state: { name: 'A', email: 'a@x.in', trade: 'Welding' } },
+        { item_id: 'p', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'student', item_type: 'profile_1.0', item_state: { name: 'B' } },
+        { item_id: 'n', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'mentor', item_type: 'profile_1.0', item_state: {} },
+      ],
+    }));
+
+    const reply = await callFetch({ query, user: { id: 'user-1' } });
+
+    expect(reply.statusCode).toBe(200);
+    const byId = Object.fromEntries(
+      (reply.body as { items: Array<{ item_id: string; verification: unknown }> }).items.map((i) => [i.item_id, i.verification]),
+    );
+    expect(byId.v).toEqual({ status: 'verified', verified_fields: ['name', 'trade'] });
+    expect(byId.p).toEqual({ status: 'pending', verified_fields: [] });
+    expect(byId.n).toEqual({ status: 'not_applicable', verified_fields: [] });
+    vi.mocked(getVerificationSettings).mockResolvedValue(null);
+  });
+
+  it('leaves a signed field hidden by x-show-if out of the ticked fields', async () => {
+    const { getVerificationSettings } = await import('@/feature_configs');
+    const { itemSchemaProperties, loadVerificationRows } = await import('@/services/verification/records');
+    const settings = { enabled: true, level: 'verification', bulk_upload_confirmation: 'mandatory', fields: { required: ['name', 'years'], optional: [] } };
+    vi.mocked(getVerificationSettings).mockResolvedValueOnce(settings as never);
+    vi.mocked(itemSchemaProperties).mockResolvedValueOnce({ work: { type: 'string' }, years: { type: 'string', 'x-show-if': { work: ['Worked before'] } } });
+    vi.mocked(loadVerificationRows).mockResolvedValueOnce(new Map([['v', { active: { attributes: { name: {}, years: {} }, fieldsToCheckAgain: [] } }]]) as never);
+    fetchLocalItems.mockImplementation(async () => ({
+      meta: { total: 1, limit: 10, offset: 0 },
+      items: [
+        { item_id: 'v', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', item_network: 'yellow_dot', item_domain: 'student', item_type: 'profile_1.0', item_state: { name: 'A', work: 'Fresher', years: '2 Years' } },
+      ],
+    }));
+
+    const reply = await callFetch({ query, user: { id: 'user-1' } });
+
+    const [item] = (reply.body as { items: Array<{ verification: unknown }> }).items;
+    expect(item?.verification).toEqual({ status: 'verified', verified_fields: ['name'] });
   });
 
   it('keeps retired items when include_retired is set (login-redirect check)', async () => {

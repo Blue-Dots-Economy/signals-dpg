@@ -26,6 +26,12 @@ import {
   type DomainConfigForName,
   type DomainContactContext,
 } from '@/utils/contact_fields';
+import {
+  buildVerificationBlock,
+  loadVerificationRows,
+  settingsFor,
+  type VerificationRow,
+} from '@/services/verification/records';
 
 /**
  * POST /api/v1/admin/participant/decrypt
@@ -188,7 +194,10 @@ interface SnapshotOptions {
   fields: string[] | undefined;
   contact: CanonicalContact[] | undefined; // already normalized (true => all three)
   includeLocations: boolean;
+  verification: boolean;
 }
+
+type VerificationRows = Map<string, { active?: VerificationRow; lastInvalid?: VerificationRow }>;
 
 /**
  * Builds one profile snapshot from a decrypted row: `item_state` is the full
@@ -199,14 +208,19 @@ async function buildSnapshot(
   r: DecryptableRow,
   mergedState: Record<string, unknown>,
   opts: SnapshotOptions,
+  verificationRows: VerificationRows,
   log: FastifyRequest['log'],
 ): Promise<DecryptedProfileSnapshot> {
+  const key = { network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id };
+  const settings = opts.verification ? await settingsFor(key) : null;
+  const verificationFields = settings ? [...settings.fields.required, ...settings.fields.optional] : [];
+  const projection = opts.fields ?? (opts.verification ? verificationFields : undefined);
   const snapshot: DecryptedProfileSnapshot = {
     item_id: r.item_id,
     item_network: r.item_network,
     item_domain: r.item_domain,
     item_type: r.item_type,
-    item_state: opts.fields ? projectItemState(mergedState, opts.fields) : mergedState,
+    item_state: projection ? projectItemState(mergedState, projection) : mergedState,
     created_at: r.created_at.toISOString(),
     updated_at: r.updated_at.toISOString(),
   };
@@ -221,6 +235,14 @@ async function buildSnapshot(
   }
   if (opts.includeLocations) {
     snapshot.locations = (r.item_locations ?? []).map(clampLocation);
+  }
+  if (opts.verification) {
+    snapshot.verification = await buildVerificationBlock({
+      key,
+      state: mergedState,
+      settings,
+      rows: verificationRows.get(r.item_id),
+    });
   }
   return snapshot;
 }
@@ -237,10 +259,15 @@ async function collectProfiles(
 ): Promise<{ profiles: DecryptedProfileSnapshot[]; failedIds: string[] }> {
   const profiles: DecryptedProfileSnapshot[] = [];
   const failedIds: string[] = [];
+  const verificationRows: VerificationRows = opts.verification
+    ? await loadVerificationRows(
+        rows.map((r) => ({ network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id })),
+      )
+    : new Map();
   for (const r of rows) {
     const mergedState = decryptRowSafe(r, log);
     if (mergedState) {
-      profiles.push(await buildSnapshot(r, mergedState, opts, log));
+      profiles.push(await buildSnapshot(r, mergedState, opts, verificationRows, log)); // NOSONAR typescript:S9382 item_ids is unbounded, so rows are built one at a time
     } else {
       failedIds.push(r.item_id);
     }
@@ -330,6 +357,7 @@ export const participant_decrypt_handler = async (
     fields,
     contact,
     includeLocations: body.include_locations === true,
+    verification: body.verification === true,
   };
   const selectColumns = buildSelectColumns(opts);
 
@@ -392,6 +420,7 @@ export const participant_decrypt_handler = async (
     fields_requested: fields?.length,
     contact_requested: contact?.length,
     include_locations: opts.includeLocations,
+    verification: opts.verification,
     account_fallback_fields: accountFallback.fields,
     account_fallback_profiles: accountFallback.profiles,
   });
