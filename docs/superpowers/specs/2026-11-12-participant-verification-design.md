@@ -94,7 +94,7 @@ Everything is set per domain in a new `config.json`, kept beside `network.json` 
 - **Going live never depends on verification.** There is no verification condition in `go_live_required`, so a live profile whose required field is edited stays live and shows Pending, and profiles already live at switch-on stay live.
 
 **Who reads it**
-- **Signals:** the whole file (field lists, edit checks, tabs, attach), read from disk, from the file mounted beside `network.json`. With a remote network config (`NETWORK_CONFIG_SOURCE` not `local`) Signals does not read it, and verification stays off. The Signals UI gets it through API 7 when it asks for it.
+- **Signals:** the whole file (field lists, edit checks, tabs, attach), read the same way as `network.json`: from the file mounted beside it, or with a remote network config (`NETWORK_CONFIG_SOURCE=remote`) fetched from the same folder as the network's URL. A missing file (404) means verification is off; any other read or fetch failure stops Signals starting. The Signals UI gets it through API 7 when it asks for it.
 - **aggregator-dpg:** `enabled`, `level` and `bulk_upload_confirmation` (the Verify action and the upload checkbox), loaded next to `network.json` by its existing network-config package. The field lists come from Signals (API 1), so aggregator-dpg never needs them.
 - Everything in `config.json` is visible to the browser, like `network.json`, so secrets never go in it.
 
@@ -302,7 +302,7 @@ The map's keys are the verified fields, and `required` records which were requir
 Signals `VERIFICATION_DID_HOST`, aggregator-dpg `SUNBIRD_RC_DID_HOST` and the host of Sunbird RC's `WEB_DID_BASE_URL` must be the same value. If they differ, every verify is refused as an untrusted issuer.
 - The key is never logged, never sent to aggregator-dpg and never put in the record.
 
-**Changing the key.** Every stored hash was made with the old key; hashing the same values with a new key gives different hashes, so every Verified profile would look edited. Each row stores the key version it was hashed with (`hash_key_version`), and edit checks use that key. v1 runs with one key. If a key ever has to change (for example after a leak), support for keeping the previous key beside the new one, with profiles moving over as they are re-verified, is added then; this is the same approach Signals takes for its PII key, whose stored values carry a version for a future rotation. The version is not in the signed record.
+**Changing the key.** Every stored hash was made with the old key; hashing the same values with a new key gives different hashes, so every Verified profile would look edited. Each row stores the key version it was hashed with (`hash_key_version`), but v1 runs with one key and does not compare the version: **in v1, changing the key means re-verifying everyone**, because the next save of each Verified profile sends it back to Pending. If a key ever has to change (for example after a leak), support for keeping the previous key beside the new one, with profiles moving over as they are re-verified, is added then; this is the same approach Signals takes for its PII key, whose stored values carry a version for a future rotation. The version is not in the signed record.
 
 ## 8. Flows (worked example)
 
@@ -342,10 +342,10 @@ Ganga's profile. Required: name, phone, location, highest_qualification. Optiona
 ### 8.2 Edit check on every save
 
 Every save goes through the same Signals profile update path (web form, voice bot, API, CSV re-upload). Before writing, with the profile row locked:
-1. Find the profile's **active** record. If there is none, do nothing.
+1. Find the profile's **active** record. If there is none, do nothing. This runs whether or not verification is still on for the domain: a profile verified before verification was switched off still loses Verified when a signed required field changes. Signals refuses to start when active records exist and `VERIFICATION_HASH_KEY` is not set.
 2. Read the `attributes` map from it: each field's hash and whether it was required.
 3. Hash each field's new value and compare it with that field's hash in the map.
-4. Look at optional verification fields **not** in the record that now have a value.
+4. While verification is on for the domain, look at verification fields **not** in the record that now have a value.
 
 | What changed | Result |
 |---|---|
@@ -404,7 +404,7 @@ No records exist, so they show Pending and appear under Needs Review.
 
 ### 8.6 Retire
 
-Retire is final and wipes the profile's personal data; there is no full delete. In the same transaction as the retire, the active record becomes **invalid** with the reason "retired". The record itself holds no personal data and is kept as history. Anything reading the verification table later sees it is no longer active without checking the profile's lifecycle.
+Retire is final and wipes the profile's personal data. In the same transaction as the retire, the active record becomes **invalid** with the reason "retired". The owner's hard delete does the same with the reason "deleted". The record itself holds no personal data and is kept as history. Anything reading the verification table later sees it is no longer active without checking the profile's lifecycle.
 
 ## 9. Data model: `item_verification` (Signals)
 
@@ -604,7 +604,7 @@ When `verification` is `true` and `fields` isn't given, `item_state` holds only 
   "superseded_record_id": null
 }
 ```
-Sending the same record (same `id`) again returns 200 with the same response and creates nothing.
+Sending the same record (same `id`) again returns 200 with the same response and creates nothing, while that record is still the profile's active one. Once it is invalid or superseded (for example the participant edited a required field before the retry), the repeat is refused with 409 `RECORD_NOT_ACTIVE`.
 
 ### API 3: `GET /api/v1/aggregator/dashboard` (changed)
 
