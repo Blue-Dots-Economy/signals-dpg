@@ -15,7 +15,6 @@ in one terminal: the shortcuts defined in step 1 exist only in that shell.
 | Docker Desktop | Memory 12 GB or more. With 8 GB only one embedding server can run at a time (see Troubleshooting). |
 | Tools | `git`, `curl`, `openssl`, `python3` |
 | Registry login | `docker login dhi.io` with a Docker Hub account: needed to build the signals-dpg images |
-| Go (optional) | Only for the mapping dry run; without Go, use the `golang:1.26` image (step 6.6) |
 | Repositories, branch `bluedots-exchange` in each | Cloned side by side: |
 
 ```
@@ -291,13 +290,39 @@ HB admit --network-id exchange-a.local --direction requester --schema-packs $P2
 
 **Check:** `admitted exchange-a.local as requester at revision <n>, covering 1 pack(s)`.
 
-### 6.5 A admits B as a source: without and with the mapping
+### 6.5 A admits B as a source: refused without a mapping
 
 ```bash
 HA admit --network-id exchange-b.local --direction source --schema-packs $P2
 ```
 
-**Check (refused):** `this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a target with --map`. A has no 2.0 schema of its own.
+**Check (refused):** `this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a target with --map`. A has no 2.0 schema of its own, so it needs a mapping from B's `job_posting_2.0` to its `job_posting_1.0`.
+
+### 6.6 Prepare the mapping and host it on A
+
+This mapping is already available in the repository at the location below, and can be reused as it is.
+
+1. **Generate the mapping file** from the two schemas: B's `job_posting_2.0` in `local-setup/schemas/network.b.json` and A's `job_posting_1.0` in `local-setup/schemas/network.a.json`. Use the existing file as the format reference: a YAML file with a `required` check and a JSONata `response` transform.
+2. **Add it to A's mapping location**, one folder per source exchange:
+
+   ```
+   <parent>/exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml
+   ```
+
+   No restart is needed: A's front door serves this folder as it is, so a new file is served once saved.
+3. **Check it is served** (this is `$M`):
+
+   ```bash
+   curl -sk https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml | head -5
+   ```
+
+   **Check:** the first lines of the file. A 404 means a wrong folder or file name.
+
+`admit` does not fetch the mapping, so a wrong URL is only seen at the first sync. Step 3 catches it before that.
+
+To change a mapping already used by a sync: save the file, then `docker restart exchange-a-adapter`. Otherwise A keeps the previous version for up to an hour.
+
+### 6.7 Retry: A admits B with the mapping
 
 ```bash
 HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
@@ -305,24 +330,12 @@ HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --m
 
 **Check (accepted):** `admitted exchange-b.local as source …` and the line `…job_posting_2.0… -> …job_posting_1.0… via …/mappings/exchange-b.local/job_posting_2.0.yaml`.
 
-### 6.6 Look at the agreements and the mapping
+### 6.8 Look at the agreements
 
 ```bash
 HA list     # expected: exchange-b.local  active  source
 HB list     # expected: exchange-a.local  active  requester
-curl -sk https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml | head -5
 ```
-
-Optional dry run of the mapping on a sample posting, from the exchange-adapter folder:
-
-```bash
-cd <parent>/exchange-adapter
-go run ./cmd/maptest -mapping deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml \
-  -record deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.sample.json
-cd <parent>/signals-dpg/local-setup
-```
-
-**Check:** prints the posting in A's field names (`role`, `positions`, `natureOfJob`…). Without Go, run the same in `docker run --rm -v "$PWD":/src -w /src golang:1.26 go run ./cmd/maptest …`.
 
 ## 7. Test data on B
 
@@ -446,8 +459,9 @@ Open http://localhost:5173/?view=list&domain=provider (signed in or not).
 | `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` user | Redo step 5.2; recreate search |
 | `apikey: (existing …)` in step 5.1 | The stack was seeded before, with another key | `sqlA "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local')"` (B: `sqlB`), then repeat 5.1 |
 | `admit` refused: "is the one we hold, with different contents" | The other exchange published without `--projection-ttl` after publishing with it | Publish again with `--projection-ttl 3600` |
-| `admit` refused: "has no item schema … name a target with --map" | Expected without a mapping (step 6.5) | Admit with `--map` |
-| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | Publish both again (6.2) and admit again (6.4, 6.5) |
+| `admit` refused: "has no item schema … name a target with --map" | Expected without a mapping (step 6.5) | Prepare and host the mapping (6.6), then admit with `--map` (6.7) |
+| Mapping URL returns 404 | The file is not in `mappings/exchange-a.local/exchange-b.local/`, or its name differs from `$M` | Move or rename it; no restart needed |
+| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | Publish both again (6.2) and admit again (6.4, 6.7) |
 | `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
 | A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |
 | Handshake fails after a Docker restart | Vault (dev mode) lost its keys | Repeat step 6 |
