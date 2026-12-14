@@ -545,7 +545,7 @@ export function PublicProfilePage() {
                   {row.label}
                 </div>
                 <div className="mt-1 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
-                  {row.isUri ? <UriValue value={row.value} /> : formatCardValue(row.value, row.type)}
+                  {row.isUri ? <UriValue value={row.value} /> : formatCardValue(row.value, row.type, row.schema)}
                 </div>
               </div>
             ))}
