@@ -53,6 +53,12 @@ export interface SourceFilter {
   /** Counts from the last list page, when known. */
   totalLocal?: number;
   totalOther?: number;
+  /**
+   * An exchange-only domain (R1.8): every record is another exchange's copy, so
+   * only "Other exchanges" is shown, selected, and it cannot be changed or
+   * cleared. It does not count as an applied filter.
+   */
+  locked?: boolean;
 }
 
 interface ChipProps {
@@ -136,11 +142,11 @@ export function BrowseFiltersPanel({
     0,
   );
 
-  const activeCount = enumActiveCount + (source?.value ? 1 : 0);
+  const activeCount = enumActiveCount + (source?.value && !source.locked ? 1 : 0);
 
   const handleClearAll = () => {
     onFieldsChange({});
-    source?.onChange(undefined);
+    if (!source?.locked) source?.onChange(undefined);
   };
 
   // One choice at a time; choosing the selected one again clears it (both).
@@ -239,15 +245,19 @@ export function BrowseFiltersPanel({
       <div className="max-h-[75dvh] space-y-5 overflow-y-auto px-4 py-4">
         {source && (
           <FilterGroup title={t('filters.source', 'Source')}>
-            <Chip
-              label={withCount(t('filters.source_local', 'This network'), source.totalLocal)}
-              selected={source.value === 'local'}
-              onToggle={() => toggleSource('local')}
-            />
+            {!source.locked && (
+              <Chip
+                label={withCount(t('filters.source_local', 'This network'), source.totalLocal)}
+                selected={source.value === 'local'}
+                onToggle={() => toggleSource('local')}
+              />
+            )}
             <Chip
               label={withCount(t('filters.source_other', 'Other exchanges'), source.totalOther)}
-              selected={source.value === 'other'}
-              onToggle={() => toggleSource('other')}
+              selected={source.locked || source.value === 'other'}
+              onToggle={() => {
+                if (!source.locked) toggleSource('other');
+              }}
               icon={<Globe className="mr-1 size-3" aria-hidden="true" />}
             />
           </FilterGroup>

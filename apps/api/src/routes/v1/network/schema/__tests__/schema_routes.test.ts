@@ -250,6 +250,24 @@ describe('fetch_schemas (GET /schemas)', () => {
     expect(reply.body).toEqual([SCHEMAS[1]]);
   });
 
+  it('marks each domain item schema served or not by SERVED_DOMAINS, leaving other entries unchanged (R1.8 D8)', async () => {
+    const networkConfig = { kind: 'network_config', network: 'yellow_dot', schema_url: undefined };
+    getConfiguredNetworkSchemas.mockResolvedValueOnce([
+      { kind: 'domain_item_schema', network: 'yellow_dot', domain: 'student', item_type: 'profile_1.0' },
+      { kind: 'domain_item_schema', network: 'yellow_dot', domain: 'mentor', item_type: 'profile_1.0' },
+      networkConfig,
+    ]);
+    const route = await loadRoute(fetch_schemas);
+
+    const reply = await call(route, { query: {} });
+
+    expect(reply.body).toEqual([
+      { kind: 'domain_item_schema', network: 'yellow_dot', domain: 'student', item_type: 'profile_1.0', served: true },
+      { kind: 'domain_item_schema', network: 'yellow_dot', domain: 'mentor', item_type: 'profile_1.0', served: false },
+      networkConfig,
+    ]);
+  });
+
   it('returns an empty list when nothing matches (never 404)', async () => {
     const route = await loadRoute(fetch_schemas);
 

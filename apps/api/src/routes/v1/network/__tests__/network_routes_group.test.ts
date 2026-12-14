@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 // Covers two network-group route modules with one shared dependency graph:
@@ -228,13 +228,17 @@ vi.mock('@/utils/served_domain_guard', () => ({
   replyForUnservedDomain: pass(replyForUnservedDomain),
 }));
 
-const { exchangeCopyFetchFor, isExchangeAdapterCaller } = vi.hoisted(() => ({
+const { exchangeCopyFetchFor, isExchangeAdapterCaller, isExchangeOnlyDomain, exchangeCopiesFor } = vi.hoisted(() => ({
   exchangeCopyFetchFor: vi.fn(async (_network: string, _domain: string) => undefined as unknown),
   isExchangeAdapterCaller: vi.fn(async () => false),
+  isExchangeOnlyDomain: vi.fn(async (_network: string, _domain: string) => false),
+  exchangeCopiesFor: vi.fn(async (_network: string, _options?: unknown) => undefined as unknown),
 }));
 
 vi.mock('@/utils/exchange_copies', () => ({
   exchangeCopyFetchFor: (network: string, domain: string) => exchangeCopyFetchFor(network, domain),
+  isExchangeOnlyDomain: (network: string, domain: string) => isExchangeOnlyDomain(network, domain),
+  exchangeCopiesFor: (network: string, options?: unknown) => exchangeCopiesFor(network, options),
 }));
 
 vi.mock('@/utils/exchange_adapter_caller', () => ({
@@ -1035,6 +1039,45 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       exchangeCopyFetchFor.mockResolvedValue(copies);
       isExchangeAdapterCaller.mockResolvedValue(true);
       const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
+      expect(reply.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('an exchange-only domain (R1.8)', () => {
+    const copies = { configured_networks: ['blue_dot'], only: true };
+
+    beforeEach(() => {
+      isExchangeOnlyDomain.mockReset();
+      isExchangeOnlyDomain.mockResolvedValue(true);
+      exchangeCopiesFor.mockReset();
+      exchangeCopiesFor.mockResolvedValue(copies);
+      isExchangeAdapterCaller.mockReset();
+      isExchangeAdapterCaller.mockResolvedValue(false);
+      fetchLocalItems.mockReset();
+    });
+
+    afterEach(() => {
+      isExchangeOnlyDomain.mockResolvedValue(false);
+    });
+
+    it('reads copies only from this instance, never other instances of the network', async () => {
+      fetchLocalItems.mockResolvedValue({
+        meta: { total: 1, limit: 10, offset: 0 },
+        items: [{ item_id: 'c1', item_network: 'exchange-b.local', created_by: 'system' }],
+      } as never);
+
+      const reply = await call(routeFor('/item/fetch').handler, { query: { ...query, item_id: 'c1' } });
+
+      expect(reply.statusCode).toBe(200);
+      expect(exchangeCopiesFor).toHaveBeenCalledWith('blue_dot', { only: true });
+      expect(fetchLocalItems.mock.calls[0][0]).toMatchObject({ item_id: 'c1', exchange_copies: copies });
+      expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
+    });
+
+    it('403 for the Exchange Adapter (T21)', async () => {
+      isExchangeAdapterCaller.mockResolvedValue(true);
+      const reply = await call(routeFor('/item/fetch').handler, { query });
       expect(reply.statusCode).toBe(403);
       expect(fetchLocalItems).not.toHaveBeenCalled();
     });

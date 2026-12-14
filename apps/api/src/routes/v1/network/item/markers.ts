@@ -10,7 +10,7 @@ import {
   replyForUnservedDomain,
 } from '@/utils/served_domain_guard';
 import { fetchLocalItems, fetchLocalMarkers } from '@/utils/item_fetch_runtime';
-import { exchangeCopiesFor } from '@/utils/exchange_copies';
+import { exchangeCopiesFor, isExchangeOnlyDomain } from '@/utils/exchange_copies';
 import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
 import { getNetworkConfigById, getNetworkConfigs } from '@/network_configs';
 import { fetchMarkersAcrossInstances } from '@/utils/inter_instance_fetch';
@@ -130,7 +130,10 @@ const fetch_network_markers_handler = async (
     // Other exchanges' records come from signals-search /v2/discover,
     // alongside this network's own markers (R1.5 T13). `exchange_scope` keeps
     // own markers only (`local`) or copies only (`other`) (R1.5 T24).
-    const scope = request.query.exchange_scope ?? 'all';
+    // An exchange-only domain (R1.8) shows copies only: no own markers and no
+    // fan-out to other instances of the network.
+    const exchangeOnly = await isExchangeOnlyDomain(item_network, item_domain);
+    const scope = exchangeOnly ? 'other' : request.query.exchange_scope ?? 'all';
     const copiesPromise = scope === 'local'
       ? Promise.resolve([])
       : fetchExchangeCopyMarkers(request, networkConfig);

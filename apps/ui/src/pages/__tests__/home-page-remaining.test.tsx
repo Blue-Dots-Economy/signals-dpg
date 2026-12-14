@@ -297,6 +297,8 @@ const state = {
   detail: { item: null as Item | null, isLoading: false },
   /** `exchangeNetworkId` from the auth config (R1.5 T24). */
   exchangeNetworkId: null as string | null,
+  /** `exchangeOnlyDomains` from the auth config (R1.8). */
+  exchangeOnlyDomains: [] as string[],
   /** The `exchangeScope` each `useMapMarkers` call received. */
   markersScopes: [] as Array<string | undefined>,
   /** Network and item reference each `useItemDetail` call asked for. */
@@ -457,7 +459,7 @@ vi.mock('@/hooks/use-map-markers', () => ({
 
 vi.mock('@/hooks/use-auth-config', () => ({
   useAuthConfig: () => ({
-    config: { exchangeNetworkId: state.exchangeNetworkId },
+    config: { exchangeNetworkId: state.exchangeNetworkId, exchangeOnlyDomains: state.exchangeOnlyDomains },
     isLoading: false,
     isKeycloakLogin: false,
   }),
@@ -791,6 +793,7 @@ beforeEach(() => {
   state.detail = { item: null, isLoading: false };
   state.detailCalls = [];
   state.exchangeNetworkId = null;
+  state.exchangeOnlyDomains = [];
   state.markersScopes = [];
   state.labelData = {};
   state.consentConfig = null;
@@ -903,6 +906,15 @@ describe('HomePage — SOURCE filter (R1.5 T24)', () => {
     renderHome('/?view=map&source=other');
     await user.click(screen.getAllByRole('button', { name: 'report viewport' }).at(-1)!);
     await waitFor(() => expect(state.markersScopes.at(-1)).toBe('other'));
+  });
+
+  it('asks for other exchanges\' copies only in an exchange-only domain, whatever ?source says (R1.8)', async () => {
+    signedInSeeker();
+    state.exchangeNetworkId = 'blue_dot';
+    state.exchangeOnlyDomains = ['provider'];
+    renderHome('/?view=list&domain=provider&source=local');
+
+    await waitFor(() => expect(browseOptsFor('provider')?.exchangeScope).toBe('other'));
   });
 
   it('ignores ?source where the exchange layer is off', async () => {

@@ -15,7 +15,7 @@ import {
   fetchLocalItems,
 } from '@/utils/item_fetch_runtime';
 import { getNetworkConfigs } from '@/network_configs';
-import { exchangeCopyFetchFor } from '@/utils/exchange_copies';
+import { exchangeCopiesFor, exchangeCopyFetchFor, isExchangeOnlyDomain } from '@/utils/exchange_copies';
 import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
 import { fetchItemsAcrossInstances } from '@/utils/inter_instance_fetch';
 import { peer_instance_guard } from '@/middleware/peer_instance_guard';
@@ -150,6 +150,36 @@ const fetch_network_item_handler = async (
     }
     if (!domainExists) {
       return await replyForUnservedDomain(reply, item_network, item_domain);
+    }
+
+    // An exchange-only domain (R1.8) holds copies of other exchanges' records
+    // only: read from this instance, never fanned out to other instances of the
+    // network; never for the Exchange Adapter (R1.5 T21).
+    if (await isExchangeOnlyDomain(item_network, item_domain)) {
+      const copies = await exchangeCopiesFor(item_network, { only: true });
+      if (!copies || (await isExchangeAdapterCaller(request))) {
+        return await replyForUnservedDomain(reply, item_network, item_domain);
+      }
+      const local = await fetchLocalItems({
+        item_id,
+        item_network,
+        item_type,
+        item_domain,
+        item_instance_url,
+        item_schema_url,
+        item_state,
+        item_latitude,
+        item_longitude,
+        radius_meters,
+        limit,
+        offset,
+        lifecycle_filter: 'live_only',
+        exchange_copies: copies,
+      });
+      return reply.code(200).send({
+        ...local,
+        meta: { ...local.meta, partial: false, unavailable_instances: [] },
+      });
     }
 
     const result = await fetchItemsAcrossInstances({

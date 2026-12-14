@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -186,6 +186,9 @@ vi.mock('@/contexts/auth-context', () => ({
     signOut: vi.fn(),
   }),
 }));
+
+let authConfigResult: { config?: { exchangeOnlyDomains?: string[] }; isLoading: boolean } = { isLoading: false };
+vi.mock('@/hooks/use-auth-config', () => ({ useAuthConfig: () => authConfigResult }));
 
 vi.mock('@/lib/served-binding', async (orig) => ({
   ...(await orig<typeof import('@/lib/served-binding')>()),
@@ -451,5 +454,42 @@ describe('ProfileFormPage edit with no changes', () => {
 
     await waitFor(() => expect(updateItemMock).toHaveBeenCalled());
     expect(toastMock.info).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileFormPage domain picker and exchange-only domains (R1.8)', () => {
+  const PROVIDER_DOMAIN = { ...SEEKER_DOMAIN, id: 'provider', description: 'Job provider' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentNetwork = buildNetwork([SEEKER_DOMAIN, PROVIDER_DOMAIN]);
+    // No served scope on the web app: every network domain would be offered.
+    getServedScope.mockReturnValue(null);
+    navigateMock.mockReset();
+    paramsMock = {};
+    editItemResult = { data: null, isSuccess: false, isError: false, error: null };
+    getU18StatusMock.mockResolvedValue({ isMinor: false });
+    consentConfigResult = { config: null, isLoading: false };
+  });
+
+  afterEach(() => {
+    authConfigResult = { isLoading: false };
+  });
+
+  it('offers both domains without the exchange layer', async () => {
+    await renderPage('/profile/new');
+
+    await screen.findByTestId('shell');
+    expect(screen.getByText('Job provider')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create profile/i })).not.toBeInTheDocument();
+  });
+
+  it('never offers an exchange-only domain: the one served domain is chosen directly', async () => {
+    authConfigResult = { config: { exchangeOnlyDomains: ['provider'] }, isLoading: false };
+
+    await renderPage('/profile/new');
+
+    expect(await screen.findByRole('button', { name: /create profile/i })).toBeInTheDocument();
+    expect(screen.queryByText('Job provider')).not.toBeInTheDocument();
   });
 });

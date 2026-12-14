@@ -31,8 +31,9 @@ const OTHER_ITEM_TYPE = 'profile_2.0';
 // fetch_local_markers_handler must not let this throw unhandled).
 const UNKNOWN_NET = 'unknown_network';
 
+const { servedMock } = vi.hoisted(() => ({ servedMock: vi.fn(() => true) }));
 vi.mock('@/utils/served_domain_guard', () => ({
-  isServedDomainBinding: () => true,
+  isServedDomainBinding: () => servedMock(),
   replyForUnservedDomain: vi.fn(),
 }));
 
@@ -344,6 +345,22 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
   });
 
   const BBOX = { min_lat: '10', min_lng: '70', max_lat: '20', max_lng: '80' };
+
+  it('shows copies only for an exchange-only domain: no own markers, no fan-out (R1.8)', async () => {
+    servedMock.mockReturnValue(false);
+    searchCfg.exchange_network_id = NET;
+    try {
+      const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX }) });
+
+      expect(res.statusCode).toBe(200);
+      expect(fetchMarkersAcrossInstancesMock).not.toHaveBeenCalled();
+      const body = JSON.parse(res.body);
+      expect(body.markers.map((m: { item_id: string }) => m.item_id)).toEqual([COPY_ID]);
+      expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'other' });
+    } finally {
+      servedMock.mockReturnValue(true);
+    }
+  });
 
   it('adds copies after own markers, tagged and carrying their public fields', async () => {
     const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX }) });

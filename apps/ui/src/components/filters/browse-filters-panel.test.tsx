@@ -117,6 +117,17 @@ describe('BrowseFiltersPanel — SOURCE group (R1.5 T24)', () => {
     expect(onChange).toHaveBeenLastCalledWith(undefined);
   });
 
+  it('for an exchange-only domain offers only Other exchanges, selected and fixed (R1.8)', async () => {
+    const onChange = vi.fn();
+    const user = await openPanel({ value: 'other', onChange, totalOther: 3, locked: true });
+
+    const other = await screen.findByRole('button', { name: /other exchanges \(3\)/i });
+    expect(other).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /this network/i })).not.toBeInTheDocument();
+    await user.click(other);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('has no SOURCE group without the exchange layer', async () => {
     await openPanel(undefined);
     expect(screen.queryByRole('button', { name: /other exchanges/i })).not.toBeInTheDocument();

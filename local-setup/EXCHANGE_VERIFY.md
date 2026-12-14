@@ -675,6 +675,60 @@ curl -s -X POST localhost:8093/crawl/sync -H 'Content-Type: application/json' -d
 
 Expected: the seeker pack's log line shows `deleted=1`; B holds no seeker copy of A.
 
+## One domain per exchange (R1.8)
+
+Steps 25–27 run A as a seeker-only exchange and B as a provider-only exchange.
+A's seekers see B's job postings as copies: a domain A does not serve but that
+belongs to its exchange network is *exchange-only* (copies only, read-only).
+
+## 25. Serve one domain per stack
+
+Add `SERVED_DOMAINS=blue_dot/seeker` to `.env` (A) and
+`SERVED_DOMAINS=blue_dot/provider` to `stack-b.env` (B), then recreate both
+APIs and publish again:
+
+```bash
+docker compose -f docker-compose.exchange.yml up -d --no-deps --force-recreate signals-api
+B up -d --no-deps --force-recreate signals-api
+HA publish      # the seeker pack only
+HB publish      # the provider pack only
+curl -s localhost:2742/api/v1/auth/config | python3 -c 'import json,sys; print(json.load(sys.stdin)["exchangeOnlyDomains"])'   # ['provider']
+```
+
+## 26. One-way agreement: B's postings to A
+
+```bash
+HB suspend --network-id exchange-a.local --direction source       # B stops copying from A
+curl -s -X DELETE localhost:3101/v1/exchanges/exchange-a.local/records -H "x-api-key: $B_KEY"   # A's copies on B
+HA suspend --network-id exchange-b.local --direction requester    # B may no longer copy from A
+HA admit --network-id exchange-b.local --direction source --schema-packs all
+HB admit --network-id exchange-a.local --direction requester --schema-packs all
+curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
+```
+
+Expected: `HA list` shows B as `source`, `HB list` shows A as `requester`;
+A's adapter log shows `exchange synced … provider … accepted=` or `unchanged=`
+for B's live postings. A's embedding server must run to index them.
+
+## 27. A's Providers tab
+
+```bash
+curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: application/json' \
+  -d '{"item_network":"blue_dot","item_domain":"provider","item_type":"job_posting_1.0","limit":20,"offset":0}' \
+  | python3 -m json.tool
+```
+
+| Check | Expected |
+|---|---|
+| Items | B's postings only, `item_network: exchange-b.local`, `created_by: system` |
+| `meta` | `totalLocal: 0`, `totalOther`: the copies |
+| The same with `"exchange_scope":"local"` | Still copies only |
+| A's portal (http://localhost:5173), Providers tab | B's postings with the globe icon, no actions; Source shows only "Other exchanges (n)" |
+| Creating a job posting on A | Refused: A does not serve provider |
+
+To go back to both domains on both stacks, remove the two `SERVED_DOMAINS`
+lines, recreate both APIs, publish again and admit both directions (step 6).
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |

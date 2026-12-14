@@ -12,7 +12,7 @@
  * `discover.integration.test.ts` (real network config); this file proves the
  * direct-mapping/order/error-passthrough behavior fast and unconditionally.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -24,10 +24,16 @@ const NET = 'blue_dot';
 const DOMAIN = 'seeker';
 const ITEM_TYPE = 'profile_1.0';
 
-vi.mock('@/utils/served_domain_guard', () => ({
-  isServedDomainBinding: () => true,
-  replyForUnservedDomain: vi.fn(),
+const { servedMock, unservedReplyMock, fetchLocalItemsMock } = vi.hoisted(() => ({
+  servedMock: vi.fn(() => true),
+  unservedReplyMock: vi.fn(),
+  fetchLocalItemsMock: vi.fn(),
 }));
+vi.mock('@/utils/served_domain_guard', () => ({
+  isServedDomainBinding: () => servedMock(),
+  replyForUnservedDomain: unservedReplyMock,
+}));
+vi.mock('@/utils/item_fetch_runtime', () => ({ fetchLocalItems: fetchLocalItemsMock }));
 
 // Mutable so individual tests can flip SIGNALS_SEARCH_DISTANCE_METERS
 // on/off (#394) — mirrors the mutation pattern in
@@ -88,6 +94,7 @@ vi.mock('@/utils/exchange_adapter_caller', () => ({ isExchangeAdapterCaller: isA
 import { discover, resolveDiscoverSort } from '../discover.js';
 import { SignalsSearchError } from '@/services/signals_search_client';
 import { signalsSearchConfig } from '@/config';
+import { getNetworkConfigs } from '@/network_configs';
 
 function buildApp(): FastifyInstance {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();
@@ -2004,5 +2011,96 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
     const body = res.json() as { meta: { source: string }; items: Array<Record<string, unknown>> };
     expect(body.meta.source).toBe('native_fallback');
     expect(body.items[0].item_network).toBe(FULL_ITEM_A.item_network);
+  });
+});
+
+describe('discover for an exchange-only domain (R1.8)', () => {
+  let app: FastifyInstance;
+  const config = signalsSearchConfig as { exchange_network_id?: string };
+  const copy = {
+    ...FULL_ITEM_A,
+    item_id: '44444444-4444-4444-8444-444444444444',
+    item_network: 'exchange-b.local',
+    created_by: 'system',
+  };
+
+  beforeEach(() => {
+    searchSignalsMock.mockReset();
+    fetchItemsAcrossInstancesMock.mockReset();
+    fetchLocalItemsMock.mockReset();
+    unservedReplyMock.mockReset();
+    unservedReplyMock.mockImplementation(async (reply: { code: (n: number) => { send: (b: unknown) => unknown } }) =>
+      reply.code(403).send({ error: 'UNSERVED_DOMAIN_BINDING' }));
+    isAdapterCallerMock.mockReset();
+    isAdapterCallerMock.mockResolvedValue(false);
+    servedMock.mockReturnValue(false);
+    config.exchange_network_id = NET;
+    vi.mocked(getNetworkConfigs).mockResolvedValue([{ id: NET, domains: [{ id: DOMAIN }] }] as never);
+    app = buildApp();
+  });
+
+  afterEach(() => {
+    servedMock.mockReturnValue(true);
+    delete config.exchange_network_id;
+    vi.mocked(getNetworkConfigs).mockResolvedValue([{ id: NET }] as never);
+  });
+
+  const discoverOnce = (headers: Record<string, string> = {}) =>
+    app.inject({ method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody({ exchange_scope: 'local' }), headers });
+
+  it('serves copies only: exchangeScope forced to other, whatever the request asked', async () => {
+    searchSignalsMock.mockResolvedValueOnce({ items: [copy], meta: { total: 1, limit: 20, offset: 0, sort_applied: 'newest' } });
+
+    const res = await discoverOnce();
+
+    expect(res.statusCode).toBe(200);
+    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'other' });
+    expect((res.json() as { items: Array<{ item_network: string }> }).items[0].item_network).toBe('exchange-b.local');
+  });
+
+  it('reports no local records for an exchange-only domain, whatever signals-search counted', async () => {
+    // signals-search counts unserved rows still in items (e.g. records from
+    // before the domain stopped being served); this instance serves none.
+    searchSignalsMock.mockResolvedValueOnce({
+      items: [copy], meta: { total: 1, limit: 20, offset: 0, sort_applied: 'newest', totalLocal: 3, totalOther: 1 },
+    });
+
+    const res = await discoverOnce();
+
+    expect((res.json() as { meta: { totalLocal: number; totalOther: number } }).meta).toMatchObject({ totalLocal: 0, totalOther: 1 });
+  });
+
+  it('fallback reads this instance\'s copies only, never other instances of the network', async () => {
+    searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
+    fetchLocalItemsMock.mockResolvedValueOnce({
+      items: [{ ...copy, created_at: new Date(copy.created_at), updated_at: new Date(copy.updated_at) }],
+      meta: { total: 1, limit: 20, offset: 0 },
+    });
+
+    const res = await discoverOnce();
+
+    expect(res.statusCode).toBe(200);
+    expect(fetchItemsAcrossInstancesMock).not.toHaveBeenCalled();
+    expect(fetchLocalItemsMock.mock.calls[0][0].exchange_copies).toEqual({ configured_networks: [NET], only: true });
+    expect((res.json() as { meta: { source: string } }).meta.source).toBe('native_fallback');
+  });
+
+  it('gives the Exchange Adapter nothing: it may only receive this exchange\'s own records (R1.5 T21)', async () => {
+    isAdapterCallerMock.mockResolvedValue(true);
+
+    const res = await discoverOnce();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ meta: { total: 0 }, items: [] });
+    expect(searchSignalsMock).not.toHaveBeenCalled();
+  });
+
+  it('still refuses an unserved domain when the exchange layer is off', async () => {
+    delete config.exchange_network_id;
+
+    const res = await discoverOnce();
+
+    expect(res.statusCode).toBe(403);
+    expect(searchSignalsMock).not.toHaveBeenCalled();
   });
 });

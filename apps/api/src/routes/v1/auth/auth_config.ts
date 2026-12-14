@@ -1,6 +1,7 @@
 import z from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { apiConfig, authConfig, keycloakConfig, signalsSearchConfig } from '@/config';
+import { exchangeOnlyDomains } from '@/utils/exchange_copies';
 
 const KeycloakPublicConfig = z.object({
   /** Browser-facing Keycloak base URL. */
@@ -31,6 +32,9 @@ const AuthConfigResponse = z.object({
    * UI shows the Source filter for this network only (R1.5 T24).
    */
   exchangeNetworkId: z.string().nullable(),
+  // Domains of the exchange network this instance does not serve: their
+  // records are copies from other exchanges only (R1.8 R8-6).
+  exchangeOnlyDomains: z.array(z.string()),
 });
 
 /**
@@ -66,6 +70,7 @@ export const auth_config: FastifyPluginAsyncZod = async function (fastify) {
             : null,
         minorBulkActionsEnabled: apiConfig.minor_bulk_actions_enabled,
         exchangeNetworkId: signalsSearchConfig.exchange_network_id || null,
+        exchangeOnlyDomains: await exchangeOnlyDomains(),
       });
     },
   });

@@ -692,7 +692,13 @@ export function HomePage() {
   // records (the API's EXCHANGE_NETWORK_ID); elsewhere `?source` is ignored.
   const { config: authConfigForSource } = useAuthConfig();
   const sourceAvailable = !!network && authConfigForSource?.exchangeNetworkId === network.id;
-  const exchangeScope = sourceAvailable ? sourceParam : undefined;
+  // An exchange-only domain (R1.8) holds other exchanges' copies only: the
+  // list asks for them and the SOURCE group is fixed to "Other exchanges".
+  const sourceLocked =
+    sourceAvailable &&
+    selectedDomain !== null &&
+    (authConfigForSource?.exchangeOnlyDomains ?? []).includes(selectedDomain);
+  const exchangeScope = sourceAvailable ? (sourceLocked ? 'other' : sourceParam) : undefined;
   const handleSourceChange = React.useCallback((next: 'local' | 'other' | undefined) => {
     setSourceParam(next);
     setSearchParams((prev) => {
@@ -1077,7 +1083,9 @@ export function HomePage() {
     mapViewport,
     activeFieldFilters,
     search,
-    exchangeScope,
+    // The map may show several domains: it keeps the user's choice, and the
+    // API serves an exchange-only domain as copies only whatever is asked (R1.8).
+    sourceAvailable ? sourceParam : undefined,
   );
 
   // Per-target-domain profile anchor: `anchorItemIdForTarget` consults the
@@ -1512,7 +1520,7 @@ export function HomePage() {
     fieldLabels: facetFieldLabels,
     area,
     setArea,
-    source: exchangeScope
+    source: exchangeScope && !sourceLocked
       ? {
           label: exchangeScope === 'local'
             ? t('filters.source_local', 'This network')
@@ -2027,6 +2035,7 @@ export function HomePage() {
         onChange: handleSourceChange,
         totalLocal: singleDomainList.totalLocal,
         totalOther: singleDomainList.totalOther,
+        locked: sourceLocked,
       }
     : undefined;
 

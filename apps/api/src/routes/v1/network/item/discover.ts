@@ -23,7 +23,8 @@ import {
 } from '@/services/signals_search_client';
 import { fetchItemsAcrossInstances } from '@/utils/inter_instance_fetch';
 import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
-import { exchangeCopiesFor } from '@/utils/exchange_copies';
+import { exchangeCopiesFor, isExchangeOnlyDomain } from '@/utils/exchange_copies';
+import { fetchLocalItems, type ItemFetchFilters } from '@/utils/item_fetch_runtime';
 import { signalsSearchConfig } from '@/config';
 
 // Mirrors signals-search's default `s_dwithin` radius. Used only to report
@@ -207,10 +208,13 @@ function buildSearchInput(input: {
 }
 
 /** signals-search's counts of this network's records and copies, for the
- *  Source filter (R1.5 T24). Absent when the exchange layer is off. */
-function exchangeTotals(meta: { totalLocal?: number; totalOther?: number }) {
+ *  Source filter (R1.5 T24). Absent when the exchange layer is off. An
+ *  exchange-only domain (R1.8) has no local records here: rows signals-search
+ *  still counts (e.g. from before the domain stopped being served) are not
+ *  reported. */
+function exchangeTotals(meta: { totalLocal?: number; totalOther?: number }, exchangeOnly = false) {
   return meta.totalLocal !== undefined && meta.totalOther !== undefined
-    ? { totalLocal: meta.totalLocal, totalOther: meta.totalOther }
+    ? { totalLocal: exchangeOnly ? 0 : meta.totalLocal, totalOther: meta.totalOther }
     : {};
 }
 
@@ -275,7 +279,11 @@ const discover_items_handler = async (
 ) => {
   const body = request.body;
 
-  if (!isServedDomainBinding(body.item_network, body.item_domain)) {
+  // An exchange-only domain (R1.8) is browsable as copies of other exchanges'
+  // records only; any other unserved domain is refused.
+  const served = isServedDomainBinding(body.item_network, body.item_domain);
+  const exchangeOnly = !served && (await isExchangeOnlyDomain(body.item_network, body.item_domain));
+  if (!served && !exchangeOnly) {
     return await replyForUnservedDomain(reply, body.item_network, body.item_domain);
   }
 
@@ -287,6 +295,22 @@ const discover_items_handler = async (
     const adapterCaller = await isExchangeAdapterCaller(request);
     const ownOnly = <T extends { item_network: string }>(items: T[]): T[] =>
       adapterCaller ? items.filter((item) => item.item_network === body.item_network) : items;
+
+    // An exchange-only domain holds no records of this exchange, so the
+    // Adapter, which may only receive this exchange's own records, gets none.
+    if (exchangeOnly && adapterCaller) {
+      return reply.code(200).send({
+        meta: {
+          total: 0,
+          limit: body.limit,
+          offset: body.offset,
+          source: 'signals_search' as const,
+          degraded: false,
+          anchor_applied: false,
+        },
+        items: [],
+      });
+    }
 
     // Validate item_type up front: an unknown one otherwise throws inside
     // resolveAllowedFacetFilters and becomes a 500 that logs the client's body
@@ -356,7 +380,9 @@ const discover_items_handler = async (
       // The Adapter always gets this exchange's own records (T21).
       ...(adapterCaller
         ? { exchangeScope: 'local' as const }
-        : body.exchange_scope ? { exchangeScope: body.exchange_scope } : {}),
+        : exchangeOnly
+          ? { exchangeScope: 'other' as const }
+          : body.exchange_scope ? { exchangeScope: body.exchange_scope } : {}),
     };
 
     // Native fallback for a timeout, a non-2xx/invalid response, or an
@@ -380,13 +406,12 @@ const discover_items_handler = async (
       // Copies of other exchanges' records, by the /v2/discover rule, when this
       // exchange's network is browsed (EXCHANGE_NETWORK_ID).
       // `exchange_scope` picks local records, copies or both (R1.5 T24).
-      const scope = adapterCaller ? 'local' : body.exchange_scope ?? 'all';
+      // An exchange-only domain is copies only (R1.8).
+      const scope = adapterCaller ? 'local' : exchangeOnly ? 'other' : body.exchange_scope ?? 'all';
       const exchangeCopies = scope === 'local'
         ? undefined
         : await exchangeCopiesFor(body.item_network, scope === 'other' ? { only: true } : undefined);
-      const nativeResult = await fetchItemsAcrossInstances({
-        networkConfig,
-        filters: {
+      const nativeFilters: ItemFetchFilters = {
           ...(exchangeCopies ? { exchange_copies: exchangeCopies } : {}),
           item_network: body.item_network,
           item_domain: body.item_domain,
@@ -411,9 +436,14 @@ const discover_items_handler = async (
                 ),
               }
             : undefined,
-        },
-        log: request.log,
-      });
+      };
+      // An exchange-only domain reads this instance's copies only: no local
+      // records of its own and no fan-out to other instances of the network.
+      const nativeResult = exchangeOnly
+        ? exchangeCopies
+          ? await fetchLocalItems(nativeFilters, request.log)
+          : { meta: { total: 0, limit: body.limit, offset: body.offset }, items: [] }
+        : await fetchItemsAcrossInstances({ networkConfig, filters: nativeFilters, log: request.log });
 
       const items = ownOnly(nativeResult.items.map(mapNativeItemToDiscoverItem));
 
@@ -460,7 +490,7 @@ const discover_items_handler = async (
           limit: searchResult.meta.limit,
           offset: searchResult.meta.offset,
           source: 'signals_search' as const,
-          ...exchangeTotals(searchResult.meta),
+          ...exchangeTotals(searchResult.meta, exchangeOnly),
           degraded: false,
           distance_meters: effectiveDistanceMeters,
           // Reached only when signals-search did NOT reject the anchor, so an
@@ -516,7 +546,7 @@ const discover_items_handler = async (
               limit: retryResult.meta.limit,
               offset: retryResult.meta.offset,
               source: 'signals_search' as const,
-              ...exchangeTotals(retryResult.meta),
+              ...exchangeTotals(retryResult.meta, exchangeOnly),
               degraded: false,
               distance_meters: effectiveDistanceMeters,
               // The only way the caller can tell the anchor was dropped.

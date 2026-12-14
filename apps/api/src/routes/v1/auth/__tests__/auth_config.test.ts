@@ -27,6 +27,9 @@ const mockKeycloakConfig = {
 const mockApiConfig = { minor_bulk_actions_enabled: true };
 const mockSignalsSearchConfig: { exchange_network_id?: string } = {};
 
+const { exchangeOnlyDomainsMock } = vi.hoisted(() => ({ exchangeOnlyDomainsMock: vi.fn(async () => [] as string[]) }));
+vi.mock('@/utils/exchange_copies', () => ({ exchangeOnlyDomains: () => exchangeOnlyDomainsMock() }));
+
 vi.mock('@/config', () => ({
   apiConfig: mockApiConfig,
   signalsSearchConfig: mockSignalsSearchConfig,
@@ -102,6 +105,13 @@ describe('GET /api/v1/auth/config', () => {
     mockSignalsSearchConfig.exchange_network_id = 'blue_dot';
     expect((await get()).json().exchangeNetworkId).toBe('blue_dot');
     delete mockSignalsSearchConfig.exchange_network_id;
+  });
+
+  it('lists the exchange-only domains, or none (R1.8 R8-6)', async () => {
+    exchangeOnlyDomainsMock.mockResolvedValueOnce([]);
+    expect((await get()).json().exchangeOnlyDomains).toEqual([]);
+    exchangeOnlyDomainsMock.mockResolvedValueOnce(['provider']);
+    expect((await get()).json().exchangeOnlyDomains).toEqual(['provider']);
   });
 
   it('withholds Keycloak details when the mode is on but no URL is configured', async () => {

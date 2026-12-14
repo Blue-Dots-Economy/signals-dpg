@@ -1,17 +1,58 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { config, getNetworkConfigs } = vi.hoisted(() => ({
+const { config, getNetworkConfigs, served } = vi.hoisted(() => ({
   config: { exchange_network_id: undefined as string | undefined },
   getNetworkConfigs: vi.fn(),
+  served: new Set<string>(),
 }));
 
 vi.mock('@/config', () => ({ signalsSearchConfig: config }));
 vi.mock('@/network_configs', () => ({ getNetworkConfigs: () => getNetworkConfigs() }));
+// SERVED_DOMAINS, as the write routes check it.
+vi.mock('@/utils/served_domain_guard', () => ({
+  isServedDomainBinding: (network: string, domain: string) => served.has(`${network}/${domain}`),
+}));
 
-import { exchangeCopiesFor, exchangeCopyFetchFor } from '../exchange_copies';
+import { exchangeCopiesFor, exchangeCopyFetchFor, exchangeOnlyDomains, isExchangeOnlyDomain } from '../exchange_copies';
+import { isServedDomainBinding } from '@/utils/served_domain_guard';
+
+describe('isExchangeOnlyDomain and exchangeOnlyDomains (R1.8 R8-1)', () => {
+  beforeEach(() => {
+    config.exchange_network_id = 'blue_dot';
+    served.clear();
+    served.add('blue_dot/seeker');
+    getNetworkConfigs.mockResolvedValue([
+      { id: 'blue_dot', domains: [{ id: 'seeker' }, { id: 'provider' }] },
+      { id: 'purple_dot', domains: [{ id: 'mentor' }] },
+    ]);
+  });
+
+  it('is true for an unserved domain of the exchange network', async () => {
+    expect(await isExchangeOnlyDomain('blue_dot', 'provider')).toBe(true);
+    expect(await exchangeOnlyDomains()).toEqual(['provider']);
+  });
+
+  it('is false for a served domain', async () => {
+    expect(await isExchangeOnlyDomain('blue_dot', 'seeker')).toBe(false);
+  });
+
+  it('is false for another network, a domain the network lacks, or without EXCHANGE_NETWORK_ID', async () => {
+    expect(await isExchangeOnlyDomain('purple_dot', 'mentor')).toBe(false);
+    expect(await isExchangeOnlyDomain('blue_dot', 'student')).toBe(false);
+    config.exchange_network_id = undefined;
+    expect(await isExchangeOnlyDomain('blue_dot', 'provider')).toBe(false);
+    expect(await exchangeOnlyDomains()).toEqual([]);
+  });
+
+  it('leaves the served check that writes use unchanged: an exchange-only domain is still not served (R8-3)', async () => {
+    expect(await isExchangeOnlyDomain('blue_dot', 'provider')).toBe(true);
+    expect(isServedDomainBinding('blue_dot', 'provider')).toBe(false);
+  });
+});
 
 describe('exchangeCopiesFor', () => {
   beforeEach(() => {
+    getNetworkConfigs.mockClear();
     config.exchange_network_id = undefined;
     getNetworkConfigs.mockResolvedValue([
       { id: 'blue_dot', domains: [{ id: 'provider' }] },

@@ -197,6 +197,11 @@ export interface AuthConfigResponse {
    * (R1.5 T24). Absent on older APIs.
    */
   exchangeNetworkId?: string | null;
+  /**
+   * Domains of that network this instance does not serve: their records are
+   * copies from other exchanges only (R1.8). Absent on older APIs.
+   */
+  exchangeOnlyDomains?: string[];
 }
 
 export interface SignupResponse {
