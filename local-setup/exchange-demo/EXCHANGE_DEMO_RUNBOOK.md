@@ -1,0 +1,450 @@
+# Blue Dots Exchange demo: bring-up and check guide
+
+Brings up two Blue Dots instances (A and B) on one machine and checks each step,
+from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVIEW.md`.
+
+> Tested on 2026-12-14 on an existing setup; a run from an empty machine has not been done end to end yet.
+
+Every command runs from `signals-dpg/local-setup` unless a step says otherwise,
+in one terminal: the shortcuts defined in step 1 exist only in that shell.
+
+## 0. Prerequisites
+
+| Need | Detail |
+|---|---|
+| Docker Desktop | Memory 12 GB or more. With 8 GB only one embedding server can run at a time (see Troubleshooting). |
+| Tools | `git`, `curl`, `openssl`, `python3` |
+| Registry login | `docker login dhi.io` with a Docker Hub account: needed to build the signals-dpg images |
+| Go (optional) | Only for the mapping dry run; without Go, use the `golang:1.26` image (step 6.6) |
+| Repositories, branch `bluedots-exchange` in each | Cloned side by side: |
+
+```
+<parent>/signals-dpg
+<parent>/signals-search
+<parent>/bluedots-exchange/exchange-adapter
+```
+
+```bash
+cd <parent>/signals-dpg && git checkout bluedots-exchange
+cd <parent>/signals-search && git checkout bluedots-exchange
+cd <parent>/bluedots-exchange/exchange-adapter && git checkout bluedots-exchange
+```
+
+## 1. Configure
+
+### 1.1 Choose three keys
+
+Any values work. These are local demo keys; keep them in this terminal.
+
+```bash
+A_KEY=sk_signals_$(openssl rand -hex 12)        # A's Adapter key (service user exchange-adapter on A)
+B_KEY=sk_signals_$(openssl rand -hex 12)        # B's Adapter key (service user exchange-adapter on B)
+SEARCH_KEY=sk_signals_$(openssl rand -hex 12)   # signals-api's key for signals-search, the same on both stacks
+h() { printf %s "$1" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+echo "A_KEY=$A_KEY"; echo "B_KEY=$B_KEY"; echo "SEARCH_KEY=$SEARCH_KEY"
+```
+
+Write the three values down: the env files below need them.
+
+### 1.2 Stack A: `.env`
+
+```bash
+cp .env.example .env
+```
+
+Add these lines to `.env` (B reads `.env` too, then `stack-b.env` overrides):
+
+```dotenv
+SIGNALS_API_IMAGE=signals-dpg-api:exchange
+SIGNALS_UI_IMAGE=signals-dpg-ui:exchange
+SIGNALS_SEARCH_IMAGE=signals-search:exchange
+SEARCH_PLATFORM=linux/arm64                    # Apple Silicon; leave out on amd64
+SERVED_DOMAINS=blue_dot/seeker
+NETWORK_CONFIG_FILE=./schemas/network.a.json
+EXCHANGE_SIGNALS_SEARCH_API_KEY=<A_KEY>
+```
+
+### 1.3 Stack B: `stack-b.env`
+
+Create `stack-b.env` with:
+
+```dotenv
+STACK_PREFIX=signals-b
+INSTANCE_NAME=signals-b
+TEI_CONTAINER_NAME=signals-b-tei-embeddings
+DATABASE_PORT=5433
+REDIS_PORT=5556
+KEYCLOAK_PORT=8180
+KEYCLOAK_BASE_URL=http://localhost:8180
+MAILPIT_UI_PORT=8026
+API_PORT=2743
+API_BASE_URL=http://localhost:2743
+UI_PORT=3000
+PUBLIC_BASE_URL=http://localhost:3000
+UI_CONFIG_JS=./ui-config.b.js
+ALLOWED_ORIGINS=http://localhost:3000,http://localhost:2743
+SEARCH_API_PORT=3101
+SEARCH_EXCHANGE_ENV_FILE=.env.search.exchange.b
+EXCHANGE_PREFIX=exchange-b
+EXCHANGE_ID=exchange-b.local
+EXCHANGE_NAME=Exchange B
+EXCHANGE_PORT=8093
+EXCHANGE_EDGE_PORT=8444
+EXCHANGE_REGISTRY_PORT=8095
+EXCHANGE_VAULT_PORT=8201
+SERVED_DOMAINS=blue_dot/provider
+NETWORK_CONFIG_FILE=./schemas/network.b.json
+EXCHANGE_SIGNALS_SEARCH_API_KEY=<B_KEY>
+```
+
+### 1.4 Both stacks: `.env.search`
+
+```bash
+cp .env.search.example .env.search
+```
+
+Set these lines (both stacks read this file; each reaches its own search service):
+
+```dotenv
+SIGNALS_SEARCH_URL=http://signals-search-api:3100
+SIGNALS_SEARCH_API_KEY=<SEARCH_KEY>
+EXCHANGE_NETWORK_ID=blue_dot
+```
+
+### 1.5 Search settings per stack
+
+```bash
+cp .env.search.exchange.example .env.search.exchange       # A
+cp .env.search.exchange.example .env.search.exchange.b     # B
+```
+
+| Setting | `.env.search.exchange` (A) | `.env.search.exchange.b` (B) |
+|---|---|---|
+| `EXCHANGE_ENABLED` | `true` | `true` |
+| `EXCHANGE_ID` | `exchange-a.local` | `exchange-b.local` |
+| `EXCHANGE_NETWORK_ID` | `blue_dot` | `blue_dot` |
+| `EXCHANGE_ADAPTER_USER_ID` | Filled in step 5 | Filled in step 5 |
+| `EMBEDDING_TIMEOUT_MS` | `60000` on Apple Silicon | `60000` on Apple Silicon |
+
+### 1.6 Shortcuts
+
+```bash
+B()   { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
+HA()  { docker compose -f docker-compose.exchange.yml run --rm --no-deps -T exchange-handshake "$@"; }
+HB()  { B run --rm --no-deps -T exchange-handshake "$@"; }
+sqlA() { docker exec signals-postgres   sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
+sqlB() { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
+```
+
+**Check:** `type HA HB sqlA sqlB` prints four function definitions.
+
+## 2. Build images
+
+```bash
+cd <parent>/signals-search && docker build -t signals-search:exchange .
+cd <parent>/signals-dpg/local-setup
+docker compose -f docker-compose.exchange.yml build signals-api signals-ui signals-bootstrap exchange-adapter exchange-handshake
+B build signals-bootstrap exchange-handshake
+```
+
+**Check:**
+
+```bash
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -E 'signals-search:exchange|signals-dpg-api:exchange|signals-dpg-ui:exchange|exchange-adapter:dev'
+```
+
+Expected: the four images.
+
+## 3. Start stack A
+
+```bash
+docker network create bluedots-exchanges        # once per machine
+docker volume create bluedots-exchange-tls      # once per machine
+docker compose -f docker-compose.exchange.yml --profile keycloak up -d
+```
+
+On Apple Silicon the registry runs under emulation and takes about a minute.
+
+**Check:**
+
+| Check | Command | Expected |
+|---|---|---|
+| Containers | `docker compose -f docker-compose.exchange.yml ps` | `signals-api` healthy; `exchange-a-adapter`, `exchange-a-edge`, `exchange-a-registry`, `exchange-a-vault` up |
+| API | `curl -s localhost:2742/api/v1/auth/config` | JSON with `"exchangeNetworkId":"blue_dot"` and `"exchangeOnlyDomains":["provider"]` |
+| Adapter | `curl -s localhost:8092/health` | `"service":"bluedots-exchange-adapter"` |
+| Schemas | `curl -s localhost:2742/api/v1/network/schemas \| python3 -c 'import json,sys; print([(e["domain"],e["item_type"],e.get("served")) for e in json.load(sys.stdin) if e.get("kind")=="domain_item_schema"])'` | `[('provider', 'job_posting_1.0', False), ('seeker', 'profile_1.0', True)]` |
+| Portal | http://localhost:5173 | The portal opens |
+
+## 4. Start stack B
+
+```bash
+B --profile keycloak up -d
+```
+
+**Check:**
+
+| Check | Command | Expected |
+|---|---|---|
+| Containers | `B ps` | `signals-b-api` healthy; `exchange-b-*` up |
+| API | `curl -s localhost:2743/api/v1/auth/config` | `"exchangeOnlyDomains":["seeker"]` |
+| Adapter | `curl -s localhost:8093/health` | `"service":"bluedots-exchange-adapter"` |
+| Schemas | The schemas command from step 3 with port `2743` | `[('provider', 'job_posting_2.0', True), ('seeker', 'profile_1.0', False)]` |
+| Portal | http://localhost:3000 | The portal opens |
+
+Both portals run on `localhost` and share cookies: to sign in to both, use two browser profiles or a private window.
+
+## 5. Service users, keys and search
+
+### 5.1 Seed the service users with the keys from step 1
+
+```bash
+docker compose -f docker-compose.exchange.yml run --rm --no-deps \
+  -e EXCHANGE_ADAPTER_API_KEY_HASH=$(h $A_KEY) -e SIGNALS_SEARCH_API_KEY_HASH=$(h $SEARCH_KEY) \
+  signals-bootstrap sh -lc "pnpm --filter api db:seed:services"
+B run --rm --no-deps \
+  -e EXCHANGE_ADAPTER_API_KEY_HASH=$(h $B_KEY) -e SIGNALS_SEARCH_API_KEY_HASH=$(h $SEARCH_KEY) \
+  signals-bootstrap sh -lc "pnpm --filter api db:seed:services"
+```
+
+**Check:** each run lists `exchange-adapter` and `signals-search`. If a line says `apikey: (existing …)`, the stack was seeded before with another key: see Troubleshooting.
+
+### 5.2 Set each stack's Adapter user id
+
+```bash
+sqlA "SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local'"
+sqlB "SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local'"
+```
+
+Put A's id in `.env.search.exchange` and B's id in `.env.search.exchange.b`, as `EXCHANGE_ADAPTER_USER_ID=<id>`.
+
+### 5.3 Start search, and recreate the services that read the keys
+
+```bash
+docker compose -f docker-compose.exchange.yml --profile search up -d
+B --profile search up -d
+docker compose -f docker-compose.exchange.yml up -d --no-deps --force-recreate signals-api exchange-adapter
+B up -d --no-deps --force-recreate signals-api exchange-adapter
+```
+
+**Check:**
+
+| Check | Command | Expected |
+|---|---|---|
+| Search A | `curl -s localhost:3100/ready` | `{"status":"ready"}` |
+| Search B | `curl -s localhost:3101/ready` | `{"status":"ready"}` |
+| Search settings | `docker inspect signals-b-search-api -f '{{range .Config.Env}}{{println .}}{{end}}' \| grep ^EXCHANGE_` (A: `signals-search-api`) | That stack's `EXCHANGE_ID`, `EXCHANGE_ENABLED=true`, `EXCHANGE_NETWORK_ID=blue_dot` |
+| Embedding servers | `docker logs tei-embeddings 2>&1 \| tail -1` (B: `signals-b-tei-embeddings`) | Ends with `Ready` after a few minutes |
+| Search key | `curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:3100/v2/discover -H "x-api-key: $SEARCH_KEY" -H 'content-type: application/json' -d '{"context":{"messageId":"k","networkId":"blue_dot","domain":"seeker","itemType":"profile_1.0"},"message":{"intent":{}}}'` | `200` |
+
+## 6. Handshake
+
+### 6.1 Register each exchange
+
+```bash
+HA register
+HB register
+```
+
+**Check:** `registered exchange-a.local` (B: `exchange-b.local`) and a signing key id. Running it again prints `… is already registered`.
+
+### 6.2 Publish each exchange
+
+```bash
+HA publish --projection-ttl 3600
+HB publish --projection-ttl 3600
+```
+
+Always publish with the same `--projection-ttl` (how long the other exchange keeps a copy, in seconds).
+
+**Check:** each prints `descriptor written at revision <n>`. Then the advertised packs:
+
+```bash
+curl -sk https://localhost:8443/.well-known/schema-packs.json     # A
+curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
+```
+
+| Exchange | Expected pack |
+|---|---|
+| A | `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` only |
+| B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
+
+### 6.3 Verify each other
+
+```bash
+HA verify --network-id exchange-b.local
+HB verify --network-id exchange-a.local
+```
+
+**Check:** `verified exchange-b.local at revision <n>, status Active`, with `packs 1` (and the same for A).
+
+### 6.4 B allows A to copy its job postings
+
+```bash
+P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
+A1=https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
+M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
+HB admit --network-id exchange-a.local --direction requester --schema-packs $P2
+```
+
+**Check:** `admitted exchange-a.local as requester at revision <n>, covering 1 pack(s)`.
+
+### 6.5 A admits B as a source: without and with the mapping
+
+```bash
+HA admit --network-id exchange-b.local --direction source --schema-packs $P2
+```
+
+**Check (refused):** `this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a target with --map`. A has no 2.0 schema of its own.
+
+```bash
+HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
+```
+
+**Check (accepted):** `admitted exchange-b.local as source …` and the line `…job_posting_2.0… -> …job_posting_1.0… via …/mappings/exchange-b.local/job_posting_2.0.yaml`.
+
+### 6.6 Look at the agreements and the mapping
+
+```bash
+HA list     # expected: exchange-b.local  active  source
+HB list     # expected: exchange-a.local  active  requester
+curl -sk https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml | head -5
+```
+
+Optional dry run of the mapping on a sample posting, from the exchange-adapter folder:
+
+```bash
+cd <parent>/bluedots-exchange/exchange-adapter
+go run ./cmd/maptest -mapping deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml \
+  -record deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.sample.json
+cd <parent>/signals-dpg/local-setup
+```
+
+**Check:** prints the posting in A's field names (`role`, `positions`, `natureOfJob`…). Without Go, run the same in `docker run --rm -v "$PWD":/src -w /src golang:1.26 go run ./cmd/maptest …`.
+
+## 7. Test data on B
+
+Three job postings in B's schema (`job_posting_2.0`). Private fields are stored as masks, as B's portal would store them. The third posting has an employment type the mapping does not convert, to show a rejection.
+
+```bash
+sqlB "CREATE TABLE IF NOT EXISTS i_p_bluedot PARTITION OF items FOR VALUES IN ('blue_dot') PARTITION BY LIST (item_domain)"
+sqlB "CREATE TABLE IF NOT EXISTS i_p_bluedot_provider PARTITION OF i_p_bluedot FOR VALUES IN ('provider')"
+sqlB "INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url, item_state, item_locations, created_by, lifecycle_status)
+SELECT 'blue_dot','provider','job_posting_2.0', v.id::uuid, 'http://localhost:2743',
+  'http://localhost:2743/api/v1/network/schema/blue_dot/provider/job_posting_2.0', v.state::jsonb, v.loc::jsonb, u.id, 'live'
+FROM \"user\" u, (VALUES
+ ('19000000-0000-4000-8000-000000000001',
+  '{\"employerName\":\"Mysuru Textiles\",\"jobRole\":\"Tailor\",\"numberOfOpenings\":4,\"employmentType\":\"FULL_TIME\",\"salary\":{\"min\":180000,\"max\":240000,\"currency\":\"INR\"},\"sector\":\"PRIVATE\",\"externalJobId\":\"NCS-1001\",\"candidateExperienceType\":\"Fresher\",\"workLocation\":\"M***\",\"contactPersonName\":\"R***\",\"contactPhone\":\"987***\",\"contactEmail\":\"r***@example.in\"}',
+  '[{\"lat\":12.31,\"lng\":76.65,\"label\":\"Vijayanagar, Mysuru\"}]'),
+ ('19000000-0000-4000-8000-000000000002',
+  '{\"employerName\":\"Karnataka Transport\",\"jobRole\":\"Driver\",\"numberOfOpenings\":2,\"employmentType\":\"CONTRACT\",\"salary\":{\"min\":200000,\"max\":260000,\"currency\":\"INR\"},\"sector\":\"GOVERNMENT\",\"workLocation\":\"M***\",\"contactPersonName\":\"S***\",\"contactPhone\":\"944***\"}',
+  '[{\"lat\":12.30,\"lng\":76.64}]'),
+ ('19000000-0000-4000-8000-000000000003',
+  '{\"employerName\":\"Mysuru Hospital\",\"jobRole\":\"Nurse\",\"numberOfOpenings\":3,\"employmentType\":\"SHIFT_BASED\",\"sector\":\"PRIVATE\",\"workLocation\":\"M***\",\"contactPersonName\":\"A***\"}',
+  '[{\"lat\":12.32,\"lng\":76.66}]')
+) AS v(id, state, loc)
+WHERE u.email = 'exchange-adapter-svc@signals.local'
+ON CONFLICT DO NOTHING"
+```
+
+**Check:**
+
+```bash
+sqlB "SELECT item_type, item_state->>'jobRole' AS role, lifecycle_status FROM items WHERE item_type = 'job_posting_2.0'"
+```
+
+Expected: three rows, `Tailor`, `Driver`, `Nurse`, `live`.
+
+B's search indexes them within a few minutes (its embedding server must be running). Then B's own portal shows them: http://localhost:3000/?view=list&domain=provider.
+
+## 8. Sync: A copies B's job postings
+
+```bash
+curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
+docker logs exchange-a-adapter 2>&1 | grep 'exchange synced' | tail -1
+```
+
+**Check:** `exchange synced networkId=exchange-b.local schemaPack=…job_posting_2.0… accepted=2 … rejected=1`. The Nurse posting is rejected: `SHIFT_BASED` has no entry in the mapping, so it has no `natureOfJob`, which A's schema requires.
+
+```bash
+sqlA "SELECT item_type, item_state->>'role' AS role, item_state->>'natureOfJob' AS type, item_state->>'hiringManagerName' AS manager, item_state ? 'hiringManagerPhoneNumber' AS has_phone, item_locations, item_schema_url FROM items WHERE item_network = 'exchange-b.local'"
+```
+
+| Column | Expected |
+|---|---|
+| `item_type` | `job_posting_1.0` (A's schema) |
+| `role`, `type` | `Tailor`, `Full-time`; `Driver`, `Contract` |
+| `manager` | `R***`, `S***` (masks) |
+| `has_phone` | `f` (never shared) |
+| `item_locations` | Points only, no `label` |
+| `item_schema_url` | `https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` |
+
+A's search indexes the copies within a few minutes (A's embedding server must be running).
+
+## 9. Discover on A
+
+### 9.1 API
+
+```bash
+curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: application/json' \
+  -d '{"item_network":"blue_dot","item_domain":"provider","item_type":"job_posting_1.0","limit":20,"offset":0}' | python3 -m json.tool
+```
+
+| Check | Expected |
+|---|---|
+| `meta.source` | `signals_search` |
+| `meta.totalLocal`, `meta.totalOther` | `0`, `2` |
+| Each item | `"item_network": "exchange-b.local"`, `"created_by": "system"`, `role` `Tailor` / `Driver` |
+
+### 9.2 Portal
+
+Open http://localhost:5173/?view=list&domain=provider (signed in or not).
+
+| Check | Expected |
+|---|---|
+| List | Tailor and Driver postings |
+| Card header | A globe icon; hovering (or tapping) shows `from exchange-b.local` |
+| Actions | None on these cards (no apply, connect, share) |
+| Filters → Source | Only "Other exchanges (2)", already selected |
+| Map view | Points near Mysuru; the popup shows the same posting, no actions |
+| B's portal (http://localhost:3000/?view=list&domain=provider) | B's own three postings in B's field names |
+
+## 10. Demo script
+
+1. Show the two portals side by side: A (http://localhost:5173) for job seekers, B (http://localhost:3000) for employers.
+2. On B, open the job postings list: three postings, in B's own schema.
+3. Show B's schema and A's schema (`schemas/network.b.json`, `schemas/network.a.json`): the same kind of record, different field names and values. Use the table in `EXCHANGE_DEMO_OVERVIEW.md`.
+4. Show the mapping file (https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml) and explain that A's operator writes it.
+5. Run `HA list` and `HB list`: each side approved the other, in one direction, for one schema.
+6. Run the sync (step 8) and show the log line: two postings accepted, one rejected because it does not fit A's schema.
+7. On A, open the Providers tab: B's postings in A's format, with the globe icon. Hover it: "from exchange-b.local".
+8. Point out what is not there: no phone, no email, no exact address, only masked names. No actions on another exchange's record.
+9. Optional: on B, change a posting and sync again; A shows the change.
+
+## 11. Reset and stop
+
+| Action | Command |
+|---|---|
+| Remove B's copies from A | `curl -s -X DELETE localhost:3100/v1/exchanges/exchange-b.local/records -H "x-api-key: $A_KEY"` |
+| Remove the test postings from B | `sqlB "DELETE FROM items WHERE item_id::text LIKE '19000000-0000-4000-8000-%'"` |
+| Stop B (data kept) | `B down` |
+| Stop A (data kept) | `docker compose -f docker-compose.exchange.yml down` |
+| Start again | Steps 3, 4 and the `up` commands of 5.3. Vault keeps keys in memory: after its container is recreated, repeat step 6. |
+| Remove everything, including data | `B down -v` and `docker compose -f docker-compose.exchange.yml down -v` |
+
+## 12. Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| A portal list or B portal list empty, though the rows are in the database | That stack's embedding server is not running, so nothing is indexed. The worker log shows `getaddrinfo ENOTFOUND tei-embeddings`. | `docker start tei-embeddings` (A) or `docker start signals-b-tei-embeddings` (B); wait for `Ready`; records are indexed within a few minutes |
+| An embedding server keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) | Not enough Docker memory | 12 GB for Docker, or run one at a time: `docker stop signals-b-tei-embeddings && docker start tei-embeddings` (and the reverse) |
+| `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
+| Browser warns about the certificate | The front doors use a local certificate | Continue past the warning |
+| `401` from search, or the sync log shows `401` | Wrong key in `.env.search` or `EXCHANGE_SIGNALS_SEARCH_API_KEY` | Check step 1 values; recreate the service (step 5.3) |
+| `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` user | Redo step 5.2; recreate search |
+| `apikey: (existing …)` in step 5.1 | The stack was seeded before, with another key | `sqlA "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local')"` (B: `sqlB`), then repeat 5.1 |
+| `admit` refused: "is the one we hold, with different contents" | The other exchange published without `--projection-ttl` after publishing with it | Publish again with `--projection-ttl 3600` |
+| `admit` refused: "has no item schema … name a target with --map" | Expected without a mapping (step 6.5) | Admit with `--map` |
+| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | Publish both again (6.2) and admit again (6.4, 6.5) |
+| `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
+| A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |
+| Handshake fails after a Docker restart | Vault (dev mode) lost its keys | Repeat step 6 |

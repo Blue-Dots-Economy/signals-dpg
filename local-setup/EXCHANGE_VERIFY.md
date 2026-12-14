@@ -729,6 +729,86 @@ curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: ap
 To go back to both domains on both stacks, remove the two `SERVED_DOMAINS`
 lines, recreate both APIs, publish again and admit both directions (step 6).
 
+## Schema transformation (R1.9)
+
+Steps 28–31 run B with a different job-posting schema and convert B's postings
+into A's schema with a mapping. Both files are in `local-setup/schemas/`:
+`network.a.json` (the `bluedots-schemas` reference, provider `job_posting_1.0`)
+and `network.b.json` (provider `job_posting_2.0`: fields renamed, employment
+types in capitals, salary as an object, `sector` in place of
+`isGovernmentJob`). The mapping is
+`exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml`,
+served by A's front door. Steps 25–27 (one domain per stack) apply too.
+
+## 28. Give each stack its schema
+
+`NETWORK_CONFIG_FILE` (relative to `local-setup`) sets the network config of
+signals-api and signals-search; unset, both use the repository's file.
+
+```bash
+NETWORK_CONFIG_FILE=./schemas/network.a.json docker compose -f docker-compose.exchange.yml --profile search \
+  up -d --no-deps --force-recreate signals-api signals-search-api signals-search-worker
+NETWORK_CONFIG_FILE=./schemas/network.b.json B --profile search \
+  up -d --no-deps --force-recreate signals-api signals-search-api signals-search-worker
+HB publish --projection-ttl 3600
+HA publish --projection-ttl 3600
+```
+
+Expected: `curl -s localhost:2743/api/v1/network/schemas` lists
+`provider/job_posting_2.0`. Publish with the same `--projection-ttl` as before:
+a descriptor without it, after one with it, is refused on the next admit
+("is the one we hold, with different contents").
+
+## 29. Test postings on B (job_posting_2.0)
+
+```bash
+sqlB "INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url,
+  item_state, item_locations, created_by, lifecycle_status)
+SELECT 'blue_dot','provider','job_posting_2.0','19000000-0000-4000-8000-000000000001','http://localhost:2743',
+  'http://localhost:2743/api/v1/network/schema/blue_dot/provider/job_posting_2.0',
+  '{\"employerName\":\"Mysuru Textiles\",\"jobRole\":\"Tailor\",\"numberOfOpenings\":4,\"employmentType\":\"FULL_TIME\",
+    \"salary\":{\"min\":180000,\"max\":240000,\"currency\":\"INR\"},\"sector\":\"PRIVATE\",
+    \"workLocation\":\"M***\",\"contactPersonName\":\"R***\",\"contactPhone\":\"987***\"}',
+  '[{\"lat\":12.31,\"lng\":76.65,\"label\":\"Vijayanagar, Mysuru\"}]', id, 'live'
+FROM \"user\" WHERE email IS NOT NULL LIMIT 1"
+```
+
+## 30. Admit the 2.0 pack: first without a mapping, then with one
+
+```bash
+P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
+A1=https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
+M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
+HB admit --network-id exchange-a.local --direction requester --schema-packs $P2
+HA admit --network-id exchange-b.local --direction source --schema-packs $P2
+HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
+curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
+```
+
+| Run | Expected |
+|---|---|
+| Without `--map` | Refused at admit (R1.9 W7): `this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a target with --map` |
+| With `--map` | `exchange synced … job_posting_2.0 … accepted=2 … rejected=1`: posting `…003` (an `employmentType` the mapping does not convert) is rejected as `SCHEMA_INVALID` (R1.9 W5); no Adapter restart needed |
+
+## 31. A's copies, in A's schema
+
+```bash
+sqlA "SELECT item_type, item_schema_url, item_state FROM items WHERE item_network = 'exchange-b.local'"
+curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: application/json' \
+  -d '{"item_network":"blue_dot","item_domain":"provider","item_type":"job_posting_1.0","limit":20,"offset":0}' | python3 -m json.tool
+```
+
+| Check | Expected |
+|---|---|
+| `item_type` | `job_posting_1.0` (A's) |
+| `item_state` | A's names: `role`, `positions`, `natureOfJob: Full-time`, `salaryMin`/`salaryMax`, `isGovernmentJob`, masks `hiringManagerName: R***`, `jobProviderLocation: M***`; no phone or email |
+| `item_schema_url` | Still B's 2.0 schema (R1.9 finding) |
+| Discover, text search, `natureOfJob` and `isGovernmentJob` filters on A | Work on the converted values |
+
+To go back to the repository's schema: recreate the same services without
+`NETWORK_CONFIG_FILE`, then `HA publish` and `HB publish`, and admit the packs
+again (step 6 or 26).
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |

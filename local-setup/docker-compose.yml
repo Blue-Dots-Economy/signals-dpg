@@ -369,6 +369,11 @@ services:
     env_file:
       - path: .env.search
         required: false
+    volumes:
+      # The network config this stack serves. NETWORK_CONFIG_FILE (relative to
+      # local-setup) gives each stack its own, e.g. the schema-transformation
+      # test (EXCHANGE_VERIFY.md step 28); unset, it is the repo's file.
+      - ${NETWORK_CONFIG_FILE:-../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json}:/app/examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:ro
     ports:
       - "${API_PORT:-2742}:2742"
     depends_on:
@@ -451,9 +456,10 @@ services:
       - "80"
       # NOT optional on CPU. At TEI's default 16384, bge-m3's fp32 warmup gets
       # OOM-killed even with 8 GB available — the container dies during startup
-      # with no obvious cause. 4096 is ample for short search texts.
+      # with no obvious cause. 4096 still OOMs when Docker has ~8 GB shared with
+      # both stacks; 1024 warms up in less. Longer texts are cut to 1024 tokens.
       - "--max-batch-tokens"
-      - "4096"
+      - "1024"
     # No host port: only the search api/worker talk to it.
     expose:
       - "80"
@@ -504,7 +510,7 @@ services:
     volumes:
       # The same network.json signals-api serves, so both agree on which
       # domains exist and which interactions are permitted.
-      - ../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:/networks/network.json:ro
+      - ${NETWORK_CONFIG_FILE:-../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json}:/networks/network.json:ro
     ports:
       - "${SEARCH_API_PORT:-3100}:3100"
     depends_on:
@@ -535,7 +541,7 @@ services:
       WORKER_HEALTH_PORT: "3101"
     env_file: *search-exchange-env
     volumes:
-      - ../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:/networks/network.json:ro
+      - ${NETWORK_CONFIG_FILE:-../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json}:/networks/network.json:ro
     depends_on:
       postgres:
         condition: service_healthy
