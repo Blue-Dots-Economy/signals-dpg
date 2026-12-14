@@ -567,13 +567,17 @@ Compose project, like a second deployment:
 The stacks share only the Docker network `bluedots-exchanges` and the local CA
 in the volume `bluedots-exchange-tls`.
 
-The services are defined in the exchange-adapter repository, which must be
-cloned next to signals-dpg:
+The services are defined in the exchange-adapter repository, cloned next to
+signals-dpg and signals-search:
 
 ```
 <parent>/signals-dpg
-<parent>/bluedots-exchange/exchange-adapter
+<parent>/signals-search
+<parent>/exchange-adapter
 ```
+
+Cloned somewhere else, set `EXCHANGE_ADAPTER_DIR` to its path (relative to
+`signals-dpg/local-setup`, or absolute) before running `docker compose`.
 
 ### 8.1 Bring it up
 
@@ -636,7 +640,7 @@ HB admit --network-id exchange-a.local --direction requester --schema-packs all
 Both stacks serve the same signals item schemas here, so no schema mapping is
 needed. `admit --map` (recording a mapping into our schema), `suspend`, `remove`
 and `list` are described in
-`bluedots-exchange/exchange-adapter/docs/exchange/README.md` (Handshake).
+`exchange-adapter/docs/exchange/README.md` (Handshake).
 
 ### 8.3 Check it
 
@@ -650,12 +654,12 @@ stacks and run from the exchange-adapter repository. They run the handshake
 themselves:
 
 ```bash
-cd <parent>/bluedots-exchange/exchange-adapter
+cd <parent>/exchange-adapter
 ./deploy/exchange/test/run.sh
 ```
 
 Step-by-step connection and checks for the two stacks: `EXCHANGE_VERIFY.md`.
-More detail: `bluedots-exchange/exchange-adapter/docs/exchange/`.
+More detail: `exchange-adapter/docs/exchange/`.
 
 ### 8.4 Records from other exchanges (signals-search)
 

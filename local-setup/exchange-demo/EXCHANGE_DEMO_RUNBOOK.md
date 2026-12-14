@@ -21,13 +21,16 @@ in one terminal: the shortcuts defined in step 1 exist only in that shell.
 ```
 <parent>/signals-dpg
 <parent>/signals-search
-<parent>/bluedots-exchange/exchange-adapter
+<parent>/exchange-adapter
 ```
+
+Cloned somewhere else, set `EXCHANGE_ADAPTER_DIR` to its path (relative to
+`signals-dpg/local-setup`, or absolute) before running `docker compose`.
 
 ```bash
 cd <parent>/signals-dpg && git checkout bluedots-exchange
 cd <parent>/signals-search && git checkout bluedots-exchange
-cd <parent>/bluedots-exchange/exchange-adapter && git checkout bluedots-exchange
+cd <parent>/exchange-adapter && git checkout bluedots-exchange
 ```
 
 ## 1. Configure
@@ -313,7 +316,7 @@ curl -sk https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml |
 Optional dry run of the mapping on a sample posting, from the exchange-adapter folder:
 
 ```bash
-cd <parent>/bluedots-exchange/exchange-adapter
+cd <parent>/exchange-adapter
 go run ./cmd/maptest -mapping deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml \
   -record deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.sample.json
 cd <parent>/signals-dpg/local-setup

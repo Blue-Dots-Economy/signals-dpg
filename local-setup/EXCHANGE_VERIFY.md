@@ -266,7 +266,7 @@ A to B:
 
 ```bash
 # A sample discover from A to B, asking for job postings
-J=../../bluedots-exchange/exchange-adapter/deploy/exchange/test/discover-a-to-b.json
+J=${EXCHANGE_ADAPTER_DIR:-../../exchange-adapter}/deploy/exchange/test/discover-a-to-b.json
 
 # Give it to A's adapter; A signs it and sends it to https://exchange-b.local/discover
 curl -s -X POST localhost:8092/exchange/v1/caller/discover -H 'Content-Type: application/json' -d @$J
@@ -335,7 +335,7 @@ checks the ACK and each rejection: tampered, unsigned, expired, unknown key,
 outside the agreement, suspended, removed. It stops at the first failure.
 
 ```bash
-cd <parent>/bluedots-exchange/exchange-adapter
+cd <parent>/exchange-adapter
 ./deploy/exchange/test/run.sh           # about 5 minutes; ends with "== all checks passed"
 QUICK=1 ./deploy/exchange/test/run.sh   # signature checks only
 ```
