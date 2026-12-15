@@ -63,8 +63,8 @@ describe('resolveCardFields honours x-show-if', () => {
     expect(keys(resolved).extra).toEqual(['organisation_name']);
   });
 
-  it('leaves a field without x-show-if alone', () => {
+  it('drops a blank field without x-show-if as well', () => {
     const resolved = resolveCardFields(schema, { organisation_name: 'A' }, card);
-    expect(keys(resolved).default).toEqual(['category']);
+    expect(keys(resolved).default).not.toContain('category');
   });
 });

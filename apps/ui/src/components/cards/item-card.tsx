@@ -70,12 +70,7 @@ function FieldRow({ row, compact = false }: { row: CardRow; compact?: boolean })
       >
         {row.label}
       </span>
-      <span
-        className={cn(
-          'min-w-0 flex-1 [overflow-wrap:anywhere]',
-          row.isEmpty ? 'text-muted-foreground/60' : 'text-foreground'
-        )}
-      >
+      <span className="min-w-0 flex-1 text-foreground [overflow-wrap:anywhere]">
         {row.isUri ? <UriValue value={row.value} /> : display}
         {isLong && (
           <button
