@@ -3,7 +3,7 @@ import type { DotCardConfig } from '@/engine/types';
 import { isUriField } from '@dpg/schemas/uri_fields';
 import { isFieldVisible } from '@/lib/show-if';
 
-/** A single resolved card row. Fields with no value are never turned into rows. */
+/** A single resolved card row. */
 export interface CardRow {
   key: string;
   label: string;
@@ -127,7 +127,7 @@ function makeRow(
  * throws, so any network's schemas render:
  *
  *  - `default_fields` keys absent from this schema are skipped.
- *  - A field with no value gets no row, default or extra.
+ *  - Blank fields get no row; blank `default_fields` slots are filled from the extras.
  *  - With no `card` config, or none of its fields resolving, the first few
  *    non-empty fields are used.
  */
@@ -149,7 +149,8 @@ export function resolveCardFields(
     ? stringValue(data[cardConfig.subtitle_field])
     : undefined;
 
-  const configured = (cardConfig?.default_fields ?? []).filter(
+  const configuredFields = cardConfig?.default_fields ?? [];
+  const configured = configuredFields.filter(
     (key) => key in props && isShown(key, props, data) && !isEmptyValue(data[key])
   );
 
@@ -180,6 +181,17 @@ export function resolveCardFields(
     extraKeys = extraSource.filter(
       (key) => isShown(key, props, data) && !defaultSet.has(key) && !isEmptyValue(data[key])
     );
+  }
+
+  // Fill blank main slots from the extras; the heading fields are already shown.
+  const openSlots = configuredFields.length - defaultKeys.length;
+  if (configured.length > 0 && openSlots > 0) {
+    const topUp = extraKeys
+      .filter((key) => key !== titleKey && key !== cardConfig?.subtitle_field)
+      .slice(0, openSlots);
+    const topUpSet = new Set(topUp);
+    defaultKeys = [...defaultKeys, ...topUp];
+    extraKeys = extraKeys.filter((key) => !topUpSet.has(key));
   }
 
   return {

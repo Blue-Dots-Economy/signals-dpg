@@ -7,13 +7,15 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (_k: string, d?: string) => d ?? _k }),
 }));
 
-// Shaped like blue_dot's seeker: one required and three optional card fields.
+// Shaped like blue_dot's seeker.
 const schema = {
   type: 'object',
   required: ['name', 'location', 'age'],
   properties: {
     name: { type: 'string', title: 'Full Name' },
+    gender: { type: 'string', title: 'Gender' },
     location: { type: 'string', title: 'Location' },
+    phone: { type: 'string', title: 'Mobile Number' },
     age: { type: 'integer', title: 'Age' },
     natureOfJobsInterestedIn: { type: 'string', title: 'Nature of Jobs Interested In' },
     educationCategory: { type: 'string', title: 'Education Category' },
@@ -32,7 +34,7 @@ const defaultKeys = (data: Record<string, unknown>) =>
 
 describe('resolveCardFields hides card fields with no value', () => {
   it('drops blank default fields and keeps the filled ones in order', () => {
-    expect(defaultKeys({ name: 'Ravi', location: 'Ghaziabad', age: 22, workExperience: 'Fresher' })).toEqual([
+    expect(defaultKeys({ name: 'Ravi', location: 'Ghaziabad', workExperience: 'Fresher' })).toEqual([
       'location',
       'workExperience',
     ]);
@@ -70,6 +72,32 @@ describe('resolveCardFields hides card fields with no value', () => {
       { ...card, default_fields: ['location', 'age'] }
     );
     expect(resolved.defaultRows.map((row) => row.key)).toEqual(['location', 'age']);
+  });
+});
+
+describe('resolveCardFields fills blank card slots from the extra fields', () => {
+  const ravi = { name: 'Ravi', gender: 'Male', location: 'Ghaziabad', phone: '+919000000123', age: 22 };
+
+  it('fills the empty slots in extra-field order, after the filled default fields', () => {
+    expect(defaultKeys(ravi)).toEqual(['location', 'gender', 'phone', 'age']);
+  });
+
+  it('does not repeat the heading field as a row', () => {
+    expect(defaultKeys(ravi)).not.toContain('name');
+  });
+
+  it('moves the filled-in fields out of view more, so nothing shows twice', () => {
+    const resolved = resolveCardFields(schema, { ...ravi, languageSpoken: ['Hindi'] }, card);
+    expect(resolved.extraRows.map((row) => row.key)).toEqual(['name', 'languageSpoken']);
+  });
+
+  it('never shows more rows than the configured default fields', () => {
+    expect(defaultKeys({ ...ravi, languageSpoken: ['Hindi'] })).toHaveLength(card.default_fields.length);
+  });
+
+  it('follows a configured extra_fields order', () => {
+    const resolved = resolveCardFields(schema, ravi, { ...card, extra_fields: ['age', 'gender'] });
+    expect(resolved.defaultRows.map((row) => row.key)).toEqual(['location', 'age', 'gender']);
   });
 });
 

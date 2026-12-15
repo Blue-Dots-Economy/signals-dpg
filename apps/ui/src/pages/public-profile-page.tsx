@@ -486,7 +486,7 @@ export function PublicProfilePage() {
       | RJSFSchema
       | undefined;
     const resolved = resolveCardFields(schema, liveItem.item_state, domainCfg?.card ?? null);
-    // Masked stubs (e.g. "H***") come from the public projection and are safe to show.
+    // Masked stubs ("H***") come from the public projection; safe to show.
     const rows = [...resolved.defaultRows, ...resolved.extraRows];
 
     content = (
