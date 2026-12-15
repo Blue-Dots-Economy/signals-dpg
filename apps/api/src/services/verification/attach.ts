@@ -65,6 +65,16 @@ function successBody(row: VerificationRow, superseded: string | null): AttachSuc
   };
 }
 
+/** Outcome for a record id already stored: the same success for a replay of the active record, else why it is refused. */
+function replayOutcome(existing: VerificationRow, itemId: string, key: { network: string; domain: string }): AttachOutcome {
+  if (existing.itemId !== itemId) return fail(400, 'INVALID_RECORD', 'this record id belongs to another profile');
+  if (existing.recordStatus !== 'active') {
+    const changed = existing.statusReason === 'edited' ? existing.changedFields : undefined;
+    return fail(409, 'RECORD_NOT_ACTIVE', 'this record is no longer the profile\'s active verification', changed);
+  }
+  return { ok: true, created: false, network: key.network, domain: key.domain, body: successBody(existing, null) };
+}
+
 /** Fields whose signed entry differs from what the profile would sign now. */
 function diffAttributes(signed: Record<string, VerifiedAttribute>, current: Record<string, VerifiedAttribute>): string[] {
   const names = new Set([...Object.keys(signed), ...Object.keys(current)]);
@@ -113,14 +123,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   const record = parsed.data;
 
   const [existing] = await db.select().from(item_verification).where(eq(item_verification.recordId, record.id)).limit(1);
-  if (existing) {
-    if (existing.itemId !== input.itemId) return fail(400, 'INVALID_RECORD', 'this record id belongs to another profile');
-    if (existing.recordStatus !== 'active') {
-      const changed = existing.statusReason === 'edited' ? existing.changedFields : undefined;
-      return fail(409, 'RECORD_NOT_ACTIVE', 'this record is no longer the profile\'s active verification', changed);
-    }
-    return { ok: true, created: false, network: key.network, domain: key.domain, body: successBody(existing, null) };
-  }
+  if (existing) return replayOutcome(existing, input.itemId, key);
 
   const signature = await checkSignedRecord({
     record: input.signedRecord,
