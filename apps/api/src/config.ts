@@ -1,12 +1,18 @@
 import {
   assertCreateTestOtpSafe,
   assertKeycloakConfigured,
+  assertSsoConfigured,
+  parseSsoNcsMapping,
+  parseSsoProviders,
   parseKeycloakAcceptedClientIds,
   parseServedDomains,
   parseLoginChannels,
   parseUiHostBindings,
+  resolveGeocoderSettings,
 } from '@dpg/config';
 import { loadEnv } from '@/env';
+import { findGeocoder } from '@/services/geocoding/geocoders';
+import { createOidcKeys } from '@/services/auth/sso/oidc_keys';
 
 export const {
   instance,
@@ -20,6 +26,7 @@ export const {
   schemaRegistry,
   geocoding,
   signalsSearch,
+  sso,
 } = loadEnv();
 
 // Fails hard in production, warns elsewhere, if CREATE_TEST_OTP is on.
@@ -27,6 +34,9 @@ assertCreateTestOtpSafe(instance.INSTANCE_ENV, auth.CREATE_TEST_OTP);
 
 // Refuses to boot without the required Keycloak settings.
 assertKeycloakConfigured(auth.AUTH_PROVIDER, keycloak);
+
+// Startup guard: an enabled SSO provider must have its secrets and Keycloak.
+assertSsoConfigured(auth.AUTH_PROVIDER, sso);
 
 export const apiConfig = {
   domain: api.API_DOMAIN,
@@ -148,6 +158,45 @@ export const keycloakConfig = {
   clock_tolerance_seconds: keycloak.KEYCLOAK_CLOCK_TOLERANCE_SECONDS,
 };
 
+const ssoProviders = parseSsoProviders(sso.SSO_PROVIDERS);
+
+/**
+ * Partner-portal SSO (docs/superpowers/specs/2026-09-24-external-idp-bridge-ncs-sso-design.md).
+ * `enabled` false ⇒ every /api/v1/auth/sso route answers 404.
+ * assertSsoConfigured above has already rejected an enabled provider with
+ * missing secrets, so the non-null assertions below hold whenever it is on.
+ */
+export const ssoConfig = {
+  enabled: ssoProviders.length > 0,
+  providers: ssoProviders,
+  oidc: {
+    signing_key_pem: sso.SSO_OIDC_SIGNING_KEY ?? '',
+    client_id: sso.SSO_OIDC_CLIENT_ID,
+    client_secret: sso.SSO_OIDC_CLIENT_SECRET ?? '',
+    /** Keycloak identity-provider alias; also the `kc_idp_hint` value. */
+    kc_alias: sso.SSO_OIDC_IDP_ALIAS,
+  },
+  ncs: {
+    base_url: (sso.SSO_NCS_BASE_URL ?? '').replace(/\/$/, ''),
+    client_id: sso.SSO_NCS_CLIENT_ID ?? '',
+    client_secret: sso.SSO_NCS_CLIENT_SECRET ?? '',
+    timeout_ms: sso.SSO_NCS_TIMEOUT_MS,
+    single_use_links: sso.SSO_NCS_SINGLE_USE_LINKS,
+    /** Null when Apply stays in-app. */
+    apply_url_template: sso.SSO_NCS_APPLY_URL_TEMPLATE.trim() || null,
+    /** Raw SSO_NCS_MAPPING, merged over ncs_bluedot_mapping.json at boot. */
+    mapping_raw: sso.SSO_NCS_MAPPING,
+    mapping: ssoProviders.includes('ncs')
+      ? parseSsoNcsMapping(sso.SSO_NCS_MAPPING)
+      : parseSsoNcsMapping('{}'),
+  },
+};
+
+// Parse the id_token signing key now, so a malformed SSO_OIDC_SIGNING_KEY
+// (wrong curve, broken PEM) stops the API at boot rather than turning every
+// SSO login into a 500 later. assertSsoConfigured only checks it is present.
+if (ssoConfig.enabled) createOidcKeys(ssoConfig.oidc.signing_key_pem);
+
 /**
  * Normalize a comma-separated email list: split on commas, trim, drop empties
  * and rejoin with ", " (a form nodemailer accepts for multiple addresses).
@@ -176,9 +225,17 @@ export const supportConfig = {
   attachmentMaxFiles: notification.SUPPORT_ATTACHMENT_MAX_FILES,
 };
 
+// Refuses to boot on an invalid map provider setup. The warnings are logged by
+// `buildApp`, which is the first point a logger exists.
+const geocoder = resolveGeocoderSettings(geocoding);
+
+// An unknown or misconfigured provider stops startup.
+findGeocoder(geocoder);
+
 export const geocodingConfig = {
-  google_api_key: geocoding.GOOGLE_GEOCODING_API_KEY,
-  photon_url: geocoding.PHOTON_URL ?? 'https://photon.komoot.io',
+  provider: geocoder.provider,
+  api_key: geocoder.apiKey,
+  photon_url: geocoder.photonUrl,
   country: geocoding.GEOCODING_COUNTRY,
   boundary_path: geocoding.GEOCODING_BOUNDARY_PATH,
   jitter_min_meters: geocoding.PII_LOCATION_JITTER_MIN_METERS,
@@ -190,6 +247,8 @@ export const geocodingConfig = {
   resolve_timeout_ms: geocoding.GEO_RESOLVE_TIMEOUT_MS,
   resolve_daily_cap: geocoding.GEO_RESOLVE_DAILY_CAP,
   resolve_client_ids: parseKeycloakAcceptedClientIds(geocoding.GEO_RESOLVE_CLIENT_IDS),
+  create_daily_cap: geocoding.GEO_CREATE_DAILY_CAP,
+  warnings: geocoder.warnings,
 };
 
 export const matchScoreConfig = {

@@ -172,22 +172,32 @@
               "title": "Education Category",
               "description": "Select your education category",
               "enum": [
-                "School",
-                "College",
+                "Upto 9th",
+                "10th Pass",
+                "12th Pass",
                 "ITI",
-                "Polytechnic / Diploma",
-                "Certification",
-                "Learned Informally",
-                "Other Vocational Training"
+                "Diploma After 10th",
+                "Diploma After 12th",
+                "Graduate",
+                "Post Graduate",
+                "PG Diploma",
+                "PHD / Super Specialist",
+                "NotSpecified",
+                "No Schooling"
               ],
               "enumNames": [
-                "School",
-                "College",
+                "Upto 9th",
+                "10th Pass",
+                "12th Pass",
                 "ITI",
-                "Polytechnic / Diploma",
-                "Certification",
-                "Learned Informally",
-                "Other Vocational Training"
+                "Diploma After 10th",
+                "Diploma After 12th",
+                "Graduate",
+                "Post Graduate",
+                "PG Diploma",
+                "PHD / Super Specialist",
+                "NotSpecified",
+                "No Schooling"
               ]
             },
             "schoolQualification": {

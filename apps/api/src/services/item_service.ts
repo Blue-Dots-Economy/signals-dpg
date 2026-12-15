@@ -377,6 +377,14 @@ async function countProfiles(exec: DbOrTx, scope: ProfileScope, status: SQL): Pr
 }
 
 /**
+ * How many non-retired items of this type the user holds in this
+ * network+domain: the population the total profile limit counts (#737).
+ */
+export async function countActiveProfiles(exec: DbOrTx, scope: ProfileScope): Promise<number> {
+  return countProfiles(exec, scope, ne(items.lifecycle_status, 'retired'));
+}
+
+/**
  * Enforce the total profile limit on create, inside the caller's transaction.
  * Throws 409 PROFILE_LIMIT_REACHED (`limit_type: 'total'`) at the limit.
  *
@@ -394,7 +402,7 @@ async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<v
   if (!Number.isFinite(total)) return;
   await lockProfileOwner(exec, params.created_by);
 
-  if ((await countProfiles(exec, params, ne(items.lifecycle_status, 'retired'))) >= total) {
+  if ((await countActiveProfiles(exec, params)) >= total) {
     throw new ItemServiceError(409, 'PROFILE_LIMIT_REACHED', TOTAL_LIMIT_MESSAGE, {
       limit_type: 'total',
     });

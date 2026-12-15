@@ -405,6 +405,14 @@ export default defineConfig(({ mode }) => {
           find: '@dpg/schemas/phone_rules',
           replacement: path.resolve(__dirname, '../../packages/schemas/src/phone_rules.ts'),
         },
+        // Same again for the shared `filterable` marker rule (infra#57).
+        {
+          find: '@dpg/schemas/filter_fields',
+          replacement: path.resolve(
+            __dirname,
+            '../../packages/schemas/src/filter_fields.ts',
+          ),
+        },
         {
           find: /^@dpg\/(.*)$/,
           replacement: path.resolve(__dirname, '../../packages/$1/src'),

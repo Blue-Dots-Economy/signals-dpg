@@ -119,6 +119,51 @@ export const KeycloakSecretsSchema = z.object({
 });
 
 /**
+ * Partner-portal single sign-on (docs/superpowers/specs/2026-09-24-external-idp-bridge-ncs-sso-design.md).
+ *
+ * Every field is optional or defaulted so SSO lands inert: with SSO_PROVIDERS
+ * empty, every /api/v1/auth/sso route answers 404. assertSsoConfigured
+ * (sso_config.ts) makes the provider's secrets required once it is listed.
+ */
+export const DEFAULT_NCS_APPLY_URL_TEMPLATE = 'https://ncs.gov.in/job-listing/applying/{ncsJobId}';
+
+export const SsoSecretsSchema = z.object({
+  // Comma-separated provider ids. Only `ncs` exists today. The id never appears
+  // in a public URL — it only selects which adapter /sso/login runs.
+  SSO_PROVIDERS: z.string().default(''),
+  // PKCS#8 PEM, EC P-256. Signs the id_tokens Keycloak reads from
+  // /sso/oidc/token. Whoever holds it can log in as any SSO user, so it lives
+  // in the secret store alongside the realm keys.
+  SSO_OIDC_SIGNING_KEY: z.string().optional(),
+  // The client Keycloak's `signals-sso` identity provider authenticates as.
+  SSO_OIDC_CLIENT_ID: z.string().default('signals-sso'),
+  // Alias of that identity provider in the Keycloak realm — the `kc_idp_hint`
+  // value and part of the broker redirect URI. Must equal the init script's
+  // SSO_OIDC_IDP_ALIAS (infra/keycloak/init/apply-sso-idp.sh).
+  SSO_OIDC_IDP_ALIAS: z.string().min(1).default('signals-sso'),
+  SSO_OIDC_CLIENT_SECRET: z.string().optional(),
+  // NCS partner integration. Client ID + secret are issued by NCS per partner.
+  SSO_NCS_BASE_URL: z.string().optional(),
+  SSO_NCS_CLIENT_ID: z.string().optional(),
+  SSO_NCS_CLIENT_SECRET: z.string().optional(),
+  SSO_NCS_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  // Off by default: NCS reuses one token per user across clicks for its whole
+  // lifetime (1 day), so a leaked link logs in until it expires. Set to `true`
+  // for replay protection (each link logs in once) once the partner mints a
+  // fresh token per click.
+  SSO_NCS_SINGLE_USE_LINKS: z
+    .string()
+    .default('false')
+    .transform((val) => val.trim().toLowerCase() === 'true'),
+  // JSON: role → domain, NCS field → profile field, featureKey → UI route.
+  // Parsed by parseSsoNcsMapping().
+  SSO_NCS_MAPPING: z.string().default('{}'),
+  // Seeker Apply opens this URL instead of the in-app flow, `{field}` filled
+  // from the provider profile. Override to change; set empty to turn off.
+  SSO_NCS_APPLY_URL_TEMPLATE: z.string().default(DEFAULT_NCS_APPLY_URL_TEMPLATE),
+});
+
+/**
  * Startup guard for removed AUTH_PROVIDER values ('dual', 'betterauth'). Runs
  * before the schema parse so the operator gets an actionable message instead
  * of Zod's "Invalid input".
@@ -376,8 +421,72 @@ export const PiiCryptoSecretsSchema = z.object({
     ),
 });
 
+const PUBLIC_PHOTON_URL = 'https://photon.komoot.io';
+
+const blankToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
+/** The server geocoder settings; each provider checks its own at API startup. */
+export interface GeocoderSettings {
+  /** `MAP_PROVIDER`. */
+  provider: string;
+  apiKey?: string;
+  photonUrl: string;
+  /** `GEOCODING_COUNTRY`, upper-cased; unset means worldwide. */
+  country?: string;
+  warnings: string[];
+}
+
+/**
+ * Reads the server geocoder settings, applying the old setting names for one
+ * release. Provider-specific checks run where the providers are registered.
+ */
+export function resolveGeocoderSettings(env: {
+  MAP_PROVIDER?: string;
+  MAP_PROVIDER_API_KEY?: string;
+  MAP_GEOCODER_URL?: string;
+  GOOGLE_GEOCODING_API_KEY?: string;
+  PHOTON_URL?: string;
+  GEOCODING_COUNTRY?: string;
+}): GeocoderSettings {
+  const warnings: string[] = [];
+  const legacyGoogleKey = env.GOOGLE_GEOCODING_API_KEY?.trim() || undefined;
+  let provider = env.MAP_PROVIDER;
+  if (!provider) {
+    provider = legacyGoogleKey ? 'google-maps' : 'leaflet';
+    warnings.push(
+      `MAP_PROVIDER is unset; using ${provider} from the old settings. Set MAP_PROVIDER explicitly.`,
+    );
+  }
+  const apiKey =
+    env.MAP_PROVIDER_API_KEY ?? (provider === 'google-maps' ? legacyGoogleKey : undefined);
+  const legacyPhotonUrl = env.PHOTON_URL?.trim() || undefined;
+  const photonUrl = env.MAP_GEOCODER_URL ?? legacyPhotonUrl ?? PUBLIC_PHOTON_URL;
+  if (env.MAP_PROVIDER) {
+    if (!env.MAP_PROVIDER_API_KEY && apiKey) {
+      warnings.push('GOOGLE_GEOCODING_API_KEY is deprecated; set MAP_PROVIDER_API_KEY instead.');
+    }
+    if (!env.MAP_GEOCODER_URL && legacyPhotonUrl && provider === 'leaflet') {
+      warnings.push('PHOTON_URL is deprecated; set MAP_GEOCODER_URL instead.');
+    }
+  }
+  if (provider === 'leaflet' && photonUrl === PUBLIC_PHOTON_URL) {
+    warnings.push(
+      `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
+    );
+  }
+  const country = env.GEOCODING_COUNTRY?.trim().toUpperCase() || undefined;
+  return { provider, apiKey, photonUrl, country, warnings };
+}
+
 export const GeocodingSecretsSchema = z
   .object({
+    // Server geocoding provider, checked at API startup. Unset keeps the old
+    // rule (Google when GOOGLE_GEOCODING_API_KEY is set, else Photon) for one release.
+    MAP_PROVIDER: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    MAP_PROVIDER_API_KEY: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    MAP_GEOCODER_URL: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    // Old names, read for one release.
     GOOGLE_GEOCODING_API_KEY: z.string().optional(),
     PHOTON_URL: z.string().optional(),
     // ISO 3166-1 alpha-2 country (e.g. `IN`) that geocodes and caller-supplied
@@ -407,8 +516,8 @@ export const GeocodingSecretsSchema = z
     PII_LOCATION_JITTER_MAX_METERS: z.coerce.number().min(50).max(1000).default(250),
     // Geocode cache TTLs. Hits are stable, so long; misses are cached briefly
     // so unresolvable strings don't hammer the paid API.
-    GEO_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(2592000),
-    GEO_CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+    GEO_CACHE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(2592000),
+    GEO_CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(3600),
     // Retries apply to transient provider failures only (network/HTTP error or
     // a rate-limit status such as OVER_QUERY_LIMIT), never to a not-found.
     // GEO_RETRY_ATTEMPTS is the total number of tries (2 = one retry);
@@ -420,6 +529,11 @@ export const GeocodingSecretsSchema = z
     GEO_RESOLVE_TIMEOUT_MS: z.coerce.number().int().min(1).default(1500),
     GEO_RESOLVE_DAILY_CAP: z.coerce.number().int().min(1).default(5000),
     GEO_RESOLVE_CLIENT_IDS: z.string().default('signals-search-client'),
+    // Live geocodes per UTC day for item creation. Unset means no cap.
+    GEO_CREATE_DAILY_CAP: z.preprocess(
+      blankToUndefined,
+      z.coerce.number().int().min(1).optional(),
+    ),
   })
   .refine((c) => c.PII_LOCATION_JITTER_MIN_METERS <= c.PII_LOCATION_JITTER_MAX_METERS, {
     message: 'PII_LOCATION_JITTER_MIN_METERS must be <= PII_LOCATION_JITTER_MAX_METERS',

@@ -179,6 +179,12 @@ export interface KeycloakPublicConfig {
   clientId: string;
 }
 
+/** Partner-portal Apply redirect; `urlTemplate` has one `{field}` placeholder. */
+export interface ExternalApplyConfig {
+  actionType: string;
+  urlTemplate: string;
+}
+
 export interface AuthConfigResponse {
   selfSignupAllowed: boolean;
   loginChannels: LoginChannel[];
@@ -191,6 +197,8 @@ export interface AuthConfigResponse {
   keycloak?: KeycloakPublicConfig | null;
   /** False: a minor sends or accepts one request at a time (#917). Absent on older APIs. */
   minorBulkActionsEnabled?: boolean;
+  /** Absent or null = in-app Apply. */
+  externalApply?: ExternalApplyConfig | null;
 }
 
 export interface SignupResponse {

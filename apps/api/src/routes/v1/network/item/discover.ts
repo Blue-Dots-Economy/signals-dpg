@@ -339,9 +339,10 @@ const discover_items_handler = async (
 
     // Native fallback for a timeout, a non-2xx/invalid response, or an
     // unconfigured signals-search: an outage must never surface as a 5xx. `q`
-    // and facet filters still apply natively; only ranking is lost. `q` is not
-    // forwarded to peers, so on a federated network it filters only this
-    // instance's rows.
+    // and facet filters still apply natively (facets narrowed to
+    // `filterable: true` fields where the schema marks any, infra#57); only
+    // ranking is lost. `q` is not forwarded to peers, so on a federated
+    // network it filters only this instance's rows.
     const nativeGeoFilters = resolveNativeGeoFilters({
       sortApplied,
       hasAreaFilter,

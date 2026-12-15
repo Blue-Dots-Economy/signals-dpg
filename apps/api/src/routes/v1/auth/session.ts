@@ -1,25 +1,23 @@
 import z from '@dpg/schemas';
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyReply } from 'fastify';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { randomBytes } from 'node:crypto';
-import { authConfig, getCurrentApiBaseUrl, instance } from '@/config';
+import { authConfig, instance } from '@/config';
 import {
-  buildAuthorizeUrl,
   buildEndSessionUrl,
   exchangeCode,
+  idTokenClaim,
   idTokenNonce,
   idTokenSid,
-  newPkcePair,
-  newStateValue,
   OidcExchangeError,
 } from '@/services/auth/oidc_exchange';
+import { consumeFlowState, safeAppOrigin } from '@/services/auth/oidc_flow_state';
 import {
-  consumeFlowState,
-  FLOW_TTL_SECONDS,
-  safeAppOrigin,
-  safeReturnTo,
-  saveFlowState,
-} from '@/services/auth/oidc_flow_state';
+  BROWSER_COOKIE,
+  clearFlowCookie,
+  FLOW_COOKIE,
+  requestOrigin,
+  startLoginFlow,
+} from '@/routes/v1/auth/login_flow';
 import {
   createSession,
   destroySession,
@@ -74,81 +72,12 @@ const LogoutResponse = z.object({
   endSessionUrl: z.string(),
 });
 
-/**
- * The origin the browser actually reached this API on.
- *
- * One instance is served under several participant hostnames, and the flow has
- * to stay on the one the browser started from: a `sid` cookie set on the
- * canonical `API_DOMAIN` host is never sent to another portal host.
- *
- * With `trustProxy`, `protocol`/`host` come from client-influenced
- * `X-Forwarded-*` headers, so the result goes through the CORS allowlist and
- * falls back to `API_DOMAIN`; an unrecognised Host never becomes a redirect
- * target. Keycloak's registered-redirect check is the second gate.
- */
-function requestOrigin(request: FastifyRequest): string {
-  return safeAppOrigin(
-    `${request.protocol}://${request.host}`,
-    getCurrentApiBaseUrl()
-  );
-}
-
 /** Unreachable while `keycloak_enabled` is a constant `true`. */
 function notEnabled(reply: FastifyReply) {
   return reply.code(404).send({
     error: 'NOT_ENABLED',
     message: 'Browser sessions require AUTH_PROVIDER=keycloak',
   });
-}
-
-/**
- * Ties the authorization response to the browser that began the flow
- * (RFC 9700 §4.4.1).
- *
- * The verifier and nonce live in Redis keyed by `state`, so they attest the
- * server's participation, not the browser's; PKCE cannot stand in for this.
- * Without a browser-held value, an authorization response obtained in one
- * browser could be redeemed in another, landing that user in a session they
- * did not start.
- */
-const FLOW_COOKIE = 'oidc_flow';
-
-/** Scoped to the session routes: the callback is the only reader. */
-const FLOW_COOKIE_PATH = '/api/v1/auth/session';
-
-function flowCookieOptions() {
-  return {
-    httpOnly: true,
-    secure: instance.INSTANCE_ENV !== 'development',
-    // Lax: the callback is a top-level cross-site GET from Keycloak, which
-    // `Strict` would withhold the cookie from.
-    sameSite: 'lax' as const,
-    path: FLOW_COOKIE_PATH,
-    // Matches the flow state's TTL, so cookie and Redis row expire together.
-    maxAge: FLOW_TTL_SECONDS,
-  };
-}
-
-function clearFlowCookie(reply: FastifyReply): void {
-  reply.clearCookie(FLOW_COOKIE, { path: FLOW_COOKIE_PATH });
-}
-
-/**
- * Identifies the browser across its sign-ins, so `/session/switch` can tell a
- * flow this browser started from one started elsewhere. Unlike the flow
- * cookie, a second sign-in in the same browser keeps it.
- */
-const BROWSER_COOKIE = 'signin_browser';
-
-/** A session cookie (no `maxAge`): it only has to outlive the sign-ins in progress. */
-function browserCookieOptions() {
-  return {
-    httpOnly: true,
-    secure: instance.INSTANCE_ENV !== 'development',
-    // Lax: `/session/switch` is a top-level GET from Keycloak's error page.
-    sameSite: 'lax' as const,
-    path: FLOW_COOKIE_PATH,
-  };
 }
 
 function cookieOptions() {
@@ -198,31 +127,12 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
     handler: async (request, reply) => {
       if (!authConfig.keycloak_enabled) return notEnabled(reply);
 
-      const state = newStateValue();
-      const nonce = randomBytes(16).toString('base64url');
-      const { verifier, challenge } = newPkcePair();
-      // The callback stays on the host the browser is already talking to, so
-      // the cookie it sets is same-origin with the app.
-      const self = requestOrigin(request);
-      const redirectUri = `${self}/api/v1/auth/session/callback`;
-
-      const browser = request.cookies?.[BROWSER_COOKIE] || randomBytes(32).toString('base64url');
-      await saveFlowState(state, {
-        verifier,
-        nonce,
-        returnTo: safeReturnTo(request.query.returnTo),
-        consentAttempt: request.query.consentAttempt,
-        redirectUri,
-        appOrigin: safeAppOrigin(request.query.appOrigin, self),
-        browser,
-      });
-
-      // The browser's half of the binding checked at the callback.
-      reply.setCookie(FLOW_COOKIE, state, flowCookieOptions());
-      reply.setCookie(BROWSER_COOKIE, browser, browserCookieOptions());
-
       return reply.redirect(
-        buildAuthorizeUrl({ redirectUri, state, nonce, challenge })
+        await startLoginFlow(request, reply, {
+          returnTo: request.query.returnTo,
+          consentAttempt: request.query.consentAttempt,
+          appOrigin: request.query.appOrigin,
+        })
       );
     },
   });
@@ -303,6 +213,26 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
       if (returnedNonce === null || returnedNonce !== flow.nonce) {
         request.log.error('OIDC callback: id token nonce did not match the flow');
         return authError(flow.appOrigin);
+      }
+
+      // A partner-portal login (started at /sso/login): create the local user
+      // and the draft profile here, once per login, rather than on every
+      // request. Best-effort — it never fails the login. Lazy-imported so the
+      // provisioning/database graph stays out of this route's static imports.
+      if (flow.sso) {
+        const { completeSsoLogin } = await import('@/services/auth/sso/complete_sso_login');
+        const outcome = await completeSsoLogin(flow.sso, tokens.accessToken, request.log);
+        // Keycloak logged in someone other than the partner vouched for (e.g.
+        // an SSO session left over in this browser): open no session at all.
+        if (outcome === 'wrong-account') {
+          // End the Keycloak session this login just created, too: left alive,
+          // the next partner link in this browser lands in the same wrong
+          // account and is refused again, every time.
+          const { endKeycloakSession } = await import('@/services/auth/end_browser_session');
+          await endKeycloakSession(idTokenClaim(tokens.idToken, 'sid'), request.log);
+          clearFlowCookie(reply);
+          return reply.redirect(`${flow.appOrigin}/auth/sso/error?reason=session-expired`);
+        }
       }
 
       const sessionId = newSessionId();
