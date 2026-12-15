@@ -99,6 +99,26 @@ describe('resolveCardFields fills blank card slots from the extra fields', () =>
     const resolved = resolveCardFields(schema, ravi, { ...card, extra_fields: ['age', 'gender'] });
     expect(resolved.defaultRows.map((row) => row.key)).toEqual(['location', 'age', 'gender']);
   });
+
+  describe('when every default field is blank', () => {
+    const blankDefaults = { name: 'Ravi', gender: 'Male', phone: '+919000000123', age: 22 };
+
+    it('fills the slots from the extras without repeating the heading', () => {
+      const resolved = resolveCardFields(schema, blankDefaults, card);
+      expect(resolved.defaultRows.map((row) => row.key)).toEqual(['gender', 'phone', 'age']);
+      expect(resolved.extraRows.map((row) => row.key)).toEqual(['name']);
+    });
+
+    it('shows only fields from a configured extra_fields, within the configured row count', () => {
+      const resolved = resolveCardFields(schema, blankDefaults, {
+        ...card,
+        default_fields: ['natureOfJobsInterestedIn', 'educationCategory'],
+        extra_fields: ['age', 'gender'],
+      });
+      expect(resolved.defaultRows.map((row) => row.key)).toEqual(['age', 'gender']);
+      expect(resolved.extraRows).toEqual([]);
+    });
+  });
 });
 
 describe('ItemCard shows no placeholder for a blank field', () => {

@@ -150,12 +150,12 @@ export function resolveCardFields(
     : undefined;
 
   const configuredFields = cardConfig?.default_fields ?? [];
-  const configured = configuredFields.filter(
-    (key) => key in props && isShown(key, props, data) && !isEmptyValue(data[key])
-  );
+  const applicable = configuredFields.filter((key) => key in props && isShown(key, props, data));
+  const configured = applicable.filter((key) => !isEmptyValue(data[key]));
 
   let defaultKeys = configured;
-  if (defaultKeys.length === 0) {
+  // Only a card config that does not fit this schema falls back; blank fields are topped up below.
+  if (applicable.length === 0) {
     // Fallback: the first N shown, non-empty fields.
     const source = hasSchemaProps ? Object.keys(props) : Object.keys(data);
     defaultKeys = source
@@ -185,7 +185,7 @@ export function resolveCardFields(
 
   // Fill blank main slots from the extras; the heading fields are already shown.
   const openSlots = configuredFields.length - defaultKeys.length;
-  if (configured.length > 0 && openSlots > 0) {
+  if (applicable.length > 0 && openSlots > 0) {
     const topUp = extraKeys
       .filter((key) => key !== titleKey && key !== cardConfig?.subtitle_field)
       .slice(0, openSlots);
