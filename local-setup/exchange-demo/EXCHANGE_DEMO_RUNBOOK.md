@@ -4,6 +4,9 @@ Brings up two Blue Dots instances (A and B) on one machine and checks each step,
 from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVIEW.md`.
 
 > Tested on 2026-12-14 on an existing setup; a run from an empty machine has not been done end to end yet.
+> Updated 2026-12-16: local runs without embedding servers, and A serving job postings too. Steps 6, 8 and 9 were re-run in this mode.
+
+**Local runs use no embedding servers.** The two embedding servers need about 3 GB of memory each, and on a laptop they slow every step of the demo. In this mode both portals read records straight from Postgres: lists and the map work, typed search matches text, and results are newest first. Only "most relevant" ordering is not available. The exchange itself (handshake, sync, copies) does not use embeddings. Steps 1.4 and 5.3 set this up.
 
 Every command runs from `signals-dpg/local-setup` unless a step says otherwise,
 in one terminal: the shortcuts defined in step 1 exist only in that shell.
@@ -12,7 +15,7 @@ in one terminal: the shortcuts defined in step 1 exist only in that shell.
 
 | Need | Detail |
 |---|---|
-| Docker Desktop | Memory 12 GB or more. With 8 GB only one embedding server can run at a time (see Troubleshooting). |
+| Docker Desktop | Memory 10 GB without embedding servers (this guide). 12 GB or more only if you run the embedding servers (see Troubleshooting). |
 | Tools | `git`, `curl`, `openssl`, `python3` |
 | Registry login | `docker login dhi.io` with a Docker Hub account: needed to build the signals-dpg images |
 | Repositories, branch `bluedots-exchange` in each | Cloned side by side: |
@@ -61,9 +64,10 @@ SIGNALS_API_IMAGE=signals-dpg-api:exchange
 SIGNALS_UI_IMAGE=signals-dpg-ui:exchange
 SIGNALS_SEARCH_IMAGE=signals-search:exchange
 SEARCH_PLATFORM=linux/arm64                    # Apple Silicon; leave out on amd64
-SERVED_DOMAINS=blue_dot/seeker
+SERVED_DOMAINS=blue_dot/seeker,blue_dot/provider
 NETWORK_CONFIG_FILE=./schemas/network.a.json
 EXCHANGE_SIGNALS_SEARCH_API_KEY=<A_KEY>
+EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100   # where remove and suspend purge copies; each stack reaches its own
 ```
 
 ### 1.3 Stack B: `stack-b.env`
@@ -108,10 +112,12 @@ cp .env.search.example .env.search
 Set these lines (both stacks read this file; each reaches its own search service):
 
 ```dotenv
-SIGNALS_SEARCH_URL=http://signals-search-api:3100
+SIGNALS_SEARCH_URL=
 SIGNALS_SEARCH_API_KEY=<SEARCH_KEY>
 EXCHANGE_NETWORK_ID=blue_dot
 ```
+
+`SIGNALS_SEARCH_URL` stays empty for local runs: both portals then read from Postgres and never call the search service, so no embedding server is needed. Set it to `http://signals-search-api:3100` only when the embedding servers run (see Troubleshooting).
 
 ### 1.5 Search settings per stack
 
@@ -172,9 +178,9 @@ On Apple Silicon the registry runs under emulation and takes about a minute.
 | Check | Command | Expected |
 |---|---|---|
 | Containers | `docker compose -f docker-compose.exchange.yml ps` | `signals-api` healthy; `exchange-a-adapter`, `exchange-a-edge`, `exchange-a-registry`, `exchange-a-vault` up |
-| API | `curl -s localhost:2742/api/v1/auth/config` | JSON with `"exchangeNetworkId":"blue_dot"` and `"exchangeOnlyDomains":["provider"]` |
+| API | `curl -s localhost:2742/api/v1/auth/config` | JSON with `"exchangeNetworkId":"blue_dot"` and `"exchangeOnlyDomains":[]` |
 | Adapter | `curl -s localhost:8092/health` | `"service":"bluedots-exchange-adapter"` |
-| Schemas | `curl -s localhost:2742/api/v1/network/schemas \| python3 -c 'import json,sys; print([(e["domain"],e["item_type"],e.get("served")) for e in json.load(sys.stdin) if e.get("kind")=="domain_item_schema"])'` | `[('provider', 'job_posting_1.0', False), ('seeker', 'profile_1.0', True)]` |
+| Schemas | `curl -s localhost:2742/api/v1/network/schemas \| python3 -c 'import json,sys; print([(e["domain"],e["item_type"],e.get("served")) for e in json.load(sys.stdin) if e.get("kind")=="domain_item_schema"])'` | `[('provider', 'job_posting_1.0', True), ('seeker', 'profile_1.0', True)]` |
 | Portal | http://localhost:5173 | The portal opens |
 
 ## 4. Start stack B
@@ -219,14 +225,22 @@ sqlB "SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local'
 
 Put A's id in `.env.search.exchange` and B's id in `.env.search.exchange.b`, as `EXCHANGE_ADAPTER_USER_ID=<id>`.
 
-### 5.3 Start search, and recreate the services that read the keys
+### 5.3 Start search without embedding servers, and recreate the services that read the keys
+
+Only the search API runs: it answers the other exchange's sync and stores copies. The search worker runs once, to set up its database tables, and is then stopped; it only builds the search index, which needs an embedding server.
 
 ```bash
-docker compose -f docker-compose.exchange.yml --profile search up -d
-B --profile search up -d
+docker compose -f docker-compose.exchange.yml --profile search up -d --no-deps signals-search-api signals-search-worker
+B --profile search up -d --no-deps signals-search-api signals-search-worker
+sleep 30
+docker stop signals-search-worker signals-b-search-worker
 docker compose -f docker-compose.exchange.yml up -d --no-deps --force-recreate signals-api exchange-adapter
 B up -d --no-deps --force-recreate signals-api exchange-adapter
 ```
+
+The workers' log ends with `getaddrinfo ENOTFOUND tei-embeddings` before they are stopped: expected, the tables were set up before that.
+
+Never run `up -d` for a whole stack with `--profile search` in this mode: it starts the embedding servers and the workers again. Start single services by name.
 
 **Check:**
 
@@ -235,8 +249,22 @@ B up -d --no-deps --force-recreate signals-api exchange-adapter
 | Search A | `curl -s localhost:3100/ready` | `{"status":"ready"}` |
 | Search B | `curl -s localhost:3101/ready` | `{"status":"ready"}` |
 | Search settings | `docker inspect signals-b-search-api -f '{{range .Config.Env}}{{println .}}{{end}}' \| grep ^EXCHANGE_` (A: `signals-search-api`) | That stack's `EXCHANGE_ID`, `EXCHANGE_ENABLED=true`, `EXCHANGE_NETWORK_ID=blue_dot` |
-| Embedding servers | `docker logs tei-embeddings 2>&1 \| tail -1` (B: `signals-b-tei-embeddings`) | Ends with `Ready` after a few minutes |
+| No embedding servers or workers | `docker ps --format '{{.Names}}' \| grep -E 'tei\|search-worker'` | Nothing |
+| Portals read Postgres | `docker inspect signals-api -f '{{range .Config.Env}}{{println .}}{{end}}' \| grep ^SIGNALS_SEARCH_URL=` (B: `signals-b-api`) | `SIGNALS_SEARCH_URL=` (empty) |
 | Search key | `curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:3100/v2/discover -H "x-api-key: $SEARCH_KEY" -H 'content-type: application/json' -d '{"context":{"messageId":"k","networkId":"blue_dot","domain":"seeker","itemType":"profile_1.0"},"message":{"intent":{}}}'` | `200` |
+
+### 5.4 Optional: faster updates for a demo
+
+By default A syncs from B every 15 minutes and the portals cache lists for 5 minutes. For a live demo, lower these on your machine only (do not commit them):
+
+| Setting | File | Default | Demo |
+|---|---|---|---|
+| `federationRefreshSeconds` (how often A syncs from B) | `<parent>/exchange-adapter/deploy/exchange/config/exchange-a.yaml` (B: `exchange-b.yaml`) | `"900"` | `"5"` |
+| `catalogIntervalSeconds` (how often the Adapter checks what is due; add the line under `federationRefreshSeconds`) | same | not set (30 s) | `"5"` |
+| `cacheTTL` of the registry (agreements and keys) | same | `60s` | `5s` |
+| `minimum_cache_ttl_seconds` of each domain (list and map cache) | `schemas/network.a.json`, `schemas/network.b.json` | `300` | `5` |
+
+Then `docker restart exchange-a-adapter exchange-b-adapter signals-api signals-b-api`. A change on B then shows on A in about 10 seconds; reload the portal page, which keeps a list or map it has shown for 90 seconds. A mapping file is cached for an hour whatever the settings: after changing one, `docker restart exchange-a-adapter`.
 
 ## 6. Handshake
 
@@ -370,7 +398,7 @@ sqlB "SELECT item_type, item_state->>'jobRole' AS role, lifecycle_status FROM it
 
 Expected: three rows, `Tailor`, `Driver`, `Nurse`, `live`.
 
-B's search indexes them within a few minutes (its embedding server must be running). Then B's own portal shows them: http://localhost:3000/?view=list&domain=provider.
+B's own portal shows them at once: http://localhost:3000/?view=list&domain=provider.
 
 ## 8. Sync: A copies B's job postings
 
@@ -394,7 +422,7 @@ sqlA "SELECT item_type, item_state->>'role' AS role, item_state->>'natureOfJob' 
 | `item_locations` | Points only, no `label` |
 | `item_schema_url` | `https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` |
 
-A's search indexes the copies within a few minutes (A's embedding server must be running).
+A's portal shows the copies at once (step 9).
 
 ## 9. Discover on A
 
@@ -407,8 +435,8 @@ curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: ap
 
 | Check | Expected |
 |---|---|
-| `meta.source` | `signals_search` |
-| `meta.totalLocal`, `meta.totalOther` | `0`, `2` |
+| `meta.source` | `native_fallback` (read from Postgres) |
+| `meta.total` | `2`, plus any job postings A's own employers published |
 | Each item | `"item_network": "exchange-b.local"`, `"created_by": "system"`, `role` `Tailor` / `Driver` |
 
 ### 9.2 Portal
@@ -417,14 +445,17 @@ Open http://localhost:5173/?view=list&domain=provider (signed in or not).
 
 | Check | Expected |
 |---|---|
-| List | Tailor and Driver postings |
+| List | Tailor and Driver postings, newest first, with the note "Showing basic matches — relevance ranking is temporarily unavailable" (no embeddings) |
 | Card header | A globe icon; hovering (or tapping) shows `from exchange-b.local` |
 | Actions | None on these cards (no apply, connect, share) |
-| Filters → Source | Only "Other exchanges (2)", already selected |
+| Filters → Source | "This exchange" and "Other exchanges", without counts |
 | Map view | Points near Mysuru; the popup shows the same posting, no actions |
 | B's portal (http://localhost:3000/?view=list&domain=provider) | B's own three postings in B's field names |
 
 ## 10. Demo script
+
+Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for each stage: `EXCHANGE_DEMO_CHEATSHEET.md`.
+
 
 1. Show the two portals side by side: A (http://localhost:5173) for job seekers, B (http://localhost:3000) for employers.
 2. On B, open the job postings list: three postings, in B's own schema.
@@ -451,8 +482,11 @@ Open http://localhost:5173/?view=list&domain=provider (signed in or not).
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| A portal list or B portal list empty, though the rows are in the database | That stack's embedding server is not running, so nothing is indexed. The worker log shows `getaddrinfo ENOTFOUND tei-embeddings`. | `docker start tei-embeddings` (A) or `docker start signals-b-tei-embeddings` (B); wait for `Ready`; records are indexed within a few minutes |
-| An embedding server keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) | Not enough Docker memory | 12 GB for Docker, or run one at a time: `docker stop signals-b-tei-embeddings && docker start tei-embeddings` (and the reverse) |
+| A portal list empty, though the rows are in the database | The API still calls the search service, which has no index without embeddings | `SIGNALS_SEARCH_URL=` (empty) in `.env.search`, then recreate `signals-api` (step 5.3) |
+| The map misses copies or new records, the list shows them | The search index has rows from an earlier run with the worker, so the map filters through it | `sqlA "DELETE FROM item_search"` (B: `sqlB`); the map then reads each record's own location |
+| `remove` or `suspend` prints "purged", but the copies stay | The handshake sent the purge to the stub service | `EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env` (step 1.2). Remove the copies left behind with step 11, first row |
+| A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or admit again with a new file name |
+| Running with embeddings instead | Needs 12 GB for Docker | Set `SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env.search`; start `tei-embeddings` (B: `signals-b-tei-embeddings`) and wait for `Ready`, then the workers; recreate `signals-api`. An embedding server that keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) means too little memory |
 | `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
 | Browser warns about the certificate | The front doors use a local certificate | Continue past the warning |
 | `401` from search, or the sync log shows `401` | Wrong key in `.env.search` or `EXCHANGE_SIGNALS_SEARCH_API_KEY` | Check step 1 values; recreate the service (step 5.3) |

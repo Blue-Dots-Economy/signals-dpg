@@ -19,10 +19,10 @@ The step-by-step guide is `EXCHANGE_DEMO_RUNBOOK.md` in this folder.
 | Front door (public exchange address) | https://localhost:8443 (inside Docker: `https://exchange-a.local`) |
 | Database container | `signals-postgres` |
 | Schema file | `local-setup/schemas/network.a.json` (the reference schema from `bluedots-schemas`, branch `feat/ncs-network-schema`) |
-| Serves (`SERVED_DOMAINS`) | `blue_dot/seeker`: job seekers sign up and create profiles here |
+| Serves (`SERVED_DOMAINS`) | `blue_dot/seeker` and `blue_dot/provider`: job seekers create profiles, employers publish job postings |
 | Job posting type in its schema | `job_posting_1.0` |
-| Shows from other exchanges | Job postings (`provider`): A does not host job postings itself, so its Providers tab shows only copies from B, read-only |
-| Advertises to other exchanges | `blue_dot/seeker/profile_1.0` only |
+| Shows from other exchanges | Job postings (`provider`): copies from B, read-only, listed next to A's own postings |
+| Advertises to other exchanges | `blue_dot/seeker/profile_1.0` and `blue_dot/provider/job_posting_1.0` |
 | Agreement | B is a **source**: A may copy B's job postings, converted with the mapping file |
 
 ## Instance B
@@ -94,7 +94,7 @@ Compare the same posting (**Tailor, Mysuru Textiles**) in B's portal (http://loc
 | **Where a posting comes from** | On A, the card has a globe icon; hovering it shows **from exchange-b.local**. On B, the same posting has no icon (it is B's own). |
 | **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `SHIFT_BASED` has no matching value in A's list, so A rejects it |
 | **Copies are read-only** | On A, the copied postings have no Apply or other actions |
-| **Filter by source** | On A, Filters → Source shows **Other exchanges (2)** for job postings |
+| **Filter by source** | On A, Filters → Source picks **This exchange**, **Other exchanges** or both for job postings |
 
 ## The mapping file
 
@@ -194,5 +194,5 @@ A value with no entry in `$types` gives no `natureOfJob`. A's schema requires `n
 | Agreement | One instance's approval of another, per direction (`source`: copy from it; `requester`: it may ask), for named packs |
 | Mapping | The file that converts another exchange's schema into this one's |
 | Copy | Another exchange's record stored here, read-only, kept for one hour and refreshed by each sync |
-| Exchange-only domain | A domain an instance does not serve but shows from other exchanges, as copies only (provider on A) |
+| Exchange-only domain | A domain an instance does not serve but shows from other exchanges, as copies only (not used in this demo) |
 | Sync | A's Adapter asking another exchange for its records and storing them as copies |
