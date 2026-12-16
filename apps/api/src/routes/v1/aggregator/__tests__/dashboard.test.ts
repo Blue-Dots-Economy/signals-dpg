@@ -67,6 +67,17 @@ const state = {
   decrypt_merge: {} as Record<string, unknown>,
 };
 
+const verificationMocks = vi.hoisted(() => ({
+  settings: null as Record<string, unknown> | null,
+  rows: new Map<string, unknown>(),
+}));
+vi.mock('@/feature_configs', () => ({ getVerificationSettings: vi.fn(async () => verificationMocks.settings) }));
+vi.mock('@/services/verification/records', () => ({ loadVerificationRows: vi.fn(async () => verificationMocks.rows) }));
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return { ...actual, apiConfig: { ...actual.apiConfig, served_domains: [{ network: 'blue_dot', domain: 'seeker' }] } };
+});
+
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: vi.fn(async () => {
     if (!state.network_cfg) throw new Error('network config not loaded');
@@ -475,6 +486,47 @@ describe('GET /aggregator/dashboard', () => {
       url: '/dashboard?page=1&limit=50',
     });
     expect(res.json().by_domain.seeker.next_cursor).toBeNull();
+  });
+});
+
+describe('GET /aggregator/dashboard — verification', () => {
+  beforeEach(() => {
+    resetState();
+    verificationMocks.settings = null;
+    verificationMocks.rows = new Map();
+  });
+
+  it('adds no verification fields when verification is off', async () => {
+    const app = await buildApp();
+    const body = (await app.inject({ method: 'GET', url: '/dashboard?verification=verified' })).json();
+    expect(body.by_domain.seeker.rollup.verification).toBeUndefined();
+    expect(body.by_domain.seeker.items[0].verification).toBeUndefined();
+  });
+
+  it('adds the tab counts and a per-row block when verification is on', async () => {
+    verificationMocks.settings = { enabled: true };
+    state.rollup_row = { ...state.rollup_row, v_needs_review: 3, v_verified: 2 };
+    verificationMocks.rows = new Map([
+      [
+        'itm_1',
+        { active: { fieldsToCheckAgain: ['email'], signatureCheckedAt: new Date('2026-12-09T10:00:00Z'), verifiedBy: 'org-1' } },
+      ],
+      ['itm_2', { lastInvalid: { statusReason: 'edited', changedFields: ['name'] } }],
+    ]);
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/dashboard?verification=needs_review' });
+    expect(res.statusCode).toBe(200);
+    const seeker = res.json().by_domain.seeker;
+    expect(seeker.rollup.verification).toEqual({ needs_review: 3, verified: 2 });
+    const [first, second] = seeker.items;
+    expect(first.verification).toMatchObject({
+      status: 'verified',
+      fields_to_check_again: ['email'],
+      verified_at: '2026-12-09T10:00:00.000Z',
+      verified_by: 'org-1',
+      changed_fields: [],
+    });
+    expect(second.verification).toMatchObject({ status: 'pending', changed_fields: ['name'], verified_at: null });
   });
 });
 

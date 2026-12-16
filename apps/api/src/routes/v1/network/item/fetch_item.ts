@@ -110,6 +110,7 @@ const fetch_network_item_handler = async (
     limit,
     offset,
     cache_ttl_seconds,
+    verified,
   } = request.query;
 
   try {
@@ -139,6 +140,7 @@ const fetch_network_item_handler = async (
         limit,
         offset,
         lifecycle_filter: 'live_only',
+        verified,
       },
       requestedCacheTtlSeconds: cache_ttl_seconds,
       log: request.log,

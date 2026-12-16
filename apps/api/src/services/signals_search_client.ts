@@ -56,6 +56,8 @@ export interface SearchSignalsInput {
    * `null`) when there is no anchor.
    */
   anchorItemId?: string;
+  /** Only Verified profiles, sent as `intent.verified`. */
+  verified?: boolean;
   /**
    * Forwarded as `intent.sort`. When omitted, signals-search infers the order
    * (cosine → distance → recency).
@@ -138,6 +140,7 @@ const SignalsSearchRequestSchema = z.object({
       // intent; on `message` two different sorts would share a cache entry.
       sort: z.enum(['relevance', 'newest', 'nearest']).optional(),
       orderingCenter: SignalsSearchOrderingCenterSchema.optional(),
+      verified: z.boolean().optional(),
     }),
     pagination: z.object({
       limit: z.number().int().min(1).max(MAX_PAGE_SIZE),
@@ -168,6 +171,7 @@ const SignalsSearchItemSchema = z.object({
   updated_at: z.string(),
   created_by: z.string().nullable(),
   lifecycle_status: z.string(),
+  verification_status: z.enum(['pending', 'verified']).optional(),
   score: z.number().optional(),
   distanceMeters: z.number().optional(),
 });
@@ -307,6 +311,7 @@ export function buildSignalsSearchRequest(
         ...(input.anchorItemId ? { item: { id: input.anchorItemId } } : {}),
         ...(input.sort ? { sort: input.sort } : {}),
         ...(orderingCenter ? { orderingCenter } : {}),
+        ...(input.verified ? { verified: true } : {}),
       },
       pagination: {
         limit: clampLimit(input.limit),
