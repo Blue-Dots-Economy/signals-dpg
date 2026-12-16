@@ -31,6 +31,12 @@ import { useAuth } from '@/contexts/auth-context';
 import { getServedScope } from '@/lib/served-binding';
 import { useNetworkConfigs, useResolvedNetwork } from '@/hooks/use-network-config';
 import { useEditItem } from '@/hooks/use-edit-item';
+import { useVerificationSettings } from '@/hooks/use-verification-settings';
+import {
+  buildVerificationFormContext,
+  PendingVerificationNote,
+  ProfileVerificationPill,
+} from '@/components/verification/profile-verification';
 import { queryKeys } from '@/lib/query-keys';
 import { getStoredSignupDomain, clearStoredSignupDomain } from '@/lib/signup-domain';
 import { getUserDomains } from '@/lib/user-api';
@@ -184,6 +190,9 @@ export function ProfileFormPage() {
 
   // Existing profile for edit mode.
   const editItem = useEditItem(network, isEdit ? (id ?? null) : null);
+  const verificationSettings = useVerificationSettings(network?.id ?? '', selectedDomain ?? undefined);
+  const ownVerification = verificationSettings ? editItem.data?.verification : undefined;
+  const verificationFormContext = buildVerificationFormContext(verificationSettings, ownVerification, editItem.data?.item_state);
 
   // Edit-mode loading screen through the networks-list and network-resolve
   // phases and while the item loads. False on a list or resolve error, so the
@@ -931,6 +940,7 @@ export function ProfileFormPage() {
               <p className="mt-0.5 text-xs text-white/70 leading-snug">
                 {selectedDomainInfo?.description ?? t('profile.fill_details')}
               </p>
+              <ProfileVerificationPill verification={ownVerification} />
             </div>
           </div>
         </div>
@@ -938,6 +948,7 @@ export function ProfileFormPage() {
         {/* Form card, flush to the hero strip. */}
         <Card className="rounded-t-none border-t-0 shadow-lg">
           <CardContent className="pt-6">
+            <PendingVerificationNote verification={ownVerification} />
             {/* "Why complete your profile" prompt: per-domain from network.json,
                 with a generic i18n fallback. */}
             {showCompletionPrompt && selectedDomain && (
@@ -983,6 +994,7 @@ export function ProfileFormPage() {
                 domainId={selectedDomain ?? undefined}
                 networkId={network?.id}
                 formContext={{
+                  verification: verificationFormContext,
                   onLocationResolved: (
                     place: { lat: number; lng: number; components?: GeoComponents } | null,
                   ) => setResolvedLocations(place ? [place] : []),

@@ -83,6 +83,7 @@ import {
 import { BrowseToolbar } from '@/components/filters/browse-toolbar';
 import { LocationSourceSelect } from '@/components/filters/location-source-select';
 import { useAppliedFilterChips } from '@/hooks/use-applied-filter-chips';
+import { useVerifiedOnlyFilter } from '@/hooks/use-verified-only-filter';
 import { useBrowseTotals } from '@/hooks/use-browse-totals';
 import { resolveFacetFieldLabels } from '@/lib/facet-fields';
 import type { DomainOption } from '@/components/filters/domain-control';
@@ -1111,6 +1112,14 @@ export function HomePage() {
     () => deriveBrowseParams({ search, activeFieldFilters, area: resolvedArea, sort }),
     [search, activeFieldFilters, resolvedArea, sort],
   );
+  const verifiedOnly = useVerifiedOnlyFilter({
+    networkId: network?.id,
+    domain: selectedDomain,
+    isListView: viewMode === 'list',
+    searchParams,
+    setSearchParams,
+  });
+  const verifiedOnlySelected = verifiedOnly.selected;
   // The ordering centre only; it never filters.
   const browseLocation = browseCoords;
   // Discover params shared by the list paths. `anchorItemId` is not shared:
@@ -1124,8 +1133,9 @@ export function HomePage() {
       relevance: browseParams.relevance,
       area: browseParams.area,
       sort: browseParams.sort,
+      verified: verifiedOnlySelected,
     }),
-    [browseParams],
+    [browseParams, verifiedOnlySelected],
   );
   // True when the discover BFF serves the feed (q, filters or relevance); the
   // server already filtered, so `buildFilteredCardsForDomain` skips its own.
@@ -1458,6 +1468,7 @@ export function HomePage() {
     fieldLabels: facetFieldLabels,
     area,
     setArea,
+    verifiedOnly: verifiedOnly.chip,
   });
 
   // The map applies facets and search text but not `area` or `sort`, so
@@ -1979,6 +1990,7 @@ export function HomePage() {
       selectedFields={mapSelectedFields}
       onFieldsChange={handleMapFieldsChange}
       viewMode={viewMode}
+      verifiedOnly={verifiedOnly.control}
     />
   );
 
