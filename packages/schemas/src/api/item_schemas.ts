@@ -12,10 +12,12 @@ export const ItemLocationsArray = z.array(ItemLocationPoint);
 export const ItemSelectSchema = createSelectSchema(items);
 export const ItemResponseSchema = ItemSelectSchema.omit({
   item_private_state: true,
+  source_id: true,
 }).extend({
   // Optional so a response path that does not project this column cannot
   // cause a serialization 500.
   lifecycle_status: z.enum(['draft', 'live', 'paused', 'retired']).optional(),
+  verification_status: z.enum(['pending', 'verified']).optional(),
   item_locations: ItemLocationsArray,
 });
 export const ItemInsertSchema = createInsertSchema(items);
@@ -40,6 +42,8 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   created_at: true,
   updated_at: true,
   lifecycle_status: true,
+  verification_status: true,
+  source_id: true,
 }).extend({
   // Required from an admin api-key caller (the user the item is authored for)
   // and refused from any other caller; see create_item.ts.
@@ -86,6 +90,9 @@ const FetchItemsSchemaBase = z.object({
   // Retired profiles are excluded unless requested. The first-login redirect
   // check opts in so a retired-only user counts as already set up.
   include_retired: z.enum(['true', 'false']).transform((v) => v === 'true').optional().default(false),
+
+  // Only Verified profiles when true; a query string sends "true", a peer body a boolean.
+  verified: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
 });
 
 type FetchItemsSchemaShape = z.infer<typeof FetchItemsSchemaBase>;
@@ -158,7 +165,7 @@ export const FetchItemsBodySchema = withGeoSearchRefinement(FetchItemsSchemaBase
   order_by: z.enum(['distance', 'created_at']).optional(),
 }));
 
-const MarkersSchemaBase = FetchItemsSchemaBase.extend({
+const MarkersSchemaBase = FetchItemsSchemaBase.omit({ verified: true }).extend({
   // No max here: the route caps it at the instance's MARKERS_MAX_LIMIT instead of rejecting it.
   limit: z.coerce.number().int().min(1).default(200),
 
@@ -198,6 +205,8 @@ export const UpdateItemBodySchema = ItemInsertSchema.omit({
   created_at: true,
   updated_at: true,
   lifecycle_status: true,
+  verification_status: true,
+  source_id: true,
 })
   .extend({
     item_locations: ItemLocationsArray.optional(),

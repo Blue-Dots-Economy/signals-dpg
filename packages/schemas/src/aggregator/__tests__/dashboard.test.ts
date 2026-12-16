@@ -49,7 +49,7 @@ describe('DashboardRequestQuery', () => {
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data).toEqual({ page: 1, limit: 50, refresh: false });
+      expect(result.data).toEqual({ page: 1, limit: 50, refresh: false, verification: 'all' });
     }
   });
 
