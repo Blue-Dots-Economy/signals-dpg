@@ -66,8 +66,10 @@ SIGNALS_SEARCH_IMAGE=signals-search:exchange
 SEARCH_PLATFORM=linux/arm64                    # Apple Silicon; leave out on amd64
 SERVED_DOMAINS=blue_dot/seeker,blue_dot/provider
 NETWORK_CONFIG_FILE=./schemas/network.a.json
-EXCHANGE_SIGNALS_SEARCH_API_KEY=<A_KEY>
-EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100   # where remove and suspend purge copies; each stack reaches its own
+EXCHANGE_DISCOVER_INDEX_API_KEY=<A_KEY>
+EXCHANGE_DISCOVER_INDEX_URL=http://signals-search-api:3100   # where remove and suspend purge copies; each stack reaches its own
+EXCHANGE_CAPABILITY_NAMESPACE=bluedots         # registry capability codes bluedots:<network>.<domain>.<item_type>
+EXCHANGE_OPERATING_PROFILE=BlueDots/v0.1       # operatingProfile in the published descriptor
 ```
 
 ### 1.3 Stack B: `stack-b.env`
@@ -100,7 +102,7 @@ EXCHANGE_REGISTRY_PORT=8095
 EXCHANGE_VAULT_PORT=8201
 SERVED_DOMAINS=blue_dot/provider
 NETWORK_CONFIG_FILE=./schemas/network.b.json
-EXCHANGE_SIGNALS_SEARCH_API_KEY=<B_KEY>
+EXCHANGE_DISCOVER_INDEX_API_KEY=<B_KEY>
 ```
 
 ### 1.4 Both stacks: `.env.search`
@@ -166,8 +168,8 @@ Expected: the four images.
 ## 3. Start stack A
 
 ```bash
-docker network create bluedots-exchanges        # once per machine
-docker volume create bluedots-exchange-tls      # once per machine
+docker network create exchanges        # once per machine
+docker volume create exchange-tls      # once per machine
 docker compose -f docker-compose.exchange.yml --profile keycloak up -d
 ```
 
@@ -179,7 +181,7 @@ On Apple Silicon the registry runs under emulation and takes about a minute.
 |---|---|---|
 | Containers | `docker compose -f docker-compose.exchange.yml ps` | `signals-api` healthy; `exchange-a-adapter`, `exchange-a-edge`, `exchange-a-registry`, `exchange-a-vault` up |
 | API | `curl -s localhost:2742/api/v1/auth/config` | JSON with `"exchangeNetworkId":"blue_dot"` and `"exchangeOnlyDomains":[]` |
-| Adapter | `curl -s localhost:8092/health` | `"service":"bluedots-exchange-adapter"` |
+| Adapter | `curl -s localhost:8092/health` | `"service":"exchange-adapter"` |
 | Schemas | `curl -s localhost:2742/api/v1/network/schemas \| python3 -c 'import json,sys; print([(e["domain"],e["item_type"],e.get("served")) for e in json.load(sys.stdin) if e.get("kind")=="domain_item_schema"])'` | `[('provider', 'job_posting_1.0', True), ('seeker', 'profile_1.0', True)]` |
 | Portal | http://localhost:5173 | The portal opens |
 
@@ -195,7 +197,7 @@ B --profile keycloak up -d
 |---|---|---|
 | Containers | `B ps` | `signals-b-api` healthy; `exchange-b-*` up |
 | API | `curl -s localhost:2743/api/v1/auth/config` | `"exchangeOnlyDomains":["seeker"]` |
-| Adapter | `curl -s localhost:8093/health` | `"service":"bluedots-exchange-adapter"` |
+| Adapter | `curl -s localhost:8093/health` | `"service":"exchange-adapter"` |
 | Schemas | The schemas command from step 3 with port `2743` | `[('provider', 'job_posting_2.0', True), ('seeker', 'profile_1.0', False)]` |
 | Portal | http://localhost:3000 | The portal opens |
 
@@ -484,12 +486,12 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 |---|---|---|
 | A portal list empty, though the rows are in the database | The API still calls the search service, which has no index without embeddings | `SIGNALS_SEARCH_URL=` (empty) in `.env.search`, then recreate `signals-api` (step 5.3) |
 | The map misses copies or new records, the list shows them | The search index has rows from an earlier run with the worker, so the map filters through it | `sqlA "DELETE FROM item_search"` (B: `sqlB`); the map then reads each record's own location |
-| `remove` or `suspend` prints "purged", but the copies stay | The handshake sent the purge to the stub service | `EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env` (step 1.2). Remove the copies left behind with step 11, first row |
+| `remove` or `suspend` prints "purged", but the copies stay | The handshake sent the purge to the stub service | `EXCHANGE_DISCOVER_INDEX_URL=http://signals-search-api:3100` in `.env` (step 1.2). Remove the copies left behind with step 11, first row |
 | A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or admit again with a new file name |
 | Running with embeddings instead | Needs 12 GB for Docker | Set `SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env.search`; start `tei-embeddings` (B: `signals-b-tei-embeddings`) and wait for `Ready`, then the workers; recreate `signals-api`. An embedding server that keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) means too little memory |
 | `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
 | Browser warns about the certificate | The front doors use a local certificate | Continue past the warning |
-| `401` from search, or the sync log shows `401` | Wrong key in `.env.search` or `EXCHANGE_SIGNALS_SEARCH_API_KEY` | Check step 1 values; recreate the service (step 5.3) |
+| `401` from search, or the sync log shows `401` | Wrong key in `.env.search` or `EXCHANGE_DISCOVER_INDEX_API_KEY` | Check step 1 values; recreate the service (step 5.3) |
 | `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` user | Redo step 5.2; recreate search |
 | `apikey: (existing …)` in step 5.1 | The stack was seeded before, with another key | `sqlA "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local')"` (B: `sqlB`), then repeat 5.1 |
 | `admit` refused: "is the one we hold, with different contents" | The other exchange published without `--projection-ttl` after publishing with it | Publish again with `--projection-ttl 3600` |

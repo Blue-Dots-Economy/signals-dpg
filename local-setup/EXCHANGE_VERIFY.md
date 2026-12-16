@@ -27,7 +27,7 @@ sequenceDiagram
 |---|---|
 | Both stacks running | `LOCAL_SETUP.md` §8.1 |
 | For steps 12–16: signals-search on both stacks, the Adapter keys `A_KEY` and `B_KEY`, Keycloak and Mailpit on A | `LOCAL_SETUP.md` §8.4 |
-| For steps 17–21: the above, and each Adapter given its stack's key (`EXCHANGE_SIGNALS_SEARCH_API_KEY`) | `LOCAL_SETUP.md` §8.4, Sync |
+| For steps 17–21: the above, and each Adapter given its stack's key (`EXCHANGE_DISCOVER_INDEX_API_KEY`) | `LOCAL_SETUP.md` §8.4, Sync |
 
 Run every command from `signals-dpg/local-setup`, in one terminal: the
 shortcuts in step 1 exist only in the shell that defines them.
@@ -135,7 +135,7 @@ What the other exchange fetches in steps 5 and 6, seen from your machine:
 
 ```bash
 # Copy the shared CA out of its volume, so curl can check the front door's certificate
-docker run --rm -v bluedots-exchange-tls:/tls:ro alpine:3.20 cat /tls/ca/ca.crt > /tmp/bluedots-ca.crt
+docker run --rm -v exchange-tls:/tls:ro alpine:3.20 cat /tls/ca/ca.crt > /tmp/bluedots-ca.crt
 
 # A's signed descriptor; --resolve sends exchange-a.local to A's front door port on this machine
 curl -s --cacert /tmp/bluedots-ca.crt --resolve exchange-a.local:8443:127.0.0.1 \
@@ -474,10 +474,10 @@ on `/v1/search` returns B's own records only.
 Point B's handshake at B's signals-search with B's key for this command:
 
 ```bash
-export EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100    # B's search, inside stack B
-export EXCHANGE_SIGNALS_SEARCH_API_KEY=$B_KEY
+export EXCHANGE_DISCOVER_INDEX_URL=http://signals-search-api:3100    # B's search, inside stack B
+export EXCHANGE_DISCOVER_INDEX_API_KEY=$B_KEY
 HB remove --network-id exchange-a.local          # prints: purged exchange-a.local's records in signals-search
-unset EXCHANGE_SIGNALS_SEARCH_URL EXCHANGE_SIGNALS_SEARCH_API_KEY
+unset EXCHANGE_DISCOVER_INDEX_URL EXCHANGE_DISCOVER_INDEX_API_KEY
 
 docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM items WHERE item_network = '"'"'exchange-a.local'"'"'"'
 # 0  (the partition i_p_exchangealocal is dropped)
@@ -515,8 +515,8 @@ Shortcuts for these steps, in the same terminal as step 1. The keys are read
 from each Adapter, so they are neither pasted nor printed:
 
 ```bash
-A_KEY=$(docker exec exchange-a-adapter printenv SIGNALS_SEARCH_API_KEY)
-B_KEY=$(docker exec exchange-b-adapter printenv SIGNALS_SEARCH_API_KEY)
+A_KEY=$(docker exec exchange-a-adapter printenv DISCOVER_INDEX_API_KEY)
+B_KEY=$(docker exec exchange-b-adapter printenv DISCOVER_INDEX_API_KEY)
 
 # sqlA / sqlB "<query>": SQL on stack A's or B's database
 sqlA() { docker exec signals-postgres   sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }

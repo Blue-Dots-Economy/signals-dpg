@@ -564,8 +564,8 @@ Compose project, like a second deployment:
 | A (this one) | `signals-dpg` | `exchange-a.local` | postgres, redis, API, UI |
 | B | `signals-dpg-b`, settings in `stack-b.env` | `exchange-b.local` | postgres, redis, API, UI |
 
-The stacks share only the Docker network `bluedots-exchanges` and the local CA
-in the volume `bluedots-exchange-tls`.
+The stacks share only the Docker network `exchanges` and the local CA
+in the volume `exchange-tls`.
 
 The services are defined in the exchange-adapter repository, cloned next to
 signals-dpg and signals-search:
@@ -583,8 +583,8 @@ Cloned somewhere else, set `EXCHANGE_ADAPTER_DIR` to its path (relative to
 
 ```bash
 cd signals-dpg/local-setup
-docker network create bluedots-exchanges                                    # once
-docker volume create bluedots-exchange-tls                                  # once
+docker network create exchanges                                             # once
+docker volume create exchange-tls                                           # once
 docker compose -f docker-compose.exchange.yml build exchange-adapter        # adapter image, first time
 docker compose -f docker-compose.exchange.yml --profile keycloak up -d      # stack A, with Keycloak + Mailpit for sign-in
 B() { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
@@ -645,7 +645,7 @@ and `list` are described in
 ### 8.3 Check it
 
 ```bash
-curl -s localhost:8092/health     # "service":"bluedots-exchange-adapter"
+curl -s localhost:8092/health     # "service":"exchange-adapter"
 curl -s localhost:8093/health     # B
 ```
 
@@ -752,23 +752,27 @@ take the new build.
 | B's embedding server | `docker logs -f signals-b-tei-embeddings` | `Ready` after a few minutes |
 
 For a purge from `handshake.py` to reach a stack's signals-search, set
-`EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` and
-`EXCHANGE_SIGNALS_SEARCH_API_KEY=<that stack's key>` in the shell that runs it.
-`run.sh` reads A's as `EXCHANGE_A_SIGNALS_SEARCH_URL` and
-`EXCHANGE_A_SIGNALS_SEARCH_API_KEY`, and then also checks that `remove` on A
+`EXCHANGE_DISCOVER_INDEX_URL=http://signals-search-api:3100` and
+`EXCHANGE_DISCOVER_INDEX_API_KEY=<that stack's key>` in the shell that runs it.
+`run.sh` reads A's as `EXCHANGE_A_DISCOVER_INDEX_URL` and
+`EXCHANGE_A_DISCOVER_INDEX_API_KEY`, and then also checks that `remove` on A
 deletes copies.
 
 **Sync.** Each Adapter copies the other exchange's live records into its own
 search on a schedule (every 15 minutes, never later than half of `projectionTtl`).
 It needs that stack's `exchange-adapter` key, set in the stack's env file and read
-by the Adapter as `SIGNALS_SEARCH_API_KEY`:
+by the Adapter as `DISCOVER_INDEX_API_KEY`:
 
 | Stack | File | Line |
 |---|---|---|
-| A | `.env` | `EXCHANGE_SIGNALS_SEARCH_API_KEY=<A's key>` |
-| B | `stack-b.env` | `EXCHANGE_SIGNALS_SEARCH_API_KEY=<B's key>` (B reads `.env` too, so it needs its own line) |
+| A | `.env` | `EXCHANGE_DISCOVER_INDEX_API_KEY=<A's key>` |
+| B | `stack-b.env` | `EXCHANGE_DISCOVER_INDEX_API_KEY=<B's key>` (B reads `.env` too, so it needs its own line) |
 
 Without it the Adapter starts, and search refuses its calls: nothing is copied.
+
+The handshake also reads `EXCHANGE_CAPABILITY_NAMESPACE=bluedots` and
+`EXCHANGE_OPERATING_PROFILE=BlueDots/v0.1` from `.env`; unset, it writes
+`exchange:` capability codes and its default operating profile.
 After setting or changing a key, recreate the Adapters:
 
 ```bash
