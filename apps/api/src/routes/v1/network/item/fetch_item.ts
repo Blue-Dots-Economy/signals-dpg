@@ -128,7 +128,7 @@ const fetch_network_item_handler = async (
     if (!networkConfig) {
       // A copy of another exchange's record, asked for by its own key: the
       // exchange id it is stored under, and its id. Local only,
-      // live and unexpired, as stored; never for the Exchange Adapter (T21).
+      // live and unexpired, as stored; never for the Exchange Adapter.
       const copies = item_id ? await exchangeCopyFetchFor(item_network, item_domain) : undefined;
       if (copies && !(await isExchangeAdapterCaller(request))) {
         const local = await fetchLocalItems({

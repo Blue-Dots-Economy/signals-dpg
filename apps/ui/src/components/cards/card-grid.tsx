@@ -109,7 +109,7 @@ export function CardGrid({
         const actionsDisabled = openActionItemIds?.has(item.id) ?? false;
 
         // Another exchange's record: shown with where it comes from,
-        // and read-only until acting across exchanges arrives (R2.3). It has
+        // and read-only until acting across exchanges arrives. It has
         // no actions, no match score (signals-search scores only records it
         // indexed itself), no Share and no bulk select.
         const fromOtherExchange = isOtherExchangeItem(fullItem, networkId);

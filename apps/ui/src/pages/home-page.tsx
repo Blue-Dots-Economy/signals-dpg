@@ -240,8 +240,8 @@ function MarkerDetailPopup({
   const itemDomain = marker.domain ?? sourceMarker?.item_domain;
 
   // Another exchange's record is fetched by its own key: the exchange id it is
-  // stored under. Its marker's public fields show until then
-  // (T13). Kept once seen, as the markers array churns while the viewport
+  // stored under. Its marker's public fields show until then.
+  // Kept once seen, as the markers array churns while the viewport
   // refetches.
   const copyRef = React.useRef<NetworkMarker | null>(null);
   if (sourceMarker?.item_network && sourceMarker.item_network !== networkId) copyRef.current = sourceMarker;

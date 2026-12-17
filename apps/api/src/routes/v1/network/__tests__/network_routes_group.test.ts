@@ -1035,7 +1035,7 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       expect(fetchLocalItems).not.toHaveBeenCalled();
     });
 
-    it('403 for the Exchange Adapter: it never gets a copy (T21)', async () => {
+    it('403 for the Exchange Adapter: it never gets a copy', async () => {
       exchangeCopyFetchFor.mockResolvedValue(copies);
       isExchangeAdapterCaller.mockResolvedValue(true);
       const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
@@ -1075,7 +1075,7 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
     });
 
-    it('403 for the Exchange Adapter (T21)', async () => {
+    it('403 for the Exchange Adapter', async () => {
       isExchangeAdapterCaller.mockResolvedValue(true);
       const reply = await call(routeFor('/item/fetch').handler, { query });
       expect(reply.statusCode).toBe(403);
