@@ -585,6 +585,7 @@ Cloned somewhere else, set `EXCHANGE_ADAPTER_DIR` to its path (relative to
 cd signals-dpg/local-setup
 docker network create bluedots-exchanges                                    # once
 docker volume create bluedots-exchange-tls                                  # once
+cp stack-b.env.example stack-b.env                                          # once; set B's key (§8.4)
 docker compose -f docker-compose.exchange.yml build exchange-adapter        # adapter image, first time
 docker compose -f docker-compose.exchange.yml --profile keycloak up -d      # stack A, with Keycloak + Mailpit for sign-in
 B() { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
