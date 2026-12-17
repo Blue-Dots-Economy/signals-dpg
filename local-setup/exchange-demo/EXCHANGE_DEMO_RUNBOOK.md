@@ -5,6 +5,7 @@ from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVI
 
 > Tested on 2026-12-14 on an existing setup; a run from an empty machine has not been done end to end yet.
 > Updated 2026-12-16: local runs without embedding servers, and A serving job postings too. Steps 6, 8 and 9 were re-run in this mode.
+> Updated 2026-12-17: steps 1 to 5 run from an empty Linux (amd64) machine; the fixes it needed are in steps 1.2, 3 and 5.1 and in Troubleshooting.
 
 **Local runs use no embedding servers.** The two embedding servers need about 3 GB of memory each, and on a laptop they slow every step of the demo. In this mode both portals read records straight from Postgres: lists and the map work, typed search matches text, and results are newest first. Only "most relevant" ordering is not available. The exchange itself (handshake, sync, copies) does not use embeddings. Steps 1.4 and 5.3 set this up.
 
@@ -57,7 +58,13 @@ Write the three values down: the env files below need them.
 cp .env.example .env
 ```
 
-Add these lines to `.env` (B reads `.env` too, then `stack-b.env` overrides):
+Replace the two generated-secret placeholders, or the API stops at boot with `SIGNALS_PII_KEY must be base64-encoded 32 bytes`:
+
+```bash
+sed -i.bak "s#^SIGNALS_PII_KEY=.*#SIGNALS_PII_KEY=$(openssl rand -base64 32)#; s#^INSTANCE_SHARED_SECRET=.*#INSTANCE_SHARED_SECRET=$(openssl rand -hex 32)#" .env
+```
+
+Then add these lines to `.env` (B reads `.env` too, then `stack-b.env` overrides). `.env` already has a `SERVED_DOMAINS` line: change it to the value below instead of adding a second one.
 
 ```dotenv
 SIGNALS_API_IMAGE=signals-dpg-api:exchange
@@ -149,6 +156,8 @@ docker compose -f docker-compose.exchange.yml --profile keycloak up -d
 
 On Apple Silicon the registry runs under emulation and takes about a minute.
 
+If the command ends with `dependency failed to start` (for example Keycloak unhealthy), fix the cause (see Troubleshooting) and run the same `up -d` again: the services that depend on it, such as `signals-api`, stay `Created` until then.
+
 **Check:**
 
 | Check | Command | Expected |
@@ -182,10 +191,10 @@ Both portals run on `localhost` and share cookies: to sign in to both, use two b
 ### 5.1 Seed the service users with the keys from step 1
 
 ```bash
-docker compose -f docker-compose.exchange.yml run --rm --no-deps \
+docker compose -f docker-compose.exchange.yml run --rm --no-deps -T \
   -e EXCHANGE_ADAPTER_API_KEY_HASH=$(h $A_KEY) -e SIGNALS_SEARCH_API_KEY_HASH=$(h $SEARCH_KEY) \
   signals-bootstrap sh -lc "pnpm --filter api db:seed:services"
-B run --rm --no-deps \
+B run --rm --no-deps -T \
   -e EXCHANGE_ADAPTER_API_KEY_HASH=$(h $B_KEY) -e SIGNALS_SEARCH_API_KEY_HASH=$(h $SEARCH_KEY) \
   signals-bootstrap sh -lc "pnpm --filter api db:seed:services"
 ```
@@ -475,3 +484,6 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 | `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
 | A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |
 | Handshake fails after a Docker restart | Vault (dev mode) lost its keys | Repeat step 6 |
+| `signals-api` keeps restarting: `SIGNALS_PII_KEY must be base64-encoded 32 bytes` | The `.env.example` placeholders were not replaced | Step 1.2 (the `sed` line), then the `up -d` of step 3 again |
+| Keycloak unhealthy: `Value too long for column "DESCRIPTION CHARACTER VARYING(255)"` | A client `description` in `infra/keycloak/realms/bluedots-realm.json` is longer than Keycloak allows | Keep every `description` at 255 characters or fewer, then `docker rm -f signals-keycloak` and the `up -d` of step 3 again |
+| `port is already allocated` for 8080 | Something else on the machine uses Keycloak's port | `KEYCLOAK_PORT=8181` and `KEYCLOAK_BASE_URL=http://localhost:8181` in `.env` (any free port) |
