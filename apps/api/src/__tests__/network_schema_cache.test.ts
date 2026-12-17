@@ -110,6 +110,8 @@ vi.mock('drizzle-orm', () => ({
   and: (...conditions: any[]) => ({ op: 'and', conditions }),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   eq: (left: any, right: any) => ({ op: 'eq', left, right }),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  inArray: (left: any, right: any) => ({ op: 'inArray', left, right }),
 }));
 
 function nextRows() {
@@ -726,7 +728,29 @@ describe('refreshConsumedSchemas', () => {
     expect(result.some((entry) => entry.kind === 'network_config')).toBe(true);
   });
 
+  it('warms only items of the configured networks, never copies from other exchanges', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
+    dbState.rows = [{ item_schema_url: 'https://s/referenced.json' }];
+
+    await refreshConsumedSchemas();
+
+    expect(dbState.lastWhere).toEqual({
+      op: 'inArray',
+      left: 'items.item_network',
+      right: [makeNetworkConfig().id],
+    });
+  });
+
+  it('queries no items when no network is configured', async () => {
+    dbState.rows = [{ item_schema_url: 'https://other-exchange/schema.json' }];
+
+    await refreshConsumedSchemas();
+
+    expect(fetchedUrls).toEqual([]);
+  });
+
   it('skips a referenced schema whose fetch raises SchemaFetchError', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
     dbState.rows = [
       { item_schema_url: 'https://s/broken.json' },
       { item_schema_url: 'https://s/ok.json' },
@@ -739,10 +763,13 @@ describe('refreshConsumedSchemas', () => {
 
     const result = await refreshConsumedSchemas();
 
-    expect(result.map((entry) => entry.schema_url)).toEqual(['https://s/ok.json']);
+    const urls = result.map((entry) => entry.schema_url);
+    expect(urls).toContain('https://s/ok.json');
+    expect(urls).not.toContain('https://s/broken.json');
   });
 
   it('rethrows a non-SchemaFetchError raised while warming referenced schemas', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
     dbState.rows = [{ item_schema_url: 'https://s/boom.json' }];
     getSchemaMock.mockImplementation(() =>
       Promise.reject(new TypeError('unexpected'))

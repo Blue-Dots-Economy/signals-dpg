@@ -31,7 +31,7 @@ name: security
 
 on:
   pull_request:
-    branches: [feature, develop, main]
+    branches: [feature, develop, develop-exchange, main]
   push:
     branches: [develop, main]
   # Monthly sweep: new CVEs get published against code nobody has touched.

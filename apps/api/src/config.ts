@@ -211,6 +211,9 @@ export const signalsSearchConfig = {
   // Optional spatial radius in metres. When unset the discover BFF sends none
   // (signals-search's default applies) but reports DEFAULT_SEARCH_DISTANCE_METERS.
   distanceMeters: signalsSearch.SIGNALS_SEARCH_DISTANCE_METERS,
+  // Blue Dots exchange network: copies of it are included in the native
+  // fallback (utils/exchange_copies.ts). Unset: the fallback is local only.
+  exchange_network_id: signalsSearch.EXCHANGE_NETWORK_ID,
 };
 
 /**

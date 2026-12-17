@@ -175,6 +175,9 @@
   "filters.search_placeholder": "{{field}} ಹುಡುಕಿ…",
   "filters.selected": "{{count}} ಆಯ್ಕೆಯಾಗಿದೆ",
   "filters.title": "ಫಿಲ್ಟರ್‌ಗಳು",
+  "filters.source": "ಮೂಲ",
+  "filters.source_local": "ಈ ನೆಟ್‌ವರ್ಕ್",
+  "filters.source_other": "ಇತರ ಎಕ್ಸ್‌ಚೇಂಜ್‌ಗಳು",
   "header.listings_one": "{{count}} ಲಿಸ್ಟಿಂಗ್",
   "header.listings_other": "{{count}} ಲಿಸ್ಟಿಂಗ್‌ಗಳು",
   "header.no_profile_prompt": "ನೀವು ಅತಿಥಿಯಾಗಿ ಬ್ರೌಸ್ ಮಾಡುತ್ತಿದ್ದೀರಿ. ಇತರರೊಂದಿಗೆ ಸಂಪರ್ಕ ಹೊಂದಲು ಪ್ರೊಫೈಲ್ ರಚಿಸಿ.",
@@ -847,5 +850,7 @@
   "u18.dob_error_generic": "ನಿಮ್ಮ ಜನ್ಮ ವರ್ಷವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
   "u18.dob_error_invalid": "ಈ ಜನ್ಮ ವರ್ಷ ಮಾನ್ಯವಾಗಿಲ್ಲ ಎನಿಸುತ್ತದೆ.",
   "u18.guardian_error_contact_required": "ನಿಮ್ಮ ಪೋಷಕರ ಇಮೇಲ್ ಅಥವಾ ಫೋನ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.",
-  "u18.otp_error_generic_title": "ಕೋಡ್ ಅನ್ನು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ"
+  "u18.otp_error_generic_title": "ಕೋಡ್ ಅನ್ನು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
+  "cards.from_exchange": "{{name}} ನಿಂದ",
+  "cards.other_exchange": "ಇನ್ನೊಂದು ಎಕ್ಸ್‌ಚೇಂಜ್"
 }

@@ -48,7 +48,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
@@ -102,6 +102,7 @@ const pool = new Pool({ connectionString: pgUrl, ssl: false });
 const db = drizzle(pool);
 
 import { member, user as userTable } from '../db/postgres/schema/auth.js';
+import { SYSTEM_USER_ID } from '@dpg/database';
 import {
   KeycloakAdminClient,
   type KeycloakAdminConfig,
@@ -162,6 +163,8 @@ const data: MigrationData = {
    * Every human. Service users (a `member.role='service'` row) are excluded:
    * each integrating DPG's identity is a Keycloak client, and a user shell
    * would collide with its client-credentials service account.
+   * The `system` user (owner of records copied from other exchanges) is not
+   * a person and gets no login.
    */
   async fetchHumanUsers(limit?: number): Promise<SignalsUserRow[]> {
     const serviceUserIds = db
@@ -183,7 +186,7 @@ const data: MigrationData = {
         banExpires: userTable.banExpires,
       })
       .from(userTable)
-      .where(sql`${userTable.id} NOT IN ${serviceUserIds}`)
+      .where(and(sql`${userTable.id} NOT IN ${serviceUserIds}`, ne(userTable.id, SYSTEM_USER_ID)))
       .orderBy(userTable.createdAt)
       .limit(limit ?? 1_000_000);
   },

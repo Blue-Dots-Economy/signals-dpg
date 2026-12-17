@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { DotNetworkDomain } from '@/engine/types';
@@ -76,5 +76,60 @@ describe('BrowseFiltersPanel — same enum-field set on map and list (#394)', ()
       />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('BrowseFiltersPanel — SOURCE group', () => {
+  async function openPanel(source?: Parameters<typeof BrowseFiltersPanel>[0]['source']) {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    render(
+      <BrowseFiltersPanel
+        domains={[domainWithPlainEnum()]}
+        selectedFields={{}}
+        onFieldsChange={() => {}}
+        viewMode="list"
+        source={source}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /filters/i }));
+    return user;
+  }
+
+  it('shows This network and Other exchanges first, with counts, and picks one at a time', async () => {
+    const onChange = vi.fn();
+    const user = await openPanel({ onChange, totalLocal: 12, totalOther: 3 });
+
+    const local = await screen.findByRole('button', { name: /this network \(12\)/i });
+    const other = screen.getByRole('button', { name: /other exchanges \(3\)/i });
+    expect(local).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(other);
+    expect(onChange).toHaveBeenLastCalledWith('other');
+  });
+
+  it('choosing the selected source again clears it, and it counts as an active filter', async () => {
+    const onChange = vi.fn();
+    const user = await openPanel({ value: 'local', onChange });
+
+    const local = await screen.findByRole('button', { name: /^this network$/i });
+    expect(local).toHaveAttribute('aria-pressed', 'true');
+    await user.click(local);
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('for an exchange-only domain offers only Other exchanges, selected and fixed', async () => {
+    const onChange = vi.fn();
+    const user = await openPanel({ value: 'other', onChange, totalOther: 3, locked: true });
+
+    const other = await screen.findByRole('button', { name: /other exchanges \(3\)/i });
+    expect(other).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /this network/i })).not.toBeInTheDocument();
+    await user.click(other);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('has no SOURCE group without the exchange layer', async () => {
+    await openPanel(undefined);
+    expect(screen.queryByRole('button', { name: /other exchanges/i })).not.toBeInTheDocument();
   });
 });

@@ -122,6 +122,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
 }));
 
 vi.mock('@dpg/database', () => ({
+  SYSTEM_USER_ID: 'system',
   items: {
     item_id: 'items.item_id',
     item_network: 'items.item_network',
@@ -374,6 +375,18 @@ describe('item_lifecycle_handler — auth & ownership', () => {
     rowQueue.push([]);
 
     const reply = await call(ownerRequest('pause'));
+
+    expect(reply.statusCode).toBe(404);
+    expect((reply.body as { error: string }).error).toBe('ITEM_NOT_FOUND');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('404 ITEM_NOT_FOUND for a copy from another exchange, even for a network_service caller', async () => {
+    rowQueue.push([existingItem({ created_by: 'system', item_network: 'exchange-b.local' })]);
+
+    const reply = await call(
+      ownerRequest('retire', { acting_org: { org_type: 'network_service' } }),
+    );
 
     expect(reply.statusCode).toBe(404);
     expect((reply.body as { error: string }).error).toBe('ITEM_NOT_FOUND');

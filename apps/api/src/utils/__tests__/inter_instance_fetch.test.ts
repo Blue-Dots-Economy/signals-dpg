@@ -611,3 +611,34 @@ describe('fetchMarkersAcrossInstances — scatter-gather ordering (>1 active ins
     expect(markerPageSetCalls()).toHaveLength(0); // partial never cached
   });
 });
+
+describe('exchange copies are this instance\'s local rows only', () => {
+  it('never sends exchange_copies to a peer\'s count, page or markers call', async () => {
+    const requestBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      vi.fn(async (url: any, opts: any) => {
+        const u = url instanceof URL ? url : new URL(String(url));
+        if (opts?.body) requestBodies.push({ url: u.pathname, body: JSON.parse(opts.body) });
+        if (u.pathname.endsWith('/count_local')) return countBody(1);
+        return u.pathname.endsWith('/markers_local') ? geoMarkersPageBody([]) : pageBody([]);
+      })
+    );
+    const singleInstance = {
+      instances: [{ domain_id: 'student', instance_url: A }],
+      domains: [{ id: 'student' }],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any;
+    const withCopies = { ...filters, exchange_copies: { configured_networks: ['blue_dot'] } };
+
+    await fetchItemsAcrossInstances({ networkConfig: singleInstance, filters: withCopies, log });
+    await fetchMarkersAcrossInstances({ networkConfig: singleInstance, filters: withCopies, log });
+
+    expect(requestBodies.map((r) => r.url)).toEqual(
+      expect.arrayContaining(['/api/v1/network/item/count_local', '/api/v1/network/item/fetch_local', '/api/v1/network/item/markers_local'])
+    );
+    for (const req of requestBodies) expect(req.body).not.toHaveProperty('exchange_copies');
+  });
+});
+

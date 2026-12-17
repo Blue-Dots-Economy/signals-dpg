@@ -105,3 +105,16 @@ CREATE INDEX IF NOT EXISTS item_search_geo_gist
   ON item_search USING gist (geo);
 CREATE INDEX IF NOT EXISTS item_search_live
   ON item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
+
+-- ── Copies from other Blue Dots exchanges (drizzle/0021_items_copies.sql) ────
+-- A record copied from another exchange is a row of items with item_network =
+-- that exchange's id (its own partition, created by signals-search),
+-- created_by = 'system' and expires_at set; local records have expires_at NULL.
+-- created_by keeps its NOT NULL and foreign key, so the 'system' user row is
+-- seeded here: it stands for "created by an internal system" and has no
+-- organization membership, API key, login, email or phone.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+
+INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+VALUES ('system', 'System', NULL, false, now(), now())
+ON CONFLICT (id) DO NOTHING;

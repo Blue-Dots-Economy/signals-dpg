@@ -28,7 +28,7 @@ import {
 import { hasAcceptedProfileConsent } from './consent_acceptance.js';
 import { is_populated } from './metrics/profile_completion.js';
 import { decryptPiiBlob, encryptPiiBlob, getPiiKey } from '@dpg/auth';
-import { items } from '@dpg/database';
+import { items, SYSTEM_USER_ID } from '@dpg/database';
 import { user, consent_record } from '@api/db/postgres/schema';
 import { db } from '@api/db/postgres/drizzle_config';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
@@ -1019,8 +1019,10 @@ export async function updateItemInternal(
   isAdmin: boolean,
   body: UpdateItemServiceBody
 ): Promise<UpdateItemInternalResult> {
+  // A copy from another exchange (owned by the system user) follows its home
+  // exchange: an admin cannot edit it either.
   const ownershipFilter = isAdmin
-    ? eq(items.item_id, itemId)
+    ? and(eq(items.item_id, itemId), ne(items.created_by, SYSTEM_USER_ID))
     : and(eq(items.item_id, itemId), eq(items.created_by, callerId));
 
   const updateValues: Record<string, unknown> = {
