@@ -26,8 +26,8 @@ import {
   type SearchSignalsInput,
 } from '@/services/signals_search_client';
 
-// signals-search's page size: other exchanges' records on the map are capped
-// at one page per view (R1.5 T12).
+// Other exchanges' records on the map are capped at one signals-search page
+// per view, from signals-search or from this instance's copies alike.
 const EXCHANGE_COPY_MARKER_LIMIT = 100;
 
 type MarkersQuery = z.infer<typeof MarkersQuerySchema>;
@@ -128,9 +128,9 @@ const fetch_network_markers_handler = async (
     }
 
     // Other exchanges' records come from signals-search /v2/discover,
-    // alongside this network's own markers (R1.5 T13). `exchange_scope` keeps
-    // own markers only (`local`) or copies only (`other`) (R1.5 T24).
-    // An exchange-only domain (R1.8) shows copies only: no own markers and no
+    // alongside this network's own markers. `exchange_scope` keeps
+    // own markers only (`local`) or copies only (`other`).
+    // An exchange-only domain shows copies only: no own markers and no
     // fan-out to other instances of the network.
     const exchangeOnly = await isExchangeOnlyDomain(item_network, item_domain);
     const scope = exchangeOnly ? 'other' : request.query.exchange_scope ?? 'all';
@@ -203,9 +203,6 @@ const fetch_network_markers_handler = async (
   }
 };
 
-// At most one discover page of copies per view, as from signals-search.
-const COPY_MARKERS_LIMIT = 100;
-
 type CopyRecord = {
   item_id: string;
   item_domain: string;
@@ -238,9 +235,25 @@ function toCopyMarkers(records: CopyRecord[], network: string): MarkerResponse[]
  * or fails, from this instance's own copies by the same rule (EXCHANGE_NETWORK_ID).
  * Empty when the request cannot be expressed as a discover (no item type, or a
  * filter on one record or instance), or when neither source has copies: the
- * map then shows this network's own markers only.
+ * map then shows this network's own markers only. Never rejects: copies are
+ * optional, so any failure here leaves the map with its own markers.
  */
 async function fetchExchangeCopyMarkers(
+  request: FetchMarkersAggregateRequest,
+  networkConfig: NetworkConfig
+): Promise<MarkerResponse[]> {
+  try {
+    return await readExchangeCopyMarkers(request, networkConfig);
+  } catch (err) {
+    request.log.warn(
+      { err, itemNetwork: request.query.item_network, itemDomain: request.query.item_domain },
+      'other exchanges\' records for the map could not be read; own markers only'
+    );
+    return [];
+  }
+}
+
+async function readExchangeCopyMarkers(
   request: FetchMarkersAggregateRequest,
   networkConfig: NetworkConfig
 ): Promise<MarkerResponse[]> {
@@ -248,7 +261,7 @@ async function fetchExchangeCopyMarkers(
   if (!query.item_type || query.item_id || query.item_instance_url || query.item_schema_url) {
     return [];
   }
-  // The Exchange Adapter gets this exchange's own records only (R1.5 T21).
+  // The Exchange Adapter gets this exchange's own records only.
   if (await isExchangeAdapterCaller(request)) {
     return [];
   }
@@ -291,7 +304,7 @@ async function fetchLocalCopyMarkers(
         min_lng: query.min_lng,
         max_lat: query.max_lat,
         max_lng: query.max_lng,
-        limit: COPY_MARKERS_LIMIT,
+        limit: EXCHANGE_COPY_MARKER_LIMIT,
         offset: 0,
         lifecycle_filter: 'live_only',
         text_search: query.q

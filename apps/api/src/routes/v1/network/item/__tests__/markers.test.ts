@@ -92,7 +92,7 @@ vi.mock('@/utils/item_fetch_runtime', () => ({
   fetchLocalItems: fetchLocalItemsMock,
 }));
 
-// signals-search is unset unless a test sets it (R1.5 copies on the map).
+// signals-search is unset unless a test sets it.
 const { searchCfg, searchSignalsMock } = vi.hoisted(() => ({
   searchCfg: {
     url: undefined as string | undefined,
@@ -287,7 +287,7 @@ describe('markers limit above MARKERS_MAX_LIMIT', () => {
   });
 });
 
-describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T12, T13)', () => {
+describe('GET /api/v1/network/item/markers — other exchanges\' records', () => {
   let app: FastifyInstance;
 
   const OWN = {
@@ -346,7 +346,7 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
 
   const BBOX = { min_lat: '10', min_lng: '70', max_lat: '20', max_lng: '80' };
 
-  it('shows copies only for an exchange-only domain: no own markers, no fan-out (R1.8)', async () => {
+  it('shows copies only for an exchange-only domain: no own markers, no fan-out', async () => {
     servedMock.mockReturnValue(false);
     searchCfg.exchange_network_id = NET;
     try {
@@ -533,6 +533,50 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
     });
 
     expect(JSON.parse(res.body).markers.at(-1)).toMatchObject({ item_id: COPY_ID, item_network: 'exchange-a.local' });
+  });
+
+  it('returns own markers when checking the API key fails', async () => {
+    isAdapterCallerMock.mockRejectedValue(new Error('pool timeout'));
+
+    const res = await app.inject({
+      method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX }), headers: { 'x-api-key': 'sk_signals_any' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual(OWN_RESULT);
+  });
+
+  it('returns own markers when reading this instance\'s copies fails', async () => {
+    searchCfg.url = undefined;
+    searchCfg.exchange_network_id = NET;
+    fetchLocalItemsMock.mockRejectedValue(new Error('pool timeout'));
+
+    const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE }) });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual(OWN_RESULT);
+  });
+
+  it('never leaves a failed copies lookup unhandled while own markers load', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      isAdapterCallerMock.mockRejectedValue(new Error('pool timeout'));
+      fetchMarkersAcrossInstancesMock.mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(OWN_RESULT), 20))
+      );
+
+      const res = await app.inject({
+        method: 'GET', url: query({ item_type: ITEM_TYPE }), headers: { 'x-api-key': 'sk_signals_any' },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(res.statusCode).toBe(200);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('adds no local copies when EXCHANGE_NETWORK_ID is unset', async () => {
