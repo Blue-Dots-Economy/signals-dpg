@@ -79,7 +79,7 @@ describe('BrowseFiltersPanel — same enum-field set on map and list (#394)', ()
   });
 });
 
-describe('BrowseFiltersPanel — SOURCE group (R1.5 T24)', () => {
+describe('BrowseFiltersPanel — SOURCE group', () => {
   async function openPanel(source?: Parameters<typeof BrowseFiltersPanel>[0]['source']) {
     const user = (await import('@testing-library/user-event')).default.setup();
     render(
@@ -117,7 +117,7 @@ describe('BrowseFiltersPanel — SOURCE group (R1.5 T24)', () => {
     expect(onChange).toHaveBeenLastCalledWith(undefined);
   });
 
-  it('for an exchange-only domain offers only Other exchanges, selected and fixed (R1.8)', async () => {
+  it('for an exchange-only domain offers only Other exchanges, selected and fixed', async () => {
     const onChange = vi.fn();
     const user = await openPanel({ value: 'other', onChange, totalOther: 3, locked: true });
 

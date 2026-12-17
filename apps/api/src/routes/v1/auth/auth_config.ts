@@ -29,11 +29,11 @@ const AuthConfigResponse = z.object({
   /**
    * The network whose browse lists include records copied from other Blue Dots
    * exchanges (EXCHANGE_NETWORK_ID), or null without the exchange layer. The
-   * UI shows the Source filter for this network only (R1.5 T24).
+   * UI shows the Source filter for this network only.
    */
   exchangeNetworkId: z.string().nullable(),
   // Domains of the exchange network this instance does not serve: their
-  // records are copies from other exchanges only (R1.8 R8-6).
+  // records are copies from other exchanges only.
   exchangeOnlyDomains: z.array(z.string()),
 });
 

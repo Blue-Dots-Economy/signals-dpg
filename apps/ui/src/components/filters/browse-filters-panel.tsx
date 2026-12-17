@@ -40,7 +40,7 @@ export interface BrowseFiltersPanelProps {
    */
   trigger?: 'toolbar' | 'overlay';
   /**
-   * Blue Dots exchange (R1.5 T24): the SOURCE group, shown first when the
+   * Blue Dots exchange: the SOURCE group, shown first when the
    * browsed network has other exchanges' records. `value` absent = both.
    */
   source?: SourceFilter;
@@ -54,7 +54,7 @@ export interface SourceFilter {
   totalLocal?: number;
   totalOther?: number;
   /**
-   * An exchange-only domain (R1.8): every record is another exchange's copy, so
+   * An exchange-only domain: every record is another exchange's copy, so
    * only "Other exchanges" is shown, selected, and it cannot be changed or
    * cleared. It does not count as an applied filter.
    */

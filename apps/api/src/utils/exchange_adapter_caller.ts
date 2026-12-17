@@ -16,7 +16,7 @@ const SERVICE_MEMBER_ROLE = 'service';
  * service user. Discover and markers are public routes with no auth
  * middleware, so the key is read here; a missing or invalid key is a public
  * caller, as before. The Adapter gets this exchange's own records only: never
- * copies of other exchanges' records (R1.5 T21).
+ * copies of other exchanges' records.
  */
 export async function isExchangeAdapterCaller(request: FastifyRequest): Promise<boolean> {
   const key = request.headers['x-api-key'];

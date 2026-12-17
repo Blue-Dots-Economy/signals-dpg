@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { CardGrid } from '../card-grid';
 
 /**
- * Discover with other exchanges' records (R1.5): another exchange's record is a
+ * Discover with other exchanges' records: another exchange's record is a
  * read-only copy. It is tagged with where it comes from, and has no actions, no
  * match score, no Share and no bulk select.
  */
@@ -79,7 +79,7 @@ function renderOne(fullItem: typeof base & Record<string, unknown>) {
   );
 }
 
-describe('CardGrid with records from other exchanges (R1.5)', () => {
+describe('CardGrid with records from other exchanges', () => {
   beforeEach(() => {
     // A copy must not reach the match-score card even when one would render.
     shouldRenderMatchScoreCard.mockReturnValue(true);

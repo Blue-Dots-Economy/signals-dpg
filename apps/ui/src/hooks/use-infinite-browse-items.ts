@@ -32,7 +32,7 @@ interface UseInfiniteBrowseItemsOpts {
   area?: BrowseArea;
   // Explicit ordering; part of the query key.
   sort?: BrowseSort;
-  // Blue Dots exchange (R1.5 T24): this network's records only (`local`) or
+  // Blue Dots exchange: this network's records only (`local`) or
   // other exchanges' copies only (`other`). Set means the discover path: the
   // native list has no copies. Part of the query key.
   exchangeScope?: Exclude<ExchangeScope, 'all'>;

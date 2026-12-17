@@ -16,7 +16,7 @@ vi.mock('@/utils/served_domain_guard', () => ({
 import { exchangeCopiesFor, exchangeCopyFetchFor, exchangeOnlyDomains, isExchangeOnlyDomain } from '../exchange_copies';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 
-describe('isExchangeOnlyDomain and exchangeOnlyDomains (R1.8 R8-1)', () => {
+describe('isExchangeOnlyDomain and exchangeOnlyDomains', () => {
   beforeEach(() => {
     config.exchange_network_id = 'blue_dot';
     served.clear();
@@ -44,7 +44,7 @@ describe('isExchangeOnlyDomain and exchangeOnlyDomains (R1.8 R8-1)', () => {
     expect(await exchangeOnlyDomains()).toEqual([]);
   });
 
-  it('leaves the served check that writes use unchanged: an exchange-only domain is still not served (R8-3)', async () => {
+  it('leaves the served check that writes use unchanged: an exchange-only domain is still not served', async () => {
     expect(await isExchangeOnlyDomain('blue_dot', 'provider')).toBe(true);
     expect(isServedDomainBinding('blue_dot', 'provider')).toBe(false);
   });
@@ -86,7 +86,7 @@ describe('exchangeCopiesFor', () => {
   });
 });
 
-describe('exchangeCopyFetchFor (R1.5 T22)', () => {
+describe('exchangeCopyFetchFor', () => {
   beforeEach(() => {
     config.exchange_network_id = undefined;
     getNetworkConfigs.mockResolvedValue([

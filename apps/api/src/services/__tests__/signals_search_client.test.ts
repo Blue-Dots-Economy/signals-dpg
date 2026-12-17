@@ -405,7 +405,7 @@ describe('searchSignals — HTTP call + response mapping', () => {
 // Contract: docs/superpowers/plans/2026-09-03-list-view-wire-contract.md
 // §1 (envelope) and §5.1 (discover → envelope mapping).
 
-describe('buildSignalsSearchRequest — exchange scope (R1.5 T24)', () => {
+describe('buildSignalsSearchRequest — exchange scope', () => {
   it('sends intent.exchangeScope only when asked', () => {
     expect(buildSignalsSearchRequest(baseInput).message.intent).not.toHaveProperty('exchangeScope');
     for (const scope of ['all', 'local', 'other'] as const) {

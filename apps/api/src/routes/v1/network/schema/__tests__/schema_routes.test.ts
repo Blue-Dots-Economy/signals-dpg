@@ -250,7 +250,7 @@ describe('fetch_schemas (GET /schemas)', () => {
     expect(reply.body).toEqual([SCHEMAS[1]]);
   });
 
-  it('marks each domain item schema served or not by SERVED_DOMAINS, leaving other entries unchanged (R1.8 D8)', async () => {
+  it('marks each domain item schema served or not by SERVED_DOMAINS, leaving other entries unchanged', async () => {
     const networkConfig = { kind: 'network_config', network: 'yellow_dot', schema_url: undefined };
     getConfiguredNetworkSchemas.mockResolvedValueOnce([
       { kind: 'domain_item_schema', network: 'yellow_dot', domain: 'student', item_type: 'profile_1.0' },

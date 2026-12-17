@@ -57,7 +57,7 @@ const DiscoverItemsBodyBase = z.object({
   // `intent.item.id` anchor for profile-relevance ranking.
   anchor_item_id: z.string().uuid().optional(),
   // Blue Dots exchange: which records to return when the exchange layer is on
-  // for this network (R1.5 T24). `all` (default) this network's records and
+  // for this network. `all` (default) this network's records and
   // copies from other exchanges, `local` this network's only, `other` copies
   // only. Ignored where the exchange layer is off.
   exchange_scope: z.enum(['all', 'local', 'other']).optional(),

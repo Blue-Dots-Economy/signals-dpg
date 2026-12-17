@@ -173,7 +173,7 @@ async function buildWhereClause(
     );
     const configured = filters.exchange_copies.configured_networks;
     if (filters.exchange_copies.only && !configured.includes(filters.item_network)) {
-      // One exchange's copies, asked for by that exchange's id (R1.5 T22).
+      // One exchange's copies, asked for by that exchange's id.
       conditions.push(and(eq(items.item_network, filters.item_network), copies));
     } else {
       conditions.push(

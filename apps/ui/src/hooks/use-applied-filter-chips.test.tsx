@@ -103,7 +103,7 @@ describe('useAppliedFilterChips', () => {
   });
 });
 
-describe('useAppliedFilterChips — SOURCE filter (R1.5 T24)', () => {
+describe('useAppliedFilterChips — SOURCE filter', () => {
   it('shows a removable source chip that clears the filter, and clear-all clears it too', () => {
     const clear = vi.fn();
     const { hook } = setup({ source: { label: 'Other exchanges', clear } });

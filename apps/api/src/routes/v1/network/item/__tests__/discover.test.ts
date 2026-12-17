@@ -2014,7 +2014,7 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
   });
 });
 
-describe('discover for an exchange-only domain (R1.8)', () => {
+describe('discover for an exchange-only domain', () => {
   let app: FastifyInstance;
   const config = signalsSearchConfig as { exchange_network_id?: string };
   const copy = {
@@ -2085,7 +2085,7 @@ describe('discover for an exchange-only domain (R1.8)', () => {
     expect((res.json() as { meta: { source: string } }).meta.source).toBe('native_fallback');
   });
 
-  it('gives the Exchange Adapter nothing: it may only receive this exchange\'s own records (R1.5 T21)', async () => {
+  it('gives the Exchange Adapter nothing: it may only receive this exchange\'s own records', async () => {
     isAdapterCallerMock.mockResolvedValue(true);
 
     const res = await discoverOnce();

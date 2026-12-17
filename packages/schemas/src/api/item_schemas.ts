@@ -170,7 +170,7 @@ const MarkersSchemaBase = FetchItemsSchemaBase.extend({
 
 export const MarkersQuerySchema = withGeoSearchRefinement(
   MarkersSchemaBase.extend({
-    // Blue Dots exchange (R1.5 T24): `all` (default) own markers and other
+    // Blue Dots exchange: `all` (default) own markers and other
     // exchanges' copies, `local` own only, `other` copies only. Not forwarded
     // to peers: copies are added by this instance alone.
     exchange_scope: z.enum(['all', 'local', 'other']).optional(),

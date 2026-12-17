@@ -997,7 +997,7 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
     expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
   });
 
-  describe('a copy fetched by its own key (R1.5 T22)', () => {
+  describe('a copy fetched by its own key', () => {
     const copyQuery = { ...query, item_network: 'exchange-a.local', item_domain: 'provider', item_id: 'c1' };
     const copies = { configured_networks: ['blue_dot'], only: true };
 
@@ -1044,7 +1044,7 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
     });
   });
 
-  describe('an exchange-only domain (R1.8)', () => {
+  describe('an exchange-only domain', () => {
     const copies = { configured_networks: ['blue_dot'], only: true };
 
     beforeEach(() => {

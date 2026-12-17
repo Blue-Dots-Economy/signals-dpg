@@ -99,7 +99,7 @@ describe('GET /api/v1/auth/config', () => {
     expect((await get()).json().minorBulkActionsEnabled).toBe(true);
   });
 
-  it('names the network with other exchanges\' records, or null without the exchange layer (R1.5 T24)', async () => {
+  it('names the network with other exchanges\' records, or null without the exchange layer', async () => {
     delete mockSignalsSearchConfig.exchange_network_id;
     expect((await get()).json().exchangeNetworkId).toBeNull();
     mockSignalsSearchConfig.exchange_network_id = 'blue_dot';
@@ -107,7 +107,7 @@ describe('GET /api/v1/auth/config', () => {
     delete mockSignalsSearchConfig.exchange_network_id;
   });
 
-  it('lists the exchange-only domains, or none (R1.8 R8-6)', async () => {
+  it('lists the exchange-only domains, or none', async () => {
     exchangeOnlyDomainsMock.mockResolvedValueOnce([]);
     expect((await get()).json().exchangeOnlyDomains).toEqual([]);
     exchangeOnlyDomainsMock.mockResolvedValueOnce(['provider']);

@@ -106,7 +106,7 @@ export interface Marker {
   item_instance_url: string | null;
   item_locations: ItemLocation[];
   // Set only on another exchange's record, from signals-search /v2/discover:
-  // its popup uses these instead of a by-id fetch (R1.5 T13). item_network is
+  // its popup uses these instead of a by-id fetch. item_network is
   // the id of the exchange that holds it.
   item_type?: string;
   item_state?: Record<string, unknown>;
@@ -150,7 +150,7 @@ export interface FetchNetworkMarkersQuery {
   limit?: number;
   offset?: number;
   cache_ttl_seconds?: number;
-  // Blue Dots exchange (R1.5 T24): own markers only (`local`), other
+  // Blue Dots exchange: own markers only (`local`), other
   // exchanges' copies only (`other`); absent for both.
   exchange_scope?: ExchangeScope;
 }
@@ -247,12 +247,12 @@ export interface FetchDiscoverQuery {
   // nearest-first without bounding it.
   ordering_latitude?: number;
   ordering_longitude?: number;
-  // Blue Dots exchange (R1.5 T24): this network's records only (`local`) or
+  // Blue Dots exchange: this network's records only (`local`) or
   // other exchanges' copies only (`other`); absent for both.
   exchange_scope?: ExchangeScope;
 }
 
-/** Which records a browse shows when the exchange layer is on (R1.5 T24). */
+/** Which records a browse shows when the exchange layer is on. */
 export type ExchangeScope = 'all' | 'local' | 'other';
 
 export type DiscoverSource = 'signals_search' | 'native_fallback';

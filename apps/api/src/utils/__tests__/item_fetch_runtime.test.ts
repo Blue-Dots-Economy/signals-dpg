@@ -270,7 +270,7 @@ describe('exchange_copies', () => {
     );
   });
 
-  it('with only and an exchange id, returns that exchange\'s copies only (R1.5 T22)', async () => {
+  it('with only and an exchange id, returns that exchange\'s copies only', async () => {
     await countLocalItems({
       ...base,
       item_network: 'exchange-a.local',

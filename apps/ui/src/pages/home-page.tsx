@@ -240,7 +240,7 @@ function MarkerDetailPopup({
   const itemDomain = marker.domain ?? sourceMarker?.item_domain;
 
   // Another exchange's record is fetched by its own key: the exchange id it is
-  // stored under (R1.5 T22). Its marker's public fields show until then
+  // stored under. Its marker's public fields show until then
   // (T13). Kept once seen, as the markers array churns while the viewport
   // refetches.
   const copyRef = React.useRef<NetworkMarker | null>(null);
@@ -510,7 +510,7 @@ function pickNetworksForShell(
 }
 
 /** `?map_domains=seeker,provider` → the map's domain selection. */
-/** `?source=local|other` → the SOURCE filter (R1.5 T24); absent or other values = both. */
+/** `?source=local|other` → the SOURCE filter; absent or other values = both. */
 function parseSourceParam(searchParams: URLSearchParams): 'local' | 'other' | undefined {
   const raw = searchParams.get('source');
   return raw === 'local' || raw === 'other' ? raw : undefined;
@@ -615,7 +615,7 @@ export function HomePage() {
     parseMapDomainsParam(searchParams),
   );
   // SOURCE filter (?source=local|other): this network's records or other
-  // exchanges' copies (R1.5 T24). Applies to the list and the map.
+  // exchanges' copies. Applies to the list and the map.
   const [sourceParam, setSourceParam] = React.useState<'local' | 'other' | undefined>(() =>
     parseSourceParam(searchParams),
   );
@@ -692,7 +692,7 @@ export function HomePage() {
   // records (the API's EXCHANGE_NETWORK_ID); elsewhere `?source` is ignored.
   const { config: authConfigForSource } = useAuthConfig();
   const sourceAvailable = !!network && authConfigForSource?.exchangeNetworkId === network.id;
-  // An exchange-only domain (R1.8) holds other exchanges' copies only: the
+  // An exchange-only domain holds other exchanges' copies only: the
   // list asks for them and the SOURCE group is fixed to "Other exchanges".
   const sourceLocked =
     sourceAvailable &&
@@ -1084,7 +1084,7 @@ export function HomePage() {
     activeFieldFilters,
     search,
     // The map may show several domains: it keeps the user's choice, and the
-    // API serves an exchange-only domain as copies only whatever is asked (R1.8).
+    // API serves an exchange-only domain as copies only whatever is asked.
     sourceAvailable ? sourceParam : undefined,
   );
 
@@ -2028,7 +2028,7 @@ export function HomePage() {
     );
   };
 
-  // The SOURCE group (R1.5 T24), with counts from the last list page.
+  // The SOURCE group, with counts from the last list page.
   const sourceFilter = sourceAvailable
     ? {
         value: exchangeScope,

@@ -180,8 +180,6 @@ const SignalsSearchItemSchema = z.object({
   lifecycle_status: z.string(),
   score: z.number().optional(),
   distanceMeters: z.number().optional(),
-  // Exchange layer (signals-search /v2/discover): the exchange holding the
-  // record, and whether that is this exchange.
 });
 
 export type SignalsSearchItem = z.infer<typeof SignalsSearchItemSchema>;

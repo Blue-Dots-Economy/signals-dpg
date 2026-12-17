@@ -18,7 +18,7 @@ export interface UseAppliedFilterChipsInput {
   fieldLabels: Record<string, string>;
   area: BrowseArea;
   setArea: (next: BrowseArea) => void;
-  /** Blue Dots exchange (R1.5 T24): the SOURCE filter and its localized label. */
+  /** Blue Dots exchange: the SOURCE filter and its localized label. */
   source?: { label: string; clear: () => void };
 }
 
