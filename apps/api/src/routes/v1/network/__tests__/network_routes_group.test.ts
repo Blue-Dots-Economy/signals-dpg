@@ -1035,6 +1035,14 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       expect(fetchLocalItems).not.toHaveBeenCalled();
     });
 
+    it('403, not a 500, when the API key cannot be checked', async () => {
+      exchangeCopyFetchFor.mockResolvedValue(copies);
+      isExchangeAdapterCaller.mockRejectedValue(new Error('pool timeout'));
+      const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
+      expect(reply.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
+    });
+
     it('403 for the Exchange Adapter: it never gets a copy', async () => {
       exchangeCopyFetchFor.mockResolvedValue(copies);
       isExchangeAdapterCaller.mockResolvedValue(true);
@@ -1073,6 +1081,13 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       expect(exchangeCopiesFor).toHaveBeenCalledWith('blue_dot', { only: true });
       expect(fetchLocalItems.mock.calls[0][0]).toMatchObject({ item_id: 'c1', exchange_copies: copies });
       expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
+    });
+
+    it('403, not a 500, for an exchange-only domain when the API key cannot be checked', async () => {
+      isExchangeAdapterCaller.mockRejectedValue(new Error('pool timeout'));
+      const reply = await call(routeFor('/item/fetch').handler, { query });
+      expect(reply.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
     });
 
     it('403 for the Exchange Adapter', async () => {
