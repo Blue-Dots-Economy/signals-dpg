@@ -3,6 +3,7 @@ import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { acting_org_preHandler } from '@/middleware/acting_org';
 import { aggregator_dashboard } from './dashboard.js';
 import { aggregator_export } from './export.js';
+import { aggregator_verification_attach } from './verification_attach.js';
 
 /**
  * Mounts /api/v1/aggregator/*. Mirrors the admin_routes wiring shim:
@@ -19,6 +20,7 @@ export const aggregator_routes: FastifyPluginAsync = async (app) => {
 
   await app.register(aggregator_dashboard);
   await app.register(aggregator_export);
+  await app.register(aggregator_verification_attach);
 };
 
 export default aggregator_routes;

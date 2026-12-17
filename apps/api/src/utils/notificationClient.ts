@@ -1,21 +1,36 @@
-import { createNotificationClient } from '@dpg/notification';
-import { notification } from '@/config';
+import {
+  NotificationClient,
+  createClientCredentialsTokenSource,
+  type TokenSource,
+} from '@dpg/notification';
+import { keycloakConfig, notification } from '@/config';
+
+let tokens: TokenSource | undefined;
+let client: NotificationClient | undefined;
 
 /**
- * The notification client, or undefined when NOTIFICATION_SERVICE_ENDPOINT,
- * _KEY_ID or _SECRET is unset.
+ * The notification-service client, or undefined when it is not configured.
+ *
+ * Required configuration:
+ * - NOTIFICATION_SERVICE_ENDPOINT
+ * - KEYCLOAK_API_CLIENT_SECRET (with KEYCLOAK_API_CLIENT_ID, KEYCLOAK_REALM and
+ *   the Keycloak base URL), for the `client_credentials` bearer token
+ *
+ * The client and its token source are built once per process, so every sender
+ * shares one cached token.
  */
-export const getNotificationClient = () => {
-  if (
-    notification.NOTIFICATION_SERVICE_ENDPOINT &&
-    notification.NOTIFICATION_SERVICE_KEY_ID &&
-    notification.NOTIFICATION_SERVICE_SECRET
-  ) {
-    return createNotificationClient({
-      baseUrl: notification.NOTIFICATION_SERVICE_ENDPOINT,
-      keyId: notification.NOTIFICATION_SERVICE_KEY_ID,
-      secret: notification.NOTIFICATION_SERVICE_SECRET,
-    });
-  }
-  return undefined;
+export const getNotificationClient = (): NotificationClient | undefined => {
+  if (client) return client;
+
+  const endpoint = notification.NOTIFICATION_SERVICE_ENDPOINT;
+  const clientSecret = keycloakConfig.api_client_secret;
+  if (!endpoint || !clientSecret) return undefined;
+
+  tokens ??= createClientCredentialsTokenSource({
+    tokenUrl: `${keycloakConfig.internal_base_url}/realms/${keycloakConfig.realm}/protocol/openid-connect/token`,
+    clientId: keycloakConfig.api_client_id,
+    clientSecret,
+  });
+  client = new NotificationClient({ baseUrl: endpoint, tokens });
+  return client;
 };

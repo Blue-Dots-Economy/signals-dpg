@@ -3,6 +3,7 @@ import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { auth_middleware } from '@api/plugins/auth/auth_middleware';
 import { geocodingConfig } from '@/config';
 import { resolvePlace } from '@/services/geocoding/geo_resolver';
+import { geoFailureLogLevel } from '@/services/geocoding/geo_errors';
 
 const ErrorResponse = z.object({
   error: z.string(),
@@ -63,8 +64,15 @@ export const geo_resolve: FastifyPluginAsyncZod = async function (fastify) {
           message: `Could not resolve location '${address}' to a place`,
         });
       }
-      request.log.info(
-        { address_length: address.length, outcome: 'unavailable', reason: result.reason },
+      request.log[geoFailureLogLevel(result.reason)](
+        {
+          operation: 'geo.resolve',
+          status: 'failure',
+          address_length: address.length,
+          outcome: 'unavailable',
+          reason: result.reason,
+          ...result.cause,
+        },
         'geo resolve',
       );
       return reply.status(503).send({

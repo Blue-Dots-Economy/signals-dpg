@@ -106,7 +106,7 @@ CREATE INDEX IF NOT EXISTS item_search_geo_gist
 CREATE INDEX IF NOT EXISTS item_search_live
   ON item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
 
--- ── Copies from other Blue Dots exchanges (drizzle/0021_items_copies.sql) ────
+-- ── Copies from other Blue Dots exchanges (drizzle/0023_items_copies.sql) ────
 -- A record copied from another exchange is a row of items with item_network =
 -- that exchange's id (its own partition, created by signals-search),
 -- created_by = 'system' and expires_at set; local records have expires_at NULL.

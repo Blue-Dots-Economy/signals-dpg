@@ -250,6 +250,7 @@ export interface FetchDiscoverQuery {
   // Blue Dots exchange: this network's records only (`local`) or
   // other exchanges' copies only (`other`); absent for both.
   exchange_scope?: ExchangeScope;
+  verified?: boolean;
 }
 
 /** Which records a browse shows when the exchange layer is on. */
@@ -313,6 +314,7 @@ const OPTIONAL_DISCOVER_BODY_KEYS = [
   'ordering_latitude',
   'ordering_longitude',
   'exchange_scope',
+  'verified',
 ] as const satisfies readonly (keyof FetchDiscoverQuery)[];
 
 /**

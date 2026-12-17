@@ -29,6 +29,7 @@ export const DecryptParticipantRequest = z
       .union([z.literal(true), z.array(z.enum(['name', 'email', 'phone'])).min(1)])
       .optional(),
     include_locations: z.boolean().optional(),
+    verification: z.boolean().optional(),
   })
   .refine(
     (b) => (b.item_ids ? 1 : 0) + (b.user_id ? 1 : 0) === 1,
@@ -38,6 +39,21 @@ export const DecryptParticipantRequest = z
 const ContactResolutionSchema = z.object({
   value: z.string().nullable(),
   source: z.enum(['item', 'user']).nullable(),
+});
+
+const VerifiedAttributeSchema = z.object({ hash: z.string(), required: z.boolean() });
+
+/** A profile's verification state, returned when the request sets `verification: true`. */
+export const ProfileVerificationBlock = z.object({
+  status: z.enum(['pending', 'verified', 'not_applicable']),
+  required: z.array(z.string()),
+  optional: z.array(z.string()),
+  missing_required: z.array(z.string()),
+  changed_fields: z.array(z.string()),
+  fields_to_check_again: z.array(z.string()),
+  verified_by: z.string().nullable(),
+  verified_at: z.iso.datetime().nullable(),
+  to_sign: z.object({ attributes: z.record(z.string(), VerifiedAttributeSchema) }).nullable(),
 });
 
 /**
@@ -64,6 +80,7 @@ export const DecryptedProfileSnapshot = z.object({
     })
     .optional(),
   locations: ItemLocationsArray.optional(),
+  verification: ProfileVerificationBlock.optional(),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
 });
@@ -84,3 +101,4 @@ export const DecryptParticipantResponse = z.object({
 export type DecryptParticipantRequest = z.infer<typeof DecryptParticipantRequest>;
 export type DecryptedProfileSnapshot = z.infer<typeof DecryptedProfileSnapshot>;
 export type DecryptParticipantResponse = z.infer<typeof DecryptParticipantResponse>;
+export type ProfileVerificationBlock = z.infer<typeof ProfileVerificationBlock>;

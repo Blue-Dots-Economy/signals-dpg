@@ -9,6 +9,9 @@ export * from './item/lifecycle.js';
 export * from './api/bulk_schemas';
 export * from './api/match_score_schemas';
 export * from './consent_config';
+export * from './feature_config';
+export * from './show_if';
+export * from './compare_code_units';
 export * from './admin/aggregator_upsert';
 export * from './admin/participant';
 export * from './admin/participant_decrypt';
@@ -16,6 +19,7 @@ export * from './aggregator/dashboard';
 export * from './item_state_privacy';
 export * from './item_state_masking';
 export * from './uri_fields';
+export * from './phone';
 export * from './phone_rules';
 export {
   findMetricCategoryAsymmetries,
