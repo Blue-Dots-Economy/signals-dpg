@@ -26,8 +26,9 @@ import {
   type SearchSignalsInput,
 } from '@/services/signals_search_client';
 
-// Other exchanges' records on the map are capped at one signals-search page
-// per view, from signals-search or from this instance's copies alike.
+// signals-search answers at most this many records per call, so one page of
+// markers holds at most this many copies, from signals-search or from this
+// instance's copies alike. The total still counts every copy.
 const EXCHANGE_COPY_MARKER_LIMIT = 100;
 
 type MarkersQuery = z.infer<typeof MarkersQuerySchema>;
@@ -134,15 +135,26 @@ const fetch_network_markers_handler = async (
     // fan-out to other instances of the network.
     const exchangeOnly = await isExchangeOnlyDomain(item_network, item_domain);
     const scope = exchangeOnly ? 'other' : request.query.exchange_scope ?? 'all';
-    const copiesPromise = scope === 'local'
-      ? Promise.resolve([])
-      : fetchExchangeCopyMarkers(request, networkConfig);
+    const pageLimit = Math.min(limit, apiConfig.markers_max_limit);
+    // Own markers and copies are one list, own first: this page is
+    // [offset, offset + pageLimit) of it, and total counts both. Copies are
+    // asked for at least one record, so their total is known on every page.
+    const copiesAt = (copyOffset: number, slots: number): Promise<CopyPage> =>
+      scope === 'local'
+        ? Promise.resolve(NO_COPIES)
+        : fetchExchangeCopyMarkers(request, networkConfig, {
+            offset: copyOffset,
+            limit: Math.min(Math.max(slots, 1), EXCHANGE_COPY_MARKER_LIMIT),
+          });
+    // From offset 0 the copies start at 0 whatever the own total, so both
+    // are read at once. fetchExchangeCopyMarkers never rejects.
+    const earlyCopies = offset === 0 ? copiesAt(0, pageLimit) : undefined;
 
     const result = scope === 'other'
       ? {
           meta: {
             total: 0,
-            limit: Math.min(limit, apiConfig.markers_max_limit),
+            limit: pageLimit,
             offset,
             partial: false,
             unavailable_instances: [] as string[],
@@ -166,7 +178,7 @@ const fetch_network_markers_handler = async (
         min_lng,
         max_lat,
         max_lng,
-        limit: Math.min(limit, apiConfig.markers_max_limit),
+        limit: pageLimit,
         offset,
         lifecycle_filter: 'live_only',
         text_search: q
@@ -177,16 +189,23 @@ const fetch_network_markers_handler = async (
       log: request.log,
     });
 
+    const ownTotal = result.meta.total;
+    // Slots the own markers leave on this page, by the own total rather than
+    // the markers returned, so a partial fan-out never pulls copies forward.
+    const slots = pageLimit - Math.min(pageLimit, Math.max(0, ownTotal - offset));
+    const copyPage = earlyCopies
+      ? await earlyCopies
+      : await copiesAt(Math.max(0, offset - ownTotal), slots);
     const ownIds = new Set(result.markers.map((marker) => marker.item_id));
-    const copies = (await copiesPromise).filter((copy) => !ownIds.has(copy.item_id));
+    const copies = copyPage.markers.filter((copy) => !ownIds.has(copy.item_id)).slice(0, slots);
 
     reply.header('x-network-partial', String(result.meta.partial));
     return reply.code(200).send(
-      copies.length === 0
+      scope === 'local'
         ? result
         : {
             ...result,
-            meta: { ...result.meta, total: result.meta.total + copies.length },
+            meta: { ...result.meta, total: ownTotal + copyPage.total },
             markers: [...result.markers, ...copies],
           }
     );
@@ -212,6 +231,12 @@ type CopyRecord = {
   item_state: Record<string, unknown>;
   item_network: string;
 };
+
+/** One page of copy markers, and how many copies match in all. */
+type CopyPage = { markers: MarkerResponse[]; total: number };
+const NO_COPIES: CopyPage = { markers: [], total: 0 };
+/** Which copies a page asks for: their own offset and how many. */
+type CopyWindow = { offset: number; limit: number };
 
 /** A copy marker carries what its popup shows; it is stored under the id of
  *  the exchange that holds it. */
@@ -240,36 +265,38 @@ function toCopyMarkers(records: CopyRecord[], network: string): MarkerResponse[]
  */
 async function fetchExchangeCopyMarkers(
   request: FetchMarkersAggregateRequest,
-  networkConfig: NetworkConfig
-): Promise<MarkerResponse[]> {
+  networkConfig: NetworkConfig,
+  window: CopyWindow
+): Promise<CopyPage> {
   try {
-    return await readExchangeCopyMarkers(request, networkConfig);
+    return await readExchangeCopyMarkers(request, networkConfig, window);
   } catch (err) {
     request.log.warn(
       { err, itemNetwork: request.query.item_network, itemDomain: request.query.item_domain },
       'other exchanges\' records for the map could not be read; own markers only'
     );
-    return [];
+    return NO_COPIES;
   }
 }
 
 async function readExchangeCopyMarkers(
   request: FetchMarkersAggregateRequest,
-  networkConfig: NetworkConfig
-): Promise<MarkerResponse[]> {
+  networkConfig: NetworkConfig,
+  window: CopyWindow
+): Promise<CopyPage> {
   const query = request.query;
   if (!query.item_type || query.item_id || query.item_instance_url || query.item_schema_url) {
-    return [];
+    return NO_COPIES;
   }
   // The Exchange Adapter gets this exchange's own records only.
   if (await isExchangeAdapterCaller(request)) {
-    return [];
+    return NO_COPIES;
   }
   if (signalsSearchConfig.url && signalsSearchConfig.api_key) {
     try {
-      const input = buildCopySearchInput(query, query.item_type, networkConfig);
+      const input = buildCopySearchInput(query, query.item_type, networkConfig, window);
       const result = await searchSignals(input);
-      return toCopyMarkers(result.items, query.item_network);
+      return { markers: toCopyMarkers(result.items, query.item_network), total: result.meta.total };
     } catch (err) {
       request.log.warn(
         { err, itemNetwork: query.item_network, itemDomain: query.item_domain },
@@ -277,18 +304,19 @@ async function readExchangeCopyMarkers(
       );
     }
   }
-  return fetchLocalCopyMarkers(request, networkConfig, query.item_type);
+  return fetchLocalCopyMarkers(request, networkConfig, query.item_type, window);
 }
 
 /** This instance's copies of other exchanges' records in the map's area. */
 async function fetchLocalCopyMarkers(
   request: FetchMarkersAggregateRequest,
   networkConfig: NetworkConfig,
-  itemType: string
-): Promise<MarkerResponse[]> {
+  itemType: string,
+  window: CopyWindow
+): Promise<CopyPage> {
   const query = request.query;
   const exchangeCopies = await exchangeCopiesFor(query.item_network, { only: true });
-  if (!exchangeCopies) return [];
+  if (!exchangeCopies) return NO_COPIES;
   try {
     const result = await fetchLocalItems(
       {
@@ -304,8 +332,8 @@ async function fetchLocalCopyMarkers(
         min_lng: query.min_lng,
         max_lat: query.max_lat,
         max_lng: query.max_lng,
-        limit: EXCHANGE_COPY_MARKER_LIMIT,
-        offset: 0,
+        limit: window.limit,
+        offset: window.offset,
         lifecycle_filter: 'live_only',
         text_search: query.q
           ? { q: query.q, fields: resolveTextSearchFields(networkConfig, query.item_domain, itemType) }
@@ -313,20 +341,24 @@ async function fetchLocalCopyMarkers(
       },
       request.log
     );
-    return toCopyMarkers(result.items as CopyRecord[], query.item_network);
+    return {
+      markers: toCopyMarkers(result.items as CopyRecord[], query.item_network),
+      total: result.meta.total,
+    };
   } catch (err) {
     request.log.warn(
       { err, itemNetwork: query.item_network, itemDomain: query.item_domain },
       'Other exchanges\' records not added to the map: reading this instance\'s copies failed'
     );
-    return [];
+    return NO_COPIES;
   }
 }
 
 function buildCopySearchInput(
   query: MarkersQuery,
   itemType: string,
-  networkConfig: NetworkConfig
+  networkConfig: NetworkConfig,
+  window: CopyWindow
 ): SearchSignalsInput {
   const selections = Object.entries(query.item_state ?? {}).flatMap(([field, value]) => {
     const values = (Array.isArray(value) ? value : [value]).filter(
@@ -357,8 +389,8 @@ function buildCopySearchInput(
       : {}),
     // Copies only: own records come from this instance's own markers.
     exchangeScope: 'other' as const,
-    limit: EXCHANGE_COPY_MARKER_LIMIT,
-    offset: 0,
+    limit: window.limit,
+    offset: window.offset,
   };
 }
 
