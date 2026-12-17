@@ -5,8 +5,10 @@ import {
   parseServedDomains,
   parseLoginChannels,
   parseUiHostBindings,
+  resolveGeocoderSettings,
 } from '@dpg/config';
 import { loadEnv } from '@/env';
+import { findGeocoder } from '@/services/geocoding/geocoders';
 
 export const {
   instance,
@@ -20,6 +22,7 @@ export const {
   schemaRegistry,
   geocoding,
   signalsSearch,
+  verification,
 } = loadEnv();
 
 // Fails hard in production, warns elsewhere, if CREATE_TEST_OTP is on.
@@ -56,6 +59,14 @@ export const apiConfig = {
  * warnings are logged by `buildApp`, which is the first point a logger exists.
  */
 export const uiHostBindings = parseUiHostBindings(notification.UI_HOST_BINDINGS);
+
+export const verificationConfig = {
+  hash_key: verification.VERIFICATION_HASH_KEY,
+  did_host: verification.VERIFICATION_DID_HOST,
+  did_fetch_base_url: verification.VERIFICATION_DID_FETCH_BASE_URL,
+  hash_key_version: 1,
+  normalisation_version: 1,
+};
 
 export const peerConfig = {
   shared_secret: networkRuntime.INSTANCE_SHARED_SECRET,
@@ -165,7 +176,6 @@ function normalizeEmailList(value: string | undefined): string | undefined {
 export const supportConfig = {
   recipients: normalizeEmailList(notification.SUPPORT_EMAIL),
   cc: normalizeEmailList(notification.SUPPORT_CC_EMAIL),
-  fromEmail: notification.NOTIFICATION_FROM_EMAIL,
   // "Sub-domain link" surfaced in the support subject line.
   linkBaseUrl: notification.FRONTEND_BASE_URL,
   // "Team <name>" sign-off. Uses the instance name because no brand short
@@ -176,9 +186,17 @@ export const supportConfig = {
   attachmentMaxFiles: notification.SUPPORT_ATTACHMENT_MAX_FILES,
 };
 
+// Refuses to boot on an invalid map provider setup. The warnings are logged by
+// `buildApp`, which is the first point a logger exists.
+const geocoder = resolveGeocoderSettings(geocoding);
+
+// An unknown or misconfigured provider stops startup.
+findGeocoder(geocoder);
+
 export const geocodingConfig = {
-  google_api_key: geocoding.GOOGLE_GEOCODING_API_KEY,
-  photon_url: geocoding.PHOTON_URL ?? 'https://photon.komoot.io',
+  provider: geocoder.provider,
+  api_key: geocoder.apiKey,
+  photon_url: geocoder.photonUrl,
   country: geocoding.GEOCODING_COUNTRY,
   boundary_path: geocoding.GEOCODING_BOUNDARY_PATH,
   jitter_min_meters: geocoding.PII_LOCATION_JITTER_MIN_METERS,
@@ -190,6 +208,8 @@ export const geocodingConfig = {
   resolve_timeout_ms: geocoding.GEO_RESOLVE_TIMEOUT_MS,
   resolve_daily_cap: geocoding.GEO_RESOLVE_DAILY_CAP,
   resolve_client_ids: parseKeycloakAcceptedClientIds(geocoding.GEO_RESOLVE_CLIENT_IDS),
+  create_daily_cap: geocoding.GEO_CREATE_DAILY_CAP,
+  warnings: geocoder.warnings,
 };
 
 export const matchScoreConfig = {

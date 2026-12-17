@@ -479,6 +479,25 @@ describe('ProfileFormPage submit-time geocoding', () => {
     ]);
   });
 
+  it('geocodes the multi-value rows that have no picked point, keeping the row order', async () => {
+    useNetwork(buildNetwork([seekerDomain(MULTI_ADDRESS_SCHEMA)]));
+    formSubmitData = { 'Full Name': 'Asha', Address: ['Delhi', 'Pune', 'Mumbai'] };
+    suggestMock.mockResolvedValue([{ lat: 28.6, lng: 77.2, label: 'Delhi, India' }]);
+
+    await renderPage();
+    await ui().click(await screen.findByTestId('pick-many-places'));
+    await submitForm(/create profile/i);
+
+    await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
+    expect(suggestMock).toHaveBeenCalledTimes(1);
+    expect(suggestMock).toHaveBeenCalledWith('Delhi');
+    expect(createItemMock.mock.calls[0][0].item_locations).toEqual([
+      { lat: 28.6, lng: 77.2, label: 'Delhi' },
+      { lat: 18.5, lng: 73.8, label: 'Pune' },
+      { lat: 19.1, lng: 72.9, label: 'Mumbai' },
+    ]);
+  });
+
   it('discards a location picked for a role the user then switched away from', async () => {
     useNetwork(
       buildNetwork([seekerDomain(ADDRESS_SCHEMA), providerDomain(ADDRESS_SCHEMA)]),

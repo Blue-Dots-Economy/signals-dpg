@@ -1,4 +1,7 @@
 import { type FieldTemplateProps, getTemplate, getUiOptions } from '@rjsf/utils';
+import { useTranslation } from 'react-i18next';
+import { Check, CircleAlert } from 'lucide-react';
+import { compareCodeUnits } from '@dpg/schemas/compare_code_units';
 
 import { cn } from '@/lib/utils';
 
@@ -28,8 +31,11 @@ export default function CustomFieldTemplate({
   schema,
   uiSchema,
   registry,
+  formData,
 }: FieldTemplateProps) {
+  const { t } = useTranslation();
   const uiOptions = getUiOptions(uiSchema);
+  const verification = readVerificationContext(registry.formContext, id, formData);
   const WrapIfAdditionalTemplate = getTemplate<'WrapIfAdditionalTemplate'>(
     'WrapIfAdditionalTemplate',
     registry,
@@ -75,9 +81,30 @@ export default function CustomFieldTemplate({
                 <span className="sr-only"> (required)</span>
               </>
             ) : null}
+            {verification?.requiredForVerification && (
+              <span className="ml-2 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                {t('verification.required_label')}
+              </span>
+            )}
+            {verification?.verified && !verification.changed && (
+              <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-semibold text-green-700">
+                <Check className="size-3.5" aria-hidden="true" />
+                {t('verification.status_verified')}
+              </span>
+            )}
           </label>
         )}
         {children}
+        {verification?.verified && verification.changed && (
+          <output
+            className="flex gap-2 rounded-md bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm ring-1 ring-amber-300"
+          >
+            <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {t(verification.requiredForVerification ? 'verification.edit_warning_required' : 'verification.edit_warning_optional')}
+            </span>
+          </output>
+        )}
         {displayLabel && rawDescription && !isCheckbox && (
           <span
             className={cn('text-xs font-medium text-muted-foreground', {
@@ -92,4 +119,40 @@ export default function CustomFieldTemplate({
       </div>
     </WrapIfAdditionalTemplate>
   );
+}
+
+/** What the profile form passes in `formContext.verification` for the participant's own profile. */
+export interface VerificationFormContext {
+  requiredFields: string[];
+  /** Verified fields and the values they had when the form opened. */
+  verifiedValues: Record<string, unknown>;
+}
+
+function readVerificationContext(formContext: unknown, id: string, value: unknown) {
+  if (typeof formContext !== 'object' || formContext === null || !('verification' in formContext)) return null;
+  const ctx = formContext.verification;
+  if (typeof ctx !== 'object' || ctx === null || !('requiredFields' in ctx) || !('verifiedValues' in ctx)) return null;
+  const { requiredFields, verifiedValues } = ctx;
+  if (!Array.isArray(requiredFields) || typeof verifiedValues !== 'object' || verifiedValues === null) return null;
+  const field = id.startsWith('root_') ? id.slice('root_'.length) : '';
+  if (!field) return null;
+  const verified = field in verifiedValues;
+  const original: unknown = verified ? Object.entries(verifiedValues).find(([k]) => k === field)?.[1] : undefined;
+  return {
+    requiredForVerification: requiredFields.includes(field),
+    verified,
+    changed: verified && comparable(original) !== comparable(value),
+  };
+}
+
+/** A value in the shape the server hashes (trimmed, case-folded text; sorted lists and keys), so a no-op edit isn't flagged. */
+function comparable(value: unknown): string {
+  const norm = (v: unknown): unknown => {
+    if (typeof v === 'string') return v.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (Array.isArray(v)) return v.map(norm).map((x) => JSON.stringify(x)).sort(compareCodeUnits);
+    if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).sort(([a], [b]) => compareCodeUnits(a, b)).map(([k, x]) => [k, norm(x)]));
+    return v ?? null;
+  };
+  const n = norm(value);
+  return JSON.stringify(n === '' || (Array.isArray(n) && n.length === 0) ? null : n);
 }

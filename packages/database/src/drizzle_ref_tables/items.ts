@@ -9,7 +9,7 @@ import {
 import { sql } from 'drizzle-orm';
 
 // Owner of every record copied from another Blue Dots exchange
-// (drizzle/0021_items_copies.sql seeds the row): "created by an internal
+// (drizzle/0023_items_copies.sql seeds the row): "created by an internal
 // system". It has no organization membership, API key or login.
 export const SYSTEM_USER_ID = 'system';
 
@@ -43,7 +43,9 @@ export const items = pgTable(
       .$defaultFn(() => /* @__PURE__ */ new Date())
       .notNull(),
     lifecycle_status: text('lifecycle_status').notNull().default('draft'),
-    // `expires_at` (drizzle/0021) is deliberately not modelled: only
+    verification_status: text('verification_status').$type<'pending' | 'verified'>().notNull().default('pending'),
+    source_id: text('source_id'),
+    // `expires_at` (drizzle/0023) is deliberately not modelled: only
     // signals-search reads or writes it, and @dpg/schemas derives the item
     // request and response schemas from this table.
   },

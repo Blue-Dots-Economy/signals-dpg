@@ -13,7 +13,8 @@ const { store, get, set } = vi.hoisted(() => {
 vi.mock('@api/db/secondary/redis', () => ({ redis: { get, set } }));
 vi.mock('@/config', () => ({
   geocodingConfig: {
-    google_api_key: 'test-key',
+    provider: 'google-maps',
+    api_key: 'test-key',
     photon_url: 'https://photon.example',
     cache_ttl_seconds: 2592000,
     cache_negative_ttl_seconds: 3600,

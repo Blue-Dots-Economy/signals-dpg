@@ -150,6 +150,7 @@ export function MarkerPopupCard({
         title={marker.label}
         domainLabel={marker.domain ? formatDomainLabel(marker.domain, domains) : undefined}
         precisionLabel={t(precisionInfo.labelKey)}
+        verified={networkItem?.verification_status === 'verified'}
         actions={actionButtons}
         headerAction={
           isCopy ? (
