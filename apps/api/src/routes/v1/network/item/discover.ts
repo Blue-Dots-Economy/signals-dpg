@@ -292,7 +292,12 @@ const discover_items_handler = async (
 
     // The Exchange Adapter gets this exchange's own records only, never copies
     // of other exchanges' records. Everyone else gets both.
-    const adapterCaller = await isExchangeAdapterCaller(request);
+    // If the key cannot be checked, answer as for the Adapter: own records
+    // only, so the Adapter never receives copies, and the request still answers.
+    const adapterCaller = await isExchangeAdapterCaller(request).catch((err: unknown) => {
+      request.log.warn({ err }, 'API key could not be checked; discover returns own records only');
+      return true;
+    });
     const ownOnly = <T extends { item_network: string }>(items: T[]): T[] =>
       adapterCaller ? items.filter((item) => item.item_network === body.item_network) : items;
 
@@ -377,7 +382,7 @@ const discover_items_handler = async (
         hasRadiusCenter,
         hasOrderingCenter,
       }),
-      // The Adapter always gets this exchange's own records (T21).
+      // The Adapter always gets this exchange's own records.
       ...(adapterCaller
         ? { exchangeScope: 'local' as const }
         : exchangeOnly

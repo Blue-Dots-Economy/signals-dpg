@@ -1860,6 +1860,21 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
     expect(items.map((i) => i.item_network)).toEqual([OWN.item_network]);
   });
 
+  it('gives own records only, not a 500, when checking the API key fails', async () => {
+    isAdapterCallerMock.mockRejectedValue(new Error('pool timeout'));
+    searchSignalsMock.mockResolvedValueOnce({
+      items: [OWN, COPY_FROM_B],
+      meta: { total: 2, limit: 20, offset: 0, sort_applied: 'newest' },
+    });
+
+    const res = await discoverOnce({ 'x-api-key': 'sk_signals_any' });
+
+    expect(res.statusCode).toBe(200);
+    expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ exchangeScope: 'local' });
+    const items = (res.json() as { items: Array<Record<string, unknown>> }).items;
+    expect(items.map((i) => i.item_network)).toEqual([OWN.item_network]);
+  });
+
   it('the Exchange Adapter gets no copies from the fallback either', async () => {
     isAdapterCallerMock.mockResolvedValue(true);
     const config = signalsSearchConfig as { exchange_network_id?: string };
@@ -1885,7 +1900,7 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
     }
   });
 
-  it('passes exchange_scope to signals-search and its local/other totals back (T24)', async () => {
+  it('passes exchange_scope to signals-search and its local/other totals back', async () => {
     searchSignalsMock.mockResolvedValueOnce({
       items: [COPY_FROM_B],
       meta: { total: 1, limit: 20, offset: 0, sort_applied: 'newest', totalLocal: 4, totalOther: 1 },
