@@ -68,7 +68,7 @@ sequenceDiagram
 
 | Step | Command | What it does |
 |---|---|---|
-| 1 | `register` | Creates the exchange's own registry entry from the Vault keyset, and one `SchemaRegistry` row per served item schema (`bluedots:<network>.<domain>.<item_type>`) |
+| 1 | `register` | Creates the exchange's own registry entry from the Vault keyset, and one `SchemaRegistry` row per served item schema (`<namespace>:<network>.<domain>.<item_type>`; namespace from `EXCHANGE_CAPABILITY_NAMESPACE`, default `exchange`) |
 | 2 | `publish --projection-ttl 3600` | Signs and writes `/.well-known/exchange`, `jwks.json`, `schema-packs.json` and each item schema under `/schemas/`. Advertises served item schemas only. `--projection-ttl`: how long a peer may keep a copy |
 | 3 | `verify --network-id <id>` | Fetches the peer's documents and checks the signature. Changes nothing |
 | 4 | `admit … --direction requester --schema-packs <pack>` | The peer may read these packs from us |
@@ -198,8 +198,8 @@ Each of these also clears the cached `/v2/discover` pages.
 
 | Setting | Component | Default | Use |
 |---|---|---|---|
-| `federationEnabled`, `federationSink` | Crawler | `false`, `beckn` | `"true"` and `signalsSearch` run the sync described here |
-| `signalsSearchUrl`, `signalsSearchApiKeyEnv` | Crawler, `exchangeSync` | - | This exchange's signals-search and the variable holding the Adapter key |
+| `federationEnabled`, `federationSink` | Crawler | `false`, `beckn` | `"true"` and `discoverIndex` run the sync described here |
+| `discoverIndexUrl`, `discoverIndexApiKeyEnv` | Crawler, `exchangeSync` | - | This exchange's signals-search and the variable holding the Adapter key |
 | `federationRefreshSeconds`, `catalogIntervalSeconds` | Crawler | `900`, `30` | Sync interval; how often due syncs are checked |
 | `EXCHANGE_ENABLED` | signals-search | `false` | Turns on sync, publish, purge, copies in `/v2/discover` |
 | `EXCHANGE_ID`, `EXCHANGE_ADAPTER_USER_ID` | signals-search | - | This exchange's id; owner of the Adapter's key |
