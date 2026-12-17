@@ -273,7 +273,7 @@ curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
 
 | Exchange | Expected pack |
 |---|---|
-| A | `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` only |
+| A | `…/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` and `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` (A serves both domains) |
 | B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
 
 ### 6.3 Verify each other
@@ -283,7 +283,7 @@ HA verify --network-id exchange-b.local
 HB verify --network-id exchange-a.local
 ```
 
-**Check:** `verified exchange-b.local at revision <n>, status Active`, with `packs 1` (and the same for A).
+**Check:** `verified exchange-b.local at revision <n>, status Active`, with `packs 1`; for A, `packs 2`.
 
 ### 6.4 B allows A to copy its job postings
 
@@ -385,7 +385,7 @@ curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d
 docker logs exchange-a-adapter 2>&1 | grep 'exchange synced' | tail -1
 ```
 
-**Check:** `exchange synced networkId=exchange-b.local schemaPack=…job_posting_2.0… accepted=2 … rejected=1`. The Nurse posting is rejected: `SHIFT_BASED` has no entry in the mapping, so it has no `natureOfJob`, which A's schema requires.
+**Check:** `exchange synced networkId=exchange-b.local schemaPack=…job_posting_2.0… accepted=2 … rejected=1`, with only the three test postings on B. Each other live job posting on B adds one to `accepted` or `rejected`. The Nurse posting is rejected: `SHIFT_BASED` has no entry in the mapping, so it has no `natureOfJob`, which A's schema requires.
 
 ```bash
 sqlA "SELECT item_type, item_state->>'role' AS role, item_state->>'natureOfJob' AS type, item_state->>'hiringManagerName' AS manager, item_state ? 'hiringManagerPhoneNumber' AS has_phone, item_locations, item_schema_url FROM items WHERE item_network = 'exchange-b.local'"
@@ -456,13 +456,42 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 | Start again | Steps 3, 4 and the `up` commands of 5.3. Vault keeps keys in memory: after its container is recreated, repeat step 6. |
 | Remove everything, including data | `B down -v` and `docker compose -f docker-compose.exchange.yml down -v` |
 
+### 11.1 Back to before the handshake
+
+Keeps both stacks, their users and records, and B's test postings. Removes the agreements, both registries' entries and the published files, so the demo can start again at step 6.
+
+```bash
+HA remove --network-id exchange-b.local      # also deletes B's copies on A
+HB remove --network-id exchange-a.local
+docker stop exchange-a-adapter exchange-b-adapter exchange-a-registry exchange-b-registry
+sqlA "DROP DATABASE IF EXISTS registry WITH (FORCE)"
+sqlB "DROP DATABASE IF EXISTS registry WITH (FORCE)"
+docker start -a exchange-a-registry-dbinit
+docker start -a exchange-b-registry-dbinit
+for v in signals-dpg_exchange-well-known signals-dpg-b_exchange-well-known; do
+  docker run --rm -v $v:/srv alpine sh -c 'rm -rf /srv/.well-known /srv/schemas'
+done
+docker start exchange-a-registry exchange-b-registry
+until [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:8094/health)$(curl -s -o /dev/null -w '%{http_code}' localhost:8095/health)" = 200200 ]; do sleep 3; done
+docker start exchange-a-adapter exchange-b-adapter
+```
+
+**Check:**
+
+| Check | Command | Expected |
+|---|---|---|
+| Copies gone | `sqlA "SELECT count(*) FROM items WHERE item_network = 'exchange-b.local'"` | `0` |
+| Adapters up | `curl -s localhost:8092/health` (B: `8093`) | `"status":"ok"` |
+
+If `remove` prints `did not answer as the discover index does`, the copies are still on A: see Troubleshooting.
+
 ## 12. Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | A portal list empty, though the rows are in the database | The API still calls the search service, which has no index without embeddings | `SIGNALS_SEARCH_URL=` (empty) in `.env.search`, then recreate `signals-api` (step 5.3) |
 | The map misses copies or new records, the list shows them | The search index has rows from an earlier run with the worker, so the map filters through it | `sqlA "DELETE FROM item_search"` (B: `sqlB`); the map then reads each record's own location |
-| `remove` or `suspend` prints "purged", but the copies stay | The handshake sent the purge to the stub service | `EXCHANGE_DISCOVER_INDEX_URL=http://signals-search-api:3100` in `.env` (step 1.2). Remove the copies left behind with step 11, first row |
+| `remove` or `suspend` prints `did not answer as the discover index does, so nothing was deleted` | The purge went to the stub service: `EXCHANGE_DISCOVER_INDEX_URL` is not set | Add `EXCHANGE_DISCOVER_INDEX_URL=http://signals-search-api:3100` to `.env` (step 1.2), then `HA purge --network-id exchange-b.local` (B: `HB purge --network-id exchange-a.local`) |
 | A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or admit again with a new file name |
 | Running with embeddings instead | Needs 12 GB for Docker | Set `SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env.search`; start `tei-embeddings` (B: `signals-b-tei-embeddings`) and wait for `Ready`, then the workers; recreate `signals-api`. An embedding server that keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) means too little memory |
 | `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
