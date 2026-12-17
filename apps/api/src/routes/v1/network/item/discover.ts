@@ -208,8 +208,8 @@ function buildSearchInput(input: {
 }
 
 /** signals-search's counts of this network's records and copies, for the
- *  Source filter (R1.5 T24). Absent when the exchange layer is off. An
- *  exchange-only domain (R1.8) has no local records here: rows signals-search
+ *  Source filter. Absent when the exchange layer is off. An
+ *  exchange-only domain has no local records here: rows signals-search
  *  still counts (e.g. from before the domain stopped being served) are not
  *  reported. */
 function exchangeTotals(meta: { totalLocal?: number; totalOther?: number }, exchangeOnly = false) {
@@ -279,7 +279,7 @@ const discover_items_handler = async (
 ) => {
   const body = request.body;
 
-  // An exchange-only domain (R1.8) is browsable as copies of other exchanges'
+  // An exchange-only domain is browsable as copies of other exchanges'
   // records only; any other unserved domain is refused.
   const served = isServedDomainBinding(body.item_network, body.item_domain);
   const exchangeOnly = !served && (await isExchangeOnlyDomain(body.item_network, body.item_domain));
@@ -291,8 +291,13 @@ const discover_items_handler = async (
     const networkConfig = await getNetworkConfigById(body.item_network);
 
     // The Exchange Adapter gets this exchange's own records only, never copies
-    // of other exchanges' records (R1.5 T21). Everyone else gets both.
-    const adapterCaller = await isExchangeAdapterCaller(request);
+    // of other exchanges' records. Everyone else gets both.
+    // If the key cannot be checked, answer as for the Adapter: own records
+    // only, so the Adapter never receives copies, and the request still answers.
+    const adapterCaller = await isExchangeAdapterCaller(request).catch((err: unknown) => {
+      request.log.warn({ err }, 'API key could not be checked; discover returns own records only');
+      return true;
+    });
     const ownOnly = <T extends { item_network: string }>(items: T[]): T[] =>
       adapterCaller ? items.filter((item) => item.item_network === body.item_network) : items;
 
@@ -377,7 +382,7 @@ const discover_items_handler = async (
         hasRadiusCenter,
         hasOrderingCenter,
       }),
-      // The Adapter always gets this exchange's own records (T21).
+      // The Adapter always gets this exchange's own records.
       ...(adapterCaller
         ? { exchangeScope: 'local' as const }
         : exchangeOnly
@@ -405,8 +410,8 @@ const discover_items_handler = async (
 
       // Copies of other exchanges' records, by the /v2/discover rule, when this
       // exchange's network is browsed (EXCHANGE_NETWORK_ID).
-      // `exchange_scope` picks local records, copies or both (R1.5 T24).
-      // An exchange-only domain is copies only (R1.8).
+      // `exchange_scope` picks local records, copies or both.
+      // An exchange-only domain is copies only.
       const scope = adapterCaller ? 'local' : exchangeOnly ? 'other' : body.exchange_scope ?? 'all';
       const exchangeCopies = scope === 'local'
         ? undefined

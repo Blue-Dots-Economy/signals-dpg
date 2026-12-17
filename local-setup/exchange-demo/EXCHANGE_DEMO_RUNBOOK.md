@@ -74,36 +74,12 @@ EXCHANGE_OPERATING_PROFILE=BlueDots/v0.1       # operatingProfile in the publish
 
 ### 1.3 Stack B: `stack-b.env`
 
-Create `stack-b.env` with:
-
-```dotenv
-STACK_PREFIX=signals-b
-INSTANCE_NAME=signals-b
-TEI_CONTAINER_NAME=signals-b-tei-embeddings
-DATABASE_PORT=5433
-REDIS_PORT=5556
-KEYCLOAK_PORT=8180
-KEYCLOAK_BASE_URL=http://localhost:8180
-MAILPIT_UI_PORT=8026
-API_PORT=2743
-API_BASE_URL=http://localhost:2743
-UI_PORT=3000
-PUBLIC_BASE_URL=http://localhost:3000
-UI_CONFIG_JS=./ui-config.b.js
-ALLOWED_ORIGINS=http://localhost:3000,http://localhost:2743
-SEARCH_API_PORT=3101
-SEARCH_EXCHANGE_ENV_FILE=.env.search.exchange.b
-EXCHANGE_PREFIX=exchange-b
-EXCHANGE_ID=exchange-b.local
-EXCHANGE_NAME=Exchange B
-EXCHANGE_PORT=8093
-EXCHANGE_EDGE_PORT=8444
-EXCHANGE_REGISTRY_PORT=8095
-EXCHANGE_VAULT_PORT=8201
-SERVED_DOMAINS=blue_dot/provider
-NETWORK_CONFIG_FILE=./schemas/network.b.json
-EXCHANGE_DISCOVER_INDEX_API_KEY=<B_KEY>
+```bash
+cp stack-b.env.example stack-b.env
 ```
+
+Then set `EXCHANGE_DISCOVER_INDEX_API_KEY` to `<B_KEY>`. The file is git-ignored,
+since it holds a key.
 
 ### 1.4 Both stacks: `.env.search`
 

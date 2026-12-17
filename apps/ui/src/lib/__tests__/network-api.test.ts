@@ -87,7 +87,7 @@ describe('fetchDiscover', () => {
   // `anchor_item_id` (the selected profile's item id, forwarded server-side
   // as `intent.item.id` to signals-search — Task 1). Same optional/omit-if-
   // unset convention as every other optional discover field above.
-  it('includes exchange_scope in the POST body when provided (R1.5 T24)', async () => {
+  it('includes exchange_scope in the POST body when provided', async () => {
     vi.resetModules();
     const postMock = vi.fn().mockResolvedValue({
       data: { items: [], meta: { total: 0, limit: 20, offset: 0, source: 'signals_search', degraded: false } },

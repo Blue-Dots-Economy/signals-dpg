@@ -1,6 +1,5 @@
 -- Custom migration: records copied from other Blue Dots exchanges are stored in
--- items and indexed in item_search, like local records (exchange-adapter plan
--- R1.3-R1.4-Single-Table-Revision, T1-T7).
+-- items and indexed in item_search, like local records.
 --
 -- A copy has item_network = the id of the exchange it was copied from (its own
 -- partition, created at runtime by signals-search), created_by = 'system' and

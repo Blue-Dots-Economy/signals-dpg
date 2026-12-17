@@ -56,7 +56,7 @@ interface MarkerPopupCardProps {
   cardVariant?: 'popup' | 'list';
   /**
    * Set for another exchange's record: shows "from <name>" in place of Share,
-   * and no actions or match score (R1.5 T12).
+   * and no actions or match score.
    */
   originExchangeName?: string;
 }

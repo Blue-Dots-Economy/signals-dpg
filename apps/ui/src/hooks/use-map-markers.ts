@@ -105,7 +105,7 @@ export function useMapMarkers(
   viewport: MapViewport | null,
   filters: Record<string, unknown> = {},
   search: string = '',
-  // Blue Dots exchange (R1.5 T24): own markers only or copies only; part of the key.
+  // Blue Dots exchange: own markers only or copies only; part of the key.
   exchangeScope?: Exclude<ExchangeScope, 'all'>,
 ): UseMapMarkersResult {
   const q = search.trim();

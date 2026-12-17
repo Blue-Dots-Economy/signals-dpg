@@ -4,7 +4,7 @@ import { Globe } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 /**
- * Marks a record copied from another exchange (R1.5): a globe icon in the card
+ * Marks a record copied from another exchange: a globe icon in the card
  * header, with "from <exchange>" on hover, keyboard focus or tap. The text is
  * also the button's accessible name. A tap toggles the tooltip, since touch
  * screens have no hover. Clicks stay on the badge, so they never open or

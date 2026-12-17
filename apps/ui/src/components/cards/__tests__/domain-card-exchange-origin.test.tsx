@@ -14,7 +14,7 @@ vi.mock('@/components/share/share-profile-button', () => ({
 
 const schema = { type: 'object' as const, properties: { title: { type: 'string' as const } } };
 
-describe('DomainCard exchange origin (R1.5)', () => {
+describe('DomainCard exchange origin', () => {
   it('shows the globe badge, named "from <name>", in place of the Share button', () => {
     render(<DomainCard schema={schema} data={{ title: 'Driver' }} originExchangeName="Exchange B" />);
 

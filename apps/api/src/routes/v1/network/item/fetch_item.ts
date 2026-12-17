@@ -17,6 +17,18 @@ import {
 import { getNetworkConfigs } from '@/network_configs';
 import { exchangeCopiesFor, exchangeCopyFetchFor, isExchangeOnlyDomain } from '@/utils/exchange_copies';
 import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
+
+/**
+ * Whether to answer as for the Exchange Adapter: true for the Adapter, and
+ * when the key cannot be checked, so the Adapter never receives a copy and the
+ * request still answers.
+ */
+async function adapterOrUnchecked(request: FastifyRequest): Promise<boolean> {
+  return isExchangeAdapterCaller(request).catch((err: unknown) => {
+    request.log.warn({ err }, 'API key could not be checked; no copies returned');
+    return true;
+  });
+}
 import { fetchItemsAcrossInstances } from '@/utils/inter_instance_fetch';
 import { peer_instance_guard } from '@/middleware/peer_instance_guard';
 import { public_rate_limit } from '@/middleware/public_rate_limit';
@@ -127,10 +139,10 @@ const fetch_network_item_handler = async (
 
     if (!networkConfig) {
       // A copy of another exchange's record, asked for by its own key: the
-      // exchange id it is stored under, and its id (R1.5 T22). Local only,
-      // live and unexpired, as stored; never for the Exchange Adapter (T21).
+      // exchange id it is stored under, and its id. Local only,
+      // live and unexpired, as stored; never for the Exchange Adapter.
       const copies = item_id ? await exchangeCopyFetchFor(item_network, item_domain) : undefined;
-      if (copies && !(await isExchangeAdapterCaller(request))) {
+      if (copies && !(await adapterOrUnchecked(request))) {
         const local = await fetchLocalItems({
           item_id,
           item_network,
@@ -152,12 +164,12 @@ const fetch_network_item_handler = async (
       return await replyForUnservedDomain(reply, item_network, item_domain);
     }
 
-    // An exchange-only domain (R1.8) holds copies of other exchanges' records
+    // An exchange-only domain holds copies of other exchanges' records
     // only: read from this instance, never fanned out to other instances of the
-    // network; never for the Exchange Adapter (R1.5 T21).
+    // network; never for the Exchange Adapter.
     if (await isExchangeOnlyDomain(item_network, item_domain)) {
       const copies = await exchangeCopiesFor(item_network, { only: true });
-      if (!copies || (await isExchangeAdapterCaller(request))) {
+      if (!copies || (await adapterOrUnchecked(request))) {
         return await replyForUnservedDomain(reply, item_network, item_domain);
       }
       const local = await fetchLocalItems({

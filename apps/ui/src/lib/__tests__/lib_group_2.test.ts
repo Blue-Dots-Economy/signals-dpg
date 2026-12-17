@@ -230,7 +230,7 @@ describe('fetchNetworkMarkers', () => {
     });
   });
 
-  it('sends exchange_scope when set (R1.5 T24)', async () => {
+  it('sends exchange_scope when set', async () => {
     const { mod, get } = await loadNetworkApi();
     get.mockResolvedValue({ data: { meta: {}, markers: [] } });
 

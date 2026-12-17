@@ -242,8 +242,8 @@ export function ProfileFormPage() {
     return () => { cancelled = true; };
   }, [isEdit, user]);
 
-  // Domains this API does not serve but shows as other exchanges' copies
-  // (R1.8): never a profile domain here, so never offered.
+  // Domains this API does not serve but shows as other exchanges' copies:
+  // never a profile domain here, so never offered.
   const { config: authConfig } = useAuthConfig();
   const exchangeOnlyDomains = authConfig?.exchangeOnlyDomains;
 

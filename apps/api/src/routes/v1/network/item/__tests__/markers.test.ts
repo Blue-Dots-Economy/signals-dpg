@@ -92,7 +92,7 @@ vi.mock('@/utils/item_fetch_runtime', () => ({
   fetchLocalItems: fetchLocalItemsMock,
 }));
 
-// signals-search is unset unless a test sets it (R1.5 copies on the map).
+// signals-search is unset unless a test sets it.
 const { searchCfg, searchSignalsMock } = vi.hoisted(() => ({
   searchCfg: {
     url: undefined as string | undefined,
@@ -287,7 +287,7 @@ describe('markers limit above MARKERS_MAX_LIMIT', () => {
   });
 });
 
-describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T12, T13)', () => {
+describe('GET /api/v1/network/item/markers — other exchanges\' records', () => {
   let app: FastifyInstance;
 
   const OWN = {
@@ -346,7 +346,7 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
 
   const BBOX = { min_lat: '10', min_lng: '70', max_lat: '20', max_lng: '80' };
 
-  it('shows copies only for an exchange-only domain: no own markers, no fan-out (R1.8)', async () => {
+  it('shows copies only for an exchange-only domain: no own markers, no fan-out', async () => {
     servedMock.mockReturnValue(false);
     searchCfg.exchange_network_id = NET;
     try {
@@ -380,7 +380,7 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
     });
   });
 
-  it('exchange_scope local: own markers only, discover not asked for copies (T24)', async () => {
+  it('exchange_scope local: own markers only, discover not asked for copies', async () => {
     const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX, exchange_scope: 'local' }) });
 
     expect(res.statusCode).toBe(200);
@@ -388,7 +388,7 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
     expect(searchSignalsMock).not.toHaveBeenCalled();
   });
 
-  it('exchange_scope other: copies only, own markers not read (T24)', async () => {
+  it('exchange_scope other: copies only, own markers not read', async () => {
     const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX, exchange_scope: 'other' }) });
 
     expect(res.statusCode).toBe(200);
@@ -457,7 +457,10 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
 
     const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE }) });
 
-    expect(JSON.parse(res.body)).toEqual(OWN_RESULT);
+    const body = JSON.parse(res.body);
+    expect(body.markers).toEqual(OWN_RESULT.markers);
+    // The total is the copies signals-search counted; only the page drops these.
+    expect(body.meta.total).toBe(OWN_RESULT.meta.total + 3);
   });
 
   it('returns own markers only when discover fails', async () => {
@@ -533,6 +536,111 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records (R1.5 T
     });
 
     expect(JSON.parse(res.body).markers.at(-1)).toMatchObject({ item_id: COPY_ID, item_network: 'exchange-a.local' });
+  });
+
+  it('returns own markers when checking the API key fails', async () => {
+    isAdapterCallerMock.mockRejectedValue(new Error('pool timeout'));
+
+    const res = await app.inject({
+      method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX }), headers: { 'x-api-key': 'sk_signals_any' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual(OWN_RESULT);
+  });
+
+  it('returns own markers when reading this instance\'s copies fails', async () => {
+    searchCfg.url = undefined;
+    searchCfg.exchange_network_id = NET;
+    fetchLocalItemsMock.mockRejectedValue(new Error('pool timeout'));
+
+    const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE }) });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual(OWN_RESULT);
+  });
+
+  it('never leaves a failed copies lookup unhandled while own markers load', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      isAdapterCallerMock.mockRejectedValue(new Error('pool timeout'));
+      fetchMarkersAcrossInstancesMock.mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(OWN_RESULT), 20))
+      );
+
+      const res = await app.inject({
+        method: 'GET', url: query({ item_type: ITEM_TYPE }), headers: { 'x-api-key': 'sk_signals_any' },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(res.statusCode).toBe(200);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  describe('copies counted and paged like own markers', () => {
+    const ownId = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, '0')}`;
+    const ownPage = (total: number, count: number, offset = 0) => ({
+      meta: { total, limit: 20, offset, partial: false, unavailable_instances: [] },
+      markers: Array.from({ length: count }, (_, i) => ({ ...OWN, item_id: ownId(offset + i) })),
+    });
+
+    it('counts every copy in total, not only the ones on this page', async () => {
+      searchSignalsMock.mockResolvedValue({ items: [searchItem(COPY_ID)], meta: { total: 300 } });
+
+      const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, ...BBOX }) });
+
+      expect(JSON.parse(res.body).meta.total).toBe(OWN_RESULT.meta.total + 300);
+    });
+
+    it('fills the page up to limit: own markers first, then copies', async () => {
+      fetchMarkersAcrossInstancesMock.mockResolvedValue(ownPage(2, 2));
+      searchSignalsMock.mockResolvedValue({
+        items: [searchItem(COPY_ID), searchItem('33333333-3333-4333-8333-333333333333')],
+        meta: { total: 7 },
+      });
+
+      const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, limit: '3' }) });
+
+      const body = JSON.parse(res.body);
+      expect(body.markers.map((m: { item_id: string }) => m.item_id)).toEqual([ownId(0), ownId(1), COPY_ID]);
+      expect(body.meta.total).toBe(9);
+      expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ offset: 0, limit: 3 });
+    });
+
+    it('a page inside the own markers adds no copies, but still counts them', async () => {
+      fetchMarkersAcrossInstancesMock.mockResolvedValue(ownPage(50, 1));
+      searchSignalsMock.mockResolvedValue({ items: [searchItem(COPY_ID)], meta: { total: 300 } });
+
+      const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, limit: '1' }) });
+
+      const body = JSON.parse(res.body);
+      expect(body.markers).toHaveLength(1);
+      expect(body.markers[0].item_id).toBe(ownId(0));
+      expect(body.meta.total).toBe(350);
+    });
+
+    it('a page past the own markers continues the copies where the earlier pages stopped', async () => {
+      fetchMarkersAcrossInstancesMock.mockResolvedValue(ownPage(50, 0, 60));
+
+      await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE, limit: '20', offset: '60' }) });
+
+      expect(searchSignalsMock.mock.calls[0][0]).toMatchObject({ offset: 10, limit: 20 });
+    });
+
+    it('takes the copies\' total from this instance when signals-search is not used', async () => {
+      searchCfg.url = undefined;
+      searchCfg.exchange_network_id = NET;
+      fetchLocalItemsMock.mockResolvedValue({ items: [searchItem(COPY_ID)], meta: { total: 120 } });
+
+      const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE }) });
+
+      expect(JSON.parse(res.body).meta.total).toBe(OWN_RESULT.meta.total + 120);
+    });
   });
 
   it('adds no local copies when EXCHANGE_NETWORK_ID is unset', async () => {

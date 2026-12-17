@@ -220,7 +220,7 @@ vi.mock('@/config', () => ({
   // No signals-search: markers adds no other exchanges' records here.
   signalsSearchConfig: {},
 }));
-// markers.ts imports it for other exchanges' records (R1.5).
+// markers.ts imports it for other exchanges' records.
 vi.mock('@/services/signals_search_client', () => ({ searchSignals: vi.fn() }));
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => getNotificationClient(),

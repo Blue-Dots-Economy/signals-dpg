@@ -9,7 +9,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-describe('ExchangeOriginBadge (R1.5)', () => {
+describe('ExchangeOriginBadge', () => {
   it('is a globe icon named "from <exchange>", with no visible text until shown', () => {
     render(<ExchangeOriginBadge exchange="exchange-a.local" />);
 

@@ -295,9 +295,9 @@ const state = {
   browse: {} as Record<string, BrowseEntry>,
   markers: [] as NetworkMarker[],
   detail: { item: null as Item | null, isLoading: false },
-  /** `exchangeNetworkId` from the auth config (R1.5 T24). */
+  /** `exchangeNetworkId` from the auth config. */
   exchangeNetworkId: null as string | null,
-  /** `exchangeOnlyDomains` from the auth config (R1.8). */
+  /** `exchangeOnlyDomains` from the auth config. */
   exchangeOnlyDomains: [] as string[],
   /** The `exchangeScope` each `useMapMarkers` call received. */
   markersScopes: [] as Array<string | undefined>,
@@ -893,7 +893,7 @@ describe('HomePage — single action submit', () => {
   });
 });
 
-describe('HomePage — SOURCE filter (R1.5 T24)', () => {
+describe('HomePage — SOURCE filter', () => {
   it('sends ?source=other to the list and the map when the exchange layer is on for the network', async () => {
     const user = userEvent.setup();
     signedInSeeker();
@@ -908,7 +908,7 @@ describe('HomePage — SOURCE filter (R1.5 T24)', () => {
     await waitFor(() => expect(state.markersScopes.at(-1)).toBe('other'));
   });
 
-  it('asks for other exchanges\' copies only in an exchange-only domain, whatever ?source says (R1.8)', async () => {
+  it('asks for other exchanges\' copies only in an exchange-only domain, whatever ?source says', async () => {
     signedInSeeker();
     state.exchangeNetworkId = 'blue_dot';
     state.exchangeOnlyDomains = ['provider'];
@@ -964,7 +964,7 @@ describe('HomePage — map popup actions', () => {
   it('opens another exchange’s copy by fetching it under its own item_network, tagged and without actions', async () => {
     const user = userEvent.setup();
     signedInSeeker();
-    // A copy's marker carries the exchange it is stored under (R1.5 T13, T22).
+    // A copy's marker carries the exchange it is stored under.
     state.markers = [{
       item_id: 'c1',
       item_domain: 'provider',

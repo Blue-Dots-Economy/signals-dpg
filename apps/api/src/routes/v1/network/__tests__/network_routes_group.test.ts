@@ -997,7 +997,7 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
     expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
   });
 
-  describe('a copy fetched by its own key (R1.5 T22)', () => {
+  describe('a copy fetched by its own key', () => {
     const copyQuery = { ...query, item_network: 'exchange-a.local', item_domain: 'provider', item_id: 'c1' };
     const copies = { configured_networks: ['blue_dot'], only: true };
 
@@ -1035,7 +1035,15 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       expect(fetchLocalItems).not.toHaveBeenCalled();
     });
 
-    it('403 for the Exchange Adapter: it never gets a copy (T21)', async () => {
+    it('403, not a 500, when the API key cannot be checked', async () => {
+      exchangeCopyFetchFor.mockResolvedValue(copies);
+      isExchangeAdapterCaller.mockRejectedValue(new Error('pool timeout'));
+      const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
+      expect(reply.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
+    });
+
+    it('403 for the Exchange Adapter: it never gets a copy', async () => {
       exchangeCopyFetchFor.mockResolvedValue(copies);
       isExchangeAdapterCaller.mockResolvedValue(true);
       const reply = await call(routeFor('/item/fetch').handler, { query: copyQuery });
@@ -1044,7 +1052,7 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
     });
   });
 
-  describe('an exchange-only domain (R1.8)', () => {
+  describe('an exchange-only domain', () => {
     const copies = { configured_networks: ['blue_dot'], only: true };
 
     beforeEach(() => {
@@ -1075,7 +1083,14 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
       expect(fetchItemsAcrossInstances).not.toHaveBeenCalled();
     });
 
-    it('403 for the Exchange Adapter (T21)', async () => {
+    it('403, not a 500, for an exchange-only domain when the API key cannot be checked', async () => {
+      isExchangeAdapterCaller.mockRejectedValue(new Error('pool timeout'));
+      const reply = await call(routeFor('/item/fetch').handler, { query });
+      expect(reply.statusCode).toBe(403);
+      expect(fetchLocalItems).not.toHaveBeenCalled();
+    });
+
+    it('403 for the Exchange Adapter', async () => {
       isExchangeAdapterCaller.mockResolvedValue(true);
       const reply = await call(routeFor('/item/fetch').handler, { query });
       expect(reply.statusCode).toBe(403);

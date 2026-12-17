@@ -457,7 +457,7 @@ describe('ProfileFormPage edit with no changes', () => {
   });
 });
 
-describe('ProfileFormPage domain picker and exchange-only domains (R1.8)', () => {
+describe('ProfileFormPage domain picker and exchange-only domains', () => {
   const PROVIDER_DOMAIN = { ...SEEKER_DOMAIN, id: 'provider', description: 'Job provider' };
 
   beforeEach(() => {

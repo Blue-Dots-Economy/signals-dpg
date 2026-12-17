@@ -33,7 +33,7 @@ const action = {
   target_domain: 'provider',
 } as unknown as NonNullable<React.ComponentProps<typeof MarkerPopupCard>['actions']>[number];
 
-describe('MarkerPopupCard for another exchange\'s record (R1.5 T12)', () => {
+describe('MarkerPopupCard for another exchange\'s record', () => {
   it('shows "from <name>" in place of Share, with no actions or match score', () => {
     render(
       <MarkerPopupCard
