@@ -486,11 +486,8 @@ export function PublicProfilePage() {
       | RJSFSchema
       | undefined;
     const resolved = resolveCardFields(schema, liveItem.item_state, domainCfg?.card ?? null);
-    // Every non-empty resolved row. Masked stubs (e.g. "H***") come from the
-    // public projection and are safe to show.
-    const rows = [...resolved.defaultRows, ...resolved.extraRows].filter(
-      (row) => !row.isEmpty
-    );
+    // Masked stubs ("H***") come from the public projection; safe to show.
+    const rows = [...resolved.defaultRows, ...resolved.extraRows];
 
     content = (
       <div className="mx-auto max-w-2xl px-5 py-10 sm:py-14">

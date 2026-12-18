@@ -3,11 +3,7 @@ import type { DotCardConfig } from '@/engine/types';
 import { isUriField } from '@dpg/schemas/uri_fields';
 import { isFieldVisible } from '@/lib/show-if';
 
-/**
- * A single resolved card row. `isEmpty` is true when the item has no value for
- * the field — default rows still render (with a `—` placeholder) so every card
- * for a domain shows identical rows; empty extra rows are dropped instead.
- */
+/** A single resolved card row. */
 export interface CardRow {
   key: string;
   label: string;
@@ -15,7 +11,6 @@ export interface CardRow {
   type?: string;
   /** Field is flagged `"x-uri": true` in network.json — render as a hyperlink. */
   isUri: boolean;
-  isEmpty: boolean;
 }
 
 export interface ResolvedCard {
@@ -124,7 +119,6 @@ function makeRow(
     value,
     type: prop?.type as string | undefined,
     isUri: isUriField(prop),
-    isEmpty: isEmptyValue(value),
   };
 }
 
@@ -133,7 +127,7 @@ function makeRow(
  * throws, so any network's schemas render:
  *
  *  - `default_fields` keys absent from this schema are skipped.
- *  - A present but empty default field renders as `—`.
+ *  - Blank fields get no row; blank `default_fields` slots are filled from the extras.
  *  - With no `card` config, or none of its fields resolving, the first few
  *    non-empty fields are used.
  */
@@ -155,12 +149,13 @@ export function resolveCardFields(
     ? stringValue(data[cardConfig.subtitle_field])
     : undefined;
 
-  const configured = (cardConfig?.default_fields ?? []).filter(
-    (key) => key in props && isShown(key, props, data)
-  );
+  const configuredFields = cardConfig?.default_fields ?? [];
+  const applicable = configuredFields.filter((key) => key in props && isShown(key, props, data));
+  const configured = applicable.filter((key) => !isEmptyValue(data[key]));
 
   let defaultKeys = configured;
-  if (defaultKeys.length === 0) {
+  // Only a card config that does not fit this schema falls back; blank fields are topped up below.
+  if (applicable.length === 0) {
     // Fallback: the first N shown, non-empty fields.
     const source = hasSchemaProps ? Object.keys(props) : Object.keys(data);
     defaultKeys = source
@@ -186,6 +181,17 @@ export function resolveCardFields(
     extraKeys = extraSource.filter(
       (key) => isShown(key, props, data) && !defaultSet.has(key) && !isEmptyValue(data[key])
     );
+  }
+
+  // Fill blank main slots from the extras; the heading fields are already shown.
+  const openSlots = applicable.length - defaultKeys.length;
+  if (applicable.length > 0 && openSlots > 0) {
+    const topUp = extraKeys
+      .filter((key) => key !== titleKey && key !== cardConfig?.subtitle_field)
+      .slice(0, openSlots);
+    const topUpSet = new Set(topUp);
+    defaultKeys = [...defaultKeys, ...topUp];
+    extraKeys = extraKeys.filter((key) => !topUpSet.has(key));
   }
 
   return {
