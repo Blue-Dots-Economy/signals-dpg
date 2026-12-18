@@ -184,7 +184,7 @@ export function resolveCardFields(
   }
 
   // Fill blank main slots from the extras; the heading fields are already shown.
-  const openSlots = configuredFields.length - defaultKeys.length;
+  const openSlots = applicable.length - defaultKeys.length;
   if (applicable.length > 0 && openSlots > 0) {
     const topUp = extraKeys
       .filter((key) => key !== titleKey && key !== cardConfig?.subtitle_field)

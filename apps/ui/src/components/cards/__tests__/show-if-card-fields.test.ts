@@ -14,6 +14,7 @@ const schema = {
       title: 'Licence Type',
       'x-show-if': { category: ['licensed'] },
     },
+    city: { type: 'string', title: 'City' },
   },
 } as never;
 
@@ -65,6 +66,27 @@ describe('resolveCardFields honours x-show-if', () => {
 
   it('drops a blank field without x-show-if as well', () => {
     const resolved = resolveCardFields(schema, { organisation_name: 'A' }, card);
-    expect(keys(resolved).default).not.toContain('category');
+    expect(keys(resolved)).toEqual({ default: [], extra: ['organisation_name'] });
+  });
+
+  it('does not fill the place of a hidden conditional field on a filled card', () => {
+    const resolved = resolveCardFields(
+      schema,
+      { organisation_name: 'A', category: 'individual', city: 'Pune' },
+      card,
+    );
+    expect(keys(resolved)).toEqual({ default: ['category'], extra: ['organisation_name', 'city'] });
+  });
+
+  it('does not fill the place of a default field missing from the schema', () => {
+    const resolved = resolveCardFields(
+      schema,
+      { organisation_name: 'A', category: 'licensed', licence_type: 'Other', city: 'Pune' },
+      { ...card, default_fields: ['category', 'licence_type', 'not_in_schema'] },
+    );
+    expect(keys(resolved)).toEqual({
+      default: ['category', 'licence_type'],
+      extra: ['organisation_name', 'city'],
+    });
   });
 });
