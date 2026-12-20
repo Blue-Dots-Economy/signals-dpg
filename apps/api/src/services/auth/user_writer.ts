@@ -26,8 +26,7 @@ export interface LocalUserInsert {
   /**
    * The account's primary key and its Keycloak `sub`. Must be a bare UUID:
    * `items.created_by` and every `*_owner` column key on it, and a prefixed id
-   * (the `usr_` form `seed_service_users.ts` uses for service accounts) could
-   * never be a Keycloak subject.
+   * could never be a Keycloak subject.
    */
   id: string;
   name: string;

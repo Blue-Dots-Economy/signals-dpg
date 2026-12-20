@@ -5,14 +5,13 @@
  * (`provisioning.ts`, `self_signup.ts`) always creates `role: 'user'` and
  * `refreshMirror` never syncs role, so no login path can create an admin.
  *
- * 1. Creates or reuses the local `user` row, with `role='admin'`.
+ * 1. Creates or reuses the local account, with `role='admin'`.
  * 2. Creates the Keycloak identity with the same id, carrying the
  *    `signals_admin` realm role (`user_to_keycloak.ts` derives it from the row's
  *    role).
  *
  * The id must be a bare UUID because keycloak user.id == sub == signals
- * user.id. `seed_service_users.ts` prefixes ids (`usr_…`) only because service
- * accounts never log in through Keycloak.
+ * account id.
  *
  * Run:
  *   cd apps/api
@@ -37,8 +36,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { eq, or } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import Fastify from 'fastify';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 
@@ -84,9 +83,9 @@ const pgUrl =
   `postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@${process.env.POSTGRES_HOST ?? '127.0.0.1'}:${process.env.POSTGRES_PORT ?? process.env.DATABASE_PORT ?? '5432'}/${process.env.POSTGRES_DB}`;
 
 const pool = new Pool({ connectionString: pgUrl, ssl: false });
-const db = drizzle(pool);
+const db = drizzle(pool, { schema });
 
-import { user as userTable } from '../db/postgres/schema/auth.js';
+import * as schema from '../db/postgres/schema/index.js';
 import {
   KeycloakAdminClient,
   type KeycloakAdminConfig,
@@ -95,6 +94,17 @@ import {
   mapUserToKeycloak,
   SIGNALS_ADMIN_ROLE,
 } from '../src/services/auth/user_to_keycloak.js';
+
+// Loaded after `loadEnvFile()`: the account store pulls in the API config,
+// which reads the environment at import time.
+const { findAccountByEmail, findAccountByPhone, readContact, updateAccount, deleteAccount } = await import(
+  '../src/services/accounts/account_store.js'
+);
+const { insertLocalUser } = await import('../src/services/auth/user_writer.js');
+
+const ACTOR = 'service:create_admin_user';
+// The writer reports failures in its result; this script prints those itself.
+const log = Fastify().log;
 
 
 const argv = process.argv.slice(2);
@@ -170,22 +180,9 @@ async function main(): Promise<void> {
   // Find any existing row by either identifier. Promoting in place matters: the
   // id is referenced by items.created_by and every *_owner column, so a second
   // row for the same person would orphan their data.
-  const filters = [
-    email ? eq(userTable.email, email) : undefined,
-    phoneNumber ? eq(userTable.phoneNumber, phoneNumber) : undefined,
-  ].filter((f): f is NonNullable<typeof f> => f !== undefined);
-
-  const [existing] = await db
-    .select({
-      id: userTable.id,
-      name: userTable.name,
-      email: userTable.email,
-      phoneNumber: userTable.phoneNumber,
-      role: userTable.role,
-    })
-    .from(userTable)
-    .where(filters.length === 1 ? filters[0] : or(...filters))
-    .limit(1);
+  const byEmail = email ? await findAccountByEmail(email, db) : null;
+  const existing = byEmail ?? (phoneNumber ? await findAccountByPhone(phoneNumber, db) : null);
+  const existingContact = existing ? await readContact(existing.id, db) : null;
 
   let userId: string;
   let userName: string;
@@ -194,24 +191,18 @@ async function main(): Promise<void> {
 
   if (existing) {
     userId = existing.id;
-    userName = existing.name;
+    userName = existingContact?.name ?? name ?? '';
     if (existing.role === 'admin') {
       console.log(`local user: ${userId} is already an admin — nothing to change`);
     } else {
       console.log(`local user: promoting ${userId} from role='${existing.role}' to 'admin'`);
       if (APPLY) {
         const previousRole = existing.role;
-        await db
-          .update(userTable)
-          .set({ role: 'admin', updatedAt: new Date() })
-          .where(eq(userTable.id, userId));
+        await updateAccount(userId, { role: 'admin' }, ACTOR, db);
         // Revert the role, never delete — this row predates the script and its
         // id is referenced by their items.
         rollback = async () => {
-          await db
-            .update(userTable)
-            .set({ role: previousRole, updatedAt: new Date() })
-            .where(eq(userTable.id, userId));
+          await updateAccount(userId, { role: previousRole }, ACTOR, db);
           console.log(`rolled back: ${userId} restored to role='${previousRole}'`);
         };
       }
@@ -226,30 +217,30 @@ async function main(): Promise<void> {
     userName = name;
     console.log(`local user: creating ${userId} with role='admin'`);
     if (APPLY) {
-      const now = new Date();
-      await db.insert(userTable).values({
-        id: userId,
-        name,
-        email,
-        // The OTP login is what verifies an identifier; an operator creating the
-        // row proves nothing about it. Same stance as self_signup.ts.
-        emailVerified: false,
-        phoneNumber,
-        phoneNumberVerified: false,
-        image: '',
-        role: 'admin',
-        banned: false,
-        banReason: '',
-        banExpires: null,
-        // An operator-created admin sees no consent screens.
-        termsAccepted: true,
-        privacyAccepted: true,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const written = await insertLocalUser(
+        {
+          id: userId,
+          name,
+          email,
+          // The OTP login is what verifies an identifier; an operator creating the
+          // row proves nothing about it. Same stance as self_signup.ts.
+          emailVerified: false,
+          phoneNumber,
+          phoneNumberVerified: false,
+          actor: ACTOR,
+          extra: { role: 'admin' },
+        },
+        log,
+        db,
+      );
+      if (!written.ok) {
+        console.error(`error: could not create the local account — ${written.message}`);
+        await pool.end();
+        process.exit(1);
+      }
       // We created it, so undoing means removing it — nothing references it yet.
       rollback = async () => {
-        await db.delete(userTable).where(eq(userTable.id, userId));
+        await deleteAccount(userId, db);
         console.log(`rolled back: removed the orphan local row ${userId}`);
       };
     }
@@ -258,9 +249,9 @@ async function main(): Promise<void> {
   const mapped = mapUserToKeycloak({
     id: userId,
     name: userName,
-    email: existing?.email ?? email,
+    email: existingContact?.email ?? email,
     emailVerified: false,
-    phoneNumber: existing?.phoneNumber ?? phoneNumber,
+    phoneNumber: existingContact?.phone ?? phoneNumber,
     phoneNumberVerified: false,
     role: 'admin',
     banned: false,

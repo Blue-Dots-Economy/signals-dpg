@@ -18,7 +18,7 @@
  * Secrets are the source of truth there.
  */
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
@@ -32,10 +32,17 @@ const pgUrl =
   `postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@${process.env.POSTGRES_HOST ?? '127.0.0.1'}:${process.env.POSTGRES_PORT ?? process.env.DATABASE_PORT ?? '5432'}/${process.env.POSTGRES_DB}`;
 
 const pool = new Pool({ connectionString: pgUrl, ssl: false });
-const db = drizzle(pool);
+const db = drizzle(pool, { schema });
 
+// Loaded after dotenv: the account store pulls in the API config, which reads
+// the environment at import time.
+const { createAccount } = await import('../src/services/accounts/account_store.js');
+
+const ACTOR = 'service:seed_service_users';
+
+import * as schema from '../db/postgres/schema/index.js';
+import { uuidv7 } from '../db/postgres/uuidv7.js';
 import {
-  user as userTable,
   organization,
   member,
   apikey,
@@ -54,9 +61,9 @@ import {
 // the slug. The voice bot's org is `raya-voice-bot` while its Keycloak client
 // is `voice-dpg`: they were named independently.
 const SERVICES = [
-  { slug: 'aggregator-dpg', user_email: 'aggregator-dpg-svc@signals.local', apikey: false },
-  { slug: 'raya-voice-bot', user_email: 'raya-voice-bot-svc@signals.local', apikey: true },
-  { slug: 'signals-search', user_email: 'signals-search-svc@signals.local', apikey: true },
+  { slug: 'aggregator-dpg', apikey: false },
+  { slug: 'raya-voice-bot', apikey: true },
+  { slug: 'signals-search', apikey: true },
 ] as const;
 
 const env_for = (slug: string, suffix: string): string | undefined =>
@@ -80,23 +87,31 @@ const ensure_org = async (slug: string, name: string, fixed_id?: string): Promis
   return id;
 };
 
-const ensure_user = async (email: string, name: string): Promise<string> => {
+// A service account has no contact, so it is found again through its
+// membership of the service org rather than by email.
+const ensure_user = async (org_id: string, slug: string): Promise<string> => {
   const [existing] = await db
-    .select({ id: userTable.id })
-    .from(userTable)
-    .where(eq(userTable.email, email))
+    .select({ userId: member.userId })
+    .from(member)
+    .where(and(eq(member.organizationId, org_id), eq(member.role, 'service')))
     .limit(1);
-  if (existing) return existing.id;
-  const id = `usr_${randomUUID()}`;
-  const now = new Date();
-  await db.insert(userTable).values({
-    id,
-    email,
-    name,
-    emailVerified: true,
-    createdAt: now,
-    updatedAt: now,
-  });
+  if (existing) return existing.userId;
+  const id = uuidv7();
+  const created = await createAccount(
+    {
+      id,
+      accountType: 'service',
+      subject: id,
+      name: slug,
+      email: null,
+      emailVerified: false,
+      phone: null,
+      phoneVerified: false,
+      actor: ACTOR,
+    },
+    db,
+  );
+  if (!created.ok) throw new Error(`${slug}: could not create the service account (${created.code})`);
   return id;
 };
 
@@ -104,7 +119,7 @@ const ensure_member = async (user_id: string, org_id: string): Promise<string> =
   const [existing] = await db
     .select({ id: member.id })
     .from(member)
-    .where(eq(member.userId, user_id))
+    .where(and(eq(member.userId, user_id), eq(member.organizationId, org_id)))
     .limit(1);
   if (existing) return existing.id;
   const id = `mem_${randomUUID()}`;
@@ -182,7 +197,7 @@ const main = async () => {
       `${svc.slug} (network service)`,
       env_for(svc.slug, 'ORG_ID'),
     );
-    const user_id = await ensure_user(svc.user_email, svc.slug);
+    const user_id = await ensure_user(org_id, svc.slug);
     const member_id = await ensure_member(user_id, org_id);
     const apikey_result = svc.apikey
       ? await ensure_apikey(user_id, svc.slug, env_for(svc.slug, 'API_KEY_HASH'))
