@@ -3,6 +3,7 @@ import { items } from '@dpg/database';
 import type { MoveCustodianBody } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics, organization } from '@api/db/postgres/schema';
+import { lockCustody } from '@/services/metrics/custody_lock';
 
 export type MoveCustodianOutcome =
   | { kind: 'not_found' }
@@ -22,6 +23,7 @@ export type MoveCustodianOutcome =
  * dashboard, export and staleness check stop seeing it (private fields
  * included) at once. The new org's rows for that domain are marked stale, so its
  * next dashboard or export recomputes and counts the profile with fresh values.
+ * The custody lock of both orgs keeps a concurrent recompute from undoing that.
  */
 export async function moveCustodian(input: MoveCustodianBody): Promise<MoveCustodianOutcome> {
   return db.transaction(async (tx) => {
@@ -54,6 +56,11 @@ export async function moveCustodian(input: MoveCustodianBody): Promise<MoveCusto
       return { kind: 'unchanged', from_org_id: input.to_org_id };
     }
 
+    // Wait out any recompute of either org, and hold them off until commit, so
+    // none writes this profile's metrics row back under the old org.
+    const from = profile.custodian_org_id;
+    await lockCustody(tx, from === null ? [input.to_org_id] : [from, input.to_org_id], input.item_domain);
+
     await tx
       .update(items)
       .set({ custodian_org_id: input.to_org_id, updated_at: new Date() })
@@ -80,6 +87,6 @@ export async function moveCustodian(input: MoveCustodianBody): Promise<MoveCusto
         ),
       );
 
-    return { kind: 'moved', from_org_id: profile.custodian_org_id, to_org_id: input.to_org_id };
+    return { kind: 'moved', from_org_id: from, to_org_id: input.to_org_id };
   });
 }

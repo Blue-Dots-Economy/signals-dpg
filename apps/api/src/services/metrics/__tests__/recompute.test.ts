@@ -9,9 +9,12 @@ const { executeMock, insertMock, valuesMock } = vi.hoisted(() => {
   return { executeMock, insertMock, valuesMock };
 });
 
-vi.mock('@api/db/postgres/drizzle_config', () => ({
-  db: { execute: executeMock, insert: insertMock },
-}));
+vi.mock('@api/db/postgres/drizzle_config', () => {
+  const tx = { execute: executeMock, insert: insertMock };
+  return { db: { ...tx, transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) } };
+});
+const { lockCustodyMock } = vi.hoisted(() => ({ lockCustodyMock: vi.fn(async () => undefined) }));
+vi.mock('../custody_lock.js', () => ({ lockCustody: lockCustodyMock }));
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: vi.fn(async () => ({
     id: 'purple_dot',
@@ -71,6 +74,8 @@ describe('recompute_aggregator_domain_metrics', () => {
     executeMock.mockResolvedValueOnce({ rows: [] });
     const result = await recompute_aggregator_domain_metrics('org_1', 'seeker');
     expect(result.processed).toBe(0);
+    // Reads and writes run under the org's custody lock (#1048).
+    expect(lockCustodyMock).toHaveBeenCalledWith(expect.anything(), ['org_1'], 'seeker');
   });
 
   it('computes and upserts one item with empty action counts → status new (age <= 7)', async () => {

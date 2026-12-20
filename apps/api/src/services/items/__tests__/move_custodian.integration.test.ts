@@ -19,6 +19,7 @@ import { deleteAccount, updateAccount } from '@/services/accounts/account_store'
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { recompute_aggregator_domain_metrics } from '@/services/metrics/recompute';
 import { check_and_refresh_if_stale } from '@/services/metrics/staleness';
+import { lockCustody } from '@/services/metrics/custody_lock';
 import { moveCustodian } from '../move_custodian';
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
@@ -186,5 +187,78 @@ describeIf('move profile custodian (integration)', () => {
     expect(forB.map((i) => i.item_id)).toEqual([moved]);
     expect(await holdsAnyProfileOf(owner, orgB)).toBe(true);
     expect(await holdsAnyProfileOf(other, orgB)).toBe(false);
+  });
+
+  // I-3: a move and a recompute of the old org must not interleave, or the
+  // recompute writes the moved profile's row back under the old org.
+  const pendingAfter = async (p: Promise<unknown>, ms: number): Promise<boolean> => {
+    const marker = Symbol('pending');
+    const winner = await Promise.race([p.then(() => null), new Promise((r) => setTimeout(() => r(marker), ms))]);
+    return winner === marker;
+  };
+
+  /** Opens a transaction holding the custody lock until `release` is called. */
+  const holdCustodyLock = (orgs: string[], whileHeld: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<void>) => {
+    let release = () => {};
+    const released = new Promise<void>((r) => {
+      release = r;
+    });
+    let held = () => {};
+    const acquired = new Promise<void>((r) => {
+      held = r;
+    });
+    const done = db.transaction(async (tx) => {
+      await lockCustody(tx, orgs, primary.domain);
+      await whileHeld(tx);
+      held();
+      await released;
+    });
+    return { acquired, release, done };
+  };
+
+  it('a move waits while a recompute of the old org holds its custody lock', async () => {
+    // Stands in for a recompute of A between its read and its writes; it touches
+    // no row yet, so only the custody lock can hold the move back.
+    const recomputeA = holdCustodyLock([orgA], async () => {});
+    await recomputeA.acquired;
+
+    const move = moveCustodian({ ...keyOf(moved), to_org_id: orgB });
+    expect(await pendingAfter(move, 300)).toBe(true);
+
+    recomputeA.release();
+    await recomputeA.done;
+    expect(await move).toMatchObject({ kind: 'moved' });
+    expect(await metricItemsOf(orgA)).toEqual([kept]);
+    expect(await metricItemsOf(orgB)).toEqual([moved]);
+  });
+
+  it('an old-org recompute waits for an in-flight move and then leaves the moved profile out', async () => {
+    // Stands in for a move that has written but not committed.
+    const move = holdCustodyLock([orgA, orgB], async (tx) => {
+      await tx.update(items).set({ custodian_org_id: orgB }).where(eq(items.item_id, moved));
+      await tx.update(item_metrics).set({ onboardedByOrgId: orgB }).where(eq(item_metrics.itemId, moved));
+    });
+    await move.acquired;
+
+    const recomputeA = recompute_aggregator_domain_metrics(orgA, primary.domain);
+    expect(await pendingAfter(recomputeA, 300)).toBe(true);
+
+    move.release();
+    await move.done;
+    await recomputeA;
+    expect(await metricItemsOf(orgA)).toEqual([kept]);
+    expect(await metricItemsOf(orgB)).toEqual([moved]);
+  });
+
+  it('concurrent moves and recomputes of both orgs never deadlock and end consistent', async () => {
+    await Promise.all([
+      moveCustodian({ ...keyOf(moved), to_org_id: orgB }),
+      recompute_aggregator_domain_metrics(orgA, primary.domain),
+      moveCustodian({ ...keyOf(kept), to_org_id: orgB }),
+      recompute_aggregator_domain_metrics(orgB, primary.domain),
+    ]);
+    await recompute_aggregator_domain_metrics(orgB, primary.domain);
+    expect(await metricItemsOf(orgA)).toEqual([]);
+    expect(await metricItemsOf(orgB)).toEqual([kept, moved].sort());
   });
 });
