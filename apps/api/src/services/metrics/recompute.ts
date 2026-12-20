@@ -108,8 +108,8 @@ const buildInteractionEvents = (
 };
 
 /**
- * Recomputes item_metrics for all items owned by users onboarded by the
- * given aggregator within the given domain. Directional: aggregates actions
+ * Recomputes item_metrics for all items whose custodian is the given
+ * aggregator within the given domain. Directional: aggregates actions
  * into initiated (item-as-source) and received (item-as-target) maps, per the
  * tracked-interactions collected from the network config. Per-item status is
  * evaluated against the domain's status_rules using combined (initiated +
@@ -126,8 +126,7 @@ export const recompute_aggregator_domain_metrics = async (
   const sample = await db.execute<{ item_network: string }>(sql`
     SELECT i.item_network
     FROM items i
-    JOIN users u ON u.id = i.created_by
-    WHERE u.onboarded_by_org_id = ${aggregator_id}
+    WHERE i.custodian_org_id = ${aggregator_id}
       AND i.item_domain = ${domain}
     LIMIT 1
   `);
@@ -239,7 +238,7 @@ export const recompute_aggregator_domain_metrics = async (
       i.item_type          AS item_type,
       i.lifecycle_status   AS lifecycle_status,
       i.created_by         AS owner_user_id,
-      u.onboarded_by_org_id AS onboarded_by_org_id,
+      i.custodian_org_id   AS onboarded_by_org_id,
       u.onboarded_via      AS onboarded_via,
       i.item_state         AS item_state,
       i.created_at         AS profile_created_at,
@@ -249,7 +248,7 @@ export const recompute_aggregator_domain_metrics = async (
     FROM items i
     JOIN users u ON u.id = i.created_by
     LEFT JOIN action_counts ac ON ac.item_id = i.item_id
-    WHERE u.onboarded_by_org_id = ${aggregator_id}
+    WHERE i.custodian_org_id = ${aggregator_id}
       AND i.item_domain = ${domain};
   `);
   const rows: AggregatedRow[] = Array.isArray(result)

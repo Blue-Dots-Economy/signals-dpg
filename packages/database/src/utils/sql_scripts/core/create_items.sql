@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS items (
 
   item_locations JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_by UUID NOT NULL CONSTRAINT items_created_by_users_id_fk REFERENCES users (id),
+  custodian_org_id TEXT CONSTRAINT items_custodian_org_id_organization_id_fk REFERENCES organization (id),
 
   lifecycle_status TEXT NOT NULL DEFAULT 'draft',
 
@@ -59,6 +60,12 @@ ALTER TABLE items DROP CONSTRAINT IF EXISTS items_lifecycle_status_chk;
 
 CREATE INDEX IF NOT EXISTS items_lifecycle_idx
   ON items (item_network, item_domain, lifecycle_status);
+
+-- Custodian org per profile (signals-dpg#1045, drizzle/0034_items_custodian_org.sql).
+ALTER TABLE items ADD COLUMN IF NOT EXISTS custodian_org_id TEXT
+  CONSTRAINT items_custodian_org_id_organization_id_fk REFERENCES organization (id);
+CREATE INDEX IF NOT EXISTS items_custodian_org_idx
+  ON items (custodian_org_id, item_domain);
 
 -- Facet filter indexes (#203, drizzle/0006_facet_item_state_indexes.sql).
 -- Expression btree per declared `filterable` facet path, NOT a blanket GIN —

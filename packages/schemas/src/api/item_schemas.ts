@@ -16,6 +16,7 @@ export const ItemSelectSchema = createSelectSchema(items, itemAccountColumns);
 export const ItemResponseSchema = ItemSelectSchema.omit({
   item_private_state: true,
   source_id: true,
+  custodian_org_id: true,
 }).extend({
   // Optional so a response path that does not project this column cannot
   // cause a serialization 500.
@@ -47,6 +48,7 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   lifecycle_status: true,
   verification_status: true,
   source_id: true,
+  custodian_org_id: true,
 }).extend({
   // Required from an admin api-key caller (the user the item is authored for)
   // and refused from any other caller; see create_item.ts.
@@ -210,6 +212,7 @@ export const UpdateItemBodySchema = ItemInsertSchema.omit({
   lifecycle_status: true,
   verification_status: true,
   source_id: true,
+  custodian_org_id: true,
 })
   .extend({
     item_locations: ItemLocationsArray.optional(),

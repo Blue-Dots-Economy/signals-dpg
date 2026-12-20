@@ -351,6 +351,12 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     const row = await store.findAccountById(canonical_user_id);
     expect(row).toBeTruthy();
     expect(row?.onboardedByOrgId).toBe(agg_a.org_id);
+
+    const [item] = await db
+      .select({ custodian: itemsTable.custodian_org_id })
+      .from(itemsTable)
+      .where(eq(itemsTable.item_id, canonical_item_id));
+    expect(item?.custodian).toBe(agg_a.org_id);
   });
 
   it('agg_A hits the same user again with item_state — creates ANOTHER profile (#349 always-create)', async () => {

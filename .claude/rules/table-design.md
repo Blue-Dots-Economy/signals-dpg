@@ -90,7 +90,7 @@ Check here before adding a table. The planned direction comes from the rebuild d
 | `organization` | Orgs (aggregator, network service) and default-aggregator bindings | Keep as a reference copy of aggregator-dpg's orgs (signals-dpg#1023) |
 | `member` | User–org membership | Retire once membership comes from the token |
 | `apikey` | Service API keys | Retire once services use Keycloak tokens (signals-dpg#1021) |
-| `items` | Profiles and listings (partitioned) | Keep, changed: owner account, custodian org, version (signals-dpg#1023); `verification_status`, `source_id` (#929) |
+| `items` | Profiles and listings (partitioned) | Keep, changed: owner account `created_by` and custodian org `custodian_org_id` (signals-dpg#1023, done); version (signals-dpg#1023); `verification_status`, `source_id` (#929) |
 | `item_actions` | Connections between items and their current status (partitioned) | Keep; actors from the token |
 | `action_events` | History of action changes (partitioned) | Keep as a ledger; action history stays in Signals |
 | `item_search` | Search index (owned by signals-search) | Definition moves to signals-search |
