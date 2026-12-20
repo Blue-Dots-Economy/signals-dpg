@@ -1,0 +1,126 @@
+# Machine-checkable part of docs/standards/api-standard.md.
+# Shared by signals-dpg, aggregator-dpg and signals-search: keep the copies identical.
+extends: [["spectral:oas", "off"]]
+functionsDir: .github/spectral-functions
+functions: [idempotencyHeader]
+rules:
+  bd-error-problem-json:
+    description: 4xx and 5xx responses use application/problem+json.
+    severity: error
+    given: $.paths[*][*].responses[?(@property.match(/^[45]/))].content
+    then:
+      field: application/problem+json
+      function: truthy
+  bd-error-schema:
+    description: The problem schema has type, title, status and code.
+    severity: error
+    given: $.paths[*][*].responses[?(@property.match(/^[45]/))].content.application/problem+json.schema.properties
+    then:
+      - { field: type, function: truthy }
+      - { field: title, function: truthy }
+      - { field: status, function: truthy }
+      - { field: code, function: truthy }
+  bd-path-version:
+    description: Paths contain the /v1 segment (health paths excepted).
+    severity: error
+    given: $.paths
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        match: "(^|/)v[0-9]+(/|$)|^/health/(live|ready)$"
+  bd-path-kebab:
+    description: Path segments are kebab-case.
+    severity: error
+    given: $.paths
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        match: "^(/([a-z0-9]+(-[a-z0-9]+)*|\\{[^}]+\\}))+$"
+  bd-path-param-snake:
+    description: Path parameters are snake_case.
+    severity: error
+    given: $.paths
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        notMatch: "\\{[^}]*[A-Z-][^}]*\\}"
+  bd-field-snake:
+    description: Property names are snake_case.
+    severity: error
+    given: $..properties
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        match: "^[a-z0-9]+(_[a-z0-9]+)*$"
+  bd-no-offset-paging:
+    description: Paging is cursor-based; no page, offset, page_size or per_page.
+    severity: error
+    given: $.paths[*][*].parameters[?(@.in == 'query')].name
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: "^(page|offset|page_size|per_page|pageSize|perPage)$"
+  bd-limit-max:
+    description: A limit parameter has a maximum of at most 100.
+    severity: error
+    given: $.paths[*][*].parameters[?(@.in == 'query' && @.name == 'limit')].schema
+    then:
+      - { field: maximum, function: truthy }
+      - field: maximum
+        function: schema
+        functionOptions: { schema: { type: number, maximum: 100 } }
+  bd-create-idempotency:
+    description: A POST answering 201 or 202 accepts an Idempotency-Key header.
+    severity: error
+    given: $.paths[*].post
+    then:
+      function: idempotencyHeader
+  bd-patch-merge:
+    description: PATCH bodies are application/merge-patch+json.
+    severity: error
+    given: $.paths[*].patch.requestBody.content
+    then:
+      field: application/merge-patch+json
+      function: truthy
+  bd-security-declared:
+    description: Every operation declares security ([] for a public route).
+    severity: error
+    given: $.paths[*][get,put,post,patch,delete]
+    then:
+      field: security
+      function: defined
+  bd-operation-id:
+    description: Every operation has an operationId.
+    severity: error
+    given: $.paths[*][get,put,post,patch,delete]
+    then:
+      field: operationId
+      function: truthy
+  bd-time-format:
+    description: "*_at fields are date-time; *_on fields are date."
+    severity: error
+    given: $..properties[?(@property.match(/_at$/) && @.type == 'string')]
+    then:
+      field: format
+      function: enumeration
+      functionOptions: { values: [date-time] }
+  bd-date-format:
+    description: "*_on fields are date."
+    severity: error
+    given: $..properties[?(@property.match(/_on$/) && @.type == 'string')]
+    then:
+      field: format
+      function: enumeration
+      functionOptions: { values: [date] }
+  bd-id-format:
+    description: "*_id fields are uuid."
+    severity: warn
+    given: $..properties[?(@property.match(/_id$/) && @.type == 'string')]
+    then:
+      field: format
+      function: enumeration
+      functionOptions: { values: [uuid] }
