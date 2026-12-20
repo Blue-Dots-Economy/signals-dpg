@@ -181,6 +181,30 @@ export async function deleteAccount(accountId: string, exec: DbOrTx = db): Promi
   });
 }
 
+async function insertContact(
+  tx: DbOrTx,
+  phone: string | null,
+  email: string | null,
+  input: NewAccount,
+): Promise<string> {
+  const verifiedAt = (flag: boolean) => (flag ? new Date() : null);
+  const [c] = await tx
+    .insert(contact)
+    .values({
+      phoneEnc: phone === null ? null : enc(phone),
+      phoneHash: phone === null ? null : phoneLookupHash(phone),
+      emailEnc: email === null ? null : enc(email),
+      emailHash: email === null ? null : emailLookupHash(email),
+      phoneVerifiedAt: phone === null ? null : verifiedAt(input.phoneVerified),
+      emailVerifiedAt: email === null ? null : verifiedAt(input.emailVerified),
+      createdBy: input.actor,
+      updatedBy: input.actor,
+    })
+    .returning({ id: contact.id });
+  if (!c) throw new Error('contact insert returned no row');
+  return c.id;
+}
+
 export async function createAccount(
   input: NewAccount,
   exec: DbOrTx = db,
@@ -196,25 +220,7 @@ export async function createAccount(
   try {
     // Nested inside a caller's transaction this becomes a savepoint.
     await exec.transaction(async (tx) => {
-      let contactId: string | null = null;
-      if (!isService) {
-        const verifiedAt = (flag: boolean) => (flag ? new Date() : null);
-        const [c] = await tx
-          .insert(contact)
-          .values({
-            phoneEnc: phone === null ? null : enc(phone),
-            phoneHash: phone === null ? null : phoneLookupHash(phone),
-            emailEnc: email === null ? null : enc(email),
-            emailHash: email === null ? null : emailLookupHash(email),
-            phoneVerifiedAt: phone === null ? null : verifiedAt(input.phoneVerified),
-            emailVerifiedAt: email === null ? null : verifiedAt(input.emailVerified),
-            createdBy: input.actor,
-            updatedBy: input.actor,
-          })
-          .returning({ id: contact.id });
-        if (!c) throw new Error('contact insert returned no row');
-        contactId = c.id;
-      }
+      const contactId = isService ? null : await insertContact(tx, phone, email, input);
       await tx.insert(users).values({
         ...input.account,
         id: input.id,
@@ -241,6 +247,63 @@ export async function createAccount(
 }
 
 type ContactPatch = Partial<Pick<ContactDetails, 'name' | 'email' | 'phone' | 'emailVerified' | 'phoneVerified'>>;
+type StoredContact = typeof contact.$inferSelect;
+type ContactSet = Partial<typeof contact.$inferInsert>;
+
+/** The lookup hash after the pending changes, or null when the value is absent. */
+function finalHash(set: ContactSet, current: StoredContact, kind: 'email' | 'phone'): string | null {
+  if (kind === 'email') return 'emailHash' in set ? (set.emailHash ?? null) : current.emailHash;
+  return 'phoneHash' in set ? (set.phoneHash ?? null) : current.phoneHash;
+}
+
+function applyEmail(set: ContactSet, current: StoredContact, email: string | null): void {
+  const next = email === null || email.trim() === '' ? null : email.trim();
+  const nextHash = next === null ? null : emailLookupHash(next);
+  if (nextHash === current.emailHash) return;
+  set.emailEnc = next === null ? null : enc(next);
+  set.emailHash = nextHash;
+  set.emailVerifiedAt = null;
+}
+
+function applyPhone(set: ContactSet, current: StoredContact, phone: string | null): void {
+  if (phone === null) {
+    set.phoneEnc = null;
+    set.phoneHash = null;
+    set.phoneVerifiedAt = null;
+    return;
+  }
+  // A phone that does not normalise leaves the stored phone unchanged.
+  const normalised = normalizeE164Phone(phone);
+  if (normalised === null) return;
+  const nextHash = phoneLookupHash(normalised);
+  if (nextHash === current.phoneHash) return;
+  set.phoneEnc = enc(normalised);
+  set.phoneHash = nextHash;
+  set.phoneVerifiedAt = null;
+}
+
+/** A verified flag applies only to a value that is present after the change. */
+function applyVerified(
+  set: ContactSet,
+  current: StoredContact,
+  kind: 'email' | 'phone',
+  verified: boolean | undefined,
+): void {
+  if (verified === undefined || finalHash(set, current, kind) === null) return;
+  const key = kind === 'email' ? 'emailVerifiedAt' : 'phoneVerifiedAt';
+  const when = set[key] === undefined ? current[key] : set[key];
+  set[key] = verified ? (when ?? new Date()) : null;
+}
+
+/** The contact columns a patch changes; empty when nothing differs. */
+function contactChanges(current: StoredContact, patch: ContactPatch): ContactSet {
+  const set: ContactSet = {};
+  if (patch.email !== undefined) applyEmail(set, current, patch.email);
+  if (patch.phone !== undefined) applyPhone(set, current, patch.phone);
+  applyVerified(set, current, 'email', patch.emailVerified);
+  applyVerified(set, current, 'phone', patch.phoneVerified);
+  return set;
+}
 
 export async function updateContact(
   accountId: string,
@@ -278,48 +341,8 @@ export async function updateContact(
         return;
       }
       const current = row.c;
-      const set: Partial<typeof contact.$inferInsert> = {};
-
-      if (patch.email !== undefined) {
-        const next = patch.email === null || patch.email.trim() === '' ? null : patch.email.trim();
-        const nextHash = next === null ? null : emailLookupHash(next);
-        if (nextHash !== current.emailHash) {
-          set.emailEnc = next === null ? null : enc(next);
-          set.emailHash = nextHash;
-          set.emailVerifiedAt = null;
-        }
-      }
-      // A phone that does not normalise leaves the stored phone unchanged.
-      const phone = patch.phone === undefined || patch.phone === null ? null : normalizeE164Phone(patch.phone);
-      if (patch.phone === null) {
-        set.phoneEnc = null;
-        set.phoneHash = null;
-        set.phoneVerifiedAt = null;
-      } else if (phone !== null) {
-        const nextHash = phoneLookupHash(phone);
-        if (nextHash !== current.phoneHash) {
-          set.phoneEnc = enc(phone);
-          set.phoneHash = nextHash;
-          set.phoneVerifiedAt = null;
-        }
-      }
-
-      const hasValue = (kind: 'email' | 'phone') =>
-        (kind === 'email'
-          ? 'emailHash' in set ? set.emailHash : current.emailHash
-          : 'phoneHash' in set ? set.phoneHash : current.phoneHash) != null;
-      if (patch.emailVerified !== undefined && hasValue('email')) {
-        const when = set.emailVerifiedAt === undefined ? current.emailVerifiedAt : set.emailVerifiedAt;
-        set.emailVerifiedAt = patch.emailVerified ? (when ?? new Date()) : null;
-      }
-      if (patch.phoneVerified !== undefined && hasValue('phone')) {
-        const when = set.phoneVerifiedAt === undefined ? current.phoneVerifiedAt : set.phoneVerifiedAt;
-        set.phoneVerifiedAt = patch.phoneVerified ? (when ?? new Date()) : null;
-      }
-
-      const finalPhone = 'phoneHash' in set ? set.phoneHash : current.phoneHash;
-      const finalEmail = 'emailHash' in set ? set.emailHash : current.emailHash;
-      if (finalPhone == null && finalEmail == null) {
+      const set = contactChanges(current, patch);
+      if (finalHash(set, current, 'phone') === null && finalHash(set, current, 'email') === null) {
         refused = true;
         return;
       }

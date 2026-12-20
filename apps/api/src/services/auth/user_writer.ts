@@ -14,6 +14,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import {
   createAccount,
   findAccountBySubject,
+  type AccountPatch,
   type AccountRow,
   type NewAccount,
 } from '@/services/accounts/account_store';
@@ -44,7 +45,7 @@ export interface LocalUserInsert {
    * domains and leaves the consent booleans alone, because consent lives in the
    * ledger.
    */
-  extra?: NewAccount['account'];
+  extra?: AccountPatch;
 }
 
 export type LocalUserWriteResult =
