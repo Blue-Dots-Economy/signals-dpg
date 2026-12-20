@@ -1,5 +1,6 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { minor_guardian } from '@api/db/postgres/schema';
 import {
@@ -8,11 +9,18 @@ import {
   getGuardianContactPlaintext,
   setGuardianVerified,
 } from '@/services/minor_guardian_repo';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 
-const uid = 'test-u18-repo-user';
+const uid = randomUUID();
+
+beforeAll(async () => {
+  await seedAccount(uid, { accountType: 'participant' });
+});
 
 afterAll(async () => {
   await db.delete(minor_guardian).where(eq(minor_guardian.userId, uid));
+  await deleteAccount(uid);
 });
 
 describe('minor_guardian_repo (integration)', () => {

@@ -1,5 +1,6 @@
-import { pgTable, text, integer, timestamp, jsonb, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, timestamp, jsonb, index, uuid } from 'drizzle-orm/pg-core';
 import { organization } from './auth.js';
+import { users } from './contact_account.js';
 
 /**
  * Item-keyed metrics for the aggregator dashboard.
@@ -27,7 +28,9 @@ export const item_metrics = pgTable('item_metrics', {
   // Refreshed on the TTL-driven recompute (dashboard read) — not on the
   // lifecycle route itself, so it can lag a pause/retire by up to TTL_SECONDS.
   lifecycleStatus: text('lifecycle_status').notNull().default('draft'),
-  ownerUserId: text('owner_user_id').notNull(),
+  ownerUserId: uuid('owner_user_id')
+    .notNull()
+    .references(() => users.id),
   onboardedByOrgId: text('onboarded_by_org_id').references(() => organization.id),
   onboardedVia: text('onboarded_via'),
 

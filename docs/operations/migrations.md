@@ -15,8 +15,9 @@ deploy runner:
    `pii_reveal_audit.ts`, `consent_record.ts`; re-exported from `index.ts`).
    `apps/api/drizzle.config.ts` points `out` at `./drizzle`, `schema` at
    `./db/postgres/schema`. Tables: `apikey`, `organization`, `member`
-   (survivors of better-auth, as is the old `user` table, which nothing reads; `account`, `verification`,
-   `invitation`, `team` and `team_member` were dropped by `0018`, #517) plus
+   (survivors of better-auth; `account`, `verification`,
+   `invitation`, `team` and `team_member` were dropped by `0018`, #517, and the old `user`
+   table by `0033`, #1044) plus
    `item_metrics`, `pii_reveal_audit`, `consent_record`, and `contact`,
    `users`, `user_identities` (`contact_account.ts`).
    Migrations are **generated and committed** under `apps/api/drizzle/`

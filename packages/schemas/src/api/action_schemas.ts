@@ -221,8 +221,17 @@ export const FetchOwnedEventsQuerySchema = FetchOwnedRecordsQuerySchemaBase.exte
   update_count: z.coerce.number().int().nonnegative().optional(),
 });
 
-export const ItemActionSelectSchema = createSelectSchema(item_actions);
-export const ActionEventSelectSchema = createSelectSchema(action_events);
+// Account ids stay plain strings in the API contract, as before the columns became uuid.
+const itemOwnerColumns = {
+  source_item_owner: z.string().nullable(),
+  target_item_owner: z.string().nullable(),
+};
+
+export const ItemActionSelectSchema = createSelectSchema(item_actions, {
+  ...itemOwnerColumns,
+  performed_by_service_user_id: z.string().nullable(),
+});
+export const ActionEventSelectSchema = createSelectSchema(action_events, itemOwnerColumns);
 
 export const OwnedItemActionSchema = ItemActionSelectSchema.extend({
   ownership_roles: ActionOwnershipTagSchema.array().min(1),

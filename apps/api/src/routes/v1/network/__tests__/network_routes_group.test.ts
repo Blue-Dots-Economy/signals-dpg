@@ -354,7 +354,7 @@ function actionBody(overrides: Record<string, unknown> = {}) {
     action_type: 'connect',
     source_item: sourceItem,
     target_item: targetItem,
-    source_item_owner: 'user-src',
+    source_item_owner: '5ac00000-0000-4000-8000-000000000001',
     requirements_snapshot: { note: 'hi' },
     ...overrides,
   };
@@ -362,13 +362,13 @@ function actionBody(overrides: Record<string, unknown> = {}) {
 
 const liveTarget = {
   lifecycle_status: 'live',
-  created_by: 'user-tgt',
+  created_by: '7a900000-0000-4000-8000-000000000002',
   item_locations: [{ lat: 1, lon: 2 }],
 };
 
 const liveSource = {
   lifecycle_status: 'live',
-  created_by: 'user-src',
+  created_by: '5ac00000-0000-4000-8000-000000000001',
   item_locations: [{ lat: 3, lon: 4 }],
 };
 
@@ -413,6 +413,19 @@ describe('perform_network_action_handler — guards', () => {
     // the guard is checked on the TARGET binding, not the source
     expect(isServedDomainBinding).toHaveBeenCalledWith('blue_dot', 'mentor');
     expect(fetchLocalItemSnapshot).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { source_item_owner: 'usr_not-a-uuid' },
+    { performed_by_service_user_id: 'svc-not-a-uuid' },
+  ])('400 INVALID_ACCOUNT_ID for a non-uuid account id (%o)', async (override) => {
+    const reply = await call(perform_network_action_handler, {
+      body: actionBody(override),
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect((reply.body as { error: string }).error).toBe('INVALID_ACCOUNT_ID');
+    expect(getNetworkConfigById).not.toHaveBeenCalled();
   });
 
   it('400 INVALID_TARGET_INSTANCE when the target lives on another instance', async () => {
@@ -635,7 +648,7 @@ describe('perform_network_action_handler — write path', () => {
     const reply = await call(perform_network_action_handler, {
       body: actionBody({
         performed_by_org_id: 'org-9',
-        performed_by_service_user_id: 'svc-9',
+        performed_by_service_user_id: '5e000000-0000-4000-8000-000000000009',
       }),
     });
 
@@ -651,11 +664,11 @@ describe('perform_network_action_handler — write path', () => {
       source_item_id: 'src-1',
       target_item_id: 'tgt-1',
       // target owner comes from the snapshot, never from the request body
-      target_item_owner: 'user-tgt',
-      source_item_owner: 'user-src',
+      target_item_owner: '7a900000-0000-4000-8000-000000000002',
+      source_item_owner: '5ac00000-0000-4000-8000-000000000001',
       remarks: null,
       performed_by_org_id: 'org-9',
-      performed_by_service_user_id: 'svc-9',
+      performed_by_service_user_id: '5e000000-0000-4000-8000-000000000009',
     });
 
     // pair cap is enforced inside the txn with the network-config cap
@@ -675,7 +688,7 @@ describe('perform_network_action_handler — write path', () => {
       origin_instance_domain: 'https://this-instance.example',
       action_id: 'act-1',
       action_status: 'created',
-      target_item_owner: 'user-tgt',
+      target_item_owner: '7a900000-0000-4000-8000-000000000002',
       source_item_locations: liveSource.item_locations,
       target_item_locations: liveTarget.item_locations,
       event_payload: { built: true },
@@ -691,8 +704,8 @@ describe('perform_network_action_handler — write path', () => {
       target: { ownerUserId: string | null };
     };
     expect(notif.lifecycle).toBe('created');
-    expect(notif.source.ownerUserId).toBe('user-src');
-    expect(notif.target.ownerUserId).toBe('user-tgt');
+    expect(notif.source.ownerUserId).toBe('5ac00000-0000-4000-8000-000000000001');
+    expect(notif.target.ownerUserId).toBe('7a900000-0000-4000-8000-000000000002');
   });
 
   it('defaults the performed_by columns to null when absent', async () => {
@@ -735,7 +748,7 @@ describe('perform_network_action_handler — write path', () => {
       consentCategory: 'action',
       actionType: 'connect',
       actionStage: 'initiate',
-      userId: 'user-src',
+      userId: '5ac00000-0000-4000-8000-000000000001',
       itemId: 'src-1',
       actionId: 'act-1',
       network: 'blue_dot',

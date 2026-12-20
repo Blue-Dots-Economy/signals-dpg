@@ -20,7 +20,7 @@ const sqlDir = join(repoRoot, 'packages/database/src/utils/sql_scripts');
 const outPath = join(repoRoot, 'apps/api/db/postgres/schema.sql');
 
 // FK-safe order: extensions first (the tables use vector/geo types), then the
-// core tables. The Drizzle-owned "user" table they reference must exist first.
+// core tables. The Drizzle-owned "users" table they reference must exist first.
 const FILES = [
   'extensions/extensions.sql',      // pgcrypto, cube, earthdistance, vector, postgis
   'core/create_items.sql',          // items (partitioned) + item_search
@@ -35,7 +35,7 @@ const BANNER = `-- GENERATED FILE — do not edit by hand.
 --
 -- This is the RAW (non-Drizzle) layer: Postgres extensions + the partitioned
 -- item/action/event tables. It is applied AFTER the Drizzle migrations
--- (apps/api/drizzle/) — items.created_by FKs to the Drizzle-owned "user" table.
+-- (apps/api/drizzle/) — items.created_by FKs to the Drizzle-owned "users" table.
 -- Applied by the deploy migrate runner (apps/api/scripts/migrate.mjs). Every
 -- statement must be idempotent (CREATE … IF NOT EXISTS / ALTER … ADD COLUMN IF
 -- NOT EXISTS / DO-block-guarded ADD CONSTRAINT). See docs/operations/migrations.md.

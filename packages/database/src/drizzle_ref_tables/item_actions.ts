@@ -25,17 +25,17 @@ export const item_actions = pgTable(
     source_item_type: text('source_item_type').notNull(),
     source_item_id: uuid('source_item_id').notNull(),
     source_item_instance_url: text('source_item_instance_url').notNull(),
-    source_item_owner: text('source_item_owner'),
+    source_item_owner: uuid('source_item_owner'),
 
     target_item_network: text('target_item_network').notNull(),
     target_item_domain: text('target_item_domain').notNull(),
     target_item_type: text('target_item_type').notNull(),
     target_item_id: uuid('target_item_id').notNull(),
     target_item_instance_url: text('target_item_instance_url').notNull(),
-    target_item_owner: text('target_item_owner'),
+    target_item_owner: uuid('target_item_owner'),
 
     performed_by_org_id: text('performed_by_org_id'),
-    performed_by_service_user_id: text('performed_by_service_user_id'),
+    performed_by_service_user_id: uuid('performed_by_service_user_id'),
 
     requirements_snapshot: jsonb('requirements_snapshot')
       .$type<Record<string, unknown>>()
@@ -86,6 +86,10 @@ export const item_actions = pgTable(
       table.source_item_owner,
       table.action_status,
       table.updated_at
+    ),
+    // Serves the foreign key to users. Created by drizzle/0032_account_ids_uuid.sql.
+    index('item_actions_performed_by_service_user_idx').on(
+      table.performed_by_service_user_id
     ),
   ]
 );

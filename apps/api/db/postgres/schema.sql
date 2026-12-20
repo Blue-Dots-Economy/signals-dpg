@@ -6,7 +6,7 @@
 --
 -- This is the RAW (non-Drizzle) layer: Postgres extensions + the partitioned
 -- item/action/event tables. It is applied AFTER the Drizzle migrations
--- (apps/api/drizzle/) — items.created_by FKs to the Drizzle-owned "user" table.
+-- (apps/api/drizzle/) — items.created_by FKs to the Drizzle-owned "users" table.
 -- Applied by the deploy migrate runner (apps/api/scripts/migrate.mjs). Every
 -- statement must be idempotent (CREATE … IF NOT EXISTS / ALTER … ADD COLUMN IF
 -- NOT EXISTS / DO-block-guarded ADD CONSTRAINT). See docs/operations/migrations.md.
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS items (
   item_private_state TEXT NOT NULL DEFAULT '',
 
   item_locations JSONB NOT NULL DEFAULT '[]'::jsonb,
-  created_by TEXT NOT NULL,
+  created_by UUID NOT NULL CONSTRAINT items_created_by_users_id_fk REFERENCES users (id),
 
   lifecycle_status TEXT NOT NULL DEFAULT 'draft',
 
@@ -145,17 +145,18 @@ CREATE TABLE IF NOT EXISTS item_actions (
   source_item_type TEXT NOT NULL,
   source_item_id UUID NOT NULL,
   source_item_instance_url TEXT NOT NULL,
-  source_item_owner TEXT,
+  source_item_owner UUID,
 
   target_item_network TEXT NOT NULL,
   target_item_domain TEXT NOT NULL,
   target_item_type TEXT NOT NULL,
   target_item_id UUID NOT NULL,
   target_item_instance_url TEXT NOT NULL,
-  target_item_owner TEXT,
+  target_item_owner UUID,
 
   performed_by_org_id TEXT,
-  performed_by_service_user_id TEXT,
+  performed_by_service_user_id UUID
+    CONSTRAINT item_actions_performed_by_service_user_id_users_id_fk REFERENCES users (id),
 
   requirements_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
   remarks TEXT,
@@ -181,7 +182,8 @@ PARTITION BY LIST (partition_network);
 
 -- Plan A: audit trail for on-behalf-of action filing.
 ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_org_id TEXT;
-ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_service_user_id TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_service_user_id UUID
+  CONSTRAINT item_actions_performed_by_service_user_id_users_id_fk REFERENCES users (id);
 
 -- #439: connect-time relevance score (0-10) from the match_score service.
 -- Upgrade guard for databases created before this column was added to the
@@ -234,6 +236,10 @@ ON item_actions (target_item_owner, action_status, updated_at);
 CREATE INDEX IF NOT EXISTS item_actions_source_owner_status_idx
 ON item_actions (source_item_owner, action_status, updated_at);
 
+-- Serves the foreign key to users (drizzle/0032_account_ids_uuid.sql).
+CREATE INDEX IF NOT EXISTS item_actions_performed_by_service_user_idx
+ON item_actions (performed_by_service_user_id);
+
 CREATE INDEX IF NOT EXISTS item_actions_status_idx
 ON item_actions (action_status, created_at DESC);
 
@@ -257,7 +263,7 @@ CREATE TABLE IF NOT EXISTS action_events (
   source_item_type TEXT NOT NULL,
   source_item_id UUID NOT NULL,
   source_item_instance_url TEXT NOT NULL,
-  source_item_owner TEXT,
+  source_item_owner UUID,
   source_item_locations JSONB NOT NULL DEFAULT '[]'::jsonb,
 
   target_item_network TEXT NOT NULL,
@@ -265,7 +271,7 @@ CREATE TABLE IF NOT EXISTS action_events (
   target_item_type TEXT NOT NULL,
   target_item_id UUID NOT NULL,
   target_item_instance_url TEXT NOT NULL,
-  target_item_owner TEXT,
+  target_item_owner UUID,
   target_item_locations JSONB NOT NULL DEFAULT '[]'::jsonb,
 
   event_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -318,8 +324,8 @@ ON action_events (target_item_owner, created_at DESC);
 CREATE INDEX IF NOT EXISTS action_events_payload_gin_idx
 ON action_events USING GIN (event_payload);
 
--- Plan A: FK audit columns -> organization / user. No cascade per spec —
--- keep audit even if the voice org or its service user row is deleted.
+-- Plan A: FK audit column -> organization. No cascade per spec —
+-- keep audit even if the voice org is deleted.
 DO $$
 BEGIN
   IF NOT EXISTS (

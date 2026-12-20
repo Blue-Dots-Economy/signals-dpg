@@ -255,7 +255,7 @@ describe('account copy inside the migrate step (integration)', () => {
     const log: string[] = [];
     await runMigrations({ url, piiKey, log: (m) => log.push(m) });
     expect(log.join('\n')).not.toContain('usr_ stripped');
-    expect(log).toContain('  moved 0 users');
+    expect(log).toContain('  no "user" table: nothing to copy');
     expect(await scalar(url, `SELECT count(*)::int AS v FROM users`)).toBe(2);
     expect(await scalar(url, `SELECT count(*)::int AS v FROM user_identities`)).toBe(2);
   });
@@ -270,7 +270,78 @@ describe('account copy inside the migrate step (integration)', () => {
   });
 });
 
-describe('after the copy, phase 2 converts the columns (Task 2 adds those migrations)', () => {
-  it.todo('fresh install: "user" gone, 13 account columns are uuid, 9 foreign keys to users exist');
-  it.todo('old instance: account columns are uuid and "user" is gone after the run');
+/** Account-id columns still text, foreign keys to users and whether "user" exists. */
+async function accountShape(url: string): Promise<{ textColumns: number; uuidColumns: number; fks: number; userTable: boolean }> {
+  return withClient(url, async (c) => {
+    const { rows } = await c.query<{ textColumns: number; uuidColumns: number; fks: number; userTable: boolean }>(`
+      SELECT
+        (SELECT count(*)::int FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name || '.' || column_name = ANY($1::text[]) AND data_type = 'text') AS "textColumns",
+        (SELECT count(*)::int FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name || '.' || column_name = ANY($1::text[]) AND data_type = 'uuid') AS "uuidColumns",
+        (SELECT count(*)::int FROM pg_constraint
+          WHERE contype = 'f' AND confrelid = to_regclass('users') AND conparentid = 0
+            AND conrelid::regclass::text <> 'user_identities') AS fks,
+        to_regclass('"user"') IS NOT NULL AS "userTable"`,
+      [ACCOUNT_COLUMNS],
+    );
+    const row = rows[0];
+    if (!row) throw new Error('no row');
+    return row;
+  });
+}
+
+const ACCOUNT_COLUMNS = [
+  'items.created_by',
+  'item_actions.performed_by_service_user_id',
+  'item_actions.source_item_owner',
+  'item_actions.target_item_owner',
+  'action_events.source_item_owner',
+  'action_events.target_item_owner',
+  'member.user_id',
+  'apikey.user_id',
+  'consent_record.user_id',
+  'minor_guardian.user_id',
+  'pii_reveal_audit.viewer_user_id',
+  'pii_reveal_audit.revealed_item_owner',
+  'item_metrics.owner_user_id',
+];
+
+describe('after the copy, phase 2 converts the columns (integration)', () => {
+  it('fresh install: "user" gone, 13 account columns are uuid, 9 foreign keys to users exist', async () => {
+    const url = await newDatabase();
+    await runMigrations({ url });
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+  });
+
+  it('old instance: phase 1 stops while the columns are text; after the run they are uuid and "user" is gone', async () => {
+    const url = await oldInstance();
+    expect(await accountShape(url)).toEqual({ textColumns: 13, uuidColumns: 0, fks: 0, userTable: true });
+    const person = randomUUID();
+    const service = `usr_${randomUUID()}`;
+    await withClient(url, async (c) => {
+      await addUser(c, person, { phone: '+919800000007' });
+      await addUser(c, service);
+      await c.query(`INSERT INTO organization (id, name, created_at) VALUES ('org_p2', 'Org', now())`);
+      await c.query(
+        `INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('m_p2', 'org_p2', $1, 'service', now())`,
+        [service],
+      );
+      await addItemAndAction(c, person, service);
+    });
+
+    await runMigrations({ url, piiKey });
+
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+    expect(await scalar(url, `SELECT count(*)::int AS v FROM items WHERE created_by = '${person}'`)).toBe(1);
+  });
+
+  it('re-run of a fresh install → no-op', async () => {
+    const url = await newDatabase();
+    await runMigrations({ url });
+    const log: string[] = [];
+    await runMigrations({ url, log: (m) => log.push(m) });
+    expect(log).toContain('  no "user" table: nothing to copy');
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+  });
 });

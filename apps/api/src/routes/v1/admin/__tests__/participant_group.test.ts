@@ -1493,19 +1493,21 @@ describe('participant_decrypt_handler — item_ids mode', () => {
   });
 });
 
+const U1 = '0b1e5e00-0000-4000-8000-000000000001';
+
 describe('participant_decrypt_handler — user_id mode', () => {
   it('scopes to the creator and still enforces the aggregator ownership join', async () => {
     rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: AGG,
-      body: { user_id: 'u1' },
+      body: { user_id: U1 },
     });
 
     expect(leafFor(queries[0].where, 'items.created_by')).toEqual({
       op: 'eq',
       a: 'items.created_by',
-      b: 'u1',
+      b: U1,
     });
     expect((reply.body as { profiles: unknown[] }).profiles).toHaveLength(1);
     expect((reply.body as { skipped: string[] }).skipped).toEqual([]);
@@ -1520,7 +1522,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
 
     await call(participant_decrypt_handler, {
       acting_org: AGG,
-      body: { user_id: 'u1' },
+      body: { user_id: U1 },
     });
 
     expect(orderings).toEqual([ITEMS_NEWEST_FIRST_EMITTED]);
@@ -1531,7 +1533,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
 
     await call(participant_decrypt_handler, {
       acting_org: AGG,
-      body: { user_id: 'u1' },
+      body: { user_id: U1 },
     });
 
     expect(log.info).toHaveBeenCalledWith(
@@ -1556,7 +1558,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
-      body: { user_id: 'u1' },
+      body: { user_id: U1 },
     });
 
     expect(reply.body).toEqual({
@@ -1565,12 +1567,23 @@ describe('participant_decrypt_handler — user_id mode', () => {
     });
   });
 
+  it('a non-uuid user_id owns nothing: empty results without querying', async () => {
+    const reply = await call(participant_decrypt_handler, {
+      acting_org: AGG,
+      body: { user_id: 'usr_not-a-uuid' },
+    });
+
+    expect(reply.statusCode).toBe(200);
+    expect(reply.body).toEqual({ profiles: [], skipped: [] });
+    expect(queries).toEqual([]);
+  });
+
   it('returns empty results (not 404) when the user owns nothing visible', async () => {
     rowQueue.push([]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: AGG,
-      body: { user_id: 'u-unknown' },
+      body: { user_id: 'aaaaaaaa-0000-4000-8000-00000000000f' },
     });
 
     expect(reply.statusCode).toBe(200);
@@ -1583,7 +1596,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
     await expect(
       callRaw(participant_decrypt_handler, {
         acting_org: AGG,
-        body: { user_id: 'u1' },
+        body: { user_id: U1 },
       }),
     ).rejects.toThrow('db down');
   });
@@ -1730,7 +1743,7 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
-      body: { user_id: 'u1', contact: ['name'], include_locations: true },
+      body: { user_id: U1, contact: ['name'], include_locations: true },
     });
 
     expect(reply.statusCode).toBe(200);

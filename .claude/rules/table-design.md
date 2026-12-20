@@ -84,7 +84,6 @@ Check here before adding a table. The planned direction comes from the rebuild d
 
 | Table | Holds | Planned direction |
 |---|---|---|
-| `user` | The old account table; nothing reads or writes it | Drop in a later release |
 | `contact` | One row per person's phone or email (at least one); encrypted, found by keyed hash | Keep (signals-dpg#1019) |
 | `users` | Accounts, one per contact per type; encrypted name | Keep; ownership columns move with the profile-ownership Story (signals-dpg#1019) |
 | `user_identities` | Sign-in identity (provider, subject) to account | Keep (signals-dpg#1019) |

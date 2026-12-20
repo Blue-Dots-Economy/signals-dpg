@@ -19,6 +19,7 @@ import {
 import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { isAccountId } from '@/utils/account_id';
 
 type StoreEventRequest = FastifyRequest<{
   Body: z.infer<typeof StoreEventBodySchema>;
@@ -70,6 +71,13 @@ async function storeEvent(
       body.source_item.item_network,
       body.source_item.item_domain
     );
+  }
+
+  if ([body.source_item_owner, body.target_item_owner].some((owner) => owner && !isAccountId(owner))) {
+    return reply.code(400).send({
+      error: 'INVALID_EVENT_REQUEST',
+      message: 'source_item_owner and target_item_owner must be account ids (uuid)',
+    });
   }
 
   try {

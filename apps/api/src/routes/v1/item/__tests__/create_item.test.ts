@@ -325,7 +325,7 @@ describe('create_item_handler guards', () => {
     // The api-key header, not the admin role, unlocks the on-behalf flow.
     const reply = await call({
       user: { id: 'admin1', role: 'admin' },
-      body: baseBody({ created_by: 'u2' }),
+      body: baseBody({ created_by: '00000000-0000-4000-8000-000000000002' }),
     });
 
     expect(reply.statusCode).toBe(403);
@@ -336,7 +336,7 @@ describe('create_item_handler guards', () => {
     const reply = await call({
       user: { id: 'svc', role: 'user' },
       headers: { 'x-api-key': 'k' },
-      body: baseBody({ created_by: 'u2' }),
+      body: baseBody({ created_by: '00000000-0000-4000-8000-000000000002' }),
     });
 
     expect(reply.statusCode).toBe(403);
@@ -352,6 +352,17 @@ describe('create_item_handler guards', () => {
 
     expect(reply.statusCode).toBe(400);
     expect(bodyOf(reply).error).toBe('CREATED_BY_REQUIRED');
+  });
+
+  it('400 INVALID_REFERENCE when an admin api-key caller names a non-uuid created_by', async () => {
+    const reply = await call({
+      user: { id: 'admin1', role: 'admin' },
+      headers: { 'x-api-key': 'k' },
+      body: baseBody({ created_by: 'usr_not-a-uuid' }),
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('INVALID_REFERENCE');
   });
 
   it('400 CONSENT_REQUIRED for a self create with no consent when a version is configured', async () => {
@@ -511,11 +522,11 @@ describe('create_item_handler guards', () => {
     const reply = await call({
       user: { id: 'admin1', role: 'admin' },
       headers: { 'x-api-key': 'k' },
-      body: baseBody({ created_by: 'u2', item_domain: 'employer' }),
+      body: baseBody({ created_by: '00000000-0000-4000-8000-000000000002', item_domain: 'employer' }),
     });
 
     expect(reply.statusCode).toBe(201);
-    expect(createPayload().created_by).toBe('u2');
+    expect(createPayload().created_by).toBe('00000000-0000-4000-8000-000000000002');
     // The on-behalf path never resolves a create-time consent requirement.
     expect(resolveConsentVersion).not.toHaveBeenCalled();
   });
@@ -681,7 +692,7 @@ describe('create_item_handler — lifecycle notification seam', () => {
       user: { id: 'admin1', role: 'admin' },
       headers: { 'x-api-key': 'k' },
       acting_org: { org_id: 'org_agg_1', org_type: 'aggregator' },
-      body: baseBody({ created_by: 'u2' }),
+      body: baseBody({ created_by: '00000000-0000-4000-8000-000000000002' }),
     });
 
     expect(reply.statusCode).toBe(201);
@@ -751,13 +762,13 @@ describe('consent capture and U18 gating', () => {
       user: { id: 'admin1', role: 'admin' },
       headers: { 'x-api-key': 'k' },
       body: baseBody({
-        created_by: 'u2',
+        created_by: '00000000-0000-4000-8000-000000000002',
         consent: { category: 'profile_creation', version: 1 },
       }),
     });
 
     expect(reply.statusCode).toBe(201);
-    expect(createPayload().created_by).toBe('u2');
+    expect(createPayload().created_by).toBe('00000000-0000-4000-8000-000000000002');
     expect(txInsertValues).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'admin1' })
     );

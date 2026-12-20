@@ -293,7 +293,7 @@ jobs:
     # schema.sql) after #287 unified the deploy schema under one Drizzle
     # ledger. The bundle is now the RAW (non-Drizzle) layer only — the
     # partitioned item/action/event tables + item_search — applied ON TOP
-    # of the Drizzle-owned tables (it FKs to "user"), NOT a standalone
+    # of the Drizzle-owned tables (it FKs to "users"), NOT a standalone
     # schema. So pg-sql must get the Drizzle push FIRST, then the bundle.
     #
     # This job verifies: (a) the bundle is fresh (schema:bundle:check),
@@ -349,7 +349,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
       - name: Apply Drizzle push to pg-sql (creates the tables the bundle FKs to)
-        # The bundle FKs items.created_by → "user"; post-#287 the Drizzle-owned
+        # The bundle FKs items.created_by → "users"; post-#287 the Drizzle-owned
         # tables are not in the bundle, so push them here before applying it —
         # mirrors local dev (db_init.ts: db:push:api then the bundle).
         env:

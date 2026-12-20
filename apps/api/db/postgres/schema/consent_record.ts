@@ -10,6 +10,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
+import { users } from './contact_account.js';
 
 /**
  * Append-only consent ledger. One row per consent
@@ -29,7 +30,9 @@ export const consent_record = pgTable(
     consentCategory: text('consent_category').notNull(), // terms|privacy|profile_creation|action
     actionType: text('action_type'), // only for 'action' (e.g. connect, apply)
     actionStage: text('action_stage'), // only for 'action': 'initiate' | 'accept'
-    userId: text('user_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
     itemId: uuid('item_id'), // set for item-level rows
     actionId: uuid('action_id'), // set for action rows
     network: text('network').notNull(),

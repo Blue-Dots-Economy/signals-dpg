@@ -144,6 +144,13 @@ describe('store_event_handler', () => {
     saveResponse.mockResolvedValue(undefined);
   });
 
+  it('400 INVALID_EVENT_REQUEST for a non-uuid item owner, before any write', async () => {
+    const reply = await call(makeBody({ target_item_owner: 'usr_not-a-uuid' }));
+    expect(reply.statusCode).toBe(400);
+    expect(reply.body).toMatchObject({ error: 'INVALID_EVENT_REQUEST' });
+    expect(insertActionEvent).not.toHaveBeenCalled();
+  });
+
   describe('Idempotency-Key', () => {
     it('stores nothing and looks nothing up without the header', async () => {
       const reply = await call(makeBody());

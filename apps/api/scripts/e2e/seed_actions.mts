@@ -182,7 +182,7 @@ const STATUS_FOR_BUCKET: Record<Exclude<Bucket, 'create'>, string> = {
 // ───────────────────────────────────────────────────────────────────────────
 
 const { items, item_actions } = await import('@dpg/database');
-const { user } = await import('../../db/postgres/schema/auth.js');
+const { users } = await import('../../db/postgres/schema/contact_account.js');
 const { eq, and, sql, desc } = await import('drizzle-orm');
 const { Pool } = await import('pg');
 const { drizzle } = await import('drizzle-orm/node-postgres');
@@ -220,12 +220,12 @@ async function discover(domain: 'seeker' | 'provider', orgId: string): Promise<I
       owner_user_id: items.created_by,
     })
     .from(items)
-    .innerJoin(user, eq(user.id, items.created_by))
+    .innerJoin(users, eq(users.id, items.created_by))
     .where(
       and(
         eq(items.item_network, 'purple_dot'),
         eq(items.item_domain, domain),
-        eq(user.onboardedByOrgId, orgId),
+        eq(users.onboardedByOrgId, orgId),
       ),
     )
     .orderBy(desc(items.created_at));

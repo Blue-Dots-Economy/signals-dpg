@@ -27,6 +27,7 @@ import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { requestActor } from '@/utils/audit_actor';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
+import { isAccountId } from '@/utils/account_id';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getWardAge } from '@/services/minor_guardian_repo';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
@@ -226,6 +227,14 @@ async function createItem(
     return reply.code(400).send({
       error: 'CREATED_BY_REQUIRED',
       message: 'created_by is required when an admin api-key creates an item',
+    });
+  }
+
+  // The same answer as a well-formed id with no account (the 23503 mapping above).
+  if (isAdminApiCaller && body.created_by && !isAccountId(body.created_by)) {
+    return reply.code(400).send({
+      error: 'INVALID_REFERENCE',
+      message: 'One or more referenced entities do not exist, including the authenticated user',
     });
   }
 

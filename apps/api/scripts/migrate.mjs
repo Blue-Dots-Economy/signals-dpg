@@ -28,8 +28,7 @@ const drizzleDir = join(resolve(import.meta.dirname, '..'), 'drizzle');
 
 /**
  * The first migration that needs the accounts copied (uuid casts, foreign keys
- * to users, DROP TABLE "user"). Until it is in the journal, phase 1 applies
- * every migration and the copy still runs after it.
+ * to users); the one after it drops "user".
  */
 export const HOLD_BEFORE_TAG = '0032_account_ids_uuid';
 
