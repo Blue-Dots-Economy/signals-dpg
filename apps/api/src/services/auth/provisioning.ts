@@ -1,35 +1,40 @@
 /**
- * Keycloak → local `user` mirror provisioning. Keycloak owns credentials; this
- * module runs when a human's token reaches signals: the channel gate
- * (LOGIN_CHANNELS), the self-signup gate (SELF_SIGNUP_MODE), the local `user`
- * row, the `member` row, and guardian materialization for a U18 self-signup.
+ * Keycloak sign-in → local account. Keycloak owns credentials; this module runs
+ * when a human's token reaches signals: the channel gate (LOGIN_CHANNELS), the
+ * self-signup gate (SELF_SIGNUP_MODE), the account (through the account store),
+ * the `member` row, and guardian materialization for a U18 self-signup.
  *
- * The mirror is keyed on `sub`, and `sub` == `user.id`, so `items.created_by`
- * and every `*_owner` column keep pointing at the same UUIDs. Never mint a
- * fresh id for a user that already exists.
+ * A person's account id is their `sub`, and the account's sign-in identity is
+ * that same `sub`, so `items.created_by` and every `*_owner` column keep
+ * pointing at the same UUIDs. Never mint a fresh id for an account that exists.
  *
  * Under SELF_SIGNUP_MODE=gated, participants are created by an admin
- * (POST /api/v1/admin/participant), so a token whose `sub` has no local row
- * must not get a mirror. This is the only place a user row is created from a
+ * (POST /api/v1/admin/participant), so a token whose `sub` has no identity must
+ * not get an account. This is the only place an account is created from a
  * login.
  *
  * Expected failures return a discriminated result; nothing here throws for them.
  */
 
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
-import {
-  member as memberTable,
-  organization as organizationTable,
-  user as userTable,
-} from '@api/db/postgres/schema/auth';
+import { member as memberTable, organization as organizationTable } from '@api/db/postgres/schema/auth';
+import { normalizeE164Phone } from '@dpg/schemas';
 import { authConfig } from '@/config';
 import { materializeSignupGuardian } from '@/services/signup_guardian';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
-import { readContact } from '@/services/accounts/account_store';
+import {
+  findAccountByEmail,
+  findAccountByPhone,
+  findAccountBySubject,
+  readContact,
+  updateAccount,
+  updateContact,
+} from '@/services/accounts/account_store';
+import type { AccountPatch, AccountRow, ContactDetails } from '@/services/accounts/account_store';
 import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
 import { actingOrgGrant, grantIsWildcard } from '@/utils/keycloak_token';
 import type { KeycloakClaims } from '@/utils/keycloak_token';
@@ -48,9 +53,9 @@ export type ProvisioningErrorCode =
   | 'LOGIN_CHANNEL_DISABLED'
   /** Gated instance, and this subject has no local row to log into. */
   | 'SELF_SIGNUP_DISABLED'
-  /** The local mirror says this user is banned. */
+  /** The account is banned. */
   | 'USER_BANNED'
-  /** A different local user already owns this token's email/phone. */
+  /** A different account already owns this token's email/phone. */
   | 'IDENTITY_CONFLICT'
   /** The token carries no usable identifier at all. */
   | 'NO_IDENTIFIER'
@@ -80,39 +85,33 @@ function orgIdFromGrant(claims: KeycloakClaims): string | null {
   return grant[0];
 }
 
-/** Postgres unique-violation. Provisioning races surface as this. */
-const PG_UNIQUE_VIOLATION = '23505';
+const PLACEHOLDER_NAME = 'user';
 
-function pgErrorCode(err: unknown): string | undefined {
-  const e = err as { code?: string; cause?: { code?: string } } | null;
-  return e?.code ?? e?.cause?.code;
-}
-
-/** Keycloak sends email/phone as claims; normalise the way signals stores them. */
-function normalizeEmail(value: string | undefined): string | null {
-  const trimmed = value?.trim().toLowerCase();
-  return trimmed || null;
-}
-
-function normalizePhone(value: string | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed || null;
-}
-
-/** The identity a token asserts, reduced to what the mirror stores. */
+/** The identity a token asserts, reduced to what the account stores. */
 interface TokenIdentity {
   sub: string;
   email: string | null;
   emailVerified: boolean;
+  /**
+   * The phone claim as sent, trimmed. The channel gate, the parked signup
+   * details, guardian capture and the welcome each key or normalise on this
+   * themselves.
+   */
   phoneNumber: string | null;
+  /**
+   * The claim in E.164, or null when it cannot be one. A phone attribute that
+   * does not normalise must not block sign-in, so it counts as absent for the
+   * clash check and the contact sync.
+   */
+  phoneE164: string | null;
   phoneNumberVerified: boolean;
   name: string;
   orgId: string | null;
 }
 
 function readIdentity(claims: KeycloakClaims): TokenIdentity {
-  const email = normalizeEmail(claims.email);
-  const phoneNumber = normalizePhone(claims.phone_number);
+  const email = claims.email?.trim().toLowerCase() || null;
+  const phoneNumber = claims.phone_number?.trim() || null;
 
   // Keycloak splits the name; signals stores one column. Prefer `name` (set
   // when a full-name mapper is configured), then the parts, then 'user'.
@@ -120,13 +119,14 @@ function readIdentity(claims: KeycloakClaims): TokenIdentity {
     .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
     .join(' ')
     .trim();
-  const name = claims.name?.trim() || joined || 'user';
+  const name = claims.name?.trim() || joined || PLACEHOLDER_NAME;
 
   return {
     sub: claims.sub,
     email,
     emailVerified: claims.email_verified === true,
     phoneNumber,
+    phoneE164: phoneNumber === null ? null : normalizeE164Phone(phoneNumber),
     // Keycloak stores this as a user attribute, so it can arrive as a string.
     phoneNumberVerified:
       claims.phone_number_verified === true || claims.phone_number_verified === 'true',
@@ -149,8 +149,8 @@ function channelAllowed(identity: TokenIdentity): boolean {
 }
 
 /**
- * Resolve a Keycloak token's subject to a local `user` row, creating the mirror
- * on first login. Returns the row shaped for `request.user`.
+ * Resolve a Keycloak token's subject to its account, creating the account on
+ * first sign-in. Returns the account shaped for `request.user`.
  *
  * Callers pass a logger so the side-effecting steps (org join, guardian
  * materialization) can report failures without being able to fail the login.
@@ -178,15 +178,11 @@ export async function provisionUserFromClaims(
     };
   }
 
-  let existing;
+  let existing: AccountRow | null;
   try {
-    [existing] = await db
-      .select()
-      .from(userTable)
-      .where(eq(userTable.id, identity.sub))
-      .limit(1);
+    existing = await findAccountBySubject(identity.sub);
   } catch (err) {
-    log.error({ err, sub: identity.sub }, 'provisioning: failed to read user mirror');
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the account');
     return {
       ok: false,
       code: 'PROVISIONING_FAILED',
@@ -203,7 +199,7 @@ export async function provisionUserFromClaims(
       };
     }
 
-    const refreshed = await refreshMirror(existing, identity, log);
+    const refreshed = await syncFromToken(existing, identity, log);
     if (!refreshed.ok) return refreshed;
 
     // Membership can be granted after the account exists, so this is checked
@@ -212,67 +208,56 @@ export async function provisionUserFromClaims(
     return refreshed;
   }
 
-  return createMirror(identity, log);
+  return createFromToken(identity, log);
 }
 
 /**
- * Bring an existing mirror row in line with the token.
+ * Bring an existing account's contact in line with the token.
  *
- * Keycloak is authoritative for email, phone, verified flags and name.
- * Signals-local columns (`domains`, `age`, onboarding attribution, `tags`) are
+ * Keycloak is authoritative for email, phone, verified flags and a placeholder
+ * name. Account columns (`domains`, `age`, onboarding attribution, `tags`) are
  * never touched here.
  *
- * `role` is not synced from realm roles: `user.role` is a signals-local column,
- * and overwriting it from a token without matching realm roles would demote
- * existing admins.
+ * `role` is not synced from realm roles: `users.role` is a signals-local
+ * column, and overwriting it from a token without matching realm roles would
+ * demote existing admins.
  */
-async function refreshMirror(
-  existing: typeof userTable.$inferSelect,
+async function syncFromToken(
+  existing: AccountRow,
   identity: TokenIdentity,
   log: FastifyBaseLogger
 ): Promise<ProvisioningResult> {
-  const updates: Partial<typeof userTable.$inferInsert> = {};
-
-  if (identity.email && identity.email !== existing.email) {
-    updates.email = identity.email;
-  }
-  if (identity.emailVerified && !existing.emailVerified) {
-    updates.emailVerified = true;
-  }
-  if (identity.phoneNumber && identity.phoneNumber !== existing.phoneNumber) {
-    updates.phoneNumber = identity.phoneNumber;
-  }
-  if (identity.phoneNumberVerified && !existing.phoneNumberVerified) {
-    updates.phoneNumberVerified = true;
-  }
-  // Only fill a placeholder name — a name edited locally shouldn't be stomped
-  // by Keycloak's 'user' default on every request.
-  if (identity.name !== 'user' && (!existing.name || existing.name === 'user')) {
-    updates.name = identity.name;
+  let details: ContactDetails | null;
+  try {
+    details = await readContact(existing.id);
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the contact');
+    return {
+      ok: false,
+      code: 'PROVISIONING_FAILED',
+      message: 'Could not resolve the local user record',
+    };
   }
 
+  const patch = contactPatchFromToken(details, identity);
   const user: ProvisionedUser = {
     id: existing.id,
-    email: updates.email ?? existing.email ?? '',
-    name: updates.name ?? existing.name,
+    email: patch.email ?? details?.email ?? '',
+    name: patch.name ?? details?.name ?? '',
     role: existing.role,
   };
 
-  if (Object.keys(updates).length === 0) {
+  if (Object.keys(patch).length === 0) {
     return { ok: true, user, created: false };
   }
 
   try {
-    updates.updatedAt = new Date();
-    await db.update(userTable).set(updates).where(eq(userTable.id, existing.id));
-  } catch (err) {
-    if (pgErrorCode(err) === PG_UNIQUE_VIOLATION) {
-      // Keycloak moved this subject onto an email/phone another local user
-      // already holds. Refuse: merging two users would repoint domain data.
-      log.error(
-        { err, sub: identity.sub },
-        'provisioning: token identifiers collide with another local user',
-      );
+    // The person's own token drives the change.
+    const updated = await updateContact(existing.id, patch, `account:${existing.id}`);
+    if (!updated.ok && updated.code === 'IDENTITY_CONFLICT') {
+      // Keycloak moved this subject onto an email/phone another account
+      // already holds. Refuse: merging two accounts would repoint domain data.
+      log.error({ sub: identity.sub }, 'provisioning: token identifiers collide with another account');
       return {
         ok: false,
         code: 'IDENTITY_CONFLICT',
@@ -280,7 +265,16 @@ async function refreshMirror(
           'This account’s email or phone number is already registered to a different user.',
       };
     }
-    log.error({ err, sub: identity.sub }, 'provisioning: failed to refresh user mirror');
+    if (!updated.ok) {
+      log.error({ sub: identity.sub, code: updated.code }, 'provisioning: contact update refused');
+      return {
+        ok: false,
+        code: 'PROVISIONING_FAILED',
+        message: 'Could not update the local user record',
+      };
+    }
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to update the contact');
     return {
       ok: false,
       code: 'PROVISIONING_FAILED',
@@ -291,23 +285,53 @@ async function refreshMirror(
   return { ok: true, user, created: false };
 }
 
+type ContactPatch = Parameters<typeof updateContact>[1];
+
 /**
- * First login for this subject: create the local mirror.
+ * Only what the token changes. Verified flags only ever turn on here, and a
+ * phone flag is applied only with a phone the token actually names.
+ */
+function contactPatchFromToken(details: ContactDetails | null, identity: TokenIdentity): ContactPatch {
+  const patch: ContactPatch = {};
+  // The token email is lower-cased and email lookup is case-blind, so a stored
+  // address differing only in case is the same one.
+  if (identity.email && identity.email !== details?.email?.toLowerCase()) {
+    patch.email = identity.email;
+  }
+  if (identity.emailVerified && (patch.email !== undefined || !details?.emailVerified)) {
+    patch.emailVerified = true;
+  }
+  if (identity.phoneE164 !== null) {
+    if (identity.phoneE164 !== details?.phone) patch.phone = identity.phoneE164;
+    if (identity.phoneNumberVerified && (patch.phone !== undefined || !details?.phoneVerified)) {
+      patch.phoneVerified = true;
+    }
+  }
+  // Only fill a placeholder name — a name edited locally shouldn't be stomped
+  // by Keycloak's placeholder on every request.
+  if (identity.name !== PLACEHOLDER_NAME && (!details?.name || details.name === PLACEHOLDER_NAME)) {
+    patch.name = identity.name;
+  }
+  return patch;
+}
+
+/**
+ * First sign-in for this subject: create the account.
  *
  * Two gates run before anything is written: the self-signup gate and a check
- * that no other local row already owns these identifiers.
+ * that no other account already owns these identifiers.
  */
-async function createMirror(
+async function createFromToken(
   identity: TokenIdentity,
   log: FastifyBaseLogger
 ): Promise<ProvisioningResult> {
   // A gated instance creates participants through the admin path, which
-  // writes the local row itself; reaching here with no row means this subject
-  // was not onboarded by signals.
+  // writes the account itself; reaching here with no account means this
+  // subject was not onboarded by signals.
   if (!authConfig.allow_self_signup) {
     log.warn(
       { sub: identity.sub },
-      'provisioning: refused to create a user mirror — self-signup is gated',
+      'provisioning: refused to create an account — self-signup is gated',
     );
     return {
       ok: false,
@@ -317,20 +341,15 @@ async function createMirror(
     };
   }
 
-  // A local row holding these identifiers under a different id means the
-  // Keycloak subject and the signals user have diverged. Never create a second
-  // row; never rewrite the first one's id (domain data points at it).
-  const identifierFilters = [
-    identity.email ? eq(userTable.email, identity.email) : undefined,
-    identity.phoneNumber ? eq(userTable.phoneNumber, identity.phoneNumber) : undefined,
-  ].filter((f): f is NonNullable<typeof f> => f !== undefined);
-
+  // An account holding these identifiers under a different id means the
+  // Keycloak subject and the signals account have diverged. Never create a
+  // second account; never rewrite the first one's id (domain data points at it).
   try {
-    const [clash] = await db
-      .select({ id: userTable.id })
-      .from(userTable)
-      .where(identifierFilters.length === 1 ? identifierFilters[0] : or(...identifierFilters))
-      .limit(1);
+    const [byEmail, byPhone] = await Promise.all([
+      identity.email ? findAccountByEmail(identity.email) : null,
+      identity.phoneE164 ? findAccountByPhone(identity.phoneE164) : null,
+    ]);
+    const clash = [byEmail, byPhone].find((found) => found !== null && found.id !== identity.sub);
 
     if (clash) {
       log.error(
@@ -361,7 +380,7 @@ async function createMirror(
       name: identity.name,
       email: identity.email,
       emailVerified: identity.emailVerified,
-      phoneNumber: identity.phoneNumber,
+      phoneNumber: identity.phoneE164,
       phoneNumberVerified: identity.phoneNumberVerified,
       // The account creates itself at first sign-in. Age stays null here; it
       // is captured post-login, or written by signup extras / guardian
@@ -371,6 +390,16 @@ async function createMirror(
     log
   );
 
+  if (!written.ok && written.code === 'CONTACT_REQUIRED') {
+    // Only possible when the phone claim does not normalise and there is no
+    // email: nothing usable to reach or identify the person by.
+    log.warn({ sub: identity.sub }, 'provisioning: token has no usable email or phone');
+    return {
+      ok: false,
+      code: 'NO_IDENTIFIER',
+      message: 'Token carries neither an email nor a phone number',
+    };
+  }
   if (!written.ok) {
     return {
       ok: false,
@@ -405,7 +434,7 @@ async function createMirror(
   };
 
   // Apply what the self-signup form parked for this identifier: the Keycloak
-  // identity exists before the local row, so `domains` and age have nowhere to
+  // identity exists before the account, so `domains` and age have nowhere to
   // go until now (see signup_extras.ts). Runs before guardian materialization
   // so that, for a gated minor, the OTP-verified guardian capture wins on DOB.
   // The returned domain tells the welcome mail which portal to link.
@@ -500,7 +529,7 @@ async function ensureOrgMembership(
 }
 
 /**
- * Move the parked signup fields onto the freshly-created mirror row.
+ * Move the parked signup fields onto the freshly-created account.
  *
  * Best-effort: these are recoverable through the normal UI (`setUserDomains`,
  * the DOB step), so a Redis outage must not fail a login that has already
@@ -521,15 +550,14 @@ async function applySignupExtras(
     });
     if (!extras) return null;
 
-    const updates: Partial<typeof userTable.$inferInsert> = {};
-    if (extras.domain) updates.domains = [extras.domain];
-    if (typeof extras.age === 'number') updates.age = extras.age;
-    if (Object.keys(updates).length === 0) return null;
+    const patch: AccountPatch = {};
+    if (extras.domain) patch.domains = [extras.domain];
+    if (typeof extras.age === 'number') patch.age = extras.age;
+    if (Object.keys(patch).length === 0) return null;
 
-    updates.updatedAt = new Date();
-    await db.update(userTable).set(updates).where(eq(userTable.id, userId));
+    await updateAccount(userId, patch, `account:${userId}`);
 
-    // The signup domain has just landed on the row, so a per-(network, domain)
+    // The signup domain has just landed on the account, so a per-(network, domain)
     // default aggregator can now own them. No-op when they already have an
     // owner or no default is nominated.
     if (extras.domain) {

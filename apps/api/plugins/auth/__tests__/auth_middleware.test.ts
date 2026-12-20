@@ -1,16 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
-// `auth_middleware` has four dependencies: the native api-key verifier,
-// `authConfig` (the kill switch), the drizzle db (api-key owner lookup) and the
-// `user` table object.
+// `auth_middleware` has three dependencies here: the native api-key verifier,
+// `authConfig` (the kill switch) and the account store (api-key owner lookup).
+// A queued owner row is split by the fake store into the account (id, role)
+// and its contact (name, email), the way the real store holds them.
 const {
   verifyApiKey,
   authConfigState,
   dbState,
   rowQueue,
-  whereConds,
-  limitArgs,
+  lookedUp,
 } = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   verifyApiKey: vi.fn((_key: any): Promise<any> => Promise.resolve({ valid: false })),
@@ -18,15 +18,34 @@ const {
   // Set `failWith` to make the next query reject, without monkey-patching the
   // row queue (an override there leaks into every later test in the file).
   dbState: { failWith: null as Error | null },
-  rowQueue: [] as unknown[][],
-  whereConds: [] as unknown[],
-  limitArgs: [] as number[],
+  rowQueue: [] as OwnerRow[][],
+  lookedUp: [] as string[],
 }));
 
-function nextRows() {
-  if (dbState.failWith) return Promise.reject(dbState.failWith);
-  return Promise.resolve(rowQueue.shift() ?? []);
+interface OwnerRow {
+  id: string;
+  email: string | null;
+  name: string | null;
+  role: string | null;
 }
+
+const contacts = new Map<string, OwnerRow>();
+
+vi.mock('@api/src/services/accounts/account_store', () => ({
+  findAccountById: async (id: string) => {
+    lookedUp.push(id);
+    if (dbState.failWith) throw dbState.failWith;
+    const [row] = rowQueue.shift() ?? [];
+    if (!row) return null;
+    contacts.set(row.id, row);
+    return { id: row.id, role: row.role, accountType: 'participant' };
+  },
+  readContact: async (id: string) => {
+    const row = contacts.get(id);
+    if (!row) return null;
+    return { name: row.name, email: row.email, phone: null, emailVerified: false, phoneVerified: false };
+  },
+}));
 
 vi.mock('../verify_api_key', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -39,38 +58,6 @@ vi.mock('@api/src/config', () => ({
   authConfig: authConfigState,
   keycloakConfig: {},
   databasesConfig: {},
-}));
-
-vi.mock('@api/db/postgres/drizzle_config', () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: (cond: unknown) => {
-          whereConds.push(cond);
-          // A thenable so an awaited `.where(...)` works too. BOTH callbacks
-          // must be forwarded — dropping `rej` makes a rejected query hang the
-          // await until the test timeout.
-          return {
-            then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
-              nextRows().then(res, rej),
-            limit: (n: number) => {
-              limitArgs.push(n);
-              return nextRows();
-            },
-          };
-        },
-      }),
-    }),
-  },
-}));
-
-vi.mock('@api/db/postgres/schema/auth', () => ({
-  user: {
-    id: 'user.id',
-    email: 'user.email',
-    name: 'user.name',
-    role: 'user.role',
-  },
 }));
 
 // The Keycloak branch has its own coverage in `resolve_session.test.ts`, so stub
@@ -102,10 +89,6 @@ vi.mock('../resolve_browser_session', () => ({
   SESSION_COOKIE: 'sid',
   CSRF_HEADER: 'x-csrf-token',
   clearSessionCookie: vi.fn(),
-}));
-
-vi.mock('drizzle-orm', () => ({
-  eq: (col: unknown, val: unknown) => ({ op: 'eq', col, val }),
 }));
 
 import { resolveKeycloakSession } from '../resolve_session';
@@ -170,8 +153,8 @@ function bodyOf(reply: FakeReply) {
 beforeEach(() => {
   vi.clearAllMocks();
   rowQueue.length = 0;
-  whereConds.length = 0;
-  limitArgs.length = 0;
+  lookedUp.length = 0;
+  contacts.clear();
   dbState.failWith = null;
   authConfigState.middleware_enabled = true;
   verifyApiKey.mockResolvedValue({ valid: false });
@@ -252,9 +235,8 @@ describe('auth_middleware — api-key path', () => {
       name: 'Ada',
       role: 'user',
     });
-    // Owner lookup is keyed on the resolved user id, and bounded to one row.
-    expect(whereConds[0]).toEqual({ op: 'eq', col: 'user.id', val: 'u1' });
-    expect(limitArgs).toEqual([1]);
+    // Owner lookup is keyed on the resolved account id.
+    expect(lookedUp).toEqual(['u1']);
   });
 
   it('wins over a cookie presented alongside it — neither later channel is consulted', async () => {
@@ -285,7 +267,7 @@ describe('auth_middleware — api-key path', () => {
 
     await run(auth_middleware, request);
 
-    expect(whereConds[0]).toEqual({ op: 'eq', col: 'user.id', val: 'ref-9' });
+    expect(lookedUp).toEqual(['ref-9']);
     expect(request.user).toEqual({
       id: 'ref-9',
       email: 'r@b.com',
@@ -309,6 +291,16 @@ describe('auth_middleware — api-key path', () => {
     });
   });
 
+  it('reports a service owner with no stored name and no contact as empty strings', async () => {
+    verifyApiKey.mockResolvedValue({ valid: true, userId: 'svc-1' });
+    rowQueue.push([{ id: 'svc-1', email: null, name: null, role: null }]);
+    const request = makeRequest({ headers: { 'x-api-key': 'k-live' } });
+
+    await run(auth_middleware, request);
+
+    expect(request.user).toEqual({ id: 'svc-1', email: '', name: '', role: null });
+  });
+
   it('still authenticates with only the id when the owner row is missing', async () => {
     verifyApiKey.mockResolvedValue({ valid: true, userId: 'ghost' });
     rowQueue.push([]); // owner row deleted / not found
@@ -329,7 +321,7 @@ describe('auth_middleware — api-key path', () => {
     expect(reply.sendCount).toBe(0);
     expect(request.user).toBeUndefined();
     // No owner lookup is attempted without an id.
-    expect(whereConds).toHaveLength(0);
+    expect(lookedUp).toHaveLength(0);
   });
 
 

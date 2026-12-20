@@ -71,6 +71,15 @@ describe('insertLocalUser (integration)', () => {
     expect(sameEmail).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
   });
 
+  it('returns created:false when the account exists but its phone has changed since', async () => {
+    const i = input();
+    expect((await insertLocalUser(i, log)).ok).toBe(true);
+    createdIds.push(i.id);
+
+    const again = await insertLocalUser({ ...i, phoneNumber: freshPhone() }, log);
+    expect(again).toMatchObject({ ok: true, created: false, id: i.id });
+  });
+
   it('still refuses a non-UUID id', async () => {
     const r = await insertLocalUser(input({ id: 'usr_not-a-uuid' }), log);
     expect(r).toMatchObject({ ok: false, code: 'USER_WRITE_FAILED' });

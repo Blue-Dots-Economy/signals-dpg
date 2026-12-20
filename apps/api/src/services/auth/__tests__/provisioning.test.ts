@@ -2,34 +2,40 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 
 /**
- * Unit coverage for the relocated `unified_otp` business logic (design §4, and
- * the "highest-value new coverage" §9 calls for): the self-signup gate, the
- * channel gate, guardian materialization, member/org-join, and — above all —
- * that the local mirror's primary key is always the Keycloak `sub`.
+ * Unit coverage for first sign-in and token sync: the self-signup gate, the
+ * channel gate, guardian materialization, member/org-join, and above all that
+ * the account's primary key and sign-in subject are always the Keycloak `sub`.
+ *
+ * The account tables are reached only through the account store, which is
+ * mocked here; its own behaviour is covered by its integration test. The real
+ * `insertLocalUser` runs on top of the mocked store. `organization` / `member`
+ * are still read with Drizzle, so a small fake db serves those.
  */
 
-// ── db fake ────────────────────────────────────────────────────────────────
-// A per-table FIFO of scripted results. Provisioning selects from `user` twice
-// on the create path (resolve-by-sub, then the identifier clash check), so
-// results have to be ordered per table rather than matched on the predicate —
-// drizzle's `where` clauses are opaque SQL objects, not inspectable filters.
+// ── account store fake ─────────────────────────────────────────────────────
+const store = vi.hoisted(() => ({
+  findAccountBySubject: vi.fn(),
+  findAccountByEmail: vi.fn(),
+  findAccountByPhone: vi.fn(),
+  readContact: vi.fn(),
+  createAccount: vi.fn(),
+  updateContact: vi.fn(),
+  updateAccount: vi.fn(),
+}));
+vi.mock('@/services/accounts/account_store', () => store);
+
+// ── organization / member fake ─────────────────────────────────────────────
 const dbState = {
   selects: new Map<unknown, unknown[][]>(),
   inserted: [] as Array<{ table: unknown; values: Record<string, unknown> }>,
-  updated: [] as Array<{ table: unknown; set: Record<string, unknown> }>,
   selectError: null as unknown,
   insertError: null as unknown,
-  updateError: null as unknown,
 };
 
 function queueSelect(table: unknown, rows: unknown[]): void {
   const queue = dbState.selects.get(table) ?? [];
   queue.push(rows);
   dbState.selects.set(table, queue);
-}
-
-function nextSelect(table: unknown): unknown[] {
-  return dbState.selects.get(table)?.shift() ?? [];
 }
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({
@@ -39,7 +45,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
         where: () => ({
           limit: async () => {
             if (dbState.selectError) throw dbState.selectError;
-            return nextSelect(table);
+            return dbState.selects.get(table)?.shift() ?? [];
           },
         }),
       }),
@@ -49,14 +55,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
         if (dbState.insertError) throw dbState.insertError;
         dbState.inserted.push({ table, values });
       },
-    }),
-    update: (table: unknown) => ({
-      set: (set: Record<string, unknown>) => ({
-        where: async () => {
-          if (dbState.updateError) throw dbState.updateError;
-          dbState.updated.push({ table, set });
-        },
-      }),
     }),
   },
 }));
@@ -72,11 +70,13 @@ vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
 const materializeSignupGuardian = vi.fn(async () => {});
 vi.mock('@/services/signup_guardian', () => ({ materializeSignupGuardian }));
 
-// Welcome email/WhatsApp for a genuinely-new user (G1). Mocked at the module
-// seam rather than by widening the `@/config` fake, because the real one reaches
-// for notification-service credentials this suite has no business knowing about.
+// Mocked at the module seam: the real one reaches for notification-service
+// credentials this suite has no business knowing about.
 const sendWelcomeNotifications = vi.fn(async () => {});
 vi.mock('@/notifications/welcome', () => ({ sendWelcomeNotifications }));
+
+const tagUserForDomain = vi.fn(async () => {});
+vi.mock('@/services/aggregator/default_aggregator', () => ({ tagUserForDomain }));
 
 // Signup extras parked by the Keycloak self-signup path.
 const takeSignupExtras = vi.fn<() => Promise<{ domain?: string; age?: number } | null>>();
@@ -85,13 +85,10 @@ vi.mock('@/services/auth/signup_extras', () => ({
 }));
 
 const { provisionUserFromClaims } = await import('../provisioning.js');
-const {
-  user: userTable,
-  organization: organizationTable,
-  member: memberTable,
-} = await import('@api/db/postgres/schema/auth');
+const { organization: organizationTable, member: memberTable } = await import(
+  '@api/db/postgres/schema/auth'
+);
 
-// ── helpers ────────────────────────────────────────────────────────────────
 const SUB = '11111111-2222-3333-4444-555555555555';
 
 const makeLog = () =>
@@ -115,80 +112,97 @@ function claims(overrides: Record<string, unknown> = {}) {
   } as Parameters<typeof provisionUserFromClaims>[0];
 }
 
-/** A local mirror row as it comes back from the db. */
-function existingUser(overrides: Record<string, unknown> = {}) {
+/** An account row as the store returns it. */
+function account(overrides: Record<string, unknown> = {}) {
   return {
     id: SUB,
-    name: 'Asha',
-    email: 'asha@example.org',
-    emailVerified: true,
-    image: '',
-    createdAt: new Date('2026-01-01'),
-    updatedAt: new Date('2026-01-01'),
-    role: 'user',
-    banned: false,
-    banReason: '',
-    banExpires: null,
-    phoneNumber: null,
-    phoneNumberVerified: null,
+    accountType: 'participant',
+    nameEnc: 'enc',
+    contactId: 'c1',
     age: null,
     domains: null,
-    termsAccepted: true,
-    privacyAccepted: true,
+    role: 'user',
+    banned: false,
+    banReason: null,
+    banExpires: null,
+    tags: {},
     onboardedByOrgId: null,
+    onboardedByDefault: false,
     onboardedVia: null,
     onboardedSourceId: null,
     onboardedAt: null,
-    tags: {},
     ...overrides,
   };
 }
 
-const insertsInto = (table: unknown) => dbState.inserted.filter((i) => i.table === table);
-const updatesTo = (table: unknown) => dbState.updated.filter((u) => u.table === table);
+/** Decrypted contact details as the store returns them. */
+function contactOf(overrides: Record<string, unknown> = {}) {
+  return {
+    name: 'Asha',
+    email: 'asha@example.org',
+    phone: null,
+    emailVerified: true,
+    phoneVerified: false,
+    ...overrides,
+  };
+}
+
+/** A returning person: the subject resolves to an account with these details. */
+function returning(acc: Record<string, unknown> = {}, details: Record<string, unknown> = {}) {
+  store.findAccountBySubject.mockResolvedValue(account(acc));
+  store.readContact.mockResolvedValue(contactOf(details));
+}
+
+const createdWith = () => store.createAccount.mock.calls[0]?.[0];
+const memberInserts = () => dbState.inserted.filter((i) => i.table === memberTable);
 
 beforeEach(() => {
+  for (const fn of Object.values(store)) fn.mockReset();
+  store.findAccountBySubject.mockResolvedValue(null);
+  store.findAccountByEmail.mockResolvedValue(null);
+  store.findAccountByPhone.mockResolvedValue(null);
+  store.readContact.mockResolvedValue(null);
+  store.createAccount.mockImplementation(async (input: { id: string }) => ({ ok: true, id: input.id }));
+  store.updateContact.mockResolvedValue({ ok: true });
+  store.updateAccount.mockResolvedValue(undefined);
+
   dbState.selects.clear();
   dbState.inserted = [];
-  dbState.updated = [];
   dbState.selectError = null;
   dbState.insertError = null;
-  dbState.updateError = null;
   mockAuthConfig.allow_self_signup = true;
   mockAuthConfig.login_channels = ['phone', 'email'];
   materializeSignupGuardian.mockClear();
   materializeSignupGuardian.mockImplementation(async () => {});
   sendWelcomeNotifications.mockClear();
   sendWelcomeNotifications.mockImplementation(async () => {});
+  tagUserForDomain.mockClear();
   takeSignupExtras.mockReset().mockResolvedValue(null);
 });
 
 // ───────────────────────────────────────────────────────────────────────────
 
-describe('first login — creating the mirror', () => {
-  it('creates the local user with id == sub, the linchpin of the whole design', async () => {
-    queueSelect(userTable, []); // no row for this sub
-    queueSelect(userTable, []); // no identifier clash
-
+describe('first sign-in — creating the account', () => {
+  it('first sign-in creates an account whose id is the token sub', async () => {
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.created).toBe(true);
-    expect(result.user.id).toBe(SUB);
+    expect(result.user).toEqual({ id: SUB, email: 'asha@example.org', name: 'user', role: 'user' });
 
-    const [insert] = insertsInto(userTable);
     // If this ever stops being `sub`, every items.created_by / *_owner column
     // silently stops matching the identity that owns it.
-    expect(insert.values.id).toBe(SUB);
-    expect(insert.values.email).toBe('asha@example.org');
-    expect(insert.values.emailVerified).toBe(true);
+    const input = createdWith();
+    expect(input.id).toBe(SUB);
+    expect(input.subject).toBe(SUB);
+    expect(input.accountType).toBe('participant');
+    expect(input.email).toBe('asha@example.org');
+    expect(input.emailVerified).toBe(true);
+    expect(input.actor).toBe(`account:${SUB}`);
   });
 
   it('carries the verified flags and defaults across from the token', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
     await provisionUserFromClaims(
       claims({
         email: undefined,
@@ -200,72 +214,96 @@ describe('first login — creating the mirror', () => {
       makeLog()
     );
 
-    const [insert] = insertsInto(userTable);
-    expect(insert.values.phoneNumber).toBe('+911234567890');
-    expect(insert.values.phoneNumberVerified).toBe(true);
-    expect(insert.values.name).toBe('Asha Rao');
-    // Parity with unified_otp's create.
-    expect(insert.values.termsAccepted).toBe(true);
-    expect(insert.values.privacyAccepted).toBe(true);
-    expect(insert.values.role).toBe('user');
-    expect(insert.values.banned).toBe(false);
+    const input = createdWith();
+    expect(input.phone).toBe('+911234567890');
+    expect(input.phoneVerified).toBe(true);
+    expect(input.name).toBe('Asha Rao');
+    expect(input.account.role).toBe('user');
     // Age is captured post-login or by guardian materialization, never guessed.
-    expect(insert.values.age).toBeUndefined();
+    expect(input.account.age).toBeUndefined();
   });
 
   it('accepts phone_number_verified as the string Keycloak attributes produce', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
     await provisionUserFromClaims(
       claims({ phone_number: '+911234567890', phone_number_verified: 'true' }),
       makeLog()
     );
 
-    expect(insertsInto(userTable)[0].values.phoneNumberVerified).toBe(true);
+    expect(createdWith().phoneVerified).toBe(true);
+  });
+
+  it('lower-cases and trims the email claim', async () => {
+    await provisionUserFromClaims(claims({ email: '  Asha@Example.ORG ' }), makeLog());
+
+    expect(createdWith().email).toBe('asha@example.org');
   });
 
   it('builds a name from given_name/family_name when there is no name claim', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
+    await provisionUserFromClaims(claims({ given_name: 'Asha', family_name: 'Rao' }), makeLog());
 
-    await provisionUserFromClaims(
-      claims({ given_name: 'Asha', family_name: 'Rao' }),
-      makeLog()
-    );
-
-    expect(insertsInto(userTable)[0].values.name).toBe('Asha Rao');
+    expect(createdWith().name).toBe('Asha Rao');
   });
 
   it("falls back to 'user' when the token carries no name at all", async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
     await provisionUserFromClaims(claims(), makeLog());
 
-    expect(insertsInto(userTable)[0].values.name).toBe('user');
+    expect(createdWith().name).toBe('user');
+  });
+
+  it("a phone claim without '+' does not block sign-in", async () => {
+    const result = await provisionUserFromClaims(
+      claims({ email: undefined, phone_number: '9876543210', phone_number_verified: true }),
+      makeLog()
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.created).toBe(true);
+    // Looked up in E.164, so the clash check finds nothing rather than
+    // refusing the sign-in.
+    expect(store.findAccountByPhone).toHaveBeenCalledWith('+919876543210');
+    expect(createdWith().phone).toBe('+919876543210');
+  });
+
+  it('refuses a token whose only identifier is a phone that cannot be one, as NO_IDENTIFIER', async () => {
+    store.createAccount.mockResolvedValue({
+      ok: false,
+      code: 'CONTACT_REQUIRED',
+      message: 'A participant needs a phone or an email.',
+    });
+    const log = makeLog();
+
+    const result = await provisionUserFromClaims(
+      claims({ email: undefined, phone_number: '12' }),
+      log
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('NO_IDENTIFIER');
+    expect(store.findAccountByPhone).not.toHaveBeenCalled();
+    expect(createdWith().phone).toBeNull();
+    expect(JSON.stringify(vi.mocked(log.warn).mock.calls)).not.toContain('12"');
   });
 });
 
 describe('self-signup gate (R2) — the gate must not reopen at the Keycloak layer', () => {
-  it('refuses to create a mirror when SELF_SIGNUP_MODE=gated', async () => {
+  it('gated self-signup refuses a sub with no identity', async () => {
     mockAuthConfig.allow_self_signup = false;
-    queueSelect(userTable, []); // valid token, but no local row
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('SELF_SIGNUP_DISABLED');
+    expect(store.findAccountBySubject).toHaveBeenCalledWith(SUB);
     // Nothing written — the whole point.
-    expect(dbState.inserted).toHaveLength(0);
+    expect(store.createAccount).not.toHaveBeenCalled();
   });
 
   it('still logs in an admin-onboarded participant when gated', async () => {
-    // The admin path already created both the Keycloak user and the local row,
-    // so a gated instance must not lock them out.
     mockAuthConfig.allow_self_signup = false;
-    queueSelect(userTable, [existingUser()]);
+    returning();
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
@@ -275,22 +313,16 @@ describe('self-signup gate (R2) — the gate must not reopen at the Keycloak lay
     expect(result.user.id).toBe(SUB);
   });
 
-  it('creates the mirror when SELF_SIGNUP_MODE=allowed', async () => {
-    mockAuthConfig.allow_self_signup = true;
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
+  it('creates the account when SELF_SIGNUP_MODE=allowed', async () => {
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(true);
-    expect(insertsInto(userTable)).toHaveLength(1);
+    expect(store.createAccount).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('channel gate (LOGIN_CHANNELS)', () => {
   it('rejects a phone-only user on an email-only instance', async () => {
-    // Open question 9(b): an instance with no SMS provider. Failing here with a
-    // clear code beats half-provisioning an account that can never log in.
     mockAuthConfig.login_channels = ['email'];
 
     const result = await provisionUserFromClaims(
@@ -301,7 +333,7 @@ describe('channel gate (LOGIN_CHANNELS)', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('LOGIN_CHANNEL_DISABLED');
-    expect(dbState.inserted).toHaveLength(0);
+    expect(store.createAccount).not.toHaveBeenCalled();
   });
 
   it('rejects an email-only user on a phone-only instance', async () => {
@@ -316,8 +348,6 @@ describe('channel gate (LOGIN_CHANNELS)', () => {
 
   it('allows a user who has any identifier on an enabled channel', async () => {
     mockAuthConfig.login_channels = ['email'];
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
 
     const result = await provisionUserFromClaims(
       claims({ phone_number: '+911234567890' }),
@@ -328,10 +358,7 @@ describe('channel gate (LOGIN_CHANNELS)', () => {
   });
 
   it('rejects a token carrying no identifier at all', async () => {
-    const result = await provisionUserFromClaims(
-      claims({ email: undefined }),
-      makeLog()
-    );
+    const result = await provisionUserFromClaims(claims({ email: undefined }), makeLog());
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -340,19 +367,19 @@ describe('channel gate (LOGIN_CHANNELS)', () => {
 
   it('runs the channel gate before touching the database', async () => {
     mockAuthConfig.login_channels = ['phone'];
-    dbState.selectError = new Error('db must not be reached');
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('LOGIN_CHANNEL_DISABLED');
+    expect(store.findAccountBySubject).not.toHaveBeenCalled();
   });
 });
 
 describe('bans (R8)', () => {
   it('refuses a banned user and surfaces the reason', async () => {
-    queueSelect(userTable, [existingUser({ banned: true, banReason: 'Spam' })]);
+    returning({ banned: true, banReason: 'Spam' });
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
@@ -363,7 +390,7 @@ describe('bans (R8)', () => {
   });
 
   it('falls back to a generic message when no ban reason is recorded', async () => {
-    queueSelect(userTable, [existingUser({ banned: true, banReason: '' })]);
+    returning({ banned: true, banReason: null });
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
@@ -373,76 +400,142 @@ describe('bans (R8)', () => {
   });
 });
 
-describe('mirror refresh — Keycloak is authoritative for identity claims', () => {
+describe('token sync — Keycloak is authoritative for identity claims', () => {
+  it('a returning sub is found through user_identities', async () => {
+    returning({}, { name: 'Asha' });
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(store.findAccountBySubject).toHaveBeenCalledWith(SUB);
+    expect(store.createAccount).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      ok: true,
+      created: false,
+      user: { id: SUB, email: 'asha@example.org', name: 'Asha', role: 'user' },
+    });
+  });
+
   it('is a no-op when nothing changed', async () => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(true);
-    expect(updatesTo(userTable)).toHaveLength(0);
+    expect(store.updateContact).not.toHaveBeenCalled();
   });
 
-  it('propagates a changed email and a newly-verified phone', async () => {
-    queueSelect(userTable, [
-      existingUser({ phoneNumber: '+911234567890', phoneNumberVerified: false }),
-    ]);
+  it('does not rewrite an email stored in another case', async () => {
+    // Email lookup is case-blind, so this is the same address.
+    returning({}, { email: 'Asha@Example.org' });
 
-    await provisionUserFromClaims(
-      claims({
-        email: 'asha.rao@example.org',
-        phone_number: '+911234567890',
-        phone_number_verified: true,
-      }),
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(true);
+    expect(store.updateContact).not.toHaveBeenCalled();
+  });
+
+  it('token sync updates the contact email and verified flag', async () => {
+    returning({}, { email: 'old@example.org', emailVerified: false });
+
+    const result = await provisionUserFromClaims(
+      claims({ email: 'asha.rao@example.org', email_verified: true }),
       makeLog()
     );
 
-    const [update] = updatesTo(userTable);
-    expect(update.set.email).toBe('asha.rao@example.org');
-    expect(update.set.phoneNumberVerified).toBe(true);
+    expect(store.updateContact).toHaveBeenCalledWith(
+      SUB,
+      { email: 'asha.rao@example.org', emailVerified: true },
+      `account:${SUB}`
+    );
+    expect(result.ok && result.user.email).toBe('asha.rao@example.org');
   });
 
-  it('never touches signals-owned columns', async () => {
-    // The ownership split (§6.1) only works if these stay local. A refresh that
-    // reached them would quietly erase onboarding attribution and ops markers.
-    queueSelect(userTable, [existingUser({ email: 'old@example.org' })]);
+  it('propagates a changed phone and a newly-verified phone, in E.164', async () => {
+    returning({}, { phone: '+911234567890', phoneVerified: false });
+
+    await provisionUserFromClaims(
+      claims({ phone_number: '9876543210', phone_number_verified: true }),
+      makeLog()
+    );
+
+    expect(store.updateContact).toHaveBeenCalledWith(
+      SUB,
+      { phone: '+919876543210', phoneVerified: true },
+      `account:${SUB}`
+    );
+  });
+
+  it('does not rewrite a stored phone that only differs in format from the claim', async () => {
+    returning({}, { phone: '+919876543210', phoneVerified: true });
+
+    await provisionUserFromClaims(claims({ phone_number: '98765 43210' }), makeLog());
+
+    expect(store.updateContact).not.toHaveBeenCalled();
+  });
+
+  it('ignores a phone claim that cannot be a phone, and still signs in', async () => {
+    returning({}, { phone: '+919876543210', phoneVerified: false });
+
+    const result = await provisionUserFromClaims(
+      claims({ phone_number: 'not-a-phone', phone_number_verified: true }),
+      makeLog()
+    );
+
+    expect(result.ok).toBe(true);
+    // Neither the phone nor its verified flag: the flag would vouch for a
+    // stored number the token never named.
+    expect(store.updateContact).not.toHaveBeenCalled();
+  });
+
+  it('never touches account-owned columns', async () => {
+    // Domains, age, onboarding attribution and tags stay local; a token sync
+    // that reached them would erase onboarding attribution and ops markers.
+    returning({}, { email: 'old@example.org' });
 
     await provisionUserFromClaims(claims(), makeLog());
 
-    const [update] = updatesTo(userTable);
-    for (const column of [
-      'domains',
-      'age',
-      'tags',
-      'onboardedByOrgId',
-      'onboardedVia',
-      'onboardedSourceId',
-      'onboardedAt',
-      'termsAccepted',
-      'privacyAccepted',
-    ]) {
-      expect(update.set).not.toHaveProperty(column);
-    }
+    expect(store.updateAccount).not.toHaveBeenCalled();
+    const [, patch] = store.updateContact.mock.calls[0];
+    // Changing the email clears its verified time in the store, so the
+    // token's verified flag goes with it.
+    expect(Object.keys(patch).sort()).toEqual(['email', 'emailVerified']);
   });
 
   it('does not stomp a real local name with Keycloak’s placeholder', async () => {
-    queueSelect(userTable, [existingUser({ name: 'Asha Rao' })]);
+    returning({}, { name: 'Asha Rao' });
 
     await provisionUserFromClaims(claims({ name: undefined }), makeLog());
 
-    expect(updatesTo(userTable)).toHaveLength(0);
+    expect(store.updateContact).not.toHaveBeenCalled();
   });
 
   it('fills in a placeholder name once the token carries a real one', async () => {
-    queueSelect(userTable, [existingUser({ name: 'user' })]);
+    returning({}, { name: 'user' });
 
     await provisionUserFromClaims(claims({ name: 'Asha Rao' }), makeLog());
 
-    expect(updatesTo(userTable)[0].set.name).toBe('Asha Rao');
+    expect(store.updateContact.mock.calls[0][1]).toEqual({ name: 'Asha Rao' });
+  });
+
+  it('fills in a missing name once the token carries a real one', async () => {
+    returning({}, { name: null });
+
+    const result = await provisionUserFromClaims(claims({ name: 'Asha Rao' }), makeLog());
+
+    expect(store.updateContact.mock.calls[0][1]).toEqual({ name: 'Asha Rao' });
+    expect(result.ok && result.user.name).toBe('Asha Rao');
+  });
+
+  it('reports an account with no stored name as an empty name', async () => {
+    returning({}, { name: null });
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok && result.user.name).toBe('');
   });
 
   it('does not sync role from the token — that would demote existing admins', async () => {
-    queueSelect(userTable, [existingUser({ role: 'admin' })]);
+    returning({ role: 'admin' });
 
     const result = await provisionUserFromClaims(
       claims({ realm_access: { roles: ['signals_participant'] } }),
@@ -452,60 +545,89 @@ describe('mirror refresh — Keycloak is authoritative for identity claims', () 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.user.role).toBe('admin');
-    expect(updatesTo(userTable)).toHaveLength(0);
+    expect(store.updateContact).not.toHaveBeenCalled();
+    expect(store.updateAccount).not.toHaveBeenCalled();
   });
 });
 
 describe('identity conflicts — never merge, never rekey', () => {
-  it('refuses when another local user already holds the token’s identifiers', async () => {
-    // §6.3 spike 2: the same human already exists in the realm under a
-    // different sub. Rewriting the local id is exactly what this design forbids.
-    queueSelect(userTable, []); // nothing for this sub
-    queueSelect(userTable, [{ id: 'a-different-user-id' }]); // but the email is taken
+  it('refuses when another account already holds the token’s email', async () => {
+    store.findAccountByEmail.mockResolvedValue(account({ id: 'a-different-account-id' }));
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('IDENTITY_CONFLICT');
-    expect(dbState.inserted).toHaveLength(0);
+    expect(store.createAccount).not.toHaveBeenCalled();
   });
 
-  it('reports a unique violation on refresh as a conflict, not a 500', async () => {
-    queueSelect(userTable, [existingUser({ email: 'old@example.org' })]);
-    dbState.updateError = Object.assign(new Error('duplicate key'), { code: '23505' });
+  it('refuses when another account already holds the token’s phone', async () => {
+    store.findAccountByPhone.mockResolvedValue(account({ id: 'a-different-account-id' }));
 
-    const result = await provisionUserFromClaims(claims(), makeLog());
+    const result = await provisionUserFromClaims(
+      claims({ email: undefined, phone_number: '+911234567890' }),
+      makeLog()
+    );
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('IDENTITY_CONFLICT');
   });
 
-  it('recovers from a concurrent first login by re-reading the winner', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-    dbState.insertError = Object.assign(new Error('duplicate key'), { code: '23505' });
-    queueSelect(userTable, [existingUser()]); // the racing request's row
+  it('does not count the caller’s own account as a clash', async () => {
+    store.findAccountByEmail.mockResolvedValue(account());
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.created).toBe(false);
-    expect(result.user.id).toBe(SUB);
+    expect(store.createAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a conflict on token sync as IDENTITY_CONFLICT, not a 500', async () => {
+    returning({}, { email: 'old@example.org' });
+    store.updateContact.mockResolvedValue({
+      ok: false,
+      code: 'IDENTITY_CONFLICT',
+      message: 'taken',
+    });
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('IDENTITY_CONFLICT');
+  });
+
+  it('reports a conflict from the create as IDENTITY_CONFLICT', async () => {
+    store.createAccount.mockResolvedValue({ ok: false, code: 'IDENTITY_CONFLICT', message: 'taken' });
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('IDENTITY_CONFLICT');
+  });
+
+  it('recovers from a concurrent first sign-in by re-reading the winner', async () => {
+    store.findAccountBySubject.mockResolvedValueOnce(null).mockResolvedValueOnce(account());
+    store.createAccount.mockResolvedValue({ ok: false, code: 'IDENTITY_CONFLICT', message: 'taken' });
+    store.readContact.mockResolvedValue(contactOf());
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result).toEqual({
+      ok: true,
+      created: false,
+      user: { id: SUB, email: 'asha@example.org', name: 'Asha', role: 'user' },
+    });
+    expect(sendWelcomeNotifications).not.toHaveBeenCalled();
   });
 });
 
 describe('guardian materialization (U18)', () => {
   it('runs for a genuinely new user, keyed on the signup identifiers', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
-    await provisionUserFromClaims(
-      claims({ phone_number: '+911234567890' }),
-      makeLog()
-    );
+    await provisionUserFromClaims(claims({ phone_number: '+911234567890' }), makeLog());
 
     expect(materializeSignupGuardian).toHaveBeenCalledWith({
       id: SUB,
@@ -515,7 +637,7 @@ describe('guardian materialization (U18)', () => {
   });
 
   it('does not run for a returning user', async () => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
 
     await provisionUserFromClaims(claims(), makeLog());
 
@@ -523,10 +645,6 @@ describe('guardian materialization (U18)', () => {
   });
 
   it('never blocks the login when it fails', async () => {
-    // Same contract as the better-auth afterUserCreate hook it replaces: a
-    // half-captured guardian record must not lock a ward out of their account.
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
     materializeSignupGuardian.mockRejectedValueOnce(new Error('consent versions missing'));
     const log = makeLog();
 
@@ -537,31 +655,22 @@ describe('guardian materialization (U18)', () => {
   });
 });
 
-describe('welcome notifications (G1 — the other half of afterUserCreate)', () => {
+describe('welcome notifications', () => {
   it('sends the welcome for a genuinely-new user, addressed by both identifiers', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
-    await provisionUserFromClaims(
-      claims({ phone_number: '+911234567890' }),
-      makeLog()
-    );
+    await provisionUserFromClaims(claims({ phone_number: '+911234567890' }), makeLog());
 
     expect(sendWelcomeNotifications).toHaveBeenCalledTimes(1);
     const [recipient] = sendWelcomeNotifications.mock.calls[0] as unknown as [
       { userId: string; name: string; email: string | null; phoneNumber: string | null },
     ];
-    // Keys the one-per-user welcome idempotency key.
-    expect(recipient.userId).toBeTruthy();
+    expect(recipient.userId).toBe(SUB);
     expect(recipient.email).toBe('asha@example.org');
     expect(recipient.phoneNumber).toBe('+911234567890');
     expect(recipient.name).toBeTruthy();
   });
 
   it('does not re-send for a returning user', async () => {
-    // The whole point of it living in createMirror: a welcome message on every
-    // login would be spam.
-    queueSelect(userTable, [existingUser()]);
+    returning();
 
     await provisionUserFromClaims(claims(), makeLog());
 
@@ -569,10 +678,6 @@ describe('welcome notifications (G1 — the other half of afterUserCreate)', () 
   });
 
   it('runs even when guardian materialization failed', async () => {
-    // The two are independent best-effort steps; one failing must not silently
-    // swallow the other.
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
     materializeSignupGuardian.mockRejectedValueOnce(new Error('boom'));
 
     const result = await provisionUserFromClaims(claims(), makeLog());
@@ -582,10 +687,6 @@ describe('welcome notifications (G1 — the other half of afterUserCreate)', () 
   });
 
   it('never blocks the login when it throws', async () => {
-    // Defence in depth: the real implementation swallows per-channel failures,
-    // but provisioning must survive it throwing anyway.
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
     sendWelcomeNotifications.mockRejectedValueOnce(new Error('notify down'));
 
     const result = await provisionUserFromClaims(claims(), makeLog());
@@ -594,121 +695,95 @@ describe('welcome notifications (G1 — the other half of afterUserCreate)', () 
   });
 });
 
-describe('org membership (the relocated joinOrg branch)', () => {
+describe('org membership', () => {
   it('creates the member row when the token names an org', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
     queueSelect(organizationTable, [{ id: 'org_1' }]);
     queueSelect(memberTable, []);
 
-    await provisionUserFromClaims(
-      claims({ signals_acting_orgs: 'org_1' }),
-      makeLog()
-    );
+    await provisionUserFromClaims(claims({ signals_acting_orgs: 'org_1' }), makeLog());
 
-    const [insert] = insertsInto(memberTable);
+    const [insert] = memberInserts();
     expect(insert.values.organizationId).toBe('org_1');
     expect(insert.values.userId).toBe(SUB);
     expect(insert.values.role).toBe('member');
   });
 
   it('is idempotent — no duplicate member row on a later login', async () => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
     queueSelect(organizationTable, [{ id: 'org_1' }]);
     queueSelect(memberTable, [{ id: 'member_1' }]);
 
     await provisionUserFromClaims(claims({ signals_acting_orgs: 'org_1' }), makeLog());
 
-    expect(insertsInto(memberTable)).toHaveLength(0);
+    expect(memberInserts()).toHaveLength(0);
   });
 
   it('skips silently when the token names no org', async () => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
     expect(result.ok).toBe(true);
-    expect(insertsInto(memberTable)).toHaveLength(0);
+    expect(memberInserts()).toHaveLength(0);
   });
 
   it('warns but still logs the user in when the org is unknown locally', async () => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
     queueSelect(organizationTable, []);
     const log = makeLog();
 
-    const result = await provisionUserFromClaims(
-      claims({ signals_acting_orgs: 'org_missing' }),
-      log
-    );
+    const result = await provisionUserFromClaims(claims({ signals_acting_orgs: 'org_missing' }), log);
 
     expect(result.ok).toBe(true);
     expect(log.warn).toHaveBeenCalled();
-    expect(insertsInto(memberTable)).toHaveLength(0);
+    expect(memberInserts()).toHaveLength(0);
   });
 
   it('never fails the login when the member insert blows up', async () => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
     queueSelect(organizationTable, [{ id: 'org_1' }]);
     queueSelect(memberTable, []);
     dbState.insertError = new Error('member insert exploded');
     const log = makeLog();
 
-    const result = await provisionUserFromClaims(
-      claims({ signals_acting_orgs: 'org_1' }),
-      log
-    );
+    const result = await provisionUserFromClaims(claims({ signals_acting_orgs: 'org_1' }), log);
 
     expect(result.ok).toBe(true);
     expect(log.error).toHaveBeenCalled();
   });
 
-  // ── G5: the grant is read, and it is not the same thing as membership ────
-  //
-  // These pin the claim NAME as much as the behaviour. The previous code read a
-  // `signalstack_org_id` claim that no client emits — the `signals-ui` mapper
-  // reads that *user attribute* but emits it as `signals_acting_orgs` — so
-  // `ensureOrgMembership` silently never ran. A test asserting the old name
-  // passed while the feature was dead, which is what these replace.
-
   // Only a single concrete org is membership. A wildcard (`*`) is the platform
-  // service grant ("may act for any org") — treating it as membership would
-  // join the user to whatever org happened to be found. A multi-org grant is
-  // an authorisation grant, not a statement of membership; there is no
-  // principled way to pick one. And an empty grant simply names nothing.
+  // service grant ("may act for any org"); a multi-org grant is an
+  // authorisation grant, not a statement of membership; an empty grant names
+  // nothing.
   it.each([
     { kind: 'a wildcard grant', grant: '*' },
     { kind: 'a multi-org grant', grant: 'org_1,org_2' },
     { kind: 'an empty grant', grant: '' },
   ])('ignores $kind ($grant) rather than treating it as membership', async ({ grant }) => {
-    queueSelect(userTable, [existingUser()]);
+    returning();
 
-    const result = await provisionUserFromClaims(
-      claims({ signals_acting_orgs: grant }),
-      makeLog()
-    );
+    const result = await provisionUserFromClaims(claims({ signals_acting_orgs: grant }), makeLog());
 
     expect(result.ok).toBe(true);
-    expect(insertsInto(memberTable)).toHaveLength(0);
+    expect(memberInserts()).toHaveLength(0);
   });
 
   it('accepts a single concrete org, which for a human IS their org', async () => {
-    // Design §5.1: a human's grant is sourced from their own
-    // `signalstack_org_id` user attribute, so a single value is their org.
-    queueSelect(userTable, [existingUser()]);
+    returning();
     queueSelect(organizationTable, [{ id: 'org_1' }]);
     queueSelect(memberTable, []);
 
     await provisionUserFromClaims(claims({ signals_acting_orgs: ' org_1 ' }), makeLog());
 
-    const [insert] = insertsInto(memberTable);
+    const [insert] = memberInserts();
     expect(insert.values.organizationId).toBe('org_1');
   });
-
 });
 
 describe('database failures', () => {
-  it('reports a failed mirror read as PROVISIONING_FAILED', async () => {
-    dbState.selectError = new Error('connection reset');
+  it('reports a failed account read as PROVISIONING_FAILED', async () => {
+    store.findAccountBySubject.mockRejectedValue(new Error('connection reset'));
     const log = makeLog();
 
     const result = await provisionUserFromClaims(claims(), log);
@@ -719,10 +794,29 @@ describe('database failures', () => {
     expect(log.error).toHaveBeenCalled();
   });
 
-  it('reports a failed insert as PROVISIONING_FAILED', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-    dbState.insertError = new Error('disk full');
+  it('reports a failed identifier pre-check as PROVISIONING_FAILED', async () => {
+    store.findAccountByEmail.mockRejectedValue(new Error('connection reset'));
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('PROVISIONING_FAILED');
+  });
+
+  it('reports a failed create as PROVISIONING_FAILED', async () => {
+    store.createAccount.mockRejectedValue(new Error('disk full'));
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('PROVISIONING_FAILED');
+  });
+
+  it('reports a failed token sync as PROVISIONING_FAILED', async () => {
+    returning({}, { email: 'old@example.org' });
+    store.updateContact.mockRejectedValue(new Error('connection reset'));
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
@@ -733,35 +827,28 @@ describe('database failures', () => {
 });
 
 describe('parked signup details (Keycloak self-signup)', () => {
-  it('applies the domain and age onto the new mirror row', async () => {
-    // The Keycloak signup path creates the identity before the local row exists,
-    // so `domains` and age are parked against the identifier until first login.
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
+  it('applies the domain and age onto the new account', async () => {
     takeSignupExtras.mockResolvedValue({ domain: 'seeker', age: 20 });
 
     await provisionUserFromClaims(claims(), makeLog());
 
-    const update = updatesTo(userTable).at(-1);
-    expect(update?.set.domains).toEqual(['seeker']);
-    expect(update?.set.age).toBe(20);
+    expect(store.updateAccount).toHaveBeenCalledWith(
+      SUB,
+      { domains: ['seeker'], age: 20 },
+      `account:${SUB}`
+    );
+    expect(tagUserForDomain).toHaveBeenCalledWith(expect.anything(), SUB, 'seeker');
   });
 
   it('is a no-op for a user with nothing parked (migrated / admin-onboarded)', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-
     await provisionUserFromClaims(claims(), makeLog());
 
-    expect(updatesTo(userTable)).toHaveLength(0);
+    expect(store.updateAccount).not.toHaveBeenCalled();
   });
 
   it('applies the stash BEFORE guardian materialization', async () => {
-    // For a gated minor the guardian capture is the OTP-verified record and must
-    // win on age, so it has to run second.
+    // For a gated minor the OTP-verified guardian capture must win on age.
     const order: string[] = [];
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
     takeSignupExtras.mockImplementation(async () => {
       order.push('extras');
       return { age: 20 };
@@ -776,8 +863,6 @@ describe('parked signup details (Keycloak self-signup)', () => {
   });
 
   it('never fails the login when the stash read blows up', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
     takeSignupExtras.mockRejectedValue(new Error('redis down'));
     const log = makeLog();
 
@@ -788,14 +873,10 @@ describe('parked signup details (Keycloak self-signup)', () => {
   });
 
   it('ignores a non-numeric stashed age rather than writing garbage', async () => {
-    queueSelect(userTable, []);
-    queueSelect(userTable, []);
-    takeSignupExtras.mockResolvedValue({
-      age: 'not-a-number' as unknown as number,
-    });
+    takeSignupExtras.mockResolvedValue({ age: 'not-a-number' as unknown as number });
 
     await provisionUserFromClaims(claims(), makeLog());
 
-    expect(updatesTo(userTable)).toHaveLength(0);
+    expect(store.updateAccount).not.toHaveBeenCalled();
   });
 });

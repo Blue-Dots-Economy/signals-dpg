@@ -6,19 +6,17 @@
  *
  *   1. here: mint the UUID and create the unverified Keycloak identity
  *   2. Keycloak: prove ownership of the identifier via the OTP flow
- *   3. `provisionUserFromClaims`: create the local `user` mirror on first login
+ *   3. `provisionUserFromClaims`: create the account on first login
  *
- * No local `user` row is written here: until an OTP login succeeds there is no
+ * No account is written here: until an OTP login succeeds there is no
  * proof of ownership, so an abandoned or malicious signup leaves only an
  * unverified Keycloak identity. The optional `domain` and `age` are parked in
  * Redis (signup_extras.ts) for provisioning to apply at first login.
  */
 
 import { randomUUID } from 'node:crypto';
-import { or, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import { db } from '@api/db/postgres/drizzle_config';
-import { user as userTable } from '@api/db/postgres/schema/auth';
+import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { redis } from '@api/db/secondary/redis';
 import { apiConfig, authConfig, keycloakConfig } from '@/config';
 import { stashSignupExtras } from '@/services/auth/signup_extras';
@@ -233,26 +231,20 @@ async function findInRealm(
   ];
 }
 
-/** True when the identifier already belongs to a signals user or realm user. */
+/** True when the identifier already belongs to a signals account or realm user. */
 async function identifierAlreadyKnown(
   client: KeycloakAdminClient,
   email: string | null,
   phoneNumber: string | null
 ): Promise<boolean> {
-  // Already a signals user? Send them to sign in instead of minting a second
-  // identity for the same person.
-  const filters = [
-    email ? eq(userTable.email, email) : undefined,
-    phoneNumber ? eq(userTable.phoneNumber, phoneNumber) : undefined,
-  ].filter((f): f is NonNullable<typeof f> => f !== undefined);
-
-  const [localExisting] = await db
-    .select({ id: userTable.id })
-    .from(userTable)
-    .where(filters.length === 1 ? filters[0] : or(...filters))
-    .limit(1);
-
-  if (localExisting) return true;
+  // Already a signals account? Send them to sign in instead of minting a
+  // second identity for the same person. The store normalises the phone, so
+  // any typed form of a stored number matches.
+  const [byEmail, byPhone] = await Promise.all([
+    email ? findAccountByEmail(email) : null,
+    phoneNumber ? findAccountByPhone(phoneNumber) : null,
+  ]);
+  if (byEmail || byPhone) return true;
 
   // Already in the realm (e.g. an aggregator user, or a previous signup that
   // never completed its first login)? Same answer — never create a duplicate.

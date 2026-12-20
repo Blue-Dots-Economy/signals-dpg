@@ -50,6 +50,7 @@ const CONFLICT_CONSTRAINTS = new Set([
   'contact_phone_hash_unique',
   'contact_email_hash_unique',
   'user_identities_pkey',
+  'users_pkey',
 ]);
 
 const pgErrorSchema = z.object({ code: z.string().optional(), constraint: z.string().optional() });
@@ -94,6 +95,19 @@ export async function findAccountBySubject(subject: string, exec: DbOrTx = db): 
     .where(and(eq(user_identities.provider, IDP_PROVIDER), eq(user_identities.subject, subject)))
     .limit(1);
   return row?.account ?? null;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Any account type, by primary key: the ids `member` and `apikey` hold. An id
+ * that is not a UUID names no account, and is "not found" rather than a query
+ * error on the uuid column.
+ */
+export async function findAccountById(accountId: string, exec: DbOrTx = db): Promise<AccountRow | null> {
+  if (!UUID_RE.test(accountId)) return null;
+  const [row] = await exec.select().from(users).where(eq(users.id, accountId)).limit(1);
+  return row ?? null;
 }
 
 export async function findAccountByPhone(raw: string, exec: DbOrTx = db): Promise<AccountRow | null> {

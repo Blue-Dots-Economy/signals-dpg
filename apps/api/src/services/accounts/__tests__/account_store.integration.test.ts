@@ -6,6 +6,7 @@ import { uuidv7 } from '@api/db/postgres/uuidv7';
 import {
   createAccount,
   findAccountByEmail,
+  findAccountById,
   findAccountByPhone,
   findAccountBySubject,
   readContact,
@@ -153,5 +154,20 @@ describe('account store (integration)', () => {
 
   it("findAccountByPhone returns null for 'not a phone'", async () => {
     expect(await findAccountByPhone('not a phone')).toBeNull();
+  });
+
+  it('findAccountById finds a participant and a service account, and null for an unknown id', async () => {
+    const person = await make();
+    const service = await make({ accountType: 'service', phone: null, name: 'svc' });
+    expect((await findAccountById(person.id))?.accountType).toBe('participant');
+    expect((await findAccountById(service.id))?.accountType).toBe('service');
+    expect(await findAccountById(uuidv7())).toBeNull();
+    expect(await findAccountById('usr_not-a-uuid')).toBeNull();
+  });
+
+  it('maps an existing account id (users_pkey) to IDENTITY_CONFLICT', async () => {
+    const first = await make();
+    const again = await createAccount(input({ id: first.id, subject: `${tag}-other-${n++}` }));
+    expect(again).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
   });
 });
