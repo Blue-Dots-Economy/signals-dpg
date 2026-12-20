@@ -17,11 +17,8 @@ import {
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
 import {
-  claimDomain,
-  domainLockedMessage,
-  readLockedDomains,
-} from './items/single_domain_lock.js';
-import {
+  bindingKey,
+  defaultAggregatorQuery,
   resolveOwnerGateContext,
   type OwnerGateContext,
 } from './aggregator/default_aggregator.js';
@@ -99,9 +96,9 @@ export class ItemServiceError extends Error {
   errorCode: string;
   /**
    * Extra machine-readable fields merged into the route's error body, e.g.
-   * `locked_domain` / `requested_domain` on DOMAIN_LOCKED or `fields` on
-   * INVALID_ITEM_STATE. These are part of the published error contract for
-   * external clients even where the in-repo UI does not read them.
+   * `limit_type` on PROFILE_LIMIT_REACHED or `fields` on INVALID_ITEM_STATE.
+   * These are part of the published error contract for external clients even
+   * where the in-repo UI does not read them.
    */
   details?: Record<string, unknown>;
   constructor(
@@ -206,6 +203,13 @@ export interface CreateItemServiceParams {
   source_id?: string;
   /** `updated_by` identity (`account:<id>` or `service:<client>`) for account columns this create writes. */
   actor: string;
+  /**
+   * The aggregator org creating this profile on the person's behalf. It becomes
+   * the custodian; without one the custodian is the default aggregator of the
+   * profile's own (network, domain), or none. Never the account's onboarding
+   * org, which may have been set for another domain.
+   */
+  acting_aggregator_org_id?: string;
 }
 
 export interface UpdateItemServiceBody {
@@ -390,10 +394,6 @@ async function countProfiles(exec: DbOrTx, scope: ProfileScope, status: SQL): Pr
  * offers. This is safe only because `retired` is terminal (no
  * retire-create-unretire path); revisit if retire becomes reversible. The
  * filter is a denylist so any future lifecycle state still consumes a slot.
- *
- * The single-domain lock (`single_domain_lock.ts`) intentionally does count
- * retired items: it protects the per-account tenancy key, which retire does not
- * reset.
  */
 async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<void> {
   const { total } = await resolveProfileLimits(params.item_network, params.item_domain);
@@ -426,39 +426,6 @@ export async function resolveLiveSlotFree(
   return (await countProfiles(exec, scope, eq(items.lifecycle_status, 'live'))) < live;
 }
 
-/**
- * Single-domain lock on the create path. Enforced here so every create path
- * (including admin api-key callers and `POST /admin/participant`) inherits it.
- * The rule and SQL live in `services/items/single_domain_lock.ts`, shared with
- * `POST /api/v1/user/domains`.
- *
- * Only a mismatch is refused: a first create, a repeat in the same domain, and a
- * backfilled legacy account in either of its domains all pass.
- *
- * @throws ItemServiceError 403 DOMAIN_LOCKED when the account is locked to
- *   another domain. The body carries `locked_domain` / `requested_domain`.
- */
-async function assertSingleDomain(
-  exec: DbOrTx,
-  params: Pick<CreateItemServiceParams, 'created_by' | 'item_domain' | 'actor'>,
-): Promise<void> {
-  if (await claimDomain(exec, params.created_by, params.item_domain, params.actor)) return;
-
-  const allowed = await readLockedDomains(exec, params.created_by);
-
-  // Empty ⇒ the account is missing (`claimDomain` declines for an account that
-  // owns items, so an existing account never lands here empty). Let the items
-  // FK raise that, rather than dressing a missing user up as a domain error.
-  if (allowed.length === 0 || allowed.includes(params.item_domain)) return;
-
-  throw new ItemServiceError(
-    403,
-    'DOMAIN_LOCKED',
-    domainLockedMessage(allowed[0] as string, params.item_domain, 'create items under'),
-    { locked_domain: allowed[0], requested_domain: params.item_domain },
-  );
-}
-
 export async function createItemInternal(
   exec: DbOrTx,
   params: CreateItemServiceParams
@@ -470,10 +437,6 @@ export async function createItemInternal(
     item_type: params.item_type,
     submittedItemState,
   });
-
-  // The domain lock runs before the cap: a wrong domain is the more fundamental
-  // refusal, and a fixed order keeps the two guards' locks acquired consistently.
-  await assertSingleDomain(exec, params);
 
   // Enforced here so every create path (item/create, admin/participant,
   // aggregator bulk + reg-links) inherits the cap atomically.
@@ -530,9 +493,9 @@ export async function createItemInternal(
       item_private_state: encryptedPrivate,
       item_locations: itemLocations,
       created_by: params.created_by,
-      // Read in the insert itself so it sees default-aggregator tagging done
-      // earlier in this transaction.
-      custodian_org_id: sql`(SELECT onboarded_by_org_id FROM users WHERE id = ${params.created_by})`,
+      custodian_org_id:
+        params.acting_aggregator_org_id ??
+        sql`(${defaultAggregatorQuery(bindingKey(params.item_network, params.item_domain))})`,
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
     })

@@ -61,10 +61,9 @@ export const GO_LIVE_GATE_CHECKS: Record<GoLiveGate, (ctx: GoLiveContext) => boo
     if (ctx.currentStatus === 'live') return true;
     if (!ctx.defaultConfigured) return true;
     // `hasOwner` means "has any owning aggregator", not "the one for this
-    // item's domain". These coincide for single-domain accounts, but a legacy
-    // account with items in two domains could pass with the other domain's
-    // owner. No shipped `network.json` enables `owner_required`; resolve this
-    // before one does.
+    // item's domain". An account with profiles in two domains can pass with the
+    // other domain's owner. No shipped `network.json` enables `owner_required`;
+    // resolve this before one does.
     return ctx.hasOwner;
   },
   // An already-live profile keeps its slot, so an edit never demotes it.

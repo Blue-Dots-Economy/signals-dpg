@@ -10,7 +10,7 @@ import { organization } from '@api/db/postgres/schema/auth';
 import { users } from '@api/db/postgres/schema';
 import { claimAppFirstLogin, APP_FIRST_LOGIN_TAG } from '@/services/auth/app_first_login';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
-import { claimDomain, readLockedDomains } from '@/services/items/single_domain_lock';
+import { appendUserDomain } from '@/services/items/single_domain_lock';
 import { deleteAccount, findAccountById, updateAccount } from '../account_store';
 import { seedAccount } from './seed_account';
 
@@ -85,20 +85,23 @@ describe('account columns on users (integration)', () => {
     expect(again?.version).toBe(after?.version);
   });
 
-  it('claimDomain records the domain once and bumps the version', async () => {
+  it('appendUserDomain adds each domain once and bumps the version per change', async () => {
     const id = await account();
     const before = await findAccountById(id);
 
-    expect(await claimDomain(db, id, 'seeker', `account:${id}`)).toBe(true);
+    expect(await appendUserDomain(db, id, 'seeker', `account:${id}`)).toEqual(['seeker']);
     const after = await findAccountById(id);
-    expect(after?.domains).toEqual(['seeker']);
     expect(after?.updatedBy).toBe(`account:${id}`);
     expect(after?.version).toBe((before?.version ?? 0) + 1);
 
-    expect(await claimDomain(db, id, 'provider', `account:${id}`)).toBe(false);
-    expect(await readLockedDomains(db, id)).toEqual(['seeker']);
+    expect(await appendUserDomain(db, id, 'provider', `account:${id}`)).toEqual(['seeker', 'provider']);
+    expect(await appendUserDomain(db, id, 'seeker', `account:${id}`)).toEqual(['seeker', 'provider']);
     const [row] = await db.select({ version: users.version }).from(users).where(eq(users.id, id));
-    expect(row?.version).toBe(after?.version);
+    expect(row?.version).toBe((after?.version ?? 0) + 1);
+  });
+
+  it('appendUserDomain returns null for a missing account', async () => {
+    expect(await appendUserDomain(db, randomUUID(), 'seeker', 'service:integration-test')).toBeNull();
   });
 
   // `items.created_by` is text while `users.id` is uuid: these run the real joins.

@@ -50,10 +50,10 @@ export const organization = pgTable('organization', {
     'organization_type_allowed',
     sql`${table.type} IS NULL OR ${table.type} IN ('aggregator', 'network_service')`,
   ),
-  // Several orgs may hold defaults, one per binding. That is safe because the
-  // single-domain lock (`claimDomain`, `services/items/single_domain_lock.ts`)
-  // keeps each account, whose `onboarded_by_org_id` grants PII-decrypt rights,
-  // to one domain. Per-binding exclusivity is enforced by the
+  // Several orgs may hold defaults, one per binding. That is safe because PII
+  // access follows each profile's custodian (`items.custodian_org_id`), set to
+  // the default of that profile's own binding, not the account's onboarding
+  // org. Per-binding exclusivity is enforced by the
   // `organization_default_binding_exclusive` trigger (migration 0014), since
   // Postgres cannot unique-index an array element.
 ]);

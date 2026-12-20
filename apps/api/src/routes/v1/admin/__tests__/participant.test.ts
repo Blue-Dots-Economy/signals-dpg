@@ -633,11 +633,8 @@ describe('POST /admin/participant', () => {
     expect(dbState.userInserts[0]).toMatchObject({
       onboardedByOrgId: 'org_agg_1',
       onboardedVia: 'bulk',
-      // This API never wrote `user.domains`, which left every participant it
-      // onboarded permanently exempt from the single-domain lock (empty reads
-      // as "not decided yet") and made GET /api/v1/user/domains return [] for
-      // them in the UI. Recorded here, on the account-only path too, since the
-      // caller states the domain.
+      // Recorded so GET /api/v1/user/domains returns the domain for them in
+      // the UI, on the account-only path too, since the caller states it.
       domains: ['seeker'],
     });
     expect(dbState.userInserts[0]).not.toHaveProperty('termsAccepted');

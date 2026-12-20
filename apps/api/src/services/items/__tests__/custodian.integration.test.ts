@@ -1,5 +1,7 @@
 /**
  * #1045 — every profile stores its custodian org, and metrics count by it.
+ * #1062 — the custodian is resolved per profile, so one person may hold
+ * profiles in several domains under different custodians.
  *
  * Run:
  *   docker compose up -d db redis
@@ -18,7 +20,10 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '@/routes/v1/__tests__/integration_helpers';
-import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
+import {
+  resolveDefaultAggregator,
+  tagUserWithDefaultAggregator,
+} from '@/services/aggregator/default_aggregator';
 import { deleteAccount, findAccountById, updateAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { recompute_aggregator_domain_metrics } from '@/services/metrics/recompute';
@@ -32,15 +37,28 @@ const run = randomUUID().slice(0, 8);
 const accountIds: string[] = [];
 const orgIds: string[] = [];
 let primary: ResolvedBinding;
+/** Default aggregator of `ownBinding`, the person's other domain. */
 let defaultOrg: string;
+/** Default aggregator of the served `primary` binding, where profiles are created. */
+let primaryDefault: string;
+/** Whether this suite nominated `primaryDefault`, and so may withdraw it. */
+let ownsPrimaryDefault = false;
 
 // A binding no other test nominates: a binding may have only one default.
+// Not served, so its profiles are inserted raw.
 const ownBinding = { network: `net_${run}`, domain: `dom_${run}` };
+const primaryKey = () => `${primary.network}/${primary.domain}`;
+
+const setPrimaryNominated = (on: boolean) =>
+  db
+    .update(organization)
+    .set({ defaultForBindings: on ? [primaryKey()] : [] })
+    .where(eq(organization.id, primaryDefault));
 
 const seedOrg = async (defaultForBindings: string[] = []): Promise<string> => {
   const id = `org_${randomUUID()}`;
   await db.insert(organization).values({
-    metadata: JSON.stringify({ domains: [ownBinding.domain] }),
+    metadata: JSON.stringify({ domains: [ownBinding.domain, primary.domain] }),
     id,
     name: `custodian org ${run} ${orgIds.length}`,
     slug: `custodian-${run}-${orgIds.length}`,
@@ -62,12 +80,15 @@ const seedOwner = async (onboardedByOrgId?: string): Promise<string> => {
   return id;
 };
 
-const tagOwner = (exec: DbOrTx, owner: string) =>
-  tagUserWithDefaultAggregator(exec, owner, ownBinding.network, ownBinding.domain, `account:${owner}`);
+const tagOwner = (exec: DbOrTx, owner: string, binding: { network: string; domain: string }) =>
+  tagUserWithDefaultAggregator(exec, owner, binding.network, binding.domain, `account:${owner}`);
 
-const createProfile = (owner: string, tagFirst: boolean) =>
+const createProfile = (
+  owner: string,
+  opts: { tagFirst?: boolean; actingAggregatorOrgId?: string } = {},
+) =>
   db.transaction(async (tx) => {
-    if (tagFirst) await tagOwner(tx, owner);
+    if (opts.tagFirst) await tagOwner(tx, owner, primary);
     return createItemInternal(tx, {
       item_network: primary.network,
       item_domain: primary.domain,
@@ -75,13 +96,18 @@ const createProfile = (owner: string, tagFirst: boolean) =>
       item_state: generateMinimalItemState(primary.schema),
       created_by: owner,
       actor: `account:${owner}`,
+      acting_aggregator_org_id: opts.actingAggregatorOrgId,
     });
   });
 
-const insertRawItem = async (owner: string, custodian: string | null): Promise<string> => {
+const insertRawItem = async (
+  owner: string,
+  custodian: string | null,
+  binding: { network: string; domain: string } = primary,
+): Promise<string> => {
   const inserted = await db.execute<{ item_id: string }>(sql`
     INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, custodian_org_id, lifecycle_status)
-    VALUES (${primary.network}, ${primary.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${owner}, ${custodian}, 'live')
+    VALUES (${binding.network}, ${binding.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${owner}, ${custodian}, 'live')
     RETURNING item_id
   `);
   const itemId = inserted.rows[0]?.item_id;
@@ -101,7 +127,15 @@ describeIf('profile custodian (integration)', () => {
   beforeAll(async () => {
     ({ primary } = await resolveBindings());
     await ensureItemPartition(db, primary.network, primary.domain);
+    await ensureItemPartition(db, ownBinding.network, ownBinding.domain);
     defaultOrg = await seedOrg([`${ownBinding.network}/${ownBinding.domain}`]);
+    const existing = await resolveDefaultAggregator(db, primary.network, primary.domain);
+    if (existing.org_id) {
+      primaryDefault = existing.org_id;
+    } else {
+      primaryDefault = await seedOrg([primaryKey()]);
+      ownsPrimaryDefault = true;
+    }
   });
 
   afterAll(async () => {
@@ -113,32 +147,67 @@ describeIf('profile custodian (integration)', () => {
     for (const id of orgIds) await db.delete(organization).where(eq(organization.id, id));
   });
 
-  it('an account onboarded by an org gets that org as custodian on create', async () => {
-    const orgId = await seedOrg();
-    const owner = await seedOwner(orgId);
+  it('an aggregator creating on the person\'s behalf becomes the custodian; the onboarding org stays', async () => {
+    const onboardingOrg = await seedOrg();
+    const actingOrg = await seedOrg();
+    const owner = await seedOwner(onboardingOrg);
 
-    const { itemId: item_id } = await createProfile(owner, false);
+    const { itemId } = await createProfile(owner, { actingAggregatorOrgId: actingOrg });
 
-    expect(await custodianOf(item_id)).toBe(orgId);
+    expect(await custodianOf(itemId)).toBe(actingOrg);
+    expect((await findAccountById(owner))?.onboardedByOrgId).toBe(onboardingOrg);
+  });
+
+  it("without an acting aggregator the custodian is the profile's own domain default, not the onboarding org", async () => {
+    const owner = await seedOwner();
+    // A profile in another domain, under that domain's default.
+    await tagOwner(db, owner, ownBinding);
+    const otherItem = await insertRawItem(owner, defaultOrg, ownBinding);
+    expect((await findAccountById(owner))?.onboardedByOrgId).toBe(defaultOrg);
+
+    const { itemId } = await createProfile(owner);
+
+    expect(await custodianOf(itemId)).toBe(primaryDefault);
+    expect(await custodianOf(otherItem)).toBe(defaultOrg);
+    expect((await findAccountById(owner))?.onboardedByOrgId).toBe(defaultOrg);
   });
 
   it('self sign-up with a default aggregator: custodian is the org tagging just set', async () => {
     const owner = await seedOwner();
 
-    const { itemId: item_id } = await createProfile(owner, true);
+    const { itemId: item_id } = await createProfile(owner, { tagFirst: true });
 
-    expect((await findAccountById(owner))?.onboardedByOrgId).toBe(defaultOrg);
-    expect(await custodianOf(item_id)).toBe(defaultOrg);
+    expect((await findAccountById(owner))?.onboardedByOrgId).toBe(primaryDefault);
+    expect(await custodianOf(item_id)).toBe(primaryDefault);
   });
 
-  it('self sign-up without a default aggregator: no custodian, filled in when the account is tagged later', async () => {
+  it('self sign-up without a default aggregator: no custodian, filled in when the account is tagged later', async (ctx) => {
+    if (!ownsPrimaryDefault) ctx.skip();
     const owner = await seedOwner();
-    const { itemId: item_id } = await createProfile(owner, false);
-    expect(await custodianOf(item_id)).toBeNull();
+    await setPrimaryNominated(false);
+    try {
+      const { itemId: item_id } = await createProfile(owner);
+      expect(await custodianOf(item_id)).toBeNull();
 
-    const { tagged } = await tagOwner(db, owner);
+      await setPrimaryNominated(true);
+      const { tagged } = await tagOwner(db, owner, primary);
+      expect(tagged).toBe(true);
+      expect(await custodianOf(item_id)).toBe(primaryDefault);
+    } finally {
+      await setPrimaryNominated(true);
+    }
+  });
+
+  it("tagging for one domain never fills the custodian of the person's profiles in another", async () => {
+    const owner = await seedOwner();
+    const otherDomainItem = await insertRawItem(owner, null, ownBinding);
+    const sameDomainItem = await insertRawItem(owner, null);
+
+    const { tagged } = await tagOwner(db, owner, primary);
+
     expect(tagged).toBe(true);
-    expect(await custodianOf(item_id)).toBe(defaultOrg);
+    expect(await custodianOf(sameDomainItem)).toBe(primaryDefault);
+    expect(await custodianOf(otherDomainItem)).toBeNull();
   });
 
   it('the migration backfill copies the owner onboarding org onto a pre-migration row', async () => {

@@ -127,8 +127,8 @@ function mapCreateItemError(
   }
   if (err instanceof ItemServiceError) {
     // `details` carries a published error shape's extra fields (e.g.
-    // DOMAIN_LOCKED's `locked_domain` / `requested_domain`). Spread first so it
-    // cannot override the error code or message.
+    // PROFILE_LIMIT_REACHED's `limit_type`). Spread first so it cannot override
+    // the error code or message.
     return {
       status: err.statusCode,
       body: { ...err.details, error: err.errorCode, message: err.message },
