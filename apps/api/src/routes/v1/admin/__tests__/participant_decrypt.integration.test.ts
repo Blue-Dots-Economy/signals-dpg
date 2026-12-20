@@ -21,7 +21,7 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql as rawSql } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { encryptPiiBlob, getPiiKey } from '@dpg/auth';
 import { resolveBindings, generateMinimalItemState, type ResolvedBinding } from '../../__tests__/integration_helpers';
@@ -346,5 +346,103 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
     } finally {
       await moveCustodian({ ...key, to_org_id: agg_a.org_id });
     }
+  });
+
+  // #1048 N-1: a custodian that did not onboard the account may change the held
+  // profile only, never account-level state (age, user-level consent).
+  describe('custodian that is not the onboarding org', () => {
+    const update = (v: typeof agg_a, extra: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/participant',
+        headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id, 'content-type': 'application/json' },
+        payload: {
+          email: `participant-${ts}@a.test`,
+          name: 'Velu Murugan',
+          channel: 'bulk',
+          network: primary.network,
+          domain: primary.domain,
+          item_type: primary.item_type,
+          item_id,
+          ...extra,
+        },
+      });
+    const key = () => ({ item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_id });
+
+    let otherDraft = '';
+    const consentCount = async () => {
+      const r = await db.execute<{ n: number }>(
+        rawSql`SELECT COUNT(*)::int AS n FROM consent_record WHERE user_id = ${participant_user_id}`,
+      );
+      return r.rows[0]?.n ?? -1;
+    };
+    const statusOf = async (id: string) => {
+      const r = await db.execute<{ s: string }>(rawSql`SELECT lifecycle_status AS s FROM items WHERE item_id = ${id}`);
+      return r.rows[0]?.s;
+    };
+
+    beforeAll(async () => {
+      // Another of the person's profiles, still a draft, held by A.
+      const r = await db.execute<{ item_id: string }>(rawSql`
+        INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, custodian_org_id, lifecycle_status, item_state)
+        VALUES (${primary.network}, ${primary.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${participant_user_id}, ${agg_a.org_id}, 'draft', ${JSON.stringify(generateMinimalItemState(primary.schema))}::jsonb)
+        RETURNING item_id`);
+      otherDraft = r.rows[0]?.item_id ?? '';
+      extra_item_ids.push(otherDraft);
+      const { moveCustodian } = await import('@/services/items/move_custodian');
+      await moveCustodian({ ...key(), to_org_id: agg_b.org_id });
+    });
+
+    afterAll(async () => {
+      const { moveCustodian } = await import('@/services/items/move_custodian');
+      await moveCustodian({ ...key(), to_org_id: agg_a.org_id });
+    });
+
+    it('refuses age with 403, leaving the account and the other drafts unchanged', async () => {
+      const before = (await store.findAccountById(participant_user_id))?.age ?? null;
+      const res = await update(agg_b, { age: 41 });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('ACCOUNT_NOT_OWNED_BY_ORG');
+      expect((await store.findAccountById(participant_user_id))?.age ?? null).toBe(before);
+      expect(await statusOf(otherDraft)).toBe('draft');
+    });
+
+    it('refuses user-level consent with 403 and records nothing', async () => {
+      const before = await consentCount();
+      const res = await update(agg_b, {
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+        ],
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('ACCOUNT_NOT_OWNED_BY_ORG');
+      expect(await consentCount()).toBe(before);
+    });
+
+    it('allows an item-only update of the held profile', async () => {
+      const res = await update(agg_b, { source_id: `src-${ts}` });
+      expect(res.statusCode).toBe(200);
+    });
+  });
+
+  it('the onboarding org may still set age through an update of a profile it holds', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+      payload: {
+        email: `participant-${ts}@a.test`,
+        name: 'Velu Murugan',
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_id,
+        age: 33,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await store.findAccountById(participant_user_id))?.age).toBe(33);
   });
 });

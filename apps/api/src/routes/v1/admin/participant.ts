@@ -25,6 +25,7 @@ import {
 import { resolve_upsert_action } from './_resolve_upsert_action.js';
 import { custodianScopeFor, isCustodianOfProfile, readItemsForUser } from './_participant_items.js';
 import {
+  acceptsUserLevelConsent,
   recordParticipantConsent,
   promoteEligibleDraftsForUser,
 } from '@/services/participant_consent';
@@ -795,6 +796,19 @@ async function handleUpdateItem(
     return reply.code(403).send({
       error: 'ITEM_NOT_OWNED_BY_USER',
       message: 'item_id does not belong to the resolved user',
+    });
+  }
+  // A custodian that did not onboard the account holds this profile only: the
+  // account's age (which also promotes the person's other drafts) and its
+  // user-level consent stay with the onboarding org.
+  if (
+    custodianOrgId !== undefined &&
+    existing.onboardedByOrgId !== custodianOrgId &&
+    (body.age != null || acceptsUserLevelConsent(body.compliance))
+  ) {
+    return reply.code(403).send({
+      error: 'ACCOUNT_NOT_OWNED_BY_ORG',
+      message: 'age and user-level consent can only be set by the organisation that onboarded this person',
     });
   }
   const namedItem: ItemEventKey = {

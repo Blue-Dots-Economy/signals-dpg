@@ -20,7 +20,7 @@ vi.mock('@api/db/postgres/schema', () => ({
 }));
 vi.mock('@dpg/database', () => ({ items: { __table: 'items' } }));
 
-import { recordParticipantConsent } from '@/services/participant_consent';
+import { acceptsUserLevelConsent, recordParticipantConsent } from '@/services/participant_consent';
 
 // helper to build a tx whose select().from().where().orderBy() resolves to `draftRows`
 function makeSelectTx(draftRows: Array<Record<string, unknown>>) {
@@ -306,5 +306,14 @@ describe('recordParticipantConsent', () => {
     expect(tx.orderBy.mock.calls[0]).toHaveLength(2); // created_at DESC, item_id DESC
     expect(res.promoted.map((k) => k.item_id)).toEqual(['newest']);
     expect(res.blockedItemIds).toEqual(['older']);
+  });
+});
+
+describe('acceptsUserLevelConsent', () => {
+  it('is true only for an accepted user-level key', () => {
+    expect(acceptsUserLevelConsent(undefined)).toBe(false);
+    expect(acceptsUserLevelConsent([{ key: 'profile_creation', value: true }])).toBe(false);
+    expect(acceptsUserLevelConsent([{ key: 'user_terms', value: false }])).toBe(false);
+    expect(acceptsUserLevelConsent([{ key: 'user_privacy', value: true }])).toBe(true);
   });
 });
