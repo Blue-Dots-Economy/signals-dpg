@@ -31,6 +31,7 @@ type Req = FastifyRequest<{ Body: ProfileConsentAcceptBody }>;
 export const accept_profile_consent: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/profile-accept',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {

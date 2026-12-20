@@ -17,6 +17,7 @@ type Req = FastifyRequest<{ Body: ConsentAcceptBody }>;
 export const accept_consent: FastifyPluginAsyncZod = (fastify) => {
   fastify.route({
     url: '/accept',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {

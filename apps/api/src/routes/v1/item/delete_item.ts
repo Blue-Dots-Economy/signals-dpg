@@ -17,6 +17,7 @@ export const delete_item: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     method: 'DELETE',
     url: '/:itemId',
+    config: { rbac: { access: 'signed_in' } },
     preHandler: auth_middleware_if_enabled,
     schema: {
       tags: ['item'],

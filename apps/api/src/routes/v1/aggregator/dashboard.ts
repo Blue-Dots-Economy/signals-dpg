@@ -67,6 +67,7 @@ export const aggregator_dashboard: FastifyPluginAsync = async (app) => {
   app.route({
     method: 'GET',
     url: '/dashboard',
+    config: { rbac: { capability: 'profiles.view' } },
     schema: {
       tags: ['aggregator'],
       querystring: DashboardRequestQuery,

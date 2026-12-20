@@ -15,6 +15,7 @@ type Req = FastifyRequest<{ Querystring: { network: string } }>;
 export const get_consent_status: FastifyPluginAsyncZod = (fastify) => {
   fastify.route({
     url: '/status',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: {

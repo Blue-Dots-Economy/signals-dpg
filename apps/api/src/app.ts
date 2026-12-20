@@ -26,6 +26,7 @@ import {
 } from '@dpg/config';
 import v1_routes from '@/routes/v1/v1_routes';
 import { EXPORT_EXPOSED_HEADERS } from '@/services/action_export/headers';
+import { registerRouteAccess } from '@/plugins/route_access';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
@@ -147,6 +148,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     // absent, and logs it as `reqId` (see @/request_id).
     ...requestIdOptions,
   });
+
+  // Every route must declare who may call it (config.rbac); see plugins/route_access.
+  registerRouteAccess(app);
 
   registerRequestIdEcho(app);
 
@@ -367,6 +371,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.withTypeProvider<ZodTypeProvider>().route({
     method: 'GET',
     url: '/',
+    config: { rbac: { access: 'public' } },
     handler: (_, res) => {
       res.send({
         service: instance.INSTANCE_NAME,

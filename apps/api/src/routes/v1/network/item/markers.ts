@@ -27,6 +27,7 @@ type FetchMarkersLocalRequest = FastifyRequest<{
 export const markers: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/item/markers',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     schema: {
       tags: ['network'],
@@ -49,6 +50,7 @@ export const markers: FastifyPluginAsyncZod = async function (fastify) {
 
   fastify.route({
     url: '/item/markers_local',
+    config: { rbac: { access: 'peer' } },
     method: 'POST',
     preHandler: peer_instance_guard,
     schema: {

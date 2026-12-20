@@ -49,6 +49,7 @@ class ConsentWriteError extends Error {}
 export const update_action_status: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/update-status',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {

@@ -34,6 +34,7 @@ const PRECHECK_MAX_PER_WINDOW = 20;
 export const u18_precheck: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/u18-precheck',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['auth'],

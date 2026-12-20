@@ -53,6 +53,7 @@ type GetParticipantRequestType = FastifyRequest<{ Querystring: GetParticipantQue
 export const participant_read: FastifyPluginAsync = async (app) => {
   app.route({
     url: '/participant',
+    config: { rbac: { capability: 'profiles.view' } },
     method: 'GET',
     schema: {
       tags: ['admin'],

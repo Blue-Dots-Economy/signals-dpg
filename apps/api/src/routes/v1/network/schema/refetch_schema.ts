@@ -15,6 +15,7 @@ export const refetch_schema: FastifyPluginAsyncZod =
   async function (fastify) {
     fastify.route({
       url: '/refetch_schemas',
+      config: { rbac: { capability: 'network.administer' } },
       method: 'POST',
       // A service operation, not a participant action: otherwise any
       // participant could trigger repeated outbound schema re-fetches

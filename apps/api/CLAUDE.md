@@ -16,6 +16,8 @@ There is no single auth default a new route inherits. Three patterns coexist in 
 
 **Rule of thumb:** before adding a route, check whether its group file has an `addHook`. If not, you own setting `preHandler` on every route you add.
 
+**Every route also declares who may call it** in `config.rbac` (`src/plugins/route_access.ts`): `{ access: 'public' | 'peer' | 'signed_in' | 'service' }` or `{ capability: <name> }` for a caller acting for an org. The app refuses to start if a route has none or names an unknown capability. The declaration states the rule; the preHandlers above still enforce it until the OPA check lands, so set both and keep them in agreement. Plugin routes (`/api/reference`, CORS preflight) are exempt.
+
 ## Two config-cache patterns, don't conflate them
 
 - **In-memory singleton promise** (`network_configs.ts`, `consent_configs.ts`): a module-level `let xPromise: Promise<...> | null = null`, populated on first call, reused after. No TTL, no invalidation path other than process restart.

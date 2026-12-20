@@ -38,6 +38,7 @@ const CONSENT_RL_MAX_PER_WINDOW = 30;
 export const get_consent_status_by_identifier: FastifyPluginAsyncZod = (fastify) => {
   fastify.route({
     url: '/status-by-identifier',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     schema: {
       tags: ['consent'],

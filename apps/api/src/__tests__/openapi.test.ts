@@ -32,7 +32,7 @@ describe('buildApp wiring', () => {
     // the wire string this survives verbatim; if it were re-serialized it would
     // come back normalised.
     const payload = '{"a":1,   "b":2}';
-    app.post('/__rawbody_probe', async (request) => ({
+    app.post('/__rawbody_probe', { config: { rbac: { access: 'public' } } }, async (request) => ({
       raw: (request as { rawBody?: string }).rawBody ?? null,
     }));
     await app.ready();

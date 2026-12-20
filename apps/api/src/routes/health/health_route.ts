@@ -46,6 +46,7 @@ const health_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/health/live',
+    config: { rbac: { access: 'public' } },
     schema: { tags: ['health'], response: { 200: LiveResponse } },
     handler: async () => ({ status: 'ok' as const }),
   });
@@ -53,6 +54,7 @@ const health_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/health/ready',
+    config: { rbac: { access: 'public' } },
     schema: { tags: ['health'], response: { 200: ReadyResponse, 503: NotReadyResponse } },
     handler: async (_request: FastifyRequest, reply: FastifyReply) => {
       const [postgres, redisStatus] = await Promise.all([

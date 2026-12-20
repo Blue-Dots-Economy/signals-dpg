@@ -11,6 +11,7 @@ type Req = FastifyRequest<{ Body: U18DobBody }>;
 export const u18_dob: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/u18/dob',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: { tags: ['consent'], body: U18DobBodySchema, response: { 200: U18DobResponseSchema } },

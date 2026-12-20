@@ -21,6 +21,7 @@ const ErrorResponse = z.object({
 export const geo_resolve: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/resolve',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware,
     schema: {

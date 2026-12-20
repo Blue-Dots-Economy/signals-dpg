@@ -24,6 +24,7 @@ type Req = FastifyRequest<{ Querystring: U18StatusQuery }>;
 export const u18_status: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/u18/status',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: {

@@ -47,6 +47,7 @@ class ConsentWriteError extends Error {}
 export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, done) {
   fastify.route({
     url: '/create',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {

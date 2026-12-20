@@ -26,6 +26,7 @@ type Req = FastifyRequest<{ Body: U18GuardianBody }>;
 export const u18_guardian: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/u18/guardian',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: { tags: ['consent'], body: U18GuardianBodySchema, response: { 200: U18GuardianResponseSchema } },

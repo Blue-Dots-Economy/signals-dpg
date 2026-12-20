@@ -255,6 +255,7 @@ function mapNativeItemToDiscoverItem(item: NativeItem) {
 export const discover: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/item/discover',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['network'],

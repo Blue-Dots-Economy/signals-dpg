@@ -21,6 +21,7 @@ export const calculate_match_score: FastifyPluginAsyncZod = async function (
 ) {
   fastify.route({
     url: '/calculate',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {

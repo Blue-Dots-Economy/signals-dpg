@@ -42,6 +42,7 @@ const ErrorResponse = z.object({
 export const auth_me: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
     url: '/me',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: {
