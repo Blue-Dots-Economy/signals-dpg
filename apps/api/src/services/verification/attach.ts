@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import z, { compareCodeUnits } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -102,7 +102,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       sourceId: items.source_id,
     })
     .from(items)
-    .innerJoin(users, eq(users.id, items.created_by))
+    .innerJoin(users, sql`${users.id}::text = ${items.created_by}`)
     .where(and(inArray(items.item_network, servedNetworks()), eq(items.item_id, input.itemId)))
     .limit(1);
   if (!item) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');

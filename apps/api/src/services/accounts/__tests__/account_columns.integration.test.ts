@@ -1,13 +1,17 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
+import { ensureItemPartition } from '@dpg/database';
+import { resolveBindings } from '@/routes/v1/__tests__/integration_helpers';
+import { attachVerification } from '@/services/verification/attach';
+import { recompute_aggregator_domain_metrics } from '@/services/metrics/recompute';
 import { organization } from '@api/db/postgres/schema/auth';
 import { users } from '@api/db/postgres/schema';
 import { claimAppFirstLogin, APP_FIRST_LOGIN_TAG } from '@/services/auth/app_first_login';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
 import { claimDomain, readLockedDomains } from '@/services/items/single_domain_lock';
-import { deleteAccount, findAccountById } from '../account_store';
+import { deleteAccount, findAccountById, updateAccount } from '../account_store';
 import { seedAccount } from './seed_account';
 
 const run = randomUUID().slice(0, 8);
@@ -90,5 +94,52 @@ describe('account columns on users (integration)', () => {
     expect(await readLockedDomains(db, id)).toEqual(['seeker']);
     const [row] = await db.select({ version: users.version }).from(users).where(eq(users.id, id));
     expect(row?.version).toBe(after?.version);
+  });
+
+  // `items.created_by` is text while `users.id` is uuid: these run the real joins.
+  describe('joins between users and items.created_by', () => {
+    const seedOwnedItem = async (): Promise<{ orgId: string; ownerId: string; itemId: string; network: string; domain: string }> => {
+      const { primary } = await resolveBindings();
+      const orgId = `org_${randomUUID()}`;
+      await db.insert(organization).values({
+        id: orgId,
+        name: `join org ${run}`,
+        slug: `join-org-${run}-${orgIds.length}`,
+        createdAt: new Date(),
+        type: 'aggregator',
+      });
+      orgIds.push(orgId);
+      const ownerId = await account();
+      await updateAccount(ownerId, { onboardedByOrgId: orgId }, 'service:integration-test');
+      await ensureItemPartition(db, primary.network, primary.domain);
+      const inserted = await db.execute(sql`
+        INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, lifecycle_status)
+        VALUES (${primary.network}, ${primary.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${ownerId}, 'live')
+        RETURNING item_id
+      `);
+      const itemId = String(inserted.rows[0]?.item_id);
+      return { orgId, ownerId, itemId, network: primary.network, domain: primary.domain };
+    };
+
+    it('metrics recompute finds an item through its owner account', async () => {
+      const seeded = await seedOwnedItem();
+      const result = await recompute_aggregator_domain_metrics(seeded.orgId, seeded.domain);
+      expect(result.processed).toBe(1);
+      await db.execute(sql`DELETE FROM item_metrics WHERE item_id = ${seeded.itemId}`);
+    });
+
+    it('verification attach resolves the item owner instead of failing on the join', async () => {
+      const seeded = await seedOwnedItem();
+      const outcome = await attachVerification({
+        actingOrgId: seeded.orgId,
+        itemId: seeded.itemId,
+        source: 'individual',
+        uploadId: null,
+        signedRecord: {},
+      });
+      // The profile is found and owned by the acting org; the empty record is what is refused.
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) expect(['INVALID_RECORD', 'VERIFICATION_NOT_ENABLED']).toContain(outcome.error);
+    });
   });
 });
