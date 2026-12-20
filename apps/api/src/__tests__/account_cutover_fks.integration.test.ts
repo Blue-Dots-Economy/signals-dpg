@@ -8,8 +8,14 @@ const by = { createdBy: 'service:test', updatedBy: 'service:test' };
 const network = `fknet${Date.now()}`;
 const domain = 'fkdomain';
 const userIds: string[] = [];
+const memberIds: string[] = [];
+const apikeyIds: string[] = [];
+const orgIds: string[] = [];
 
 afterAll(async () => {
+  if (apikeyIds.length) await db.execute(sql`DELETE FROM apikey WHERE id IN (${sql.join(apikeyIds.map((i) => sql`${i}`), sql`, `)})`);
+  if (memberIds.length) await db.execute(sql`DELETE FROM member WHERE id IN (${sql.join(memberIds.map((i) => sql`${i}`), sql`, `)})`);
+  if (orgIds.length) await db.execute(sql`DELETE FROM organization WHERE id IN (${sql.join(orgIds.map((i) => sql`${i}`), sql`, `)})`);
   await db.execute(sql`DELETE FROM item_actions WHERE partition_network = ${network}`);
   await db.execute(sql`DELETE FROM items WHERE item_network = ${network}`);
   if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
@@ -58,6 +64,43 @@ describe('item creator columns (integration)', () => {
         AND (conrelid::regclass::text ~ '^(items|item_actions)$'
              OR conrelid IN (SELECT inhrelid FROM pg_inherits
                              WHERE inhparent IN ('items'::regclass, 'item_actions'::regclass)))
+    `);
+    expect(res.rows).toEqual([]);
+  });
+});
+
+describe('member and apikey user columns (integration)', () => {
+  it('accepts member and apikey rows for an account that exists only in users', async () => {
+    const [acct] = await db.insert(users).values({ ...by, accountType: 'service' }).returning();
+    if (!acct) throw new Error('insert returned no row');
+    userIds.push(acct.id);
+    const tag = `fk${Date.now()}`;
+    memberIds.push(`m-${tag}`);
+    apikeyIds.push(`k-${tag}`);
+    await db.execute(sql`
+      INSERT INTO organization (id, name, slug, created_at)
+      VALUES (${`o-${tag}`}, 'fk org', ${`o-${tag}`}, now())
+    `);
+    orgIds.push(`o-${tag}`);
+    await db.execute(sql`
+      INSERT INTO member (id, organization_id, user_id, created_at)
+      VALUES (${`m-${tag}`}, ${`o-${tag}`}, ${acct.id}, now())
+    `);
+    await db.execute(sql`
+      INSERT INTO apikey (id, reference_id, key, user_id, created_at, updated_at)
+      VALUES (${`k-${tag}`}, ${acct.id}, ${`hash-${tag}`}, ${acct.id}, now(), now())
+    `);
+    const m = await db.execute(sql`SELECT 1 FROM member WHERE user_id = ${acct.id}`);
+    const k = await db.execute(sql`SELECT 1 FROM apikey WHERE user_id = ${acct.id}`);
+    expect(m.rows).toHaveLength(1);
+    expect(k.rows).toHaveLength(1);
+  });
+
+  it('has no foreign key from member or apikey to user', async () => {
+    const res = await db.execute(sql`
+      SELECT conrelid::regclass::text AS tbl, conname FROM pg_constraint
+      WHERE contype = 'f' AND confrelid = '"user"'::regclass
+        AND conrelid IN ('member'::regclass, 'apikey'::regclass)
     `);
     expect(res.rows).toEqual([]);
   });

@@ -89,10 +89,8 @@
     }
   },
   "baseline": [
-    "fk_without_index:apikey.user_id",
     "fk_without_index:item_actions.performed_by_org_id",
     "fk_without_index:member.organization_id",
-    "fk_without_index:member.user_id",
     "missing_column:aggregator_default_audit.created_at",
     "missing_column:apikey.created_by",
     "missing_column:apikey.updated_by",
