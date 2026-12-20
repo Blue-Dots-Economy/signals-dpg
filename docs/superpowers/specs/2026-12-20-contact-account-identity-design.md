@@ -57,16 +57,14 @@ Primary key (`provider`, `subject`): a sign-in identity belongs to one account. 
 
 ## How requests find the account
 
-A token's `sub` resolves through `user_identities` to `users.id`. The backfill writes one `keycloak` identity per existing user, with `subject` set to today's `user.id` (which is the Keycloak `sub`). So no Keycloak attribute or claim has to change for participants; services that sent the old id must switch to the new one.
+A token's `sub` resolves through `user_identities` to `users.id`. The migrate step writes one `keycloak` identity per existing user, with `subject` set to today's `user.id` (which is the Keycloak `sub`). So no Keycloak attribute or claim has to change for participants; services that sent the old id must switch to the new one.
 
 ## Order of work
 
-1. **#1042 (this):** add the three tables, the hash/encrypt helpers and their tests. Nothing reads them yet.
-2. **adhoc-scripts#39:** backfill contacts, accounts and identities per instance.
-3. **#1043 + #1080, one release:** switch every read and write from `user` to the new tables, including the columns that hold user ids. Detail below.
-4. **#1044:** drop the old `user_id` columns and the `user` table, after every instance passes in the test cluster.
+1. **#1042:** add the three tables, the hash/encrypt helpers and their tests.
+2. **#1043 + #1080 + #1044, one release:** switch every read and write from `user` to the new tables, copy the accounts in the deploy, change the account-id columns to `uuid` with foreign keys, and drop `user`. Detail below.
 
-## #1043 + #1080: one hard cut-over
+## #1043 + #1080 + #1044: one hard cut-over
 
 There is no period where both tables are kept up to date. One release stops using `user` entirely, so everything that reads or writes `user` moves at once:
 
@@ -78,29 +76,41 @@ There is no period where both tables are kept up to date. One release stops usin
 
 **Ids are kept (decided 2026-12-20).** An existing person's `users.id` is their current `user.id`, which is already a UUID (better-auth used `randomUUID`; Keycloak ids are UUIDs) and their Keycloak `sub`, so `request.user.id` and every stored owner id keep their values. Service accounts are the exception: their ids are `usr_<uuid>`, and their `users.id` is the UUID after the prefix. Only the rows holding a service id change. New accounts get uuid v7, and a new person's Keycloak id is set to it, as `/admin/participant` does today.
 
-**The four foreign keys to `user` are dropped in this release and come back with #1044:** `items.created_by`, `item_actions.performed_by_service_user_id`, `member.user_id` and `apikey.user_id`. A new account has no `user` row, so those keys must go at the cut. `member` and `apikey` stay until #1051, which waits on every caller using tokens (#1049 phase B, #419, signals-search's key check) and on the acting org coming from the token (#1052, #1054). They cannot simply be re-pointed: the migration runs before the backfill has filled `users`, and Postgres 17 cannot add a foreign key `NOT VALID` (checked later) on a partitioned table. So:
+**One release, one deploy (#1044).** The migrations and the account copy run in a single migrate step, in this order:
 
-- **This release:** the migration drops all four keys; the columns stay `text`. The backfill strips `usr_` from them, as from every other user-id column, so service-account lookup through `member` keeps working.
-- **Until #1044:** no database check that a creator exists. The only writer is the API, which sets these columns from the signed-in account.
-- **#1044:** changes the columns to `uuid` and adds the foreign keys to `users`, fully checked against every row when added (for `member` and `apikey` only if #1051 has not removed them by then), together with dropping `user`, after every instance passes in the test cluster.
+- `0000`-`0031`: the existing migrations (`0030` drops the four old foreign keys to `user`: `items.created_by`, `item_actions.performed_by_service_user_id`, `member.user_id`, `apikey.user_id`).
+- The account copy: contacts, accounts and identities from `user`, with the kept ids and `usr_` stripped.
+- `0032` (custom): the 13 account-id columns become `uuid`, and `items.created_by` and `item_actions.performed_by_service_user_id` get foreign keys to `users`.
+- `0033` (generated): foreign keys on `member` and `apikey` (`ON DELETE CASCADE`) and on `consent_record`, `minor_guardian`, `pii_reveal_audit` (both columns) and `item_metrics` (`NO ACTION`); the indexes; `DROP TABLE "user"`.
 
-Every other column holding a user id keeps `text`; its values already equal `users.id` once the backfill strips `usr_`. Making them `uuid` is #1080's standard work.
+The 13 columns are the ones that hold account ids. The four `*_item_owner` columns on `item_actions` and `action_events` are `uuid` with no foreign key, because they can name an account on another instance.
 
-**Does not depend on #1051.** `member` and `apikey` keep working with the kept ids.
+`apikey.reference_id`, `item_verification.verified_by` and `aggregator_default_audit.changed_by` hold org ids or database roles, not account ids. They stay `text`.
 
-**Cut-over per instance (scheduled downtime):** no request may reach the API between the deploy and the end of the backfill. A sign-in in that gap gives an existing person a new, empty account (no domains, tags, `onboarded_*` or age, and an admin loses the role) that the backfill then skips, and a service caller fails. The downtime keeps every caller out; there is no guard in code.
+**Does not depend on #1051.** `member` and `apikey` keep working with the kept ids; their foreign keys cascade on delete.
 
-1. Announce the downtime and stop every caller: close the Signals API ingress (or put it in maintenance mode), scale aggregator-dpg's api and worker to zero, stop the voice bot and signals-search's relevance calls, and suspend the platform-sync and s3-export CronJobs.
-2. Scale the API to zero, then take the database snapshot, so no write is lost on rollback.
-3. Deploy the release with the API kept at zero (umbrella value `api.replicaCount=0`): the migrations drop the four foreign keys to `user`.
-4. Run the backfill (adhoc-scripts), dry run then apply: contacts, accounts and identities with the kept ids; strip `usr_` in the user-id columns. It must finish with nothing blocked.
-5. Scale the API up, reopen the ingress, and resume the callers and CronJobs.
+**Cut-over per instance (scheduled downtime, one deploy):** no request may reach the API between the stop and the end of the deploy. A sign-in in the gap would give an existing person a new, empty account, and a service caller would fail. The downtime keeps every caller out; there is no guard in code.
 
-Rollback, any time before step 5: restore the snapshot and deploy the previous release. After step 5 there is no rollback: the old release cannot read accounts created after the cut. The step-by-step runbook is the backfill README in adhoc-scripts (`contact-account-backfill/README.md`).
+1. Announce the downtime and stop every caller: close the Signals API ingress (or put it in maintenance mode), scale aggregator-dpg's api and worker to zero, stop the voice bot and signals-search's relevance calls, and suspend the `campaign-manager-platform-sync` and `s3-export-<slug>` CronJobs.
+2. Scale the API to zero.
+3. Take the database snapshot, so no write is lost on rollback.
+4. Deploy the release. The migrate Job (`apps/api/scripts/migrate.mjs`, with `SIGNALS_PII_KEY`) runs migrations up to `0031`, copies the accounts from `user` into `users`, `contact` and `user_identities` (contact details encrypted, `usr_` stripped from ids), then runs `0032` and `0033`.
+5. If the migrate step refuses, it has written nothing. Fix the rows it names (see below) and deploy again.
+6. Scale the API up, reopen the ingress, and resume the callers and CronJobs.
+
+Rollback, any time before step 6: restore the snapshot and deploy the previous release. After step 6 there is no rollback: the old release cannot read accounts created after the cut.
+
+**What the migrate step refuses.** It checks before it writes anything and stops when it finds any of these:
+
+- an id in one of the 13 columns that is not a uuid;
+- an id that matches no account, in a column that gets a foreign key;
+- a blocked user.
+
+It prints `table.column` with a count and at most 5 ids per column, never personal data. An API key with no account (`user_id` NULL) is refused as an unknown key.
 
 **Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only). bluedots-automation's `provision_service_users.sql` writes `user`, `member` and `apikey`: it must write the service account through `users`/`user_identities` instead of `user` (a plain uuid id, no `usr_`), in the same release. signals-search reads `apikey.user_id` as the caller id; the values change only by losing `usr_`.
 
-**#1044** then drops the old columns and `user` and adds the two item foreign keys to `users`, after every instance passes in the test cluster. Until then nothing reads `user`.
+**#1044** ships in the same release (see the next section): it changes the 13 account-id columns to `uuid`, adds the foreign keys and drops `user`. Nothing reads `user` after the cut.
 
 ## Out of scope
 
