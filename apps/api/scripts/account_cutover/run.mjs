@@ -58,28 +58,37 @@ export async function copyAccounts(client, { piiKey, log = () => {} } = {}) {
   assertNoEarlierRunIds(await countEarlierRunIds(client));
   log(`before: ${report(await counts(client))}`);
 
-  const pending = await listPending(client);
-  let key = null;
-  if (pending.length > 0) {
-    try {
-      key = parsePiiKey(piiKey);
-    } catch (err) {
-      throw new AccountCopyRefused([`${pending.length} users to copy, but ${err.message}`]);
-    }
-  }
-  const { rows, blocked } = key ? planBackfill(pending, key, await takenHashes(client)) : { rows: [], blocked: [] };
-  const bad = await findBadValues(client);
-
-  if (blocked.length > 0 || bad.length > 0) {
-    throw new AccountCopyRefused([
-      ...blockedLines(blocked),
-      ...bad.map((b) => `${b.column}: ${b.rows} (${b.ids.join(', ')})`),
-    ]);
-  }
-
+  // Old API pods may still write to "user"; the lock holds those writes back
+  // from the read of pending users until the copy commits.
+  let rows;
   let stripped;
   await client.query('BEGIN');
   try {
+    await client.query('LOCK TABLE "user" IN SHARE ROW EXCLUSIVE MODE');
+    const pending = await listPending(client);
+    let key = null;
+    if (pending.length > 0) {
+      try {
+        key = parsePiiKey(piiKey);
+      } catch (err) {
+        throw new AccountCopyRefused([`${pending.length} users to copy, but ${err.message}`]);
+      }
+    }
+    const plan = key ? planBackfill(pending, key, await takenHashes(client)) : { rows: [], blocked: [] };
+    const bad = await findBadValues(client);
+
+    if (plan.blocked.length > 0 || bad.length > 0) {
+      throw new AccountCopyRefused([
+        ...blockedLines(plan.blocked),
+        ...bad.map(
+          (b) =>
+            `${b.column}: ${b.rows} (${b.ids.join(', ')})` +
+            (b.upperCase > 0 ? `; ${b.upperCase} of them are uuids in upper case, store them lowercase` : ''),
+        ),
+      ]);
+    }
+
+    rows = plan.rows;
     for (const r of rows) await writeRow(client, r);
     stripped = await stripPrefix(client);
     await client.query('COMMIT');

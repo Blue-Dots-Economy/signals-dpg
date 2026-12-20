@@ -9,9 +9,11 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { phoneLookupHash } from '@dpg/auth';
 import { ensureActionPartition, ensureItemPartition } from '@dpg/database';
 import { HOLD_BEFORE_TAG, runMigrations } from '../../scripts/migrate.mjs';
+import { copyAccounts } from '../../scripts/account_cutover/run.mjs';
 
 const adminUrl =
   process.env.POSTGRES_URL ??
@@ -260,6 +262,19 @@ describe('account copy inside the migrate step (integration)', () => {
     expect(await scalar(url, `SELECT count(*)::int AS v FROM user_identities`)).toBe(2);
   });
 
+  it('an upper-case uuid → refused, and the message says it is about case', async () => {
+    const url = await oldInstance();
+    const person = randomUUID();
+    await withClient(url, async (c) => {
+      await addUser(c, person, { phone: '+919800000008' });
+      await addConsent(c, person.toUpperCase());
+    });
+
+    const err = await refusal(url);
+    expect(err.message).toContain('consent_record.user_id: 1');
+    expect(err.message).toContain('upper case');
+  });
+
   it('users to copy but no key → refused, message names SIGNALS_PII_KEY', async () => {
     const url = await oldInstance();
     await withClient(url, (c) => addUser(c, randomUUID(), { phone: '+919800000006' }));
@@ -343,5 +358,82 @@ describe('after the copy, phase 2 converts the columns (integration)', () => {
     await runMigrations({ url, log: (m) => log.push(m) });
     expect(log).toContain('  no "user" table: nothing to copy');
     expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+  });
+});
+
+/** The deploy's copy step alone, as an old instance that keeps serving would see it. */
+async function copyOnly(url: string): Promise<void> {
+  await withClient(url, (c) => copyAccounts(c, { piiKey }));
+}
+
+/** Phase 2 alone: every migration still pending, in one transaction. */
+async function phaseTwo(url: string): Promise<unknown> {
+  return withClient(url, (c) =>
+    migrate(drizzle(c), { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname }).then(
+      () => null,
+      (e: unknown) => e,
+    ),
+  );
+}
+
+function causeMessage(err: unknown): string {
+  if (!(err instanceof Error)) throw new Error('expected phase 2 to fail');
+  return err.cause instanceof Error ? `${err.message}\n${err.cause.message}` : err.message;
+}
+
+describe('"user" written after the copy (integration)', () => {
+  it('a new "user" row stops phase 2, nothing is dropped, and a re-run copies it and converges', async () => {
+    const url = await oldInstance();
+    const person = randomUUID();
+    const late = randomUUID();
+    await withClient(url, (c) => addUser(c, person, { phone: '+919800000011' }));
+    await copyOnly(url);
+    await withClient(url, (c) => addUser(c, late, { phone: '+919800000012' }));
+
+    const message = causeMessage(await phaseTwo(url));
+    expect(message).toContain('1 "user" rows have no account');
+    expect(message).toContain(late);
+    expect(message).not.toContain('+919800000012');
+    expect(await accountShape(url)).toEqual({ textColumns: 13, uuidColumns: 0, fks: 0, userTable: true });
+
+    await runMigrations({ url, piiKey });
+
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+    expect(await scalar(url, `SELECT count(*)::int AS v FROM users WHERE id IN ('${person}', '${late}')`)).toBe(2);
+    expect(
+      await scalar(url, `SELECT count(*)::int AS v FROM (SELECT subject FROM user_identities GROUP BY subject HAVING count(*) > 1) d`),
+    ).toBe(0);
+  });
+
+  it('the copy waits for an in-flight "user" write instead of copying around it', async () => {
+    const url = await oldInstance();
+    await withClient(url, (c) => addUser(c, randomUUID(), { phone: '+919800000014' }));
+    await withClient(url, async (writer) => {
+      await writer.query('BEGIN');
+      await addUser(writer, randomUUID(), { phone: '+919800000015' });
+      const err = await withClient(url, async (c) => {
+        await c.query(`SET lock_timeout = '300ms'`);
+        return copyAccounts(c, { piiKey }).then(() => null, (e: unknown) => e);
+      });
+      await writer.query('ROLLBACK');
+      expect(err).toMatchObject({ code: '55P03' });
+    });
+    expect(await scalar(url, `SELECT count(*)::int AS v FROM users`)).toBe(0);
+  });
+
+  it('an edit to a copied "user" row stops phase 2 and names the account', async () => {
+    const url = await oldInstance();
+    const person = randomUUID();
+    await withClient(url, (c) => addUser(c, person, { phone: '+919800000013' }));
+    await copyOnly(url);
+    await withClient(url, (c) =>
+      c.query(`UPDATE "user" SET name = 'Renamed', updated_at = updated_at + interval '1 minute' WHERE id = $1`, [person]),
+    );
+
+    const message = causeMessage(await phaseTwo(url));
+    expect(message).toContain('1 "user" rows changed after the copy');
+    expect(message).toContain(person);
+    expect(message).not.toContain('Renamed');
+    expect(await accountShape(url)).toEqual({ textColumns: 13, uuidColumns: 0, fks: 0, userTable: true });
   });
 });

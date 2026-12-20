@@ -196,10 +196,11 @@ export async function findBadValues(db) {
                     AND NOT EXISTS (SELECT 1 FROM users a WHERE a.id::text = ${stripped})`;
     const bad = fk.has(`${t}.${c}`) ? `(${notUuid} OR (${orphan}))` : notUuid;
     const { rows } = await db.query(
-      `SELECT count(*)::int AS n, (array_agg(DISTINCT "${c}"))[1:${SAMPLE}] AS ids
+      `SELECT count(*)::int AS n, (array_agg(DISTINCT "${c}"))[1:${SAMPLE}] AS ids,
+              count(*) FILTER (WHERE ${stripped} ~* '${UUID_SQL}' AND ${notUuid})::int AS upper
          FROM "${t}" WHERE "${c}" IS NOT NULL AND ${bad}`,
     );
-    if (rows[0].n > 0) out.push({ column: `${t}.${c}`, rows: rows[0].n, ids: rows[0].ids });
+    if (rows[0].n > 0) out.push({ column: `${t}.${c}`, rows: rows[0].n, ids: rows[0].ids, upperCase: rows[0].upper });
   }
   return out;
 }

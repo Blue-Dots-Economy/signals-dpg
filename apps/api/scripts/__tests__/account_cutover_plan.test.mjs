@@ -107,7 +107,7 @@ test('blocks an id that is not a UUID after stripping', () => {
   assert.deepEqual(blocked, [
     { id: 'usr_pds_seek_1', reason: 'id_not_uuid' },
     { id: 'purple_dot_seed', reason: 'id_not_uuid' },
-    { id: KC.toUpperCase(), reason: 'id_not_uuid' },
+    { id: KC.toUpperCase(), reason: 'id_uuid_upper_case' },
   ]);
 });
 

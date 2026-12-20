@@ -14,6 +14,7 @@ import { emailLookupHash, encryptPii, phoneLookupHash, uuidv7 } from './crypto.m
 // lowercase, so an uppercase id would no longer match the text columns that
 // hold it.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID_ANY_CASE = new RegExp(UUID.source, 'i');
 
 /** The account id an old user id becomes: the id without a leading `usr_`. */
 export const accountId = (oldId) => oldId.replace(/^usr_/, '');
@@ -45,7 +46,7 @@ export function planBackfill(users, key, taken = new Set()) {
   for (const u of users) {
     const userId = accountId(u.id);
     if (!UUID.test(userId)) {
-      blocked.push({ id: u.id, reason: 'id_not_uuid' });
+      blocked.push({ id: u.id, reason: UUID_ANY_CASE.test(userId) ? 'id_uuid_upper_case' : 'id_not_uuid' });
       continue;
     }
     // `x` and `usr_x` would both become account `x`.

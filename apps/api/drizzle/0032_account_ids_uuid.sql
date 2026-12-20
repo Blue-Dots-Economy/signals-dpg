@@ -9,6 +9,38 @@
 -- name an account on another instance.
 -- migrate.mjs copies the accounts out of "user" and strips "usr_" just before
 -- this migration (HOLD_BEFORE_TAG), so every value here casts.
+-- The next migration drops "user". A row an old API pod wrote or edited after
+-- the copy would be lost, so refuse while one exists. Re-running the deploy
+-- copies a new row; an edit has to be carried over by hand first. The copy
+-- sets users.updated_at to the old row's updated_at, so a later old-row value
+-- means an edit. Only ids go in the message.
+DO $$
+DECLARE
+  missing int;
+  missing_ids text;
+  changed int;
+  changed_ids text;
+BEGIN
+  IF to_regclass('"user"') IS NULL THEN
+    RETURN;
+  END IF;
+  SELECT count(*), string_agg(id, ', ') FILTER (WHERE rn <= 5)
+    INTO missing, missing_ids
+    FROM (SELECT u.id, row_number() OVER (ORDER BY u.id) AS rn
+            FROM "user" u
+           WHERE NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.provider = 'keycloak' AND i.subject = u.id)) m;
+  SELECT count(*), string_agg(id, ', ') FILTER (WHERE rn <= 5)
+    INTO changed, changed_ids
+    FROM (SELECT u.id, row_number() OVER (ORDER BY u.id) AS rn
+            FROM "user" u
+            JOIN user_identities i ON i.provider = 'keycloak' AND i.subject = u.id
+            JOIN users a ON a.id = i.user_id
+           WHERE u.updated_at AT TIME ZONE 'UTC' > a.updated_at) c;
+  IF missing > 0 OR changed > 0 THEN
+    RAISE EXCEPTION 'account cut-over: "user" was written after the copy; "user" is kept and nothing was changed. % "user" rows have no account (%). % "user" rows changed after the copy (%). Stop every API pod, then re-run the deploy; carry an edit over to the new account tables by hand first.',
+      missing, coalesce(missing_ids, 'none'), changed, coalesce(changed_ids, 'none');
+  END IF;
+END $$;--> statement-breakpoint
 ALTER TABLE "items" ALTER COLUMN "created_by" SET DATA TYPE uuid USING "created_by"::uuid;--> statement-breakpoint
 ALTER TABLE "item_actions" ALTER COLUMN "performed_by_service_user_id" SET DATA TYPE uuid USING "performed_by_service_user_id"::uuid;--> statement-breakpoint
 ALTER TABLE "item_actions" ALTER COLUMN "source_item_owner" SET DATA TYPE uuid USING "source_item_owner"::uuid;--> statement-breakpoint
