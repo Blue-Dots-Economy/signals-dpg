@@ -63,28 +63,31 @@ A token's `sub` resolves through `user_identities` to `users.id`. The backfill w
 
 1. **#1042 (this):** add the three tables, the hash/encrypt helpers and their tests. Nothing reads them yet.
 2. **adhoc-scripts#39:** backfill contacts, accounts and identities per instance.
-3. **#1043:** switch sign-in, registration and contact lookups (app, bulk, QR, voice) to the new tables. Detail below.
-4. **#1080:** add the new `users.id` columns to referencing tables, backfill them through `user_identities`, switch reads (with #1023 for the item owner columns).
-5. **#1044:** drop the old `user_id` columns and the `user` table, after every instance passes in the test cluster.
+3. **#1043 + #1080, one release:** switch every read and write from `user` to the new tables, including the columns that hold user ids. Detail below.
+4. **#1044:** drop the old `user_id` columns and the `user` table, after every instance passes in the test cluster.
 
-## #1043: switching contact details to the new tables
+## #1043 + #1080: one hard cut-over
 
-**The id does not change in #1043.** Every other table still keys on the old `user.id` until #1080, so `request.user.id` stays the old id (the Keycloak `sub`). A lookup in the new tables returns it as `user_identities.subject`.
+There is no period where both tables are kept up to date. One release stops using `user` entirely, so everything that reads `user` moves at once:
 
-| Path | Today | After #1043 |
-|---|---|---|
-| Create a user (`user_writer.insertLocalUser`: first sign-in, admin onboarding, QR, voice, bulk) | inserts `user` | also inserts `contact`, `users`, `user_identities` in the same transaction |
-| Token sync at sign-in (`provisioning.ts`: email, phone, verified flags, placeholder name) | updates `user` | also updates `contact` / `users.name_enc` |
-| Find by phone or email (provisioning clash check, self-signup, `/admin/participant`, participant read, U18 precheck, consent status by identifier) | `WHERE email = … / phone_number = …` | keyed hash on `contact`, then `users`, then the identity's `subject` |
-| Read name, email or phone by id (notifications to the owner, support SMS, U18 guardian check, admin decrypt, `request.user`) | columns on `user` | decrypted from `contact` / `users` |
-| Scripts that insert users directly (`create_admin_user`, `seed_service_users`, `seed_purple_dot`) | insert `user` | go through `insertLocalUser` |
+- **#1043:** sign-in, user creation (`user_writer`, first sign-in, admin onboarding, QR, voice, bulk), token sync, every lookup by phone or email (keyed hash, phone normalised to E.164 first; a phone that does not normalise is "not found"), and every read of name, email or phone (decrypted).
+- **#1080 ships in the same release.** A new account has no `user` row, so `member.user_id` and `apikey.user_id` (foreign keys to `user`) and every other column holding an old user id must already point at `users.id`. The account columns (age, domains, role, ban, tags, `onboarded_*`) are read and written on `users` from this release.
+- **`request.user.id` becomes `users.id`.** A token's `sub` resolves through `user_identities`. For an existing person `subject` is the old id; a new person's Keycloak id is set to their new `users.id`, as `/admin/participant` does with today's id.
+- **Reveal rules do not change (3a).** Every read goes to the person themself, to an internal check, or through the existing PII permission; none adds a place a name, phone or email is shown.
+- **The three scripts that insert users directly** (`create_admin_user`, `seed_service_users`, `seed_purple_dot`) go through the writer.
 
-- **Nobody is locked out, nobody is duplicated.** One function, `ensureAccount(oldUserId)`, moves a single user with the backfill's rules. A lookup that misses in the new tables looks in `user`; on a hit it moves that user and returns. So sign-in and every lookup self-heal before the backfill runs, and the backfill only moves the rest in bulk. This old-table fallback is the bridge #1044 removes.
-- **Phone lookups use E.164.** The hash needs it. Sign-in, self-signup, U18 precheck and consent-status lookups only trim the phone today; they normalise with `normalizeE164Phone` first. A phone that does not normalise is "not found".
-- **Reveal rules do not change (3a).** Every read above goes to the person themself (notifications, support, `/auth/me`), to an internal check (U18 guardian, clash checks), or through the existing PII permission (admin decrypt). None adds a new place a name, phone or email is shown.
-- **Only contact details and name are authoritative in the new tables.** Age, domains, role, ban, tags and the `onboarded_*` columns keep being written to `user` only; #1080 copies them again before it switches their reads.
-- **Rollback:** `user` keeps being written in full, so the previous release still works.
-- **Not changed:** `migrate_core.ts` / `migrate_users_to_keycloak.ts` (the one-off move of users into Keycloak; every instance is past it).
+**Cut-over per instance (maintenance window):**
+
+1. Scale the API to zero.
+2. Deploy the release: migrations add the new id columns to referencing tables.
+3. Run the backfill (adhoc-scripts): contacts, accounts and identities, then the new id columns through `user_identities`. It must finish with nothing blocked.
+4. Start the API.
+
+Between steps 2 and 3 nobody can sign in, which is why the API is down. Rollback is the previous release with the database restored from the pre-window snapshot: the old release cannot read accounts created after the cut.
+
+**Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only), so nothing changes there. A caller that holds a user id from an earlier response (for example a voice session) gets the new id after the cut.
+
+**#1044** then drops the old columns and `user`, after every instance passes in the test cluster. Until then they are read by nothing.
 
 ## Out of scope
 
