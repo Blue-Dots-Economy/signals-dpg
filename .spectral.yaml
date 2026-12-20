@@ -48,9 +48,9 @@ rules:
       functionOptions:
         notMatch: "\\{[^}]*[A-Z-][^}]*\\}"
   bd-field-snake:
-    description: Property names are snake_case.
+    description: Property names are snake_case (deprecated objects, kept only for old clients, excepted).
     severity: error
-    given: $..properties
+    given: $..[?(@ && @.properties && !@.deprecated)].properties
     then:
       field: "@key"
       function: pattern
