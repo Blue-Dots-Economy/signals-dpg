@@ -195,8 +195,9 @@ UI_HOST_BINDINGS=""
 # Auth provider. `keycloak` is the only value — #517 removed better-auth, and a
 # stale `betterauth` here fails at startup with an actionable message rather than
 # being silently coerced. Flipping an existing instance is migration-gated: every
-# user must already exist in the realm (`pnpm keycloak:migrate:users --apply`,
-# then `--reconcile` to 1:1), because nothing creates a missing identity on the fly.
+# user must already exist in the realm (`pnpm keycloak:migrate:users` from a
+# release before #1044, which removed it), because nothing creates a missing
+# identity on the fly.
 AUTH_PROVIDER="keycloak"
 ```
 

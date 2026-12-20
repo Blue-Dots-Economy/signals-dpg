@@ -131,8 +131,9 @@ export function assertAuthProviderSupported(rawAuthProvider: string | undefined)
         'sessions during cutover, and it was the only mode in which the ' +
         'just-in-time Keycloak shell backfill ran.\n' +
         'Before setting AUTH_PROVIDER=keycloak, migrate every existing user into ' +
-        'the realm — `pnpm keycloak:migrate:users --apply` then `--reconcile` until ' +
-        'it reports 1:1. Without that, any user with no Keycloak identity is locked ' +
+        'the realm with `pnpm keycloak:migrate:users` from a release before ' +
+        'signals-dpg#1044 (this release no longer has it): `--apply`, then `--reconcile` ' +
+        'until it reports 1:1. Without that, any user with no Keycloak identity is locked ' +
         'out at the flip, because nothing creates one for them on the fly any more.'
     );
   }
@@ -146,8 +147,9 @@ export function assertAuthProviderSupported(rawAuthProvider: string | undefined)
         'gone; only the `apikey` table it used to own remains, and `x-api-key` auth ' +
         'is unaffected (it is verified in-process now).\n' +
         'Before setting AUTH_PROVIDER=keycloak, migrate every existing user into ' +
-        'the realm — `pnpm keycloak:migrate:users --apply` then `--reconcile` until ' +
-        'it reports 1:1. There is no longer any fallback login path for a user who ' +
+        'the realm with `pnpm keycloak:migrate:users` from a release before ' +
+        'signals-dpg#1044 (this release no longer has it): `--apply`, then `--reconcile` ' +
+        'until it reports 1:1. There is no longer any fallback login path for a user who ' +
         'has no Keycloak identity.'
     );
   }
