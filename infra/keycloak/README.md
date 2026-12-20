@@ -139,7 +139,8 @@ waved through, since the audience gate accepts on an `aud` match alone.
 > `partialImport`, which requires it. (`POST /users` 403s without it and — as
 > verified on 26.5.5 — does not preserve a supplied user id at all, which is why
 > `partialImport` is the migration path. See
-> `migrate_users_to_keycloak.ts --probe`, removed in #1044.) Day-to-day operation
+> `migrate_users_to_keycloak.ts --probe`, which must run before deploying #1044:
+> that release removes the tool and drops the table it reads.) Day-to-day operation
 > needs only `manage-users`, so consider dropping `manage-realm` post-migration
 > or moving it to a migration-only client.
 
