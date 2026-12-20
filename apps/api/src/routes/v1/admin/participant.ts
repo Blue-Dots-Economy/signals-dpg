@@ -23,7 +23,7 @@ import {
   type UpsertParticipantRequest as UpsertBody,
 } from '@dpg/schemas';
 import { resolve_upsert_action } from './_resolve_upsert_action.js';
-import { custodianScopeFor, readItemsForUser } from './_participant_items.js';
+import { custodianScopeFor, isCustodianOfProfile, readItemsForUser } from './_participant_items.js';
 import {
   recordParticipantConsent,
   promoteEligibleDraftsForUser,
@@ -1099,9 +1099,16 @@ export const participant_handler = async (
 
   const existing = await findExistingUser(email_norm, phone_norm);
 
+  // An aggregator reaches an existing person it onboarded, or, to update one
+  // profile, the person whose named profile it is the custodian of. A new
+  // profile (no item_id) still needs the onboarding org.
+  const acting = request.acting_org;
   const aggregator_owns_user = Boolean(
-    request.acting_org?.org_type === 'aggregator' &&
-    existing?.onboardedByOrgId === request.acting_org?.org_id,
+    acting?.org_type === 'aggregator' &&
+    existing &&
+    (existing.onboardedByOrgId === acting.org_id ||
+      (body.item_id !== undefined &&
+        (await isCustodianOfProfile(existing.id, body.item_id, acting.org_id)))),
   );
 
   // A create is always an insert: item_state with no item_id creates a new

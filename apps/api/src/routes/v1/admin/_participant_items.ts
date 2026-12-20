@@ -37,6 +37,24 @@ export const servedNetworks = (): string[] => {
   return Array.from(set);
 };
 
+/** Whether `org_id` is the custodian of this user's profile `item_id` in a served network. */
+export async function isCustodianOfProfile(user_id: string, item_id: string, org_id: string): Promise<boolean> {
+  const networks = servedNetworks();
+  const [row] = await db
+    .select({ item_id: items.item_id })
+    .from(items)
+    .where(
+      and(
+        eq(items.item_id, item_id),
+        eq(items.created_by, user_id),
+        eq(items.custodian_org_id, org_id),
+        networks.length > 0 ? inArray(items.item_network, networks) : undefined,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 /** Whether `org_id` is the custodian of at least one of this user's profiles in a served network. */
 export async function holdsAnyProfileOf(user_id: string, org_id: string): Promise<boolean> {
   const networks = servedNetworks();

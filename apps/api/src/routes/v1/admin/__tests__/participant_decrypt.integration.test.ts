@@ -312,4 +312,39 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
       await moveCustodian({ ...key, to_org_id: agg_a.org_id });
     }
   });
+
+  // #1048 I-2: an update of a profile is authorised by that profile's custodian.
+  it('after a custodian move, the new custodian can update the profile and the old org is refused', async () => {
+    const { moveCustodian } = await import('@/services/items/move_custodian');
+    const key = { item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_id };
+    const update = (v: typeof agg_a) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/participant',
+        headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id, 'content-type': 'application/json' },
+        payload: {
+          email: `participant-${ts}@a.test`,
+          name: 'Velu Murugan',
+          channel: 'bulk',
+          network: primary.network,
+          domain: primary.domain,
+          item_type: primary.item_type,
+          item_id,
+        },
+      });
+
+    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id })).toMatchObject({ kind: 'moved' });
+    try {
+      const byB = await update(agg_b);
+      expect(byB.statusCode).toBe(200);
+      expect(byB.json().owned_elsewhere).not.toBe(true);
+      expect(byB.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([item_id]);
+
+      const byA = await update(agg_a);
+      expect(byA.statusCode).toBe(403);
+      expect(byA.json().error).toBe('ITEM_NOT_OWNED_BY_USER');
+    } finally {
+      await moveCustodian({ ...key, to_org_id: agg_a.org_id });
+    }
+  });
 });
