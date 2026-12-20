@@ -146,7 +146,7 @@ taking it on trust.
 `acting_org_preHandler` today validates that the asserted org exists and is an
 allowed type, and that the caller is a member of *some* org. It never checks
 membership of the **asserted** org. Since `POST /api/v1/admin/participant/decrypt`
-scopes decrypted participant PII by `users.onboarded_by_org_id == acting_org.org_id`,
+scopes decrypted participant PII by `items.custodian_org_id == acting_org.org_id`,
 a caller asserting another aggregator's org id reads that aggregator's
 participants. That has been held together by the trusted-intermediary model; a
 bearer token lets signals verify it instead, because a claim cannot be forged by
@@ -911,9 +911,12 @@ This is safe to defer because:
 Two `acting_org.org_type` values may use `acting_as_user_id` on
 `POST /api/v1/action/perform`:
 
-- **`aggregator`** — scoped to users that aggregator onboarded
-  (`users.onboarded_by_org_id === acting_org.org_id`). For
-  counsellor-driven applications, future delegation models, etc.
+- **`aggregator`** — scoped to profiles that aggregator is the custodian of:
+  the `source_item` must belong to `acting_as_user_id` and have
+  `items.custodian_org_id === acting_org.org_id`. The check is per profile, so
+  after a custodian move (`POST /api/v1/item/custodian`) the old aggregator can
+  no longer act from that profile. For counsellor-driven applications, future
+  delegation models, etc.
 - **`network_service`** — unrestricted; may act for any user in the
   network. The Raya voice bot runs at this tier (network-hosted service).
 

@@ -4,7 +4,7 @@ Code: `apps/api/src/services/aggregator/default_aggregator.ts`; migrations `0013
 
 ## Why it exists
 
-A user arriving through an uncontrolled inbound path (portal self-signup, or a cold call to the network-hosted voice agent) has no aggregator of their own. `user.onboarded_by_org_id` is the tenancy key for participant reads, action authorisation and PII decryption, so leaving it null means nobody is responsible for verifying that person and nobody can decrypt them.
+A user arriving through an uncontrolled inbound path (portal self-signup, or a cold call to the network-hosted voice agent) has no aggregator of their own. `user.onboarded_by_org_id` seeds each new profile's custodian (`items.custodian_org_id`), which is the tenancy key for participant reads, action authorisation and PII decryption, so leaving it null means nobody is responsible for verifying that person and nobody can decrypt them. Tagging an account later also fills in the custodian of its profiles that had none; a profile moved to another custodian (`POST /api/v1/item/custodian`) keeps its new custodian.
 
 The default aggregator is a real, already-approved aggregator org that the network admin nominates through a backend/support request: a hand-written UPDATE of `organization.default_for_bindings`. There is no API for it. The database enforces the rules: a CHECK that the org is `type='aggregator'` (0013), a trigger for per-binding exclusivity that also rejects a binding whose domain the org does not declare, and an audit trigger (0014).
 
