@@ -13,7 +13,7 @@ The custodian is set when the profile is created (the owner account's onboarding
 
 ## Why the domain filter as well
 
-Custodian is per profile, but before #1045 ownership was the per-account `users.onboarded_by_org_id`, and the backfill copied it onto every profile of the account. If a legacy account spans two domains with different default aggregators, both of its profiles carry the same custodian. The single-domain lock (`claimDomain` in `services/items/single_domain_lock.ts`) prevents such accounts going forward. Filtering on the org's declared domains means a leak needs both invariants to fail.
+Custodian is per profile, but before #1045 ownership was the per-account `users.onboarded_by_org_id`, and the backfill copied it onto every profile of the account. If a legacy account spans two domains with different default aggregators, both of its profiles carry the same custodian. New profiles take their own domain's custodian (the acting aggregator, else that binding's default), so the problem is confined to pre-#1045 rows. Filtering on the org's declared domains means a leak needs both invariants to fail.
 
 The scope source is the org's `metadata.domains`, the same source `aggregator/dashboard.ts` and `aggregator/export.ts` use, so an aggregator decrypts exactly the populations it reports on. An aggregator with no declared domains is refused with `400 NO_DOMAINS_CONFIGURED` rather than defaulting to all domains.
 

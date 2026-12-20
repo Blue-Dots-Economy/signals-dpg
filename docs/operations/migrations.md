@@ -346,10 +346,9 @@ ledger via `migrate.mjs` (which tracks applied migrations in
 next deploy — the old `WHERE table_name='items'` short-circuit no longer gates
 them (that was the pre-#287 gap). **No manual DDL needed.**
 
-**Backfill `user.domains` for existing users.** The profile-create role lock
-reads `user.domains` (source of truth) instead of deriving from held items. New
-users get it at signup / on first create; existing users start NULL (treated as
-"unset → any served domain"). This is **data, not schema**, so the deploy
+**Backfill `user.domains` for existing users.** The profile form's domain
+picker reads `user.domains`. New users get it at signup; existing users start
+NULL (treated as "unset → any served domain"). This is **data, not schema**, so the deploy
 migrator does not run it — it lives as a one-off in the `adhoc-scripts` repo:
 `adhoc-scripts/u18-user-domains-backfill/` (`backfill_user_domains.sql` + README).
 Run it once per environment after the deploy applies `0004`:
