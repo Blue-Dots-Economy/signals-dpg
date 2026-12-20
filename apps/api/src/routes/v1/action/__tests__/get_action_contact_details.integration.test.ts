@@ -42,6 +42,8 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { and, eq, inArray } from 'drizzle-orm';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import {
   generateMinimalItemState,
@@ -80,7 +82,7 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
   // on_behalf_of.integration.test.ts.
   const agg = {
     org_id: `org_${randomUUID()}`,
-    user_id: `usr_${randomUUID()}`,
+    user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -162,7 +164,7 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
     // Seed the aggregator org + service user + member + apikey row.
@@ -173,14 +175,7 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
       type: 'aggregator',
       createdAt: now,
     });
-    await db.insert(user).values({
-      id: agg.user_id,
-      email: agg.user_email,
-      name: agg.slug,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(agg.user_id, { accountType: 'participant', email: agg.user_email, name: agg.slug });
     await db.insert(member).values({
       id: agg.member_id,
       organizationId: agg.org_id,
@@ -407,7 +402,7 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, apikey } = authSchema;
     try {
       // Wipe pii_reveal_audit rows tied to the seeded participants
       // first (no FK so no cascade), then item_actions, then items,
@@ -430,12 +425,12 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.created_by, seeded_participant_ids));
-        await db.delete(user).where(inArray(user.id, seeded_participant_ids));
+        await Promise.all(seeded_participant_ids.map((id) => deleteAccount(id)));
       }
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [agg.apikey_id, alice_apikey_id, bob_apikey_id]));
-      await db.delete(user).where(inArray(user.id, [agg.user_id]));
+      await Promise.all([agg.user_id].map((id) => deleteAccount(id)));
       await db
         .delete(organization)
         .where(inArray(organization.id, [agg.org_id]));

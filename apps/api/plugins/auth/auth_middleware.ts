@@ -1,8 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { authConfig } from '../../src/config';
-import { db } from '../../db/postgres/drizzle_config';
-import { user as userTable } from '../../db/postgres/schema/auth';
-import { eq } from 'drizzle-orm';
+import { findAccountById, readContact } from '../../src/services/accounts/account_store';
 import { resolveKeycloakSession, sendAuthFailure } from './resolve_session';
 import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
@@ -48,22 +46,15 @@ export async function auth_middleware(
     const keyUserId = verified.userId;
 
     if (keyUserId) {
-      const [owner] = await db
-        .select({
-          id: userTable.id,
-          email: userTable.email,
-          name: userTable.name,
-          role: userTable.role,
-        })
-        .from(userTable)
-        .where(eq(userTable.id, keyUserId))
-        .limit(1);
+      const owner = await findAccountById(keyUserId);
+      // A service owner has no contact row, so its email is ''.
+      const details = owner ? await readContact(owner.id) : null;
 
       request.user = owner
         ? {
             id: owner.id,
-            email: owner.email ?? '',
-            name: owner.name,
+            email: details?.email ?? '',
+            name: details?.name ?? '',
             role: owner.role,
           }
         : ({ id: keyUserId } as typeof request.user);

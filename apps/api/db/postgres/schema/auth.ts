@@ -123,9 +123,7 @@ export const member = pgTable('member', {
   organizationId: text('organization_id')
     .notNull()
     .references(() => organization.id, { onDelete: 'cascade' }),
-  userId: text('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull(),
   role: text('role').default('member').notNull(),
   teamId: text('team_id'),
   createdAt: timestamp('created_at').notNull(),
@@ -143,7 +141,7 @@ export const apikey = pgTable('apikey', {
   // `hashApiKey` in plugins/auth/verify_api_key.ts computes it. Never store the
   // raw key; see apps/api/scripts/seed_service_users.ts for minting.
   key: text('key').notNull(),
-  userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+  userId: text('user_id'),
   refillInterval: integer('refill_interval'),
   refillAmount: integer('refill_amount'),
   lastRefillAt: timestamp('last_refill_at'),

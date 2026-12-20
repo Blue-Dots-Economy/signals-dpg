@@ -1,6 +1,4 @@
-import { eq } from 'drizzle-orm';
-import { db } from '@api/db/postgres/drizzle_config';
-import { user } from '@api/db/postgres/schema/auth';
+import { findAccountById } from '@/services/accounts/account_store';
 
 export type ActingOrg = {
   org_id: string;
@@ -116,13 +114,9 @@ export const resolve_acting_actor = async (
 export const lookup_user_for_acting = async (
   user_id: string,
 ): Promise<{ onboardedByOrgId: string | null } | null> => {
-  const rows = await db
-    .select({ onboardedByOrgId: user.onboardedByOrgId })
-    .from(user)
-    .where(eq(user.id, user_id))
-    .limit(1);
-  if (rows.length === 0) return null;
-  return { onboardedByOrgId: rows[0].onboardedByOrgId };
+  const account = await findAccountById(user_id);
+  if (!account) return null;
+  return { onboardedByOrgId: account.onboardedByOrgId };
 };
 
 /** Human-readable messages for each `ResolveErr.error` code. */

@@ -19,16 +19,21 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
         innerJoin: function innerJoin() {
           return this;
         },
-        where: () => ({
-          limit: async () => {
-            if (dbState.selectError) throw dbState.selectError;
-            return dbState.rows;
-          },
-        }),
+        where: async () => {
+          if (dbState.selectError) throw dbState.selectError;
+          return dbState.rows;
+        },
       }),
     }),
   },
 }));
+
+// The account and its name are read through the account store only.
+const store = vi.hoisted(() => ({
+  findAccountById: vi.fn(),
+  readContact: vi.fn(),
+}));
+vi.mock('@/services/accounts/account_store', () => store);
 
 const mockKeycloakConfig = {
   service_client_ids: ['aggregator-dpg', 'voice-dpg'],
@@ -60,17 +65,27 @@ function claims(overrides: Record<string, unknown> = {}) {
   } as Parameters<typeof resolveServiceAccount>[0];
 }
 
-const SERVICE_ROW = {
-  userId: 'usr_service_1',
-  email: 'aggregator-dpg-svc@signals.local',
-  name: 'aggregator-dpg',
-  role: null,
-  orgType: 'network_service',
-};
+const SERVICE_ID = '01920000-0000-7000-8000-000000000001';
+const SERVICE_ROW = { userId: SERVICE_ID, orgType: 'network_service' };
+
+/** Service accounts in the store: id → role. */
+const accounts = new Map<string, string | null>();
 
 beforeEach(() => {
   dbState.rows = [];
   dbState.selectError = null;
+  accounts.clear();
+  accounts.set(SERVICE_ID, null);
+  store.findAccountById.mockReset().mockImplementation(async (id: string) =>
+    accounts.has(id) ? { id, accountType: 'service', role: accounts.get(id) ?? null } : null
+  );
+  store.readContact.mockReset().mockImplementation(async (id: string) => ({
+    name: id === SERVICE_ID ? 'aggregator-dpg' : 'voice-dpg',
+    email: null,
+    phone: null,
+    emailVerified: false,
+    phoneVerified: false,
+  }));
   mockKeycloakConfig.service_client_ids = ['aggregator-dpg', 'voice-dpg'];
 });
 
@@ -114,12 +129,75 @@ describe('resolveServiceAccount', () => {
     if (!result.ok) return;
     // Same shape as the apikey path produced, so acting_org and every admin
     // route downstream cannot tell which credential was used.
+    // A service account has no contact, so no email.
     expect(result.user).toEqual({
-      id: 'usr_service_1',
-      email: 'aggregator-dpg-svc@signals.local',
+      id: SERVICE_ID,
+      email: '',
       name: 'aggregator-dpg',
       role: null,
     });
+    expect(store.findAccountById).toHaveBeenCalledWith(SERVICE_ID);
+  });
+
+  it('carries the account role from users.role', async () => {
+    dbState.rows = [SERVICE_ROW];
+    accounts.set(SERVICE_ID, 'admin');
+
+    const result = await resolveServiceAccount(claims(), makeLog());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.user.role).toBe('admin');
+  });
+
+  it('reports a service account with no stored name as an empty name', async () => {
+    dbState.rows = [SERVICE_ROW];
+    store.readContact.mockResolvedValue({
+      name: null,
+      email: null,
+      phone: null,
+      emailVerified: false,
+      phoneVerified: false,
+    });
+
+    const result = await resolveServiceAccount(claims(), makeLog());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.user.name).toBe('');
+  });
+
+  it('fails closed when the service member names no account', async () => {
+    dbState.rows = [{ ...SERVICE_ROW, userId: 'usr_gone' }];
+    const log = makeLog();
+
+    const result = await resolveServiceAccount(claims(), log);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('SERVICE_ACCOUNT_NOT_PROVISIONED');
+    expect(log.error).toHaveBeenCalled();
+  });
+
+  it('skips a service member with no account and binds to the one that has one', async () => {
+    dbState.rows = [{ ...SERVICE_ROW, userId: 'usr_gone' }, SERVICE_ROW];
+
+    const result = await resolveServiceAccount(claims(), makeLog());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.user.id).toBe(SERVICE_ID);
+  });
+
+  it('reports an account-store failure as SERVICE_ACCOUNT_LOOKUP_FAILED', async () => {
+    dbState.rows = [SERVICE_ROW];
+    store.findAccountById.mockRejectedValue(new Error('connection reset'));
+
+    const result = await resolveServiceAccount(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('SERVICE_ACCOUNT_LOOKUP_FAILED');
   });
 
   it('rejects a client that is not on the service allowlist', async () => {
@@ -221,9 +299,9 @@ describe('resolveServiceAccount', () => {
   it('accepts the other seeded integrating DPG', async () => {
     // The Keycloak client is still `voice-dpg`; what #518 changed is the org
     // behind it, which is a `network_service` like every other service org.
-    dbState.rows = [
-      { ...SERVICE_ROW, userId: 'usr_service_2', name: 'voice-dpg', orgType: 'network_service' },
-    ];
+    const voiceId = '01920000-0000-7000-8000-000000000002';
+    accounts.set(voiceId, null);
+    dbState.rows = [{ userId: voiceId, orgType: 'network_service' }];
 
     const result = await resolveServiceAccount(
       claims({ client_id: 'voice-dpg', azp: 'voice-dpg' }),
@@ -232,7 +310,8 @@ describe('resolveServiceAccount', () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.user.id).toBe('usr_service_2');
+    expect(result.user.id).toBe(voiceId);
+    expect(result.user.name).toBe('voice-dpg');
     // The one field that still distinguishes this DPG from aggregator-dpg now
     // that both orgs are `network_service` (#518).
     expect(result.client_id).toBe('voice-dpg');

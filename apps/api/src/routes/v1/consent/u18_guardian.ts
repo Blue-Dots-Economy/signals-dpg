@@ -1,9 +1,9 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { U18GuardianBodySchema, U18GuardianResponseSchema, type U18GuardianBody } from '@dpg/schemas';
-import { eq } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { consent_record, user } from '@api/db/postgres/schema';
+import { consent_record } from '@api/db/postgres/schema';
+import { readContact } from '@/services/accounts/account_store';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
 import { isMinor } from '@/services/minor';
@@ -56,10 +56,10 @@ export const u18_guardian_handler = async (request: Req, reply: FastifyReply) =>
 
   // Warn-and-confirm: a guardian contact must not silently equal the ward's
   // own email/phone. Not a hard reject — an explicit ack lets the ward proceed.
-  const [ward] = await db.select({ email: user.email, phoneNumber: user.phoneNumber }).from(user).where(eq(user.id, userId));
+  const ward = await readContact(userId);
   const matchesWard = guardianContactMatchesWard({
     wardEmail: ward?.email,
-    wardPhone: ward?.phoneNumber,
+    wardPhone: ward?.phone,
     guardianEmail: body.guardianEmail,
     guardianPhone,
   });

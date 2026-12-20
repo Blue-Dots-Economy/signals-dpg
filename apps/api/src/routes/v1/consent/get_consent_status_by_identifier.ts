@@ -4,10 +4,10 @@ import {
 } from '@dpg/schemas';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { consent_record } from '@api/db/postgres/schema';
-import { user } from '@api/db/postgres/schema/auth';
+import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { incrWithinWindow } from '@/utils/rate_window';
 
 type Req = FastifyRequest<{
@@ -79,25 +79,12 @@ export const get_consent_status_by_identifier_handler = async (
 
   try {
     // A missing user is not an error: a new user simply needs consent.
-    const identifierConditions: SQL[] = [];
-    if (email) identifierConditions.push(eq(user.email, email));
-    if (phone) identifierConditions.push(eq(user.phoneNumber, phone));
+    // Either identifier may match; the email wins when both are given.
+    const account =
+      (email ? await findAccountByEmail(email) : null) ?? (phone ? await findAccountByPhone(phone) : null);
+    if (!account) return reply.code(200).send(EMPTY_STATUSES);
 
-    if (identifierConditions.length === 0) {
-      return reply.code(200).send(EMPTY_STATUSES);
-    }
-
-    const userRows = await db
-      .select({ id: user.id })
-      .from(user)
-      .where(or(...identifierConditions))
-      .limit(1);
-
-    if (userRows.length === 0) {
-      return reply.code(200).send(EMPTY_STATUSES);
-    }
-
-    const userId = userRows[0].id;
+    const userId = account.id;
 
     const rows = await db
       .select({

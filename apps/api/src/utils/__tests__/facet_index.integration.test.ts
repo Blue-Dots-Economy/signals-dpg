@@ -45,9 +45,11 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items, ensureItemPartition } from '@dpg/database';
-import { user } from '@api/db/postgres/schema';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -59,7 +61,7 @@ const describeIf = can_run ? describe : describe.skip;
 const NET = 'facet_index_verify_net';
 const DOMAIN = 'facet_probe_domain';
 const TYPE = 'facet_probe';
-const OWNER_ID = 'facet-index-verify-suite-user';
+const OWNER_ID = randomUUID();
 
 // Enough rows, and a selective-enough facet value, that the Postgres planner
 // prefers an index over a seq scan when one is available: 6000 rows in the
@@ -110,10 +112,7 @@ describeIf(
     beforeAll(async () => {
       await ensureItemPartition(db, NET, DOMAIN);
       await db.delete(items).where(eq(items.item_network, NET));
-      await db
-        .insert(user)
-        .values({ id: OWNER_ID, name: 'Facet Index Verify Suite' })
-        .onConflictDoNothing();
+      await seedAccount(OWNER_ID, { name: 'Facet Index Verify Suite' });
 
       // Bulk-seed via generate_series — a per-row insert() loop for 6000 rows
       // would make this suite unreasonably slow and isn't the point being
@@ -146,7 +145,7 @@ describeIf(
 
     afterAll(async () => {
       await db.delete(items).where(eq(items.item_network, NET));
-      await db.delete(user).where(eq(user.id, OWNER_ID));
+      await deleteAccount(OWNER_ID);
     });
 
     it('seeds the expected row + Male counts', async () => {

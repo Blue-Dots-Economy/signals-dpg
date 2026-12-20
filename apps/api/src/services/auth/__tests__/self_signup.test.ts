@@ -7,24 +7,14 @@ import type { FastifyBaseLogger } from 'fastify';
  * proved they own the identifier via OTP.
  */
 
-const dbState = { rows: [] as unknown[], selectError: null as unknown };
-const inserted: unknown[] = [];
-
-vi.mock('@api/db/postgres/drizzle_config', () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: async () => {
-            if (dbState.selectError) throw dbState.selectError;
-            return dbState.rows;
-          },
-        }),
-      }),
-    }),
-    insert: () => ({ values: async (v: unknown) => { inserted.push(v); } }),
-  },
+// Accounts are reached only through the account store; its lookups normalise
+// and hash, which its own integration test covers.
+const store = vi.hoisted(() => ({
+  findAccountByEmail: vi.fn(),
+  findAccountByPhone: vi.fn(),
+  createAccount: vi.fn(),
 }));
+vi.mock('@/services/accounts/account_store', () => store);
 
 const redisState = { counts: new Map<string, number>(), error: null as unknown };
 vi.mock('@api/db/secondary/redis', () => ({
@@ -89,9 +79,9 @@ const INPUT = { name: 'Asha Rao', email: 'asha@example.org', clientIp: '10.0.0.1
 
 beforeEach(() => {
   resetSelfSignupState();
-  dbState.rows = [];
-  dbState.selectError = null;
-  inserted.length = 0;
+  store.findAccountByEmail.mockReset().mockResolvedValue(null);
+  store.findAccountByPhone.mockReset().mockResolvedValue(null);
+  store.createAccount.mockReset();
   redisState.counts.clear();
   redisState.error = null;
   mockAuthConfig.keycloak_enabled = true;
@@ -164,7 +154,7 @@ describe('creating the identity', () => {
 
     expect(result).toEqual({ ok: true, alreadyRegistered: false });
     expect(createUserPreservingId).toHaveBeenCalledOnce();
-    expect(inserted).toHaveLength(0);
+    expect(store.createAccount).not.toHaveBeenCalled();
   });
 
   it('mints a UUID that will become the local user.id', async () => {
@@ -197,13 +187,31 @@ describe('creating the identity', () => {
 });
 
 describe('existing identifiers — never duplicate a person', () => {
-  it('reports alreadyRegistered when a local signals user holds it', async () => {
-    dbState.rows = [{ id: 'existing-local-id' }];
+  it('reports alreadyRegistered when a local signals account holds the email', async () => {
+    store.findAccountByEmail.mockResolvedValue({ id: 'existing-local-id' });
 
     const result = await selfSignup(INPUT, makeLog());
 
     expect(result).toEqual({ ok: true, alreadyRegistered: true });
+    expect(store.findAccountByEmail).toHaveBeenCalledWith('asha@example.org');
     expect(createUserPreservingId).not.toHaveBeenCalled();
+  });
+
+  it('identifierAlreadyKnown finds an existing phone in any format', async () => {
+    // The store normalises to E.164 before hashing, so the typed form reaches
+    // it as typed and still finds the account stored as +919876543210.
+    store.findAccountByPhone.mockImplementation(async (raw: string) =>
+      raw.replace(/\s/g, '') === '9876543210' ? { id: 'existing-local-id' } : null
+    );
+
+    const result = await selfSignup(
+      { name: 'Asha Rao', phoneNumber: ' 98765 43210 ', clientIp: '10.0.0.1' },
+      makeLog()
+    );
+
+    expect(result).toEqual({ ok: true, alreadyRegistered: true });
+    expect(store.findAccountByPhone).toHaveBeenCalledWith('98765 43210');
+    expect(store.findAccountByEmail).not.toHaveBeenCalled();
   });
 
   it('reports alreadyRegistered when the realm already holds it', async () => {
@@ -352,7 +360,7 @@ describe('rate limiting', () => {
 
 describe('failures', () => {
   it('reports a database failure as SIGNUP_FAILED', async () => {
-    dbState.selectError = new Error('connection reset');
+    store.findAccountByEmail.mockRejectedValue(new Error('connection reset'));
 
     const result = await selfSignup(INPUT, makeLog());
 

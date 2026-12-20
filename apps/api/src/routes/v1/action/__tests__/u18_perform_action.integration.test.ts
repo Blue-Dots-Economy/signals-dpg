@@ -89,14 +89,14 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   const base_url = `http://localhost:${listen_port}`;
 
   // Ward (minor) — has a live seeker profile + guardian details.
-  const minor_user_id = `usr_${randomUUID()}`;
+  const minor_user_id = randomUUID();
   const minor_apikey_id = `key_${randomUUID()}`;
   const minor_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const minor_email = `u18-perform-minor-${Date.now()}@signals.local`;
   const minor_item_id = randomUUID();
 
   // Ward (adult) — no minor_guardian row at all.
-  const adult_user_id = `usr_${randomUUID()}`;
+  const adult_user_id = randomUUID();
   const adult_apikey_id = `key_${randomUUID()}`;
   const adult_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const adult_email = `u18-perform-adult-${Date.now()}@signals.local`;
@@ -107,12 +107,12 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   // minor_guardian row at all): on the external channel an age-unknown ward is
   // fail-closed BLOCKED (decision 3), so an adult that must succeed on-behalf
   // needs a recorded age >= 18.
-  const adult_ext_user_id = `usr_${randomUUID()}`;
+  const adult_ext_user_id = randomUUID();
   const adult_ext_email = `u18-perform-adult-ext-${Date.now()}@signals.local`;
   const adult_ext_item_id = randomUUID();
 
   // Target — a plain provider (job posting), shared by all cases.
-  const target_owner_user_id = `usr_${randomUUID()}`;
+  const target_owner_user_id = randomUUID();
   const target_item_id = randomUUID();
 
   // Network-service acting org — drives the EXTERNAL / on-behalf channel
@@ -122,7 +122,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   // service user + member + apikey) exactly like on_behalf_of.integration.test.ts.
   const ns_org = {
     org_id: `org_${randomUUID()}`,
-    user_id: `usr_${randomUUID()}`,
+    user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -225,18 +225,32 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
+    const { createAccount } = await import('@/services/accounts/account_store');
     const now = new Date();
 
-    const seedUser = async (userId: string, email: string, apikeyId: string, rawKey: string) => {
-      await db.insert(user).values({
-        id: userId,
-        email,
-        name: email,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
+    const seedAccount = async (
+      id: string,
+      email: string,
+      name: string,
+      accountType: 'participant' | 'service' = 'participant',
+    ) => {
+      const seeded = await createAccount({
+        id,
+        accountType,
+        subject: `sub-${id}`,
+        name,
+        email: accountType === 'service' ? null : email,
+        emailVerified: accountType !== 'service',
+        phone: null,
+        phoneVerified: false,
+        actor: 'service:integration-test',
       });
+      if (!seeded.ok) throw new Error(`account seed failed: ${seeded.code}`);
+    };
+
+    const seedUser = async (userId: string, email: string, apikeyId: string, rawKey: string) => {
+      await seedAccount(userId, email, email);
       const hashed = createHash('sha256').update(rawKey).digest('base64url');
       await db.insert(apikey).values({
         id: apikeyId,
@@ -258,22 +272,12 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     await seedUser(adult_user_id, adult_email, adult_apikey_id, adult_raw_key);
     // Target owner + the external-channel adult ward need no apikey — the
     // on-behalf caller authenticates with the network_service api-key below.
-    await db.insert(user).values({
-      id: target_owner_user_id,
-      email: `u18-perform-target-${Date.now()}@signals.local`,
-      name: 'target-owner',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await db.insert(user).values({
-      id: adult_ext_user_id,
-      email: adult_ext_email,
-      name: adult_ext_email,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(
+      target_owner_user_id,
+      `u18-perform-target-${Date.now()}@signals.local`,
+      'target-owner',
+    );
+    await seedAccount(adult_ext_user_id, adult_ext_email, adult_ext_email);
 
     // Network-service acting org (org + service user + service member + apikey),
     // mirroring seed_service_users.ts / on_behalf_of.integration.test.ts.
@@ -284,14 +288,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
       type: 'network_service',
       createdAt: now,
     });
-    await db.insert(user).values({
-      id: ns_org.user_id,
-      email: ns_org.user_email,
-      name: ns_org.slug,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(ns_org.user_id, ns_org.user_email, ns_org.slug, 'service');
     await db.insert(member).values({
       id: ns_org.member_id,
       organizationId: ns_org.org_id,
@@ -363,7 +360,8 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
+    const { deleteAccount } = await import('@/services/accounts/account_store');
     try {
       await db.delete(itemActionsTable).where(
         inArray(itemActionsTable.source_item_owner, [
@@ -394,9 +392,8 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [minor_apikey_id, adult_apikey_id, ns_org.apikey_id]));
-      // Service user + member cascade with the user delete; the org row needs an
-      // explicit drop.
-      await db.delete(user).where(inArray(user.id, [...seeded_user_ids, ns_org.user_id]));
+      await db.delete(member).where(eq(member.organizationId, ns_org.org_id));
+      for (const id of [...seeded_user_ids, ns_org.user_id]) await deleteAccount(id);
       await db.delete(organization).where(eq(organization.id, ns_org.org_id));
     } catch (err) {
       // eslint-disable-next-line no-console

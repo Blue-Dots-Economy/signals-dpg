@@ -225,9 +225,9 @@ Wait ~5s for Aggregator queue to drain (signalstack-writer pushes to Signals).
 Wait 5-10 seconds, then verify Aggregator's worker has flushed:
 
 ```bash
-# Query Signals' user table directly:
+# Query Signals' users table directly:
 psql -h localhost -p 5432 -U postgres -d signals_dpg -c \
-  "SELECT COUNT(*) FROM \"user\" WHERE onboarded_by_org_id = '$SEEKER_ORG_ID';"
+  "SELECT COUNT(*) FROM users WHERE onboarded_by_org_id = '$SEEKER_ORG_ID';"
 # Expect: 10
 ```
 
@@ -448,7 +448,7 @@ curl -s "$SIGNALS_API_URL/api/v1/aggregator/dashboard?refresh=true" \
 **Symptom:** `pnpm e2e:actions` fails with `No seekers discovered`.
 
 - Step 4 didn't complete. Re-check Aggregator's worker queue.
-- The script uses `items.created_by → user.onboarded_by_org_id` to filter.
+- The script uses `items.created_by → users.onboarded_by_org_id` to filter.
   Confirm Aggregator's `signalstack-writer` is correctly attributing
   users to the seeker org id you provided.
 

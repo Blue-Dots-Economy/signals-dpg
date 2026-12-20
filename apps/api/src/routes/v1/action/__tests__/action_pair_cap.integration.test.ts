@@ -26,6 +26,8 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { and, eq, inArray, or } from 'drizzle-orm';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 
 vi.mock('@/utils/notificationClient', () => ({
@@ -57,13 +59,13 @@ describeIf(`Action pair cap is race-safe — POST /action/perform (${NETWORK}/${
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const base_url = `http://localhost:${listen_port}`;
 
-  const seeker_user_id = `usr_${randomUUID()}`;
+  const seeker_user_id = randomUUID();
   const seeker_apikey_id = `key_${randomUUID()}`;
   const seeker_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const seeker_email = `pair-cap-seeker-${Date.now()}@signals.local`;
   const seeker_item_id = randomUUID();
 
-  const provider_owner_id = `usr_${randomUUID()}`;
+  const provider_owner_id = randomUUID();
   const provider_item_id = randomUUID();
 
   const seeded_user_ids = [seeker_user_id, provider_owner_id];
@@ -141,17 +143,10 @@ describeIf(`Action pair cap is race-safe — POST /action/perform (${NETWORK}/${
       throw err;
     }
 
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
     const now = new Date();
 
-    await db.insert(user).values({
-      id: seeker_user_id,
-      email: seeker_email,
-      name: seeker_email,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(seeker_user_id, { accountType: 'participant', email: seeker_email, name: seeker_email });
     const hashed = createHash('sha256').update(seeker_raw_key).digest('base64url');
     await db.insert(apikey).values({
       id: seeker_apikey_id,
@@ -167,14 +162,7 @@ describeIf(`Action pair cap is race-safe — POST /action/perform (${NETWORK}/${
       createdAt: now,
       updatedAt: now,
     });
-    await db.insert(user).values({
-      id: provider_owner_id,
-      email: `pair-cap-provider-${Date.now()}@signals.local`,
-      name: 'provider-owner',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(provider_owner_id, { accountType: 'participant', email: `pair-cap-provider-${Date.now()}@signals.local`, name: 'provider-owner' });
 
     await database_pkg.ensureItemPartition(db, NETWORK, SOURCE_DOMAIN);
     await database_pkg.ensureItemPartition(db, NETWORK, TARGET_DOMAIN);
@@ -200,7 +188,7 @@ describeIf(`Action pair cap is race-safe — POST /action/perform (${NETWORK}/${
   });
 
   afterAll(async () => {
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
     try {
       await db
         .delete(itemActionsTable)
@@ -211,7 +199,7 @@ describeIf(`Action pair cap is race-safe — POST /action/perform (${NETWORK}/${
           and(eq(itemsTable.item_network, NETWORK), inArray(itemsTable.item_id, [seeker_item_id, provider_item_id])),
         );
       await db.delete(apikey).where(eq(apikey.id, seeker_apikey_id));
-      await db.delete(user).where(inArray(user.id, seeded_user_ids));
+      await Promise.all(seeded_user_ids.map((id) => deleteAccount(id)));
     } catch {
       // best-effort cleanup
     }

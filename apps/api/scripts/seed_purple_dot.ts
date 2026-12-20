@@ -14,8 +14,8 @@
  *
  * Creates (when run via this fallback):
  *   - organization "purple_dot_aggregator" (type='aggregator')   [default mode only]
- *   - user "purple_dot_seed" (service account for the aggregator)
- *   - member row linking purple_dot_seed to the aggregator org (role='service')
+ *   - a service account for the aggregator (id derived from "purple_dot_seed")
+ *   - member row linking that service account to the aggregator org (role='service')
  *   - one user per seeker / provider record (deterministic ids derived from
  *     mobile / contact_phone), each attributed to the aggregator org via
  *     onboardedByOrgId/onboardedVia='seed'/onboardedSourceId
@@ -46,11 +46,12 @@
  *   PURPLE_DOT_SEED_DRY_RUN   if set, validates records against the schema and exits without touching DB
  */
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { and, eq, sql } from 'drizzle-orm';
-import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import Fastify from 'fastify';
 import dotenv from 'dotenv';
 import {
   getDomainItemSchema,
@@ -58,6 +59,9 @@ import {
   validateAgainstJsonSchema,
 } from '@dpg/schemas';
 import { createItemInternal } from '@/services/item_service';
+import { findAccountById } from '@/services/accounts/account_store';
+import { insertLocalUser } from '@/services/auth/user_writer';
+import type { DbOrTx } from '@/services/db_types';
 
 dotenv.config({ path: '../../.env' });
 
@@ -65,8 +69,20 @@ const DRY_RUN = Boolean(process.env.PURPLE_DOT_SEED_DRY_RUN);
 
 const NETWORK = 'purple_dot';
 const ITEM_TYPE = 'profile_1.0';
-const SEED_USER_ID = 'purple_dot_seed';
-const SEED_USER_EMAIL = 'purple-dot-seed@dpg.local';
+const SEED_USER_KEY = 'purple_dot_seed';
+const ACTOR = 'service:seed_purple_dot';
+// The writer reports failures in its result; this script throws on them.
+const log = Fastify().log;
+
+// Account ids are uuids. These are derived from a fixed key so a re-run finds
+// the account it created before instead of adding a second one.
+function stableUuid(key: string): string {
+  const h = createHash('sha256').update(key).digest('hex');
+  const variant = ((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(18, 20)}${h.slice(20, 24)}-${h.slice(24, 36)}`;
+}
+
+const SEED_USER_ID = stableUuid(SEED_USER_KEY);
 
 const DEFAULT_AGGREGATOR_ORG_ID = 'org_purple_dot_aggregator';
 const AGGREGATOR_ORG_SLUG = 'purple_dot_aggregator';
@@ -656,7 +672,7 @@ function recordIdentity(
     const digits = phone.replace(/^\+91/, ''); // ids and emails keep the 10 digits
     const name = String(state.beneficiary_name ?? `Seeker ${phone}`);
     return {
-      id: `usr_pds_seek_${digits}`,
+      id: stableUuid(`pds_seek_${digits}`),
       name,
       email: `seeker-${digits}@${PARTICIPANT_EMAIL_DOMAIN}`,
       phone,
@@ -670,26 +686,30 @@ function recordIdentity(
       ? state.contact_email
       : null;
   return {
-    id: `usr_pds_prov_${digits}`,
+    id: stableUuid(`pds_prov_${digits}`),
     name,
     email: stateEmail ?? `provider-${digits}@${PARTICIPANT_EMAIL_DOMAIN}`,
     phone,
   };
 }
 
-async function ensureSeedUser(
-  database: NodePgDatabase<any>,
-  userTable: any
-) {
-  await database
-    .insert(userTable)
-    .values({
+async function ensureSeedUser(database: DbOrTx) {
+  if (await findAccountById(SEED_USER_ID, database)) return;
+  const written = await insertLocalUser(
+    {
       id: SEED_USER_ID,
       name: 'Purple Dot Seed',
-      email: SEED_USER_EMAIL,
-      emailVerified: true,
-    })
-    .onConflictDoNothing({ target: userTable.id });
+      email: null,
+      emailVerified: false,
+      phoneNumber: null,
+      phoneNumberVerified: false,
+      accountType: 'service',
+      actor: ACTOR,
+    },
+    log,
+    database
+  );
+  if (!written.ok) throw new Error(`seed service account: ${written.code}`);
 }
 
 // Same metadata shape as admin/aggregator/upsert.ts: the aggregator dashboard
@@ -700,8 +720,8 @@ const AGGREGATOR_METADATA = JSON.stringify({
 });
 
 async function ensureAggregatorOrg(
-  database: NodePgDatabase<any>,
-  organizationTable: any
+  database: DbOrTx,
+  organizationTable: typeof import('../db/postgres/schema/auth').organization
 ) {
   const [existing] = await database
     .select({
@@ -758,8 +778,8 @@ async function ensureAggregatorOrg(
 }
 
 async function ensureMember(
-  database: NodePgDatabase<any>,
-  memberTable: any,
+  database: DbOrTx,
+  memberTable: typeof import('../db/postgres/schema/auth').member,
   userId: string,
   orgId: string,
   role: string
@@ -777,24 +797,31 @@ async function ensureMember(
 }
 
 async function ensureRecordUser(
-  database: NodePgDatabase<any>,
-  userTable: any,
+  database: DbOrTx,
   identity: RecordIdentity,
   orgId: string
 ) {
-  await database
-    .insert(userTable)
-    .values({
+  if (await findAccountById(identity.id, database)) return;
+  const written = await insertLocalUser(
+    {
       id: identity.id,
       name: identity.name,
       email: identity.email,
       emailVerified: true,
-      onboardedByOrgId: orgId,
-      onboardedVia: 'seed',
-      onboardedSourceId: identity.phone,
-      onboardedAt: new Date(),
-    })
-    .onConflictDoNothing({ target: userTable.id });
+      phoneNumber: null,
+      phoneNumberVerified: false,
+      actor: ACTOR,
+      extra: {
+        onboardedByOrgId: orgId,
+        onboardedVia: 'seed',
+        onboardedSourceId: identity.phone,
+        onboardedAt: new Date(),
+      },
+    },
+    log,
+    database
+  );
+  if (!written.ok) throw new Error(`seed participant ${identity.id}: ${written.code}`);
 }
 
 const CONNECT_ACTION_TYPE = 'connect';
@@ -806,7 +833,7 @@ const CONNECT_STATUS_CYCLE = [
 ] as const;
 
 async function seedConnectActions(
-  database: NodePgDatabase<any>,
+  database: DbOrTx,
   itemsTable: typeof import('@dpg/database').items,
   itemActionsTable: typeof import('@dpg/database').item_actions,
   orgId: string
@@ -861,9 +888,8 @@ async function seedConnectActions(
 }
 
 async function insertDomainRecords(
-  database: NodePgDatabase<any>,
+  database: DbOrTx,
   itemsTable: typeof import('@dpg/database').items,
-  userTable: any,
   domain: 'seeker' | 'provider',
   itemSchema: Record<string, unknown>,
   records: SeedRecord[],
@@ -873,7 +899,7 @@ async function insertDomainRecords(
 
   for (const record of records) {
     const identity = recordIdentity(domain, record);
-    await ensureRecordUser(database, userTable, identity, orgId);
+    await ensureRecordUser(database, identity, orgId);
 
     // Route through the service so seeded items go through the same
     // mask + encrypt path as production writes.
@@ -889,6 +915,7 @@ async function insertDomainRecords(
             : [],
         created_by: identity.id,
         skip_profile_limit: true,
+        actor: 'service:seed_purple_dot',
       });
     } catch (err) {
       // ITEM_ALREADY_EXISTS is idempotent re-run noise; everything else surfaces.
@@ -950,23 +977,24 @@ async function main() {
     items,
     item_actions,
   } = await import('@dpg/database');
-  const { user, organization, member } = await import(
+  const { organization, member } = await import(
     '../db/postgres/schema/auth'
   );
   const { Pool } = await import('pg');
   const { drizzle } = await import('drizzle-orm/node-postgres');
+  const schema = await import('../db/postgres/schema/index');
 
   const pgUrl =
     process.env.POSTGRES_URL ??
     `postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@${process.env.POSTGRES_HOST ?? '127.0.0.1'}:${process.env.POSTGRES_PORT ?? process.env.DATABASE_PORT ?? '5432'}/${process.env.POSTGRES_DB}`;
 
   const pool = new Pool({ connectionString: pgUrl, ssl: false });
-  const db = drizzle(pool);
+  const db = drizzle(pool, { schema });
 
   // Org / seed user / member setup runs even when items already exist, so a
   // re-run still applies the metadata.domains patch. All three are idempotent.
   await ensureAggregatorOrg(db, organization);
-  await ensureSeedUser(db, user);
+  await ensureSeedUser(db);
   await ensureMember(db, member, SEED_USER_ID, AGGREGATOR_ORG_ID, 'service');
   console.log(
     `[seed:purple_dot] aggregator org=${AGGREGATOR_ORG_ID}${ORG_ID_OVERRIDE ? ' (supplied via --org-id)' : ' (default seed org)'} service user=${SEED_USER_ID}`
@@ -991,7 +1019,6 @@ async function main() {
   await insertDomainRecords(
     db,
     items,
-    user,
     'seeker',
     seekerSchema,
     SEEKER_RECORDS,
@@ -1004,7 +1031,6 @@ async function main() {
   await insertDomainRecords(
     db,
     items,
-    user,
     'provider',
     providerSchema,
     PROVIDER_RECORDS,

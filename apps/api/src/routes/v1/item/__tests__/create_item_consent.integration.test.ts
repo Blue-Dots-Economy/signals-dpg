@@ -18,6 +18,8 @@
  * describe.skip'd so CI without a live DB stays green.
  */
 
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -48,7 +50,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
 
-  const test_user_id = `usr_${randomUUID()}`;
+  const test_user_id = randomUUID();
   const apikey_id = `key_${randomUUID()}`;
   const raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const user_email = `create-item-consent-int-${Date.now()}@signals.local`;
@@ -97,17 +99,10 @@ describeIf(`profile_creation consent recorded on item create (integration)${
       throw err;
     }
 
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
     const now = new Date();
 
-    await db.insert(user).values({
-      id: test_user_id,
-      email: user_email,
-      name: `create-item-consent-int-${Date.now()}`,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(test_user_id, { accountType: 'participant', email: user_email, name: `create-item-consent-int-${Date.now()}` });
 
     const hashed_key = createHash('sha256').update(raw_key).digest('base64url');
     await db.insert(apikey).values({
@@ -127,7 +122,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   });
 
   afterAll(async () => {
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
     try {
       if (created_item_ids.length > 0) {
         await db
@@ -138,7 +133,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
           .where(inArray(itemsTable.item_id, created_item_ids));
       }
       await db.delete(apikey).where(eq(apikey.id, apikey_id));
-      await db.delete(user).where(eq(user.id, test_user_id));
+      await deleteAccount(test_user_id);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('create_item consent integration test cleanup failed:', err);

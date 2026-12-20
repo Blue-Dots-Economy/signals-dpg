@@ -2,9 +2,9 @@ import z from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { MobilePhoneField } from '@/services/phone';
 import { and, eq } from 'drizzle-orm';
+import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { db } from '@api/db/postgres/drizzle_config';
 import { redis } from '@api/db/secondary/redis';
-import { user } from '@api/db/postgres/schema';
 import { items } from '@dpg/database';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired } from '@/services/minor';
@@ -57,19 +57,11 @@ export const u18_precheck: FastifyPluginAsyncZod = async function (fastify) {
       }
 
       const body = request.body;
-      const email = body.email?.trim().toLowerCase();
-      const identifierCond = email
-        ? eq(user.email, email)
+      const row = body.email
+        ? await findAccountByEmail(body.email)
         : body.phoneNumber
-          ? eq(user.phoneNumber, body.phoneNumber.trim())
+          ? await findAccountByPhone(body.phoneNumber)
           : null;
-      if (!identifierCond) return reply.code(200).send({ requiresDob: false });
-
-      const [row] = await db
-        .select({ id: user.id, age: user.age })
-        .from(user)
-        .where(identifierCond)
-        .limit(1);
 
       if (!row || row.age !== null) return reply.code(200).send({ requiresDob: false });
 

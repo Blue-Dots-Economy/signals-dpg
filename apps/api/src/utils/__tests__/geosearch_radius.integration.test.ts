@@ -26,9 +26,11 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items, ensureItemPartition } from '@dpg/database';
-import { user } from '@api/db/postgres/schema';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { fetchLocalItems, countLocalItems, fetchLocalMarkers } from '../item_fetch_runtime';
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
@@ -39,8 +41,8 @@ const describeIf = can_run ? describe : describe.skip;
 const NET = 'geo_verify_net';
 const DOMAIN = 'geo';
 const TYPE = 'geo_probe';
-// created_by has an FK to "user"; seed a dedicated owner row and clean it up.
-const OWNER_ID = 'geo-verify-suite-user';
+// created_by names an account; seed a dedicated owner row and clean it up.
+const OWNER_ID = randomUUID();
 
 // Reference point + offsets. 1° latitude ≈ 111.32 km, so a pure-latitude
 // offset gives a predictable distance independent of longitude scaling:
@@ -82,10 +84,7 @@ describeIf(
     beforeAll(async () => {
       await ensureItemPartition(db, NET, DOMAIN);
       await db.delete(items).where(eq(items.item_network, NET));
-      await db
-        .insert(user)
-        .values({ id: OWNER_ID, name: 'Geo Verify Suite' })
-        .onConflictDoNothing();
+      await seedAccount(OWNER_ID, { name: 'Geo Verify Suite' });
       await seed('atCenter', [{ lat: LAT, lng: LNG }]); // 0 m
       await seed('near', [near]); // ~556 m
       await seed('far', [far]); // ~5566 m
@@ -96,7 +95,7 @@ describeIf(
 
     afterAll(async () => {
       await db.delete(items).where(eq(items.item_network, NET));
-      await db.delete(user).where(eq(user.id, OWNER_ID));
+      await deleteAccount(OWNER_ID);
     });
 
     const baseFilters = {

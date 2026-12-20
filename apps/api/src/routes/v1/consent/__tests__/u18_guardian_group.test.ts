@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // the `instanceof` branches in the handlers are exercised for real.
 const {
   rowQueue,
+  readContact,
   inserts,
   dbState,
   WardLimitError,
@@ -49,6 +50,10 @@ const {
   }
   return {
     rowQueue: [] as unknown[][],
+    readContact: vi.fn(
+      async (..._a: unknown[]) =>
+        null as { email: string | null; phone: string | null } | null,
+    ),
     inserts: [] as { table: unknown; values: unknown }[],
     // Resettable failure flags — never monkey-patch the shared row queue, an
     // override there leaks into every later test in the file.
@@ -126,9 +131,12 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 
+vi.mock('@/services/accounts/account_store', () => ({
+  readContact: (...a: unknown[]) => readContact(...a),
+}));
+
 vi.mock('@api/db/postgres/schema', () => ({
   consent_record: { userId: 'cr.userId' },
-  user: { id: 'user.id', email: 'user.email', phoneNumber: 'user.phoneNumber' },
 }));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
@@ -305,6 +313,8 @@ function signupRouteFor(url: string): FakeRoute {
 
 beforeEach(async () => {
   rowQueue.length = 0;
+  readContact.mockReset();
+  readContact.mockResolvedValue(null);
   inserts.length = 0;
   dbState.failWith = null;
   dbState.failInsert = null;
@@ -432,7 +442,7 @@ describe('u18_guardian_handler', () => {
 
   const minorReq = () => {
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([{ email: 'ward@example.com', phoneNumber: '9990001111' }]);
+    readContact.mockResolvedValue({ email: 'ward@example.com', phone: '9990001111' });
     return { user: { id: 'u1' }, body };
   };
 
@@ -485,7 +495,7 @@ describe('u18_guardian_handler', () => {
 
     expect(reply.statusCode).toBe(409);
     expect(errOf(reply)).toBe('SAME_CONTACT_NOT_ALLOWED');
-    // Compared against the ward's own row read from the DB.
+    // Compared against the ward's own stored contact.
     expect(guardianContactMatchesWard).toHaveBeenCalledWith({
       wardEmail: 'ward@example.com',
       wardPhone: '9990001111',
@@ -495,9 +505,9 @@ describe('u18_guardian_handler', () => {
     expect(upsertGuardianDetails).not.toHaveBeenCalled();
   });
 
-  it('tolerates a missing ward row when comparing contacts', async () => {
+  it('tolerates a missing ward account when comparing contacts', async () => {
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([]); // no ward row
+    readContact.mockResolvedValue(null);
 
     const reply = await call(u18_guardian_handler, { user: { id: 'u1' }, body });
 
@@ -526,7 +536,7 @@ describe('u18_guardian_handler', () => {
 
   it('prefers the phone as the ward-limit contact when both are supplied', async () => {
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([{ email: 'ward@example.com', phoneNumber: '9990001111' }]);
+    readContact.mockResolvedValue({ email: 'ward@example.com', phone: '9990001111' });
     isGuardianWardLimitReached.mockResolvedValue(true);
 
     await call(u18_guardian_handler, {
@@ -539,7 +549,7 @@ describe('u18_guardian_handler', () => {
 
   it('compares and stores a spaced guardian phone in E.164', async () => {
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([{ email: 'ward@example.com', phoneNumber: '+919990001111' }]);
+    readContact.mockResolvedValue({ email: 'ward@example.com', phone: '+919990001111' });
 
     await call(u18_guardian_handler, {
       user: { id: 'u1' },

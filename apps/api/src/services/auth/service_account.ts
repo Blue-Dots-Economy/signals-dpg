@@ -1,11 +1,11 @@
 /**
  * Client-credentials service auth: resolves a Keycloak service-account token
- * to the integrating DPG's service `user` row. The bearer-token counterpart of
+ * to the integrating DPG's service account. The bearer-token counterpart of
  * API-key auth (`verifyApiKey`): `request.user` has the same shape and
  * `x-acting-org-id` is handled downstream the same way.
  *
  * Mapping convention: Keycloak client id == `organization.slug`. The service
- * org, service user and `member` row are local and authoritative
+ * org, service account and `member` row are local and authoritative
  * (`scripts/seed_service_users.ts` creates them).
  *
  * Fails closed at every step:
@@ -21,12 +21,10 @@
 import { and, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
-import {
-  member as memberTable,
-  organization as organizationTable,
-  user as userTable,
-} from '@api/db/postgres/schema/auth';
+import { member as memberTable, organization as organizationTable } from '@api/db/postgres/schema/auth';
 import { keycloakConfig } from '@/config';
+import { findAccountById, readContact } from '@/services/accounts/account_store';
+import type { AccountRow } from '@/services/accounts/account_store';
 import type { KeycloakClaims } from '@/utils/keycloak_token';
 
 /** Org types permitted to own a service identity — mirrors acting_org.ts. */
@@ -109,14 +107,8 @@ export async function resolveServiceAccount(
   }
 
   try {
-    const [row] = await db
-      .select({
-        userId: userTable.id,
-        email: userTable.email,
-        name: userTable.name,
-        role: userTable.role,
-        orgType: organizationTable.type,
-      })
+    const rows = await db
+      .select({ userId: memberTable.userId, orgType: organizationTable.type })
       .from(organizationTable)
       .innerJoin(
         memberTable,
@@ -125,14 +117,24 @@ export async function resolveServiceAccount(
           eq(memberTable.role, SERVICE_MEMBER_ROLE),
         ),
       )
-      .innerJoin(userTable, eq(userTable.id, memberTable.userId))
-      .where(eq(organizationTable.slug, clientId))
-      .limit(1);
+      .where(eq(organizationTable.slug, clientId));
 
-    if (!row) {
+    // A service member whose account is gone binds to nothing, as the old
+    // inner join to the account table did.
+    let account: AccountRow | null = null;
+    let orgType: string | null = null;
+    for (const row of rows) {
+      account = await findAccountById(row.userId);
+      if (account) {
+        orgType = row.orgType;
+        break;
+      }
+    }
+
+    if (!account) {
       log.error(
         { client_id: clientId },
-        'service auth: no service user found for client — is the org seeded ' +
+        'service auth: no service account found for client — is the org seeded ' +
           'with a slug matching the Keycloak client id, and a member with ' +
           "role='service'?",
       );
@@ -143,9 +145,9 @@ export async function resolveServiceAccount(
       };
     }
 
-    if (!row.orgType || !SERVICE_ORG_TYPES.has(row.orgType)) {
+    if (!orgType || !SERVICE_ORG_TYPES.has(orgType)) {
       log.error(
-        { client_id: clientId, org_type: row.orgType },
+        { client_id: clientId, org_type: orgType },
         'service auth: org matching this client is not a service org type',
       );
       return {
@@ -155,13 +157,15 @@ export async function resolveServiceAccount(
       };
     }
 
+    // A service account has no contact row, so it has no email.
+    const details = await readContact(account.id);
     return {
       ok: true,
       user: {
-        id: row.userId,
-        email: row.email ?? '',
-        name: row.name,
-        role: row.role,
+        id: account.id,
+        email: details?.email ?? '',
+        name: details?.name ?? '',
+        role: account.role,
       },
       client_id: clientId,
     };

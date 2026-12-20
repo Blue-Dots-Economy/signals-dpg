@@ -36,7 +36,8 @@ import { eq, and, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items, ensureItemPartition } from '@dpg/database';
-import { user } from '@api/db/postgres/schema';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { resolveBindings } from '../../routes/v1/__tests__/integration_helpers';
 import { fetchLocalMarkers } from '../item_fetch_runtime';
 import { resolveAllowedFacetFields } from '../facet_guard';
@@ -88,7 +89,7 @@ describeIf(
     let NET: string;
     let DOMAIN: string;
     const TYPE = `text_search_probe_${randomUUID().slice(0, 8)}`;
-    const OWNER_ID = `text-search-suite-user-${randomUUID().slice(0, 8)}`;
+    const OWNER_ID = randomUUID();
 
     let publicField: string;
     let privateField: string;
@@ -147,7 +148,7 @@ describeIf(
       allowedFields = [...resolveAllowedFacetFields(primary.schema).keys()];
 
       await ensureItemPartition(db, NET, DOMAIN);
-      await db.insert(user).values({ id: OWNER_ID, name: 'Text Search Suite' });
+      await seedAccount(OWNER_ID, { name: 'Text Search Suite' });
 
       const pubAId = await seedItem('pubA', inBox, {
         [publicField]: `alpha ${MATCH} beta`,
@@ -187,7 +188,7 @@ describeIf(
       await db.execute(
         sql`DELETE FROM item_search WHERE item_network = ${NET} AND item_type = ${TYPE}`
       );
-      await db.delete(user).where(eq(user.id, OWNER_ID));
+      await deleteAccount(OWNER_ID);
     });
 
     function baseFilters() {

@@ -6,7 +6,6 @@ import type {
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
-import { user } from '../../../../db/postgres/schema/auth.js';
 import {
   DecryptParticipantRequest as DecryptParticipantRequestSchema,
   DecryptParticipantResponse,
@@ -16,6 +15,7 @@ import {
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { readConfiguredDomains } from '@/utils/org_metadata';
 import { ITEMS_NEWEST_FIRST, servedNetworks } from './_participant_items.js';
+import { findAccountsByIds, readContacts, type ContactDetails } from '@/services/accounts/account_store';
 import { getNetworkConfigById } from '@/network_configs';
 import {
   projectItemState,
@@ -37,7 +37,7 @@ import {
  * POST /api/v1/admin/participant/decrypt
  *
  * Returns decrypted profile item_state for a set of item_ids or a user_id.
- * Ownership is keyed on the item creator's `user.onboarded_by_org_id`, never on
+ * Ownership is keyed on the item creator's `users.onboarded_by_org_id`, never on
  * the lazily materialised `item_metrics` cache.
  *  - aggregator: only items whose creator it onboarded, in its declared domains.
  *  - network_service: all items in served networks.
@@ -63,10 +63,12 @@ export const participant_decrypt: FastifyPluginAsync = async (app) => {
   });
 };
 
-// Base columns. `item_locations` and the creator's account contact are added
-// only when requested, so the default path never pulls account PII.
+// Base columns. `item_locations` is added only when requested; the creator's
+// account contact is read separately and only when `contact` is requested, so
+// the default path never pulls account PII.
 const ITEM_COLUMNS_BASE = {
   item_id: items.item_id,
+  created_by: items.created_by,
   item_network: items.item_network,
   item_domain: items.item_domain,
   item_type: items.item_type,
@@ -76,23 +78,17 @@ const ITEM_COLUMNS_BASE = {
   updated_at: items.updated_at,
 } as const;
 
-/**
- * The SELECT columns for one request: `item_locations` only when
- * `include_locations`; the creator's account name/email/phone (the `contact`
- * fallback source) only when `contact` is requested.
- */
+/** The SELECT columns for one request: `item_locations` only when `include_locations`. */
 function buildSelectColumns(opts: SnapshotOptions) {
   return {
     ...ITEM_COLUMNS_BASE,
     ...(opts.includeLocations ? { item_locations: items.item_locations } : {}),
-    ...(opts.contact
-      ? { user_name: user.name, user_email: user.email, user_phone: user.phoneNumber }
-      : {}),
   };
 }
 
 type DecryptableRow = {
   item_id: string;
+  created_by: string;
   item_network: string;
   item_domain: string;
   item_type: string;
@@ -102,10 +98,27 @@ type DecryptableRow = {
   updated_at: Date;
   // Present only when requested; see buildSelectColumns.
   item_locations?: Array<{ lat: number; lng: number; label?: string }>;
-  user_name?: string | null;
-  user_email?: string | null;
-  user_phone?: string | null;
 };
+
+/** The creator's account contact per account id; empty unless `contact` was requested. */
+type CreatorContacts = Map<string, ContactDetails>;
+
+/**
+ * Keeps the rows whose creator has an account and, for an aggregator, was
+ * onboarded by it: the ownership half of the scope, which lives on the account.
+ */
+async function scopeRowsToCreators(
+  rows: DecryptableRow[],
+  isAgg: boolean,
+  actingOrgId: string,
+): Promise<DecryptableRow[]> {
+  if (rows.length === 0) return rows;
+  const accounts = await findAccountsByIds(rows.map((r) => r.created_by));
+  const allowed = new Set(
+    accounts.filter((a) => !isAgg || a.onboardedByOrgId === actingOrgId).map((a) => a.id),
+  );
+  return rows.filter((r) => allowed.has(r.created_by));
+}
 
 /**
  * Decrypts one row's private blob, isolating failures: a corrupt or
@@ -210,6 +223,7 @@ async function buildSnapshot(
   mergedState: Record<string, unknown>,
   opts: SnapshotOptions,
   verificationRows: VerificationRows,
+  creatorContacts: CreatorContacts,
   log: FastifyRequest['log'],
 ): Promise<DecryptedProfileSnapshot> {
   const key = { network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id };
@@ -228,7 +242,11 @@ async function buildSnapshot(
   if (opts.contact) {
     snapshot.contact = resolveContact(
       mergedState,
-      { name: r.user_name ?? null, email: r.user_email ?? null, phone: r.user_phone ?? null },
+      {
+        name: creatorContacts.get(r.created_by)?.name ?? null,
+        email: creatorContacts.get(r.created_by)?.email ?? null,
+        phone: creatorContacts.get(r.created_by)?.phone ?? null,
+      },
       opts.contact,
       await resolveDomainContext(r, log),
       log,
@@ -265,10 +283,13 @@ async function collectProfiles(
         rows.map((r) => ({ network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id })),
       )
     : new Map();
+  const creatorContacts: CreatorContacts = opts.contact
+    ? await readContacts(rows.map((r) => r.created_by))
+    : new Map();
   for (const r of rows) {
     const mergedState = decryptRowSafe(r, log);
     if (mergedState) {
-      profiles.push(await buildSnapshot(r, mergedState, opts, verificationRows, log)); // NOSONAR typescript:S9382 item_ids is unbounded, so rows are built one at a time
+      profiles.push(await buildSnapshot(r, mergedState, opts, verificationRows, creatorContacts, log)); // NOSONAR typescript:S9382 item_ids is unbounded, so rows are built one at a time
     } else {
       failedIds.push(r.item_id);
     }
@@ -299,23 +320,17 @@ function countAccountFallback(profiles: DecryptedProfileSnapshot[]): {
 }
 
 /**
- * Ownership/served-network scoping shared by both query modes. Aggregators are
- * restricted to items whose creator they onboarded and to their declared
- * `metadata.domains` (defence in depth against an account spanning two
- * domains). The domain scope is read live, so narrowing an org's domains
- * revokes decrypt for participants it already onboarded.
+ * Served-network and domain scoping shared by both query modes. Aggregators are
+ * restricted to their declared `metadata.domains` (defence in depth against an
+ * account spanning two domains) here, and to items whose creator they onboarded
+ * by {@link scopeRowsToCreators}. The domain scope is read live, so narrowing an
+ * org's domains revokes decrypt for participants it already onboarded.
  *
  * Design: docs/architecture/http-participant-decrypt-scope.md
  */
-function scopeConditions(
-  isAgg: boolean,
-  actingOrgId: string,
-  networks: string[],
-  domains: string[],
-) {
+function scopeConditions(isAgg: boolean, networks: string[], domains: string[]) {
   return [
     networks.length > 0 ? inArray(items.item_network, networks) : undefined,
-    isAgg ? eq(user.onboardedByOrgId, actingOrgId) : undefined,
     isAgg ? inArray(items.item_domain, domains) : undefined,
   ] as const;
 }
@@ -372,15 +387,15 @@ export const participant_decrypt_handler = async (
     const rows = (await db
       .select(selectColumns)
       .from(items)
-      .innerJoin(user, eq(user.id, items.created_by))
       .where(
         and(
           inArray(items.item_id, requested),
-          ...scopeConditions(isAgg, acting.org_id, networks, domains),
+          ...scopeConditions(isAgg, networks, domains),
         ),
       )) as DecryptableRow[];
+    const scoped = await scopeRowsToCreators(rows, isAgg, acting.org_id);
 
-    ({ profiles } = await collectProfiles(rows, opts, request.log));
+    ({ profiles } = await collectProfiles(scoped, opts, request.log));
     // Not found, not owned, not in a served network, OR failed to decrypt — all
     // land in skipped, undifferentiated, so the response never leaks existence.
     const found = new Set(profiles.map((p) => p.item_id));
@@ -391,18 +406,18 @@ export const participant_decrypt_handler = async (
     const rows = (await db
       .select(selectColumns)
       .from(items)
-      .innerJoin(user, eq(user.id, items.created_by))
       .where(
         and(
           eq(items.created_by, userId),
-          ...scopeConditions(isAgg, acting.org_id, networks, domains),
+          ...scopeConditions(isAgg, networks, domains),
         ),
       )
       // Shares the ORDER BY with `readItemsForUser` so the participant routes
       // list items in the same order.
       .orderBy(...ITEMS_NEWEST_FIRST)) as DecryptableRow[];
 
-    const collected = await collectProfiles(rows, opts, request.log);
+    const scoped = await scopeRowsToCreators(rows, isAgg, acting.org_id);
+    const collected = await collectProfiles(scoped, opts, request.log);
     profiles = collected.profiles;
     skipped = collected.failedIds;
   }

@@ -41,6 +41,8 @@
  * is described as `.skip` so CI without a DB stays green.
  */
 
+import { deleteAccount, updateAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -105,7 +107,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
   };
 
   // Shared service user backing both apikeys / members.
-  const svc_user_id = `usr_${randomUUID()}`;
+  const svc_user_id = randomUUID();
   const svc_user_email = `signals-b12-int-${ts}@signals.local`;
 
   // Resolved at beforeAll — schema-derived bindings consumed by each test.
@@ -175,18 +177,11 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
     // One shared service user for both apikeys.
-    await db.insert(user).values({
-      id: svc_user_id,
-      email: svc_user_email,
-      name: 'plan-b12 integration svc',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(svc_user_id, { accountType: 'participant', email: svc_user_email, name: 'plan-b12 integration svc' });
 
     // Aggregator with both domains configured. metadata is a JSON string
     // (better-auth's text column). The dashboard parses it and reads
@@ -252,7 +247,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
   });
 
   afterAll(async () => {
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     try {
       // FK order: item_metrics has no FK on items or users (text column
       // soft reference), so delete those first explicitly by
@@ -279,7 +274,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.created_by, all_participant_ids));
-        await db.delete(user).where(inArray(user.id, all_participant_ids));
+        await Promise.all(all_participant_ids.map((id) => deleteAccount(id)));
       }
 
       await db
@@ -288,7 +283,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       await db
         .delete(member)
         .where(inArray(member.id, [agg.member_id, ns.member_id]));
-      await db.delete(user).where(eq(user.id, svc_user_id));
+      await deleteAccount(svc_user_id);
       await db
         .delete(organization)
         .where(inArray(organization.id, [agg.org_id, ns.org_id]));
@@ -311,7 +306,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
     // NS tier accepts arbitrary network/domain/item_type combos and lets
     // us vary `channel` freely (the aggregator tier coerces channel='bulk'
     // and doesn't expose domain / item_type). NS onboarding writes
-    // user.onboarded_by_org_id = ns.org_id; we then re-attribute every
+    // users.onboarded_by_org_id = ns.org_id; we then re-attribute every
     // seeded user to the aggregator org via direct UPDATE so the
     // recompute (which joins on u.onboarded_by_org_id = aggregator_id)
     // picks them up.
@@ -392,12 +387,10 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
 
     // Re-attribute every seeded user from ns.org_id to agg.org_id so
     // recompute (which filters by u.onboarded_by_org_id) sees them.
-    const { user } = authSchema;
     const all_seeded = [...seeker_user_ids, ...provider_user_ids];
-    await db
-      .update(user)
-      .set({ onboardedByOrgId: agg.org_id })
-      .where(inArray(user.id, all_seeded));
+    await Promise.all(
+      all_seeded.map((id) => updateAccount(id, { onboardedByOrgId: agg.org_id }, 'service:integration-test')),
+    );
   });
 
   it.todo(

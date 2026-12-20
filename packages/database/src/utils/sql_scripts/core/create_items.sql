@@ -19,9 +19,7 @@ CREATE TABLE IF NOT EXISTS items (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-  CONSTRAINT items_pk PRIMARY KEY (item_network, item_domain, item_type, item_id),
-  CONSTRAINT items_created_by_fk FOREIGN KEY (created_by)
-    REFERENCES "user" (id) ON DELETE RESTRICT
+  CONSTRAINT items_pk PRIMARY KEY (item_network, item_domain, item_type, item_id)
 )
 PARTITION BY LIST (item_network);
 

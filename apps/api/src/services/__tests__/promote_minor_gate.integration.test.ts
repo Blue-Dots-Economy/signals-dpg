@@ -26,6 +26,8 @@
  * describe.skip'd so CI without a live DB stays green.
  */
 
+import { deleteAccount, updateAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -38,7 +40,6 @@ import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items, ensureItemPartition } from '@dpg/database';
 import { minor_guardian, consent_record } from '@api/db/postgres/schema';
-import { user as userTable } from '../../../db/postgres/schema/auth.js';
 import { createItemInternal, promoteItemOnProfileConsent } from '@/services/item_service';
 import { apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
@@ -65,7 +66,7 @@ describeIf(
     let app: FastifyInstance;
     const listen_port = Number(process.env.API_PORT ?? 2742);
 
-    const minor_user_id = `usr_minor_${randomUUID()}`;
+    const minor_user_id = randomUUID();
 
     let served_network: string;
     let served_domain: string;
@@ -110,7 +111,7 @@ describeIf(
               ),
             );
         }
-        await db.delete(userTable).where(eq(userTable.id, minor_user_id));
+        await deleteAccount(minor_user_id);
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('promote_minor_gate integration test cleanup failed:', err);
@@ -149,16 +150,11 @@ describeIf(
 
       await ensureItemPartition(db, served_network, served_domain);
 
-      // items.created_by has an FK to the user table — seed the minor's user
-      // row before inserting the item.
-      const now = new Date();
-      await db.insert(userTable).values({
-        id: minor_user_id,
-        name: 'promote-minor-gate-int-user',
+      // items.created_by needs the minor's account row before the item is inserted.
+      await seedAccount(minor_user_id, {
+        accountType: 'participant',
         email: `promote-minor-gate-${randomUUID()}@signals.local`,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
+        name: 'promote-minor-gate-int-user',
       });
 
       const item_state = generateMinimalItemState(bindings.primary.schema);
@@ -168,6 +164,7 @@ describeIf(
         item_type: served_item_type,
         item_state,
         created_by: minor_user_id,
+        actor: `account:${minor_user_id}`,
       });
       item_id = created.itemId;
 
@@ -180,10 +177,7 @@ describeIf(
       expect(seeded.lifecycle_status).toBe('draft');
 
       // Ward is a clear minor (age 14) — age lives on the user row now.
-      await db
-        .update(userTable)
-        .set({ age: 14 })
-        .where(eq(userTable.id, minor_user_id));
+      await updateAccount(minor_user_id, { age: 14 }, 'service:integration-test');
 
       // 1. Required fields are complete but no guardian profile_creation row
       //    exists yet → the gate fails closed and the item stays draft.

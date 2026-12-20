@@ -23,8 +23,8 @@
  *   - boots Fastify on API_PORT (default 2742) with an EADDRINUSE guard
  *     mirroring Plan A's integration suite.
  *
- * Cleanup: afterAll drops items created by every seeded user, deletes
- * the users (cascades member/apikey via FKs), then the three orgs.
+ * Cleanup: afterAll drops items and consent rows created by every seeded
+ * user, deletes their accounts, the apikey and member rows, then the three orgs.
  *
  * Skip conditions: if POSTGRES_URL / POSTGRES_USER are unset the suite
  * is described as `.skip` so CI without a DB stays green.
@@ -36,7 +36,7 @@
  * item_type declared in each binding's domain config.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -54,6 +54,13 @@ import {
 import { apiConfig } from '@/config';
 import { guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
+
+// Keycloak is outside this suite: the realm identity is stubbed so onboarding
+// reaches the database.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -78,6 +85,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   let authSchema: typeof import('../../../../../db/postgres/schema/auth.js');
   let itemsTable: typeof import('@dpg/database').items;
   let consentRecordTable: typeof import('@api/db/postgres/schema')['consent_record'];
+  let store: typeof import('@/services/accounts/account_store');
 
   // Default to the network-config port so the route's downstream
   // partition-ensure / signUp paths see the same host they would in the
@@ -117,8 +125,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   // care about distinct service-user identities for this matrix (the
   // route only inspects acting_org.type and acting_org.org_id). Sharing
   // keeps cleanup trivial: one row to delete.
-  const svc_user_id = `usr_${randomUUID()}`;
-  const svc_user_email = `signals-c-int-${ts}@signals.local`;
+  const svc_user_id = randomUUID();
 
   // Track every onboarded participant so we can drop their items + user
   // rows in afterAll. The first push is the canonical user that drives
@@ -141,6 +148,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     itemsTable = database_pkg.items;
     const schema_mod = await import('@api/db/postgres/schema');
     consentRecordTable = schema_mod.consent_record;
+    store = await import('@/services/accounts/account_store');
 
     // Resolve primary + secondary served-domain bindings from env config.
     const resolved = await resolveBindings();
@@ -173,18 +181,22 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
-    // One shared service user backing every apikey / member row.
-    await db.insert(user).values({
+    // One shared service account backing every apikey / member row.
+    const svc = await store.createAccount({
       id: svc_user_id,
-      email: svc_user_email,
+      accountType: 'service',
+      subject: `svc-c-int-${ts}`,
       name: 'plan-c integration svc',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
+      email: null,
+      emailVerified: false,
+      phone: null,
+      phoneVerified: false,
+      actor: 'service:integration-test',
     });
+    if (!svc.ok) throw new Error(`service account seed failed: ${svc.code}`);
 
     // Three orgs spanning the tier matrix: two aggregator-type, one
     // network_service-type. Type column gates which verdict the helper
@@ -263,7 +275,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     try {
       if (onboarded_user_ids.length > 0) {
         try {
@@ -277,15 +289,15 @@ describeIf(`POST /api/v1/admin/participant (integration)${
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.created_by, onboarded_user_ids));
-        await db.delete(user).where(inArray(user.id, onboarded_user_ids));
+        for (const id of onboarded_user_ids) await store.deleteAccount(id);
       }
-      // Service apikeys + member rows cascade away with svc user delete,
-      // but we drop apikeys explicitly to be defensive in case schema
-      // changes loosen the FK in future.
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
-      await db.delete(user).where(eq(user.id, svc_user_id));
+      await db
+        .delete(member)
+        .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id]));
+      await store.deleteAccount(svc_user_id);
       await db
         .delete(organization)
         .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));
@@ -336,17 +348,9 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     canonical_item_id = body.items[0].item_id;
     onboarded_user_ids.push(canonical_user_id);
 
-    const { user } = authSchema;
-    const [row] = await db
-      .select({
-        id: user.id,
-        onboardedByOrgId: user.onboardedByOrgId,
-      })
-      .from(user)
-      .where(eq(user.id, canonical_user_id))
-      .limit(1);
+    const row = await store.findAccountById(canonical_user_id);
     expect(row).toBeTruthy();
-    expect(row.onboardedByOrgId).toBe(agg_a.org_id);
+    expect(row?.onboardedByOrgId).toBe(agg_a.org_id);
   });
 
   it('agg_A hits the same user again with item_state — creates ANOTHER profile (#349 always-create)', async () => {
@@ -394,6 +398,28 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     expect(after.length).toBe(before.length + 1);
     const returnedId = body.items[0].item_id as string;
     expect(before.map((r) => r.item_id as string)).not.toContain(returnedId);
+  });
+
+  it('onboarding an email that differs only in case finds the existing participant', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: {
+        'x-api-key': agg_a.raw_key,
+        'x-acting-org-id': agg_a.org_id,
+        'content-type': 'application/json',
+      },
+      payload: {
+        email: canonical_user_email.toUpperCase(),
+        name: 'doesnt matter',
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user_existed).toBe(true);
+    expect(res.json().user_id).toBe(canonical_user_id);
   });
 
   // The total cap the server applies: the domain's `profile_limits.total`, else
@@ -491,7 +517,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     expect(blocked.statusCode).toBe(409);
     expect(blocked.json().error).toBe('PROFILE_LIMIT_REACHED');
     // …and the message names the action that now works.
-    expect(blocked.json().message).toContain('Retire an existing profile');
+    expect(blocked.json().message).toContain('Retire any profile');
 
     // Retire one. The row stays — retire is not a delete — so this only passes
     // if the count itself excludes it.
@@ -698,7 +724,6 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // non-owning aggregator can't probe another tenant's minor-status/age. Seed a
     // minor owned by agg_A directly in the DB — the API rejects onboarding a
     // minor, so one can't be created through it.
-    const { user } = authSchema;
     const minor_email = `int_minorprobe_${randomUUID().slice(0, 6)}@a.test`;
     const seed = await app.inject({
       method: 'POST',
@@ -720,7 +745,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     const minor_user_id: string = seed.json().user_id;
     onboarded_user_ids.push(minor_user_id);
     // Force the stored age to a minor (can't be done via the API).
-    await db.update(user).set({ age: 15 }).where(eq(user.id, minor_user_id));
+    await store.updateAccount(minor_user_id, { age: 15 }, 'service:integration-test');
 
     // agg_B probes with NO age → must get owned_elsewhere, not U18_NOT_ALLOWED.
     const probe = await app.inject({
@@ -1000,12 +1025,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     expect(res.json().error).toBe('U18_NOT_ALLOWED');
 
     // No user was created for this identity — the check runs before any write.
-    const { user } = authSchema;
-    const userRows = await db
-      .select({ id: user.id })
-      .from(user)
-      .where(eq(user.email, email));
-    expect(userRows).toHaveLength(0);
+    expect(await store.findAccountByEmail(email)).toBeNull();
   });
 
   it('gated domain: user consent without age → 400 AGE_REQUIRED', async () => {
@@ -1275,12 +1295,9 @@ describeIf(`POST /api/v1/admin/participant (integration)${
 
     // No user was created for this identity, so no consent_record row could
     // reference it either — confirm the identity never made it into the DB.
-    const { user } = authSchema;
-    const userRows = await db
-      .select({ id: user.id })
-      .from(user)
-      .where(eq(user.email, email));
-    expect(userRows).toHaveLength(0);
+    const account = await store.findAccountByEmail(email);
+    expect(account).toBeNull();
+    const userRows = account ? [account] : [];
 
     // Guard inArray against an empty id list (drizzle can't build `IN ()`).
     const consentRows =

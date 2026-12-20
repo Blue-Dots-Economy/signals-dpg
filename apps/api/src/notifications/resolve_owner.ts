@@ -2,7 +2,8 @@ import { smsPhone } from './sms_phone';
 import { and, eq } from 'drizzle-orm';
 
 import { db } from '@api/db/postgres/drizzle_config';
-import { organization, user } from '@api/db/postgres/schema/auth';
+import { organization } from '@api/db/postgres/schema/auth';
+import { readContact } from '@/services/accounts/account_store';
 import { items } from '@dpg/database';
 import { getNetworkConfigById } from '@/network_configs';
 
@@ -24,12 +25,8 @@ function deliverableEmail(email: string | null | undefined): string | null {
  * or has none. notification-service never looks up contacts itself.
  */
 export async function resolveOwnerEmail(userId: string): Promise<string | null> {
-  const rows = await db
-    .select({ email: user.email })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  return deliverableEmail(rows[0]?.email);
+  const contact = await readContact(userId);
+  return deliverableEmail(contact?.email);
 }
 
 /** Resolves an owner's display name, deliverable email and phone in one lookup. */
@@ -40,36 +37,20 @@ export async function resolveOwnerNameEmail(userId: string): Promise<{
   phone: string | null;
   phoneVerified: boolean;
 }> {
-  const rows = await db
-    .select({
-      name: user.name,
-      email: user.email,
-      phone: user.phoneNumber,
-      phoneVerified: user.phoneNumberVerified,
-    })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  const row = rows[0];
-  // `found` separates a phone-only owner (benign skip) from a missing row (a
-  // defect, such as a broken `created_by`); the caller logs them differently.
+  const contact = await readContact(userId);
   return {
-    found: !!row,
-    name: row?.name ?? null,
-    email: deliverableEmail(row?.email),
-    phone: row?.phone ?? null,
-    phoneVerified: row?.phoneVerified === true,
+    found: contact !== null,
+    name: contact?.name ?? null,
+    email: deliverableEmail(contact?.email),
+    phone: contact?.phone ?? null,
+    phoneVerified: contact?.phoneVerified === true,
   };
 }
 
 /** The owner's SMS phone (verified, E.164), or undefined. */
 export async function resolveOwnerSmsPhone(userId: string): Promise<string | undefined> {
-  const rows = await db
-    .select({ phone: user.phoneNumber, phoneVerified: user.phoneNumberVerified })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  return smsPhone(rows[0]?.phone ?? null, rows[0]?.phoneVerified === true);
+  const contact = await readContact(userId);
+  return smsPhone(contact?.phone ?? null, contact?.phoneVerified === true);
 }
 
 /** Resolves an org's display name by id; null when unknown or blank. */

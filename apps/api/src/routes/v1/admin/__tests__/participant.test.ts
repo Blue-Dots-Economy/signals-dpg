@@ -163,14 +163,16 @@ const dbState: {
    * Set per-test for the idempotent re-onboard scenario.
    */
   existingOwnedItemId: string | null;
-  /** `user` rows written directly by insertLocalUser (the Keycloak branch). */
+  /** Accounts written through the store by insertLocalUser, flattened to the inserted columns. */
   userInserts: Array<Record<string, unknown>>;
   /** Args seen by createParticipantKeycloakIdentity. */
   identityCalls: Array<{ email: string | null }>;
   identityResult: { ok: boolean; code?: string; message?: string };
-  /** When set, the direct user insert throws this. */
-  userInsertError: unknown;
-  /** user rows deleted (the orphan-cleanup path). */
+  /** When set, the store's createAccount answers with this failure instead of creating. */
+  createAccountFailure: { ok: false; code: 'IDENTITY_CONFLICT' | 'CONTACT_REQUIRED'; message: string } | null;
+  /** What the store finds for the new id's sign-in subject after a conflict. */
+  subjectAccount: Record<string, unknown> | null;
+  /** Accounts deleted (the orphan-cleanup path). */
   userDeletes: number;
   /**
    * Orgs claiming the binding in the SS-3 default-aggregator lookup (#640).
@@ -191,21 +193,60 @@ const dbState: {
   identityCalls: [],
   identityResult: { ok: true },
   defaultAggregatorRows: [],
-  userInsertError: null,
+  createAccountFailure: null,
+  subjectAccount: null,
   userDeletes: 0,
 };
 
+// --- mock the account store: accounts live in dbState, not in the db fake ---
+vi.mock('@/services/accounts/account_store', () => {
+  const found = () => {
+    const row = dbState.existingUserRows[0];
+    return Promise.resolve(row ? { age: null, ...row } : null);
+  };
+  return {
+    findAccountByEmail: vi.fn(found),
+    findAccountByPhone: vi.fn(found),
+    findAccountBySubject: vi.fn(async () => dbState.subjectAccount),
+    createAccount: vi.fn(
+      async (input: {
+        id: string;
+        name: string | null;
+        email: string | null;
+        phone: string | null;
+        account?: Record<string, unknown>;
+      }) => {
+        if (dbState.createAccountFailure) return dbState.createAccountFailure;
+        dbState.userInserts.push({
+          id: input.id,
+          name: input.name,
+          email: input.email,
+          phoneNumber: input.phone,
+          ...input.account,
+        });
+        // The route mints the id itself (it becomes the Keycloak `sub`), so point
+        // the items fake at whatever was just written.
+        lastQueriedUserId = input.id;
+        return { ok: true, id: input.id };
+      },
+    ),
+    updateAccount: vi.fn(async (id: string, patch: Record<string, unknown>) => {
+      dbState.updates.push({ id, set: patch });
+    }),
+    deleteAccount: vi.fn(async () => {
+      dbState.userDeletes += 1;
+    }),
+  };
+});
+
 // Discriminate db.select() projections by their key set, so the same
-// db mock can serve user-lookups, ownership-lookups, items-list reads,
-// and the idempotent existing-owned-item lookup.
-type SelectMode = 'user' | 'items_list' | 'item_owner' | 'existing_item_lookup' | 'unknown';
+// db mock can serve ownership-lookups, items-list reads, and the
+// idempotent existing-owned-item lookup.
+type SelectMode = 'items_list' | 'item_owner' | 'existing_item_lookup' | 'unknown';
 
 const classifyProjection = (proj: Record<string, unknown> | undefined): SelectMode => {
-  // `insertLocalUser` re-reads with a bare `select()` (no projection) after a
-  // unique violation, so undefined is a real case, not a mistake.
   if (!proj) return 'unknown';
   const keys = Object.keys(proj);
-  if (keys.includes('onboardedByOrgId')) return 'user';
   // The ownership pre-flight now also reads the item's key columns (#557), so it is
   // no longer a single-column projection.
   if (keys.includes('created_by') && !keys.includes('item_state')) return 'item_owner';
@@ -234,9 +275,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
       from: vi.fn(() => ({
         where: vi.fn(() => ({
           limit: vi.fn(() => {
-            if (mode === 'user') {
-              return Promise.resolve(dbState.existingUserRows);
-            }
             if (mode === 'item_owner') {
               const item_id = lastQueriedItemId;
               const owner = item_id
@@ -298,56 +336,25 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     makeSelectChain(proj),
   );
 
+  // Item writes the route makes itself (e.g. `source_id` on update_item).
   const update = vi.fn(() => ({
     set: vi.fn((values: Record<string, unknown>) => ({
       where: vi.fn(() => {
-        dbState.updates.push({
-          id: dbState.signUpUserId,
-          set: values,
-        });
+        dbState.updates.push({ id: 'items', set: values });
         return Promise.resolve();
       }),
     })),
   }));
 
-  const deleteFn = vi.fn(() => ({
-    where: vi.fn(() => {
-      dbState.userDeletes += 1;
-      return Promise.resolve();
-    }),
-  }));
-
-  const insertFn = vi.fn(() => ({
-    values: vi.fn((values: Record<string, unknown>) => {
-      if (dbState.userInsertError) return Promise.reject(dbState.userInsertError);
-      dbState.userInserts.push(values);
-      // Read-back consistency: the route mints the user id itself now (it becomes
-      // the Keycloak `sub`), so a test can no longer pin it in advance the way it
-      // could when better-auth's signUpEmail returned one. Point the select fake
-      // at whatever was just written, so the fake db behaves like a real one.
-      if (typeof values.id === 'string') lastQueriedUserId = values.id;
-      return Promise.resolve();
-    }),
-  }));
-
   const transaction = vi.fn(
-    async (cb: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        select,
-        update,
-        insert: insertFn,
-      };
-      return cb(tx);
-    },
+    async (cb: (tx: unknown) => Promise<unknown>) => cb({ select, update }),
   );
 
   return {
     db: {
       select,
       update,
-      insert: insertFn,
       transaction,
-      delete: deleteFn,
       // Raw-SQL path. Used by the SS-3 default-aggregator lookup (#640);
       // `defaultAggregatorRows` decides whether a default is configured.
       execute: vi.fn(() => Promise.resolve({ rows: dbState.defaultAggregatorRows })),
@@ -476,6 +483,8 @@ const buildApp = async (
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
+    // Production auth always sets the caller; the route records it as the audit actor.
+    req.service_client_id = 'test-client';
     if (acting !== null) {
       (req as unknown as { acting_org: unknown }).acting_org = {
         org_id: acting?.org_id ?? 'org_agg_1',
@@ -504,7 +513,8 @@ const resetDbState = () => {
     dbState.userInserts = [];
     dbState.identityCalls = [];
     dbState.identityResult = { ok: true };
-    dbState.userInsertError = null;
+    dbState.createAccountFailure = null;
+    dbState.subjectAccount = null;
     dbState.userDeletes = 0;
     dbState.defaultAggregatorRows = [];
     lastQueriedUserId = null;
@@ -2292,9 +2302,11 @@ describe('POST /admin/participant — direct write under AUTH_PROVIDER=keycloak'
   it('rolls back instead of orphan-deleting when the insert fails', async () => {
     // The row never committed, so issuing a delete would at best be a no-op and
     // at worst remove a different row that reused the id.
-    dbState.userInsertError = Object.assign(new Error('duplicate key value'), {
-      code: '23505',
-    });
+    dbState.createAccountFailure = {
+      ok: false,
+      code: 'IDENTITY_CONFLICT',
+      message: 'email or phone already in use',
+    };
     const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator' });
 
     const res = await app.inject({
@@ -2306,6 +2318,52 @@ describe('POST /admin/participant — direct write under AUTH_PROVIDER=keycloak'
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe('USER_ALREADY_EXISTS');
     expect(dbState.userDeletes).toBe(0);
+  });
+
+  it('answers USER_ALREADY_EXISTS when the writer finds an account it did not create', async () => {
+    // A concurrent onboard of the same person won the race; this request must
+    // not adopt that account or attach a profile to it.
+    dbState.createAccountFailure = {
+      ok: false,
+      code: 'IDENTITY_CONFLICT',
+      message: 'email or phone already in use',
+    };
+    dbState.subjectAccount = { id: VALID_UUID_A, age: null, onboardedByOrgId: 'org_agg_2' };
+    const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator' });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/participant',
+      payload: baseBody({ phone_number: VALID_PHONE, email: undefined }),
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe('USER_ALREADY_EXISTS');
+    expect(dbState.inserts).toHaveLength(0);
+    expect(dbState.identityCalls).toHaveLength(0);
+    expect(dbState.userDeletes).toBe(0);
+  });
+
+  it('answers MISSING_IDENTIFIER when the writer reports no phone or email', async () => {
+    dbState.createAccountFailure = {
+      ok: false,
+      code: 'CONTACT_REQUIRED',
+      message: 'An account needs a phone or an email.',
+    };
+    const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator' });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/participant',
+      payload: newUserBody({ phone_number: VALID_PHONE, email: undefined }),
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: 'MISSING_IDENTIFIER',
+      message: 'either email or phone_number is required',
+    });
+    expect(dbState.identityCalls).toHaveLength(0);
   });
 
   it('still deletes the row when the Keycloak identity cannot be created', async () => {

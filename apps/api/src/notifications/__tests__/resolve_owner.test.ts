@@ -3,7 +3,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // --- mocks (hoisted) -------------------------------------------------------
 // One shared queue: each `db.select()` chain resolves to the next queued rows,
 // which keeps the drizzle builder chain (select→from→where→limit) simple to fake.
-const { rowQueue } = vi.hoisted(() => ({ rowQueue: [] as unknown[][] }));
+const { rowQueue, readContact } = vi.hoisted(() => ({ rowQueue: [] as unknown[][], readContact: vi.fn() }));
+
+vi.mock('@/services/accounts/account_store', () => ({
+  readContact: (...a: unknown[]) => readContact(...a),
+}));
+
+const contactOf = (over: Partial<{ name: string | null; email: string | null; phone: string | null; phoneVerified: boolean }>) => ({
+  name: null, email: null, phone: null, emailVerified: false, phoneVerified: false, ...over,
+});
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
@@ -22,13 +30,6 @@ vi.mock('../sms_phone', () => ({
 }));
 
 vi.mock('@api/db/postgres/schema/auth', () => ({
-  user: {
-    id: 'user.id',
-    email: 'user.email',
-    name: 'user.name',
-    phoneNumber: 'user.phone_number',
-    phoneNumberVerified: 'user.phone_number_verified',
-  },
   organization: { id: 'organization.id', name: 'organization.name' },
 }));
 
@@ -71,10 +72,12 @@ import {
 describe('resolveOwnerNameEmail', () => {
   beforeEach(() => {
     rowQueue.length = 0;
+    readContact.mockReset();
+    readContact.mockResolvedValue(null);
   });
 
   it('returns name + email for a known user', async () => {
-    rowQueue.push([{ name: 'Asha', email: 'a@b.com' }]);
+    readContact.mockResolvedValue(contactOf({ name: 'Asha', email: 'a@b.com' }));
     expect(await resolveOwnerNameEmail('u1')).toEqual({ found: true, name: 'Asha', email: 'a@b.com', phone: null, phoneVerified: false });
   });
 
@@ -82,34 +85,23 @@ describe('resolveOwnerNameEmail', () => {
     expect(await resolveOwnerNameEmail('missing')).toEqual({ found: false, name: null, email: null, phone: null, phoneVerified: false });
   });
 
+  it('resolveOwnerNameEmail returns null name for an account without one', async () => {
+    readContact.mockResolvedValue(contactOf({ name: null, phone: '+919000000001' }));
+    expect(await resolveOwnerNameEmail('u1')).toEqual({ found: true, name: null, email: null, phone: '+919000000001', phoneVerified: false });
+  });
+
   it('folds a synthetic @no-email.local address to null (found stays true) (#592 Blocker 2)', async () => {
-    rowQueue.push([{ name: 'Asha', email: 'abc-123@no-email.local' }]);
-    // Phone-only signup: better-auth persisted a synthetic address. It is
-    // deliverable to nobody, so the owner reads as no-email (found still true).
+    readContact.mockResolvedValue(contactOf({ name: 'Asha', email: 'abc-123@no-email.local' }));
+    // A phone-only account may carry a synthetic address. It is deliverable to
+    // nobody, so the owner reads as no-email (found still true).
     expect(await resolveOwnerNameEmail('u1')).toEqual({ found: true, name: 'Asha', email: null, phone: null, phoneVerified: false });
   });
 
-  it('returns the phone with whether it is verified (null counts as not verified)', async () => {
-    rowQueue.push([{ name: 'Asha', email: null, phone: '+919000000001', phoneVerified: true }]);
+  it('returns the phone with whether it is verified', async () => {
+    readContact.mockResolvedValue(contactOf({ name: 'Asha', phone: '+919000000001', phoneVerified: true }));
     expect(await resolveOwnerNameEmail('u1')).toMatchObject({ phone: '+919000000001', phoneVerified: true });
-    rowQueue.push([{ name: 'Asha', email: null, phone: '+919000000001', phoneVerified: null }]);
+    readContact.mockResolvedValue(contactOf({ name: 'Asha', phone: '+919000000001', phoneVerified: false }));
     expect(await resolveOwnerNameEmail('u1')).toMatchObject({ phone: '+919000000001', phoneVerified: false });
-  });
-});
-
-describe('resolveOwnerEmail', () => {
-  beforeEach(() => {
-    rowQueue.length = 0;
-  });
-
-  it('returns a real email', async () => {
-    rowQueue.push([{ email: 'a@b.com' }]);
-    expect(await resolveOwnerEmail('u1')).toBe('a@b.com');
-  });
-
-  it('folds a synthetic @no-email.local address to null (#592 Blocker 2)', async () => {
-    rowQueue.push([{ email: 'ABC-123@No-Email.Local' }]); // case-insensitive suffix
-    expect(await resolveOwnerEmail('u1')).toBeNull();
   });
 });
 
@@ -133,24 +125,26 @@ describe('resolveOrgName', () => {
 
 describe('resolveOwnerEmail', () => {
   beforeEach(() => {
-    rowQueue.length = 0;
+    readContact.mockReset();
+    readContact.mockResolvedValue(null);
   });
 
   it('returns the email for a known user', async () => {
-    rowQueue.push([{ email: 'a@b.com' }]);
-
+    readContact.mockResolvedValue(contactOf({ email: 'a@b.com' }));
     await expect(resolveOwnerEmail('u1')).resolves.toBe('a@b.com');
   });
 
-  it('returns null for an unknown user (no rows)', async () => {
-    rowQueue.push([]);
+  it('folds a synthetic @no-email.local address to null (#592 Blocker 2)', async () => {
+    readContact.mockResolvedValue(contactOf({ email: 'ABC-123@No-Email.Local' })); // case-insensitive suffix
+    await expect(resolveOwnerEmail('u1')).resolves.toBeNull();
+  });
 
+  it('returns null for an unknown user', async () => {
     await expect(resolveOwnerEmail('nope')).resolves.toBeNull();
   });
 
   it('returns null for a phone-only user with no email', async () => {
-    rowQueue.push([{ email: null }]);
-
+    readContact.mockResolvedValue(contactOf({ phone: '+919000000001' }));
     await expect(resolveOwnerEmail('u1')).resolves.toBeNull();
   });
 });

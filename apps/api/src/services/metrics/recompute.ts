@@ -126,7 +126,7 @@ export const recompute_aggregator_domain_metrics = async (
   const sample = await db.execute<{ item_network: string }>(sql`
     SELECT i.item_network
     FROM items i
-    JOIN "user" u ON u.id = i.created_by
+    JOIN users u ON u.id::text = i.created_by
     WHERE u.onboarded_by_org_id = ${aggregator_id}
       AND i.item_domain = ${domain}
     LIMIT 1
@@ -247,7 +247,7 @@ export const recompute_aggregator_domain_metrics = async (
       ${projectedCounts},
       ${projectedLast}
     FROM items i
-    JOIN "user" u ON u.id = i.created_by
+    JOIN users u ON u.id::text = i.created_by
     LEFT JOIN action_counts ac ON ac.item_id = i.item_id
     WHERE u.onboarded_by_org_id = ${aggregator_id}
       AND i.item_domain = ${domain};

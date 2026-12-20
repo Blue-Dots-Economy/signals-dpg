@@ -24,6 +24,8 @@
  * never collides with other data in the same partition, and cleans up in
  * afterAll. Skips when POSTGRES_URL / POSTGRES_USER is unset.
  */
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyQs from 'fastify-qs';
@@ -57,12 +59,11 @@ describeIf(
     let db: typeof import('@api/db/postgres/drizzle_config').db;
     let itemsTable: typeof import('@dpg/database').items;
     let ensureItemPartition: typeof import('@dpg/database').ensureItemPartition;
-    let userTable: typeof import('@api/db/postgres/schema/auth').user;
 
     let NET: string;
     let DOMAIN: string;
     const TYPE = `markers_probe_${randomUUID().slice(0, 8)}`;
-    const OWNER_ID = `markers-suite-user-${randomUUID().slice(0, 8)}`;
+    const OWNER_ID = randomUUID();
 
     const ids: Record<string, string> = {};
 
@@ -89,11 +90,9 @@ describeIf(
     beforeAll(async () => {
       const drizzle_mod = await import('@api/db/postgres/drizzle_config');
       const database_pkg = await import('@dpg/database');
-      const auth_mod = await import('@api/db/postgres/schema/auth');
       db = drizzle_mod.db;
       itemsTable = database_pkg.items;
       ensureItemPartition = database_pkg.ensureItemPartition;
-      userTable = auth_mod.user;
 
       const { primary } = await resolveBindings();
       NET = primary.network;
@@ -107,7 +106,7 @@ describeIf(
       await app.register(markers, { prefix: '/api/v1/network' });
 
       await ensureItemPartition(db, NET, DOMAIN);
-      await db.insert(userTable).values({ id: OWNER_ID, name: 'Markers Suite' });
+      await seedAccount(OWNER_ID, { name: 'Markers Suite' });
 
       await seed('atCenter', [atCenter]); // 0 m
       await seed('near', [near]); // ~556 m
@@ -123,7 +122,7 @@ describeIf(
         .where(
           and(eq(itemsTable.item_network, NET), eq(itemsTable.item_type, TYPE)),
         );
-      await db.delete(userTable).where(eq(userTable.id, OWNER_ID));
+      await deleteAccount(OWNER_ID);
     });
 
     function query(extra: Record<string, string | number> = {}) {
@@ -276,7 +275,6 @@ describeIf(
     let db: typeof import('@api/db/postgres/drizzle_config').db;
     let itemsTable: typeof import('@dpg/database').items;
     let ensureItemPartition: typeof import('@dpg/database').ensureItemPartition;
-    let userTable: typeof import('@api/db/postgres/schema/auth').user;
 
     let NET: string;
     let DOMAIN: string;
@@ -285,7 +283,7 @@ describeIf(
     // `filterable: true` marker — see the "now APPLIED" test below.
     let secondFacetField: string;
     const TYPE = `markers_facet_probe_${randomUUID().slice(0, 8)}`;
-    const OWNER_ID = `markers-facet-suite-user-${randomUUID().slice(0, 8)}`;
+    const OWNER_ID = randomUUID();
     const ids: Record<string, string> = {};
 
     async function seedItem(
@@ -326,11 +324,9 @@ describeIf(
     beforeAll(async () => {
       const drizzle_mod = await import('@api/db/postgres/drizzle_config');
       const database_pkg = await import('@dpg/database');
-      const auth_mod = await import('@api/db/postgres/schema/auth');
       db = drizzle_mod.db;
       itemsTable = database_pkg.items;
       ensureItemPartition = database_pkg.ensureItemPartition;
-      userTable = auth_mod.user;
 
       const { primary } = await resolveBindings();
       NET = primary.network;
@@ -349,7 +345,7 @@ describeIf(
       await app.register(markers, { prefix: '/api/v1/network' });
 
       await ensureItemPartition(db, NET, DOMAIN);
-      await db.insert(userTable).values({ id: OWNER_ID, name: 'Markers Facet Suite' });
+      await seedAccount(OWNER_ID, { name: 'Markers Facet Suite' });
 
       const idA = await seedItem('valueA_inBox', facetIn, 'facet-value-a');
       const idB = await seedItem('valueB_inBox', facetIn, 'facet-value-b');
@@ -373,7 +369,7 @@ describeIf(
       if (app) await app.close();
       await db.delete(itemsTable).where(and(eq(itemsTable.item_network, NET), eq(itemsTable.item_type, TYPE)));
       await db.execute(sql`DELETE FROM item_search WHERE item_network = ${NET} AND item_type = ${TYPE}`);
-      await db.delete(userTable).where(eq(userTable.id, OWNER_ID));
+      await deleteAccount(OWNER_ID);
     });
 
     // Builds the query string exactly the way `fetchNetworkMarkers`

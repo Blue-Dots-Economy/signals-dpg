@@ -30,7 +30,8 @@ import { is_populated } from './metrics/profile_completion.js';
 import { applyVerificationEditCheck, type EditCheckResult } from './verification/edit_check.js';
 import { decryptPiiBlob, encryptPiiBlob, getPiiKey } from '@dpg/auth';
 import { items } from '@dpg/database';
-import { user, consent_record } from '@api/db/postgres/schema';
+import { consent_record } from '@api/db/postgres/schema';
+import { findAccountById } from '@/services/accounts/account_store';
 import { db } from '@api/db/postgres/drizzle_config';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { guardianProfileConsentRow } from './guardian_consent_rows';
@@ -203,6 +204,8 @@ export interface CreateItemServiceParams {
   skip_profile_limit?: boolean;
   /** The partner's batch id (a bulk upload) the profile was created from, if any. */
   source_id?: string;
+  /** `updated_by` identity (`account:<id>` or `service:<client>`) for account columns this create writes. */
+  actor: string;
 }
 
 export interface UpdateItemServiceBody {
@@ -437,13 +440,13 @@ export async function resolveLiveSlotFree(
  */
 async function assertSingleDomain(
   exec: DbOrTx,
-  params: Pick<CreateItemServiceParams, 'created_by' | 'item_domain'>,
+  params: Pick<CreateItemServiceParams, 'created_by' | 'item_domain' | 'actor'>,
 ): Promise<void> {
-  if (await claimDomain(exec, params.created_by, params.item_domain)) return;
+  if (await claimDomain(exec, params.created_by, params.item_domain, params.actor)) return;
 
   const allowed = await readLockedDomains(exec, params.created_by);
 
-  // Empty ⇒ the user row is missing (`claimDomain` declines for an account that
+  // Empty ⇒ the account is missing (`claimDomain` declines for an account that
   // owns items, so an existing account never lands here empty). Let the items
   // FK raise that, rather than dressing a missing user up as a domain error.
   if (allowed.length === 0 || allowed.includes(params.item_domain)) return;
@@ -649,11 +652,7 @@ export async function guardianGateBlocksGoLive(
   const networkConfig = await getNetworkConfigById(item.item_network);
   if (!guardianConsentRequired(networkConfig, item.item_domain)) return false;
 
-  const [ward] = await exec
-    .select({ age: user.age })
-    .from(user)
-    .where(eq(user.id, item.created_by))
-    .limit(1);
+  const ward = await findAccountById(item.created_by, exec);
 
   if (ward?.age == null) return true;
   if (!isMinor(ward.age)) return false;
