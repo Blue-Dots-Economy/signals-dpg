@@ -406,6 +406,42 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     expect(before.map((r) => r.item_id as string)).not.toContain(returnedId);
   });
 
+  it("network_service adding a same-domain profile keeps the custodian of the person's existing profile (#1062)", async () => {
+    const email = `int_cust_${randomUUID().slice(0, 6)}@a.test`;
+    const payload = {
+      email,
+      name: 'Int Cust',
+      channel: 'bulk',
+      network: primary.network,
+      domain: primary.domain,
+      item_type: primary.item_type,
+    };
+    const first = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+      payload: { ...payload, item_state: generateMinimalItemState(primary.schema) },
+    });
+    expect(first.statusCode).toBe(200);
+    const userId: string = first.json().user_id;
+    onboarded_user_ids.push(userId);
+
+    const second = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { 'x-api-key': ns.raw_key, 'x-acting-org-id': ns.org_id, 'content-type': 'application/json' },
+      payload: { ...payload, item_state: generateMinimalItemState(primary.schema) },
+    });
+    expect(second.statusCode).toBe(200);
+
+    const rows = await db
+      .select({ custodian: itemsTable.custodian_org_id })
+      .from(itemsTable)
+      .where(eq(itemsTable.created_by, userId));
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.custodian)).toEqual([agg_a.org_id, agg_a.org_id]);
+  });
+
   it('onboarding an email that differs only in case finds the existing participant', async () => {
     const res = await app.inject({
       method: 'POST',

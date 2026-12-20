@@ -18,7 +18,7 @@
  * describe.skip'd so CI without a live DB stays green.
  */
 
-import { deleteAccount } from '@/services/accounts/account_store';
+import { deleteAccount, findAccountById } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -61,6 +61,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   let item_state: Record<string, unknown>;
 
   const created_item_ids: string[] = [];
+  const seeded_org_ids: string[] = [];
 
   beforeAll(async () => {
     const drizzle_mod = await import('@api/db/postgres/drizzle_config');
@@ -134,11 +135,65 @@ describeIf(`profile_creation consent recorded on item create (integration)${
       }
       await db.delete(apikey).where(eq(apikey.id, apikey_id));
       await deleteAccount(test_user_id);
+      if (seeded_org_ids.length > 0) {
+        await db.delete(authSchema.organization).where(inArray(authSchema.organization.id, seeded_org_ids));
+      }
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('create_item consent integration test cleanup failed:', err);
     }
     if (app) await app.close();
+  });
+
+  it("a same-domain self create keeps the custodian of the person's newest profile and records the domain (#1062)", async () => {
+    const orgId = `org_${randomUUID()}`;
+    await db.insert(authSchema.organization).values({
+      id: orgId,
+      name: `create-item custodian ${orgId}`,
+      slug: `create-item-custodian-${orgId}`,
+      createdAt: new Date(),
+      type: 'aggregator',
+    });
+    seeded_org_ids.push(orgId);
+    const [held] = await db
+      .insert(itemsTable)
+      .values({
+        item_network: served_network,
+        item_domain: served_domain,
+        item_type: served_item_type,
+        item_instance_url: 'http://x',
+        item_schema_url: 'http://x/schema',
+        created_by: test_user_id,
+        custodian_org_id: orgId,
+        lifecycle_status: 'live',
+      })
+      .returning({ item_id: itemsTable.item_id });
+    if (!held) throw new Error('seed insert returned no row');
+    created_item_ids.push(held.item_id);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/item/create',
+      headers: { 'x-api-key': raw_key, 'content-type': 'application/json' },
+      payload: {
+        item_network: served_network,
+        item_domain: served_domain,
+        item_type: served_item_type,
+        item_state,
+        consent: { category: 'profile_creation', version: 1 },
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const { item_id } = res.json() as { item_id: string };
+    created_item_ids.push(item_id);
+    const [row] = await db
+      .select({ custodian: itemsTable.custodian_org_id })
+      .from(itemsTable)
+      .where(eq(itemsTable.item_id, item_id));
+    expect(row?.custodian).toBe(orgId);
+    const account = await findAccountById(test_user_id);
+    expect(account?.domains).toContain(served_domain);
   });
 
   it('create with consent → 201 and consent_record row exists', async () => {

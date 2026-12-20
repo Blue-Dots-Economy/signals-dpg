@@ -598,7 +598,7 @@ describe('createItemInternal — custodian', () => {
     expect(rec.inserts[0].values.custodian_org_id).toBe('org_agg');
   });
 
-  it("without one, reads the default aggregator of the profile's own domain", async () => {
+  it("without one, inherits the newest same-domain profile's custodian, else the domain default", async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
     queue.push([ROW]);
@@ -608,14 +608,17 @@ describe('createItemInternal — custodian', () => {
     const custodian = rec.inserts[0].values.custodian_org_id;
     expect(isSqlFragment(custodian)).toBe(true);
     if (!isSqlFragment(custodian)) return;
-    const [lookup] = custodian.values;
+    expect(custodian.text).toMatch(/SELECT custodian_org_id FROM items/);
+    expect(custodian.text).toMatch(/lifecycle_status <> 'retired'/);
+    expect(custodian.values.slice(0, 3)).toEqual(['blue_dot', 'mentor', 'u1']);
+    const lookup = custodian.values[3];
     expect(isSqlFragment(lookup) && lookup.text).toMatch(/FROM organization/);
     expect(isSqlFragment(lookup) && lookup.values).toContain('blue_dot/mentor');
     // Never the account's onboarding org, which may belong to another domain.
     expect(custodian.text).not.toMatch(/onboarded_by_org_id/);
   });
 
-  it('does not refuse a profile in a second domain', async () => {
+  it('does not refuse a profile in a second domain, and records the domain on the account', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
     queue.push([ROW]);
@@ -623,8 +626,9 @@ describe('createItemInternal — custodian', () => {
     await expect(
       createItemInternal(exec, createParams({ item_domain: 'mentor' })),
     ).resolves.toMatchObject({ itemId: expect.anything() });
-    // Only the cap's advisory lock: no domain claim.
-    expect(rec.executes).toHaveLength(1);
+    // The cap's advisory lock, then the domain append; no domain claim.
+    expect(rec.executes).toHaveLength(2);
+    expect(rec.executes[1]).toMatchObject({ values: ['mentor', 'account:u1', 'u1', 'mentor'] });
   });
 });
 
@@ -754,9 +758,9 @@ describe('createItemInternal — profile cap', () => {
 
     await createItemInternal(exec, createParams());
 
-    // No advisory lock, no count.
-    expect(rec.executes).toHaveLength(0);
-    expect(rec.order).toEqual(['insert']);
+    // No advisory lock, no count: only the domain append.
+    expect(rec.executes).toHaveLength(1);
+    expect(rec.order).toEqual(['execute', 'insert']);
   });
 
   it('skips the cap entirely for trusted callers (skip_profile_limit)', async () => {
@@ -765,8 +769,8 @@ describe('createItemInternal — profile cap', () => {
 
     await createItemInternal(exec, createParams({ skip_profile_limit: true }));
 
-    expect(rec.executes).toHaveLength(0);
-    expect(rec.order).toEqual(['insert']);
+    expect(rec.executes).toHaveLength(1);
+    expect(rec.order).toEqual(['execute', 'insert']);
   });
 
   it('fails the create, not with a limit error, when the limits cannot be read', async () => {

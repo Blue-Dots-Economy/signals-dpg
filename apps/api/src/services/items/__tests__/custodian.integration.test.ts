@@ -172,6 +172,39 @@ describeIf('profile custodian (integration)', () => {
     expect((await findAccountById(owner))?.onboardedByOrgId).toBe(defaultOrg);
   });
 
+  it("a same-domain profile keeps the custodian of the person's newest profile, including after a move", async () => {
+    const onboardingOrg = await seedOrg();
+    const movedTo = await seedOrg();
+    const owner = await seedOwner(onboardingOrg);
+    const held = await insertRawItem(owner, onboardingOrg);
+
+    const { itemId: second } = await createProfile(owner);
+    expect(await custodianOf(second)).toBe(onboardingOrg);
+
+    // Custody of the newest profile moves; the next profile follows it.
+    await db.execute(sql`UPDATE items SET custodian_org_id = ${movedTo} WHERE item_id = ${second}`);
+    const { itemId: third } = await createProfile(owner);
+    expect(await custodianOf(third)).toBe(movedTo);
+    expect(await custodianOf(held)).toBe(onboardingOrg);
+  });
+
+  it('a retired profile does not decide the custodian', async () => {
+    const retiredOrg = await seedOrg();
+    const owner = await seedOwner();
+    const retired = await insertRawItem(owner, retiredOrg);
+    await db.execute(sql`UPDATE items SET lifecycle_status = 'retired' WHERE item_id = ${retired}`);
+
+    const { itemId } = await createProfile(owner);
+    expect(await custodianOf(itemId)).toBe(primaryDefault);
+  });
+
+  it("create records the profile's domain on the account once", async () => {
+    const owner = await seedOwner();
+    await createProfile(owner);
+    await createProfile(owner);
+    expect((await findAccountById(owner))?.domains).toEqual([primary.domain]);
+  });
+
   it('self sign-up with a default aggregator: custodian is the org tagging just set', async () => {
     const owner = await seedOwner();
 

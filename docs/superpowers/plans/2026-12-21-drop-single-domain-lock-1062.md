@@ -12,7 +12,8 @@
 
 ## Global Constraints
 
-- **Custodian at create, per profile:** created by an aggregator acting on behalf → the acting aggregator org; otherwise (self sign-up, voice/network_service without an aggregator acting org) → the default aggregator bound to that profile's `(network, domain)` (`resolveDefaultAggregator`), else `NULL`. Never the account's `users.onboarded_by_org_id` when it was set for a different domain.
+- **Custodian at create, per profile:** created by an aggregator acting on behalf → the acting aggregator org; otherwise (self sign-up, voice/network_service without an aggregator acting org) → the `custodian_org_id` of the person's newest non-retired profile in the same `(item_network, item_domain)` when one exists and is non-NULL (so a second profile stays with the org already looking after the person, including one custody was moved to); else the default aggregator bound to that `(network, domain)`; else `NULL`. Read inside the insert statement. Never the account's `users.onboarded_by_org_id`, which may have been set for a different domain.
+- **`users.domains` follows creates:** every item create appends the profile's domain (no duplicates, the same helper `POST /user/domains` uses) in the create transaction, so the UI's domain picker and sign-in domain gate stay accurate.
 - `users.onboarded_by_org_id` stays write-once and account-level (first org that onboarded the person). Default-aggregator tagging keeps its current account-level behaviour, but its tag-time CTE must only fill custodians of profiles **in the domain whose default it tagged**.
 - No new `DOMAIN_LOCKED` refusals anywhere. The error code stays defined only if the UI still references it; the API never sends it.
 - `POST /api/v1/user/domains` keeps its request/response shape (add-only `/v1`): it records the domain in `users.domains` (append, no duplicates) and answers 200 for a second domain instead of 403. `GET` returns the list.
@@ -22,7 +23,7 @@
 ## Review Focus
 
 1. A person with a profile in domain A (custodian = A's default) creates a profile in domain B: 201, custodian = B's default (or NULL), A's profile unchanged.
-2. An aggregator on behalf creates a second-domain profile for a person it did not onboard: custodian = that aggregator; account-level fields stay with the onboarding org (#1023's `ACCOUNT_NOT_OWNED_BY_ORG` rule unchanged).
+2. An aggregator acting on behalf creates a profile: custodian = that aggregator; account-level fields stay with the onboarding org (#1023's `ACCOUNT_NOT_OWNED_BY_ORG` rule unchanged). Proven at service level (`createItemInternal` with `acting_aggregator_org_id`). Through `/admin/participant`, a different aggregator registering a person onboarded elsewhere still gets `owned_elsewhere` until the account-ownership decision (#943/#1046); that path is out of scope here.
 3. Default-aggregator tagging for domain B never changes the custodian of the person's domain-A profiles.
 4. `POST /user/domains` with a second domain: 200, both domains listed; repeat: 200 no-op.
 5. UI: `apps/ui` still builds and its domain picker keeps working against the relaxed endpoint (no UI change in this PR; note any UI copy that now lies, for the UI PR).

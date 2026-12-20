@@ -15,8 +15,9 @@ const DomainsResponse = z.object({ domains: z.array(z.string()) });
 type SetReq = FastifyRequest<{ Body: z.infer<typeof SetDomainsBody> }>;
 
 /**
- * The domain roles the current user has declared, persisted at signup. The
- * profile form uses them to narrow its domain picker. Not an authorization
+ * The domain roles the current user has declared, persisted at signup and on
+ * every item create. The profile form uses them to narrow its domain picker
+ * and the sign-in domain gate reads them. Not an authorization
  * boundary: a person may hold profiles in several domains, and each profile's
  * custodian (`items.custodian_org_id`) decides who may read and change it.
  *

@@ -22,6 +22,7 @@ import {
   resolveOwnerGateContext,
   type OwnerGateContext,
 } from './aggregator/default_aggregator.js';
+import { recordUserDomain } from './items/single_domain_lock.js';
 import { hasAcceptedProfileConsent } from './consent_acceptance.js';
 import { is_populated } from './metrics/profile_completion.js';
 import { applyVerificationEditCheck, type EditCheckResult } from './verification/edit_check.js';
@@ -205,9 +206,7 @@ export interface CreateItemServiceParams {
   actor: string;
   /**
    * The aggregator org creating this profile on the person's behalf. It becomes
-   * the custodian; without one the custodian is the default aggregator of the
-   * profile's own (network, domain), or none. Never the account's onboarding
-   * org, which may have been set for another domain.
+   * the custodian; without one, see `inheritedCustodian`.
    */
   acting_aggregator_org_id?: string;
 }
@@ -426,6 +425,27 @@ export async function resolveLiveSlotFree(
   return (await countProfiles(exec, scope, eq(items.lifecycle_status, 'live'))) < live;
 }
 
+/**
+ * The custodian of a profile created with no aggregator acting for the person:
+ * the custodian of their newest non-retired profile in the same (network,
+ * domain), so a second profile stays with the org already looking after them,
+ * including one that custody was moved to; else that binding's default
+ * aggregator; else NULL. Never the account's onboarding org, which may have
+ * been set for another domain. Evaluated inside the INSERT, so it sees this
+ * transaction's earlier writes.
+ */
+const inheritedCustodian = (
+  params: Pick<CreateItemServiceParams, 'created_by' | 'item_network' | 'item_domain'>,
+): SQL => sql`coalesce(
+  (SELECT custodian_org_id FROM items
+    WHERE item_network = ${params.item_network}
+      AND item_domain = ${params.item_domain}
+      AND created_by = ${params.created_by}
+      AND lifecycle_status <> 'retired'
+    ORDER BY created_at DESC, item_id DESC
+    LIMIT 1),
+  (${defaultAggregatorQuery(bindingKey(params.item_network, params.item_domain))}))`;
+
 export async function createItemInternal(
   exec: DbOrTx,
   params: CreateItemServiceParams
@@ -443,6 +463,7 @@ export async function createItemInternal(
   if (!params.skip_profile_limit) {
     await assertProfileLimit(exec, params);
   }
+  await recordUserDomain(exec, params.created_by, params.item_domain, params.actor);
 
   const masked = maskPrivateState(itemSchema, itemState.privateState);
   const itemStateForStorage = mergeMasksIntoPublic(itemState.publicState, masked);
@@ -493,9 +514,7 @@ export async function createItemInternal(
       item_private_state: encryptedPrivate,
       item_locations: itemLocations,
       created_by: params.created_by,
-      custodian_org_id:
-        params.acting_aggregator_org_id ??
-        sql`(${defaultAggregatorQuery(bindingKey(params.item_network, params.item_domain))})`,
+      custodian_org_id: params.acting_aggregator_org_id ?? inheritedCustodian(params),
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
     })
