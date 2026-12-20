@@ -37,7 +37,7 @@ const PROFILE_CREATION_KEY = 'profile_creation';
 /** Whether a `compliance` array accepts any user-level (account) consent. */
 export const acceptsUserLevelConsent = (
   compliance: ReadonlyArray<{ key: string; value: boolean }> | undefined,
-): boolean => (compliance ?? []).some((c) => c.value === true && c.key in USER_LEVEL_KEYS);
+): boolean => (compliance ?? []).some((c) => c.value === true && Object.hasOwn(USER_LEVEL_KEYS, c.key));
 
 /**
  * Records terms / privacy / profile_creation consent from the

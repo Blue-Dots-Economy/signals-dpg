@@ -316,4 +316,9 @@ describe('acceptsUserLevelConsent', () => {
     expect(acceptsUserLevelConsent([{ key: 'user_terms', value: false }])).toBe(false);
     expect(acceptsUserLevelConsent([{ key: 'user_privacy', value: true }])).toBe(true);
   });
+
+  it('does not treat inherited object keys as user-level', () => {
+    expect(acceptsUserLevelConsent([{ key: 'constructor', value: true }])).toBe(false);
+    expect(acceptsUserLevelConsent([{ key: 'toString', value: true }])).toBe(false);
+  });
 });
