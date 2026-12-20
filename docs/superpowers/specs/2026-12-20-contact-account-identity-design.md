@@ -68,26 +68,34 @@ A token's `sub` resolves through `user_identities` to `users.id`. The backfill w
 
 ## #1043 + #1080: one hard cut-over
 
-There is no period where both tables are kept up to date. One release stops using `user` entirely, so everything that reads `user` moves at once:
+There is no period where both tables are kept up to date. One release stops using `user` entirely, so everything that reads or writes `user` moves at once:
 
-- **#1043:** sign-in, user creation (`user_writer`, first sign-in, admin onboarding, QR, voice, bulk), token sync, every lookup by phone or email (keyed hash, phone normalised to E.164 first; a phone that does not normalise is "not found"), and every read of name, email or phone (decrypted).
-- **#1080 ships in the same release.** A new account has no `user` row, so `member.user_id` and `apikey.user_id` (foreign keys to `user`) and every other column holding an old user id must already point at `users.id`. The account columns (age, domains, role, ban, tags, `onboarded_*`) are read and written on `users` from this release.
-- **`request.user.id` becomes `users.id`.** A token's `sub` resolves through `user_identities`. For an existing person `subject` is the old id; a new person's Keycloak id is set to their new `users.id`, as `/admin/participant` does with today's id.
-- **Reveal rules do not change (3a).** Every read goes to the person themself, to an internal check, or through the existing PII permission; none adds a place a name, phone or email is shown.
-- **The three scripts that insert users directly** (`create_admin_user`, `seed_service_users`, `seed_purple_dot`) go through the writer.
+- **Sign-in and creation:** the user writer (first sign-in, admin onboarding, QR, voice, bulk), the token sync and the clash checks use `contact`, `users` and `user_identities`.
+- **Lookups by phone or email** use the keyed hash. The phone is normalised to E.164 first; a phone that does not normalise is "not found".
+- **Reads of name, email or phone** decrypt from `contact` / `users`. The reveal rules do not change (3a): every such read goes to the person themself, to an internal check, or through the existing PII permission.
+- **Account columns** (age, domains, role, ban, tags, `onboarded_*`) are read and written on `users`, including the raw SQL in default-aggregator tagging, metrics recompute and first-login tags.
+- **The scripts that insert users** (`create_admin_user`, `seed_purple_dot`) go through the writer.
+
+**Ids are kept (decided 2026-12-20).** An existing person's `users.id` is their current `user.id`, which is already a UUID (better-auth used `randomUUID`; Keycloak ids are UUIDs) and their Keycloak `sub`, so `request.user.id` and every stored owner id keep their values. Service accounts are the exception: their ids are `usr_<uuid>`, and their `users.id` is the UUID after the prefix. Only the rows holding a service id change. New accounts get uuid v7, and a new person's Keycloak id is set to it, as `/admin/participant` does today.
+
+**Columns that change type:** only the two foreign keys to `user` that remain once #1051 has removed `member` and `apikey`: `items.created_by` and `item_actions.performed_by_service_user_id` become `uuid` (stripping `usr_`) and point at `users`. Every other column holding a user id keeps `text`; its values already equal `users.id` once the backfill strips `usr_`. Making them `uuid` is #1080's standard work.
+
+**The foreign keys are added `NOT VALID`.** The migration runs before the backfill has filled `users`, so a normal foreign key would fail the deploy. `NOT VALID` enforces the rule for every new row at once and leaves existing rows unchecked; the backfill's last step runs `VALIDATE CONSTRAINT`, which checks every existing row and fails, naming them, if any points at no account.
+
+**Depends on #1051**, which removes `member` and `apikey` first. Service accounts then resolve without `member`; how is #1051's design.
 
 **Cut-over per instance (maintenance window):**
 
-1. Scale the API to zero.
-2. Deploy the release: migrations add the new id columns to referencing tables.
-3. Run the backfill (adhoc-scripts): contacts, accounts and identities, then the new id columns through `user_identities`. It must finish with nothing blocked.
+1. Take a database snapshot. Scale the API to zero.
+2. Deploy the release: the migrations change the two columns and add the foreign keys `NOT VALID`.
+3. Run the backfill (adhoc-scripts): contacts, accounts and identities with the kept ids; strip `usr_` in the text columns; validate the foreign keys. It must finish with nothing blocked.
 4. Start the API.
 
-Between steps 2 and 3 nobody can sign in, which is why the API is down. Rollback is the previous release with the database restored from the pre-window snapshot: the old release cannot read accounts created after the cut.
+Rollback is the previous release with the snapshot restored: the old release cannot read accounts created after the cut.
 
-**Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only), so nothing changes there. A caller that holds a user id from an earlier response (for example a voice session) gets the new id after the cut.
+**Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only). bluedots-automation's `provision_service_users.sql` writes `user`, `member` and `apikey`; it changes with #1051.
 
-**#1044** then drops the old columns and `user`, after every instance passes in the test cluster. Until then they are read by nothing.
+**#1044** then drops the old columns and `user`, after every instance passes in the test cluster. Until then nothing reads them.
 
 ## Out of scope
 
