@@ -2,12 +2,13 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    // `plugins/` lives outside `src/` (apps/api/CLAUDE.md), so it is listed
+    // `plugins/` and `db/` live outside `src/` (apps/api/CLAUDE.md), so they are listed
     // explicitly or its tests never run. Naming a path on the CLI bypasses
     // `include`, so a missing entry only shows up on a full run.
     include: [
       'src/**/__tests__/**/*.test.ts',
       'plugins/**/__tests__/**/*.test.ts',
+      'db/**/__tests__/**/*.test.ts',
       'scripts/**/__tests__/**/*.test.mjs',
     ],
     exclude: [
