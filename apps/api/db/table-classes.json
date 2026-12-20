@@ -66,6 +66,11 @@
       "class": "ledger",
       "owner": "signals-dpg",
       "note": "Audit: moves to telemetry when it runs everywhere"
+    },
+    "idempotency_key": {
+      "class": "operational",
+      "owner": "signals-dpg",
+      "note": "Idempotency-Key responses; 24 h, deleted by the next keyed write"
     }
   },
   "baseline": [

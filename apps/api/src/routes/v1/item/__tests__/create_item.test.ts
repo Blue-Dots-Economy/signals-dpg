@@ -192,6 +192,17 @@ vi.mock('@/network_configs', () => ({
   getNetworkConfigById: (...a: unknown[]) => getNetworkConfigById(...a),
 }));
 
+const { findStoredResponse, saveResponse } = vi.hoisted(() => ({
+  findStoredResponse: vi.fn(),
+  saveResponse: vi.fn(),
+}));
+vi.mock('@/services/idempotency_headers', () => ({ IdempotencyHeaders: {} }));
+vi.mock('@/services/idempotency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/idempotency')>()),
+  findStoredResponse: (...a: unknown[]) => findStoredResponse(...a),
+  saveResponse: (...a: unknown[]) => saveResponse(...a),
+}));
+
 import { create_item_handler } from '../create_item';
 
 // --- harness ---------------------------------------------------------------
@@ -201,6 +212,8 @@ interface FakeReply {
   body: unknown;
   code(c: number): FakeReply;
   send(b: unknown): FakeReply;
+  header(k: string, v: string): FakeReply;
+  headers: Record<string, string>;
 }
 
 function makeReply(): FakeReply {
@@ -213,6 +226,11 @@ function makeReply(): FakeReply {
     },
     send(b) {
       this.body = b;
+      return this;
+    },
+    headers: {},
+    header(k, v) {
+      this.headers[k] = v;
       return this;
     },
   };
@@ -271,6 +289,8 @@ beforeEach(() => {
   guardianConsentRequired.mockReturnValue(false);
   getNetworkConfigById.mockResolvedValue({ id: 'blue_dot' });
   getWardAge.mockResolvedValue(30);
+  findStoredResponse.mockResolvedValue({ kind: 'none' });
+  saveResponse.mockResolvedValue(undefined);
   createItemInternal.mockResolvedValue({
     itemId: 'item-1',
     itemType: 'profile_1.0',
@@ -921,4 +941,62 @@ describe('error mapping', () => {
     expect(bodyOf(reply).error).toBe('INTERNAL_SERVER_ERROR');
   });
 
+});
+
+describe('Idempotency-Key', () => {
+  beforeEach(() => resolveConsentVersion.mockResolvedValue(null));
+  const keyed = (key = 'k1') => ({ user: { id: 'u1' }, headers: { 'idempotency-key': key }, body: baseBody() });
+
+  it('looks nothing up and stores nothing without the header', async () => {
+    const reply = await call({ user: { id: 'u1' }, body: baseBody() });
+    expect(reply.statusCode).toBe(201);
+    expect(findStoredResponse).not.toHaveBeenCalled();
+    expect(saveResponse).not.toHaveBeenCalled();
+  });
+
+  it('stores the 201 body inside the create transaction', async () => {
+    const reply = await call(keyed());
+    expect(reply.statusCode).toBe(201);
+    expect(saveResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ insert: expect.any(Function) }),
+      expect.objectContaining({ callerId: 'u1', route: 'item.create', key: 'k1' }),
+      201,
+      reply.body,
+    );
+  });
+
+  it('replays a stored response without creating again', async () => {
+    findStoredResponse.mockResolvedValue({ kind: 'replay', status: 201, body: { item_id: 'old' } });
+    const reply = await call(keyed());
+    expect(reply.statusCode).toBe(201);
+    expect(reply.body).toEqual({ item_id: 'old' });
+    expect(reply.headers['idempotent-replayed']).toBe('true');
+    expect(createItemInternal).not.toHaveBeenCalled();
+    expect(publishItemEvent).not.toHaveBeenCalled();
+  });
+
+  it('422 when the key was used with a different body', async () => {
+    findStoredResponse.mockResolvedValue({ kind: 'mismatch' });
+    const reply = await call(keyed());
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
+
+  it('400 for an invalid key', async () => {
+    const reply = await call(keyed('has space'));
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('INVALID_IDEMPOTENCY_KEY');
+  });
+
+  it('replays the winner when a concurrent request with the key committed first', async () => {
+    saveResponse.mockRejectedValue({ code: '23505', constraint: 'idempotency_key_pkey' });
+    findStoredResponse
+      .mockResolvedValueOnce({ kind: 'none' })
+      .mockResolvedValueOnce({ kind: 'replay', status: 201, body: { item_id: 'winner' } });
+    const reply = await call(keyed());
+    expect(reply.statusCode).toBe(201);
+    expect(reply.body).toEqual({ item_id: 'winner' });
+    expect(publishItemEvent).not.toHaveBeenCalled();
+  });
 });

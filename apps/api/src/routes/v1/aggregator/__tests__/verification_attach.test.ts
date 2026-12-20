@@ -3,10 +3,16 @@ import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 
 vi.mock('@/services/verification/attach', () => ({ attachVerification: vi.fn() }));
+vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
+vi.mock('@/services/idempotency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/idempotency')>()),
+  findStoredResponse: vi.fn(async () => ({ kind: 'none' })),
+}));
 vi.mock('@/utils/item_fetch_cache_invalidate', () => ({ invalidateItemFetchCache: vi.fn(async () => undefined) }));
 
 const { attachVerification } = await import('@/services/verification/attach');
 const { invalidateItemFetchCache } = await import('@/utils/item_fetch_cache_invalidate');
+const { findStoredResponse } = await import('@/services/idempotency');
 const { aggregator_verification_attach } = await import('../verification_attach.js');
 
 const ITEM_ID = '0b4396c3-1dd2-4fb8-ad20-28364249871a';
@@ -91,5 +97,49 @@ describe('POST /item/verification/attach', () => {
     const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body() });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toEqual({ error: 'DETAILS_CHANGED', message: 'the profile changed after it was signed', changed_fields: ['name'] });
+  });
+
+  describe('Idempotency-Key', () => {
+    const url = '/item/verification/attach';
+    beforeEach(() => vi.mocked(findStoredResponse).mockResolvedValue({ kind: 'none' }));
+
+    it('passes a key scoped to the caller org and route to the service', async () => {
+      vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+      const app = await buildApp();
+      const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
+      expect(res.statusCode).toBe(201);
+      expect(attachVerification).toHaveBeenCalledWith(
+        expect.objectContaining({ idempotency: expect.objectContaining({ callerId: 'anonymous|org-1', route: 'aggregator.verification.attach', key: 'k1' }) }),
+      );
+    });
+
+    it('replays a stored response without attaching again', async () => {
+      vi.mocked(findStoredResponse).mockResolvedValue({ kind: 'replay', status: 201, body: SUCCESS });
+      const app = await buildApp();
+      const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toEqual(SUCCESS);
+      expect(res.headers['idempotent-replayed']).toBe('true');
+      expect(attachVerification).not.toHaveBeenCalled();
+    });
+
+    it('422s when the key was used with a different body', async () => {
+      vi.mocked(findStoredResponse).mockResolvedValue({ kind: 'mismatch' });
+      const app = await buildApp();
+      const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error).toBe('IDEMPOTENCY_KEY_REUSED');
+    });
+
+    it('replays the winner when a concurrent request with the key committed first', async () => {
+      vi.mocked(attachVerification).mockRejectedValue({ code: '23505', constraint: 'idempotency_key_pkey' });
+      vi.mocked(findStoredResponse)
+        .mockResolvedValueOnce({ kind: 'none' })
+        .mockResolvedValueOnce({ kind: 'replay', status: 201, body: SUCCESS });
+      const app = await buildApp();
+      const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toEqual(SUCCESS);
+    });
   });
 });

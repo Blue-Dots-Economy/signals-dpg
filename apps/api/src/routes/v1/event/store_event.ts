@@ -16,6 +16,15 @@ import {
   insertActionEvent,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
+import {
+  findStoredResponse,
+  isIdempotencyConflict,
+  readIdempotencyKey,
+  saveResponse,
+  sendInvalidKey,
+  sendStored,
+} from '@/services/idempotency';
+import { IdempotencyHeaders } from '@/services/idempotency_headers';
 
 type StoreEventRequest = FastifyRequest<{
   Body: z.infer<typeof StoreEventBodySchema>;
@@ -36,6 +45,7 @@ export const store_event: FastifyPluginAsyncZod = async function (fastify) {
     preHandler: auth_middleware_if_enabled,
     schema: {
       tags: ['event'],
+      headers: IdempotencyHeaders,
       body: StoreEventBodySchema,
       response: {
         201: StoreEventResponseSchema,
@@ -106,13 +116,40 @@ export const store_event_handler = async (
     });
   }
 
-  const created = await insertActionEvent(db, body);
-
-  return reply.code(201).send({
-    event_id: created?.event_id ?? null,
-    action_id: body.action_id,
-    action_type: body.action_type,
-    action_status: body.action_status,
-    update_count: body.update_count,
+  const idem = readIdempotencyKey({
+    header: request.headers['idempotency-key'],
+    userId: request.user?.id,
+    actingOrgId: request.acting_org?.org_id,
+    route: 'event.store',
+    body,
   });
+  if (!idem.ok) return sendInvalidKey(reply);
+  const idemScope = idem.scope;
+  if (idemScope) {
+    const replayed = sendStored(reply, await findStoredResponse(db, idemScope));
+    if (replayed) return replayed;
+  }
+
+  try {
+    const response = await db.transaction(async (tx) => {
+      const created = await insertActionEvent(tx, body);
+      const out = {
+        event_id: created?.event_id ?? null,
+        action_id: body.action_id,
+        action_type: body.action_type,
+        action_status: body.action_status,
+        update_count: body.update_count,
+      };
+      if (idemScope) await saveResponse(tx, idemScope, 201, out);
+      return out;
+    });
+    return reply.code(201).send(response);
+  } catch (err) {
+    // A concurrent request with the same key committed first; this one rolled back.
+    if (idemScope && isIdempotencyConflict(err)) {
+      const stored = sendStored(reply, await findStoredResponse(db, idemScope));
+      if (stored) return stored;
+    }
+    throw err;
+  }
 };

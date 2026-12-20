@@ -265,6 +265,17 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Retry key for this create; same key and body replays the first response for 24 h."
+          }
+        ],
         "responses": {
           "201": {
             "description": "Default Response",
@@ -3823,6 +3834,17 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Retry key for this create; same key and body replays the first response for 24 h."
+          }
+        ],
         "responses": {
           "201": {
             "description": "Default Response",
@@ -7726,6 +7748,15 @@
           }
         },
         "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "Retry key for this create; same key and body replays the first response for 24 h."
+          },
           {
             "schema": {
               "type": "string"

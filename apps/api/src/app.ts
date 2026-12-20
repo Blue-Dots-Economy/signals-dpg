@@ -111,9 +111,16 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
 
   const actingOrgRequired = url.startsWith('/api/v1/admin') || url.startsWith('/api/v1/aggregator');
   if (actingOrgRequired || url.startsWith('/api/v1/action')) {
+    // Merged into the route's own headers (Idempotency-Key, for example), not over them.
+    const own = schema.headers;
+    const ownProperties =
+      own && typeof own === 'object' && 'properties' in own && own.properties && typeof own.properties === 'object'
+        ? own.properties
+        : {};
     schema.headers = {
       type: 'object',
       properties: {
+        ...ownProperties,
         'x-acting-org-id': {
           type: 'string',
           description: actingOrgRequired

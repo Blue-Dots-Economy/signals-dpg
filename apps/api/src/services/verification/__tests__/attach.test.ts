@@ -46,6 +46,8 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 vi.mock('@/config', () => ({ verificationConfig: state.config }));
+const saveResponse = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/services/idempotency', () => ({ saveResponse }));
 vi.mock('@/utils/item_decrypt', () => ({
   decryptItemPrivate: ({ item_state }: { item_state: Record<string, unknown> }) => ({ mergedState: item_state }),
 }));
@@ -218,6 +220,21 @@ describe('attachVerification', () => {
       { verification_status: 'verified' },
     ]);
     expect(state.inserted[0]).toMatchObject({ recordId: RECORD_ID, source: 'individual', recordStatus: 'active', issuerOrgId: 'org-1' });
+  });
+
+  it('stores the Idempotency-Key response in the attach transaction, and only on a new record', async () => {
+    const scope = { callerId: 'svc|org-1', route: 'aggregator.verification.attach', key: 'k1', requestHash: 'h' };
+    state.selects = [[itemRow()], []];
+    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'live' }], []];
+    const result = await attachVerification({ ...input(), idempotency: scope });
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(saveResponse).toHaveBeenCalledWith(expect.objectContaining({ insert: expect.any(Function) }), scope, 201, result.ok ? result.body : null);
+
+    saveResponse.mockClear();
+    state.selects = [[itemRow()], []];
+    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'paused' }]];
+    expect(await attachVerification({ ...input(), idempotency: scope })).toMatchObject({ ok: false, status: 409 });
+    expect(saveResponse).not.toHaveBeenCalled();
   });
 
   it('verifies a draft that came from the same bulk upload', async () => {

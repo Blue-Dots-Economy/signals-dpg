@@ -2,6 +2,15 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import z from '@dpg/schemas';
 import { attachVerification } from '@/services/verification/attach';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
+import { db } from '@api/db/postgres/drizzle_config';
+import {
+  findStoredResponse,
+  isIdempotencyConflict,
+  readIdempotencyKey,
+  sendInvalidKey,
+  sendStored,
+} from '@/services/idempotency';
+import { IdempotencyHeaders } from '@/services/idempotency_headers';
 
 const AttachBody = z
   .object({
@@ -42,6 +51,7 @@ export const aggregator_verification_attach: FastifyPluginAsync = async (app) =>
     method: 'POST',
     schema: {
       tags: ['aggregator'],
+      headers: IdempotencyHeaders,
       body: AttachBody,
       response: { 200: AttachSuccess, 201: AttachSuccess, 400: AttachError, 403: AttachError, 404: AttachError, 409: AttachError, 422: AttachError, 503: AttachError },
     },
@@ -55,13 +65,37 @@ async function attachHandler(request: AttachRequest, reply: FastifyReply) {
     return reply.code(403).send({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED', message: 'an aggregator acting organisation is required' });
   }
   const body = request.body;
-  const outcome = await attachVerification({
+  const idem = readIdempotencyKey({
+    header: request.headers['idempotency-key'],
+    userId: request.user?.id,
     actingOrgId: acting.org_id,
-    itemId: body.item_id,
-    source: body.source,
-    uploadId: body.upload_id ?? null,
-    signedRecord: body.signed_record,
+    route: 'aggregator.verification.attach',
+    body,
   });
+  if (!idem.ok) return sendInvalidKey(reply);
+  const idemScope = idem.scope;
+  if (idemScope) {
+    const replayed = sendStored(reply, await findStoredResponse(db, idemScope));
+    if (replayed) return replayed;
+  }
+  let outcome;
+  try {
+    outcome = await attachVerification({
+      actingOrgId: acting.org_id,
+      itemId: body.item_id,
+      source: body.source,
+      uploadId: body.upload_id ?? null,
+      signedRecord: body.signed_record,
+      idempotency: idemScope,
+    });
+  } catch (err) {
+    // A concurrent request with the same key committed first; this one rolled back.
+    if (idemScope && isIdempotencyConflict(err)) {
+      const stored = sendStored(reply, await findStoredResponse(db, idemScope));
+      if (stored) return stored;
+    }
+    throw err;
+  }
   if (!outcome.ok) {
     request.log.info({ operation: 'aggregator.verification.attach', item_id: body.item_id, outcome: outcome.error });
     const { status, ...error } = outcome;

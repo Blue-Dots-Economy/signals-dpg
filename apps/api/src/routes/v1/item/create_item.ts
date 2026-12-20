@@ -22,6 +22,15 @@ import {
   ItemServiceError,
   resolveGoLiveGates,
 } from '@/services/item_service';
+import {
+  findStoredResponse,
+  isIdempotencyConflict,
+  readIdempotencyKey,
+  saveResponse,
+  sendInvalidKey,
+  sendStored,
+} from '@/services/idempotency';
+import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getWardAge } from '@/services/minor_guardian_repo';
@@ -48,6 +57,7 @@ export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, d
     preHandler: auth_middleware_if_enabled,
     schema: {
       tags: ['item'],
+      headers: IdempotencyHeaders,
       body: CreateItemBodySchema,
       response: {
         201: z.object({
@@ -62,6 +72,10 @@ export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, d
   });
   done();
 };
+
+function createdBody(c: { itemType: string; itemId: string; blockedByLiveLimit: boolean }) {
+  return { item_type: c.itemType, item_id: c.itemId, ...liveLimitMessage(c) };
+}
 
 /** Maps a create-item failure to its HTTP status + error body, logging where appropriate. */
 function mapCreateItemError(
@@ -182,6 +196,20 @@ export const create_item_handler = async (
   }
 
   const userId = isAdminApiCaller ? (body.created_by as string) : callerId;
+
+  const idem = readIdempotencyKey({
+    header: request.headers['idempotency-key'],
+    userId: callerId,
+    actingOrgId: request.acting_org?.org_id,
+    route: 'item.create',
+    body,
+  });
+  if (!idem.ok) return sendInvalidKey(reply);
+  const idemScope = idem.scope;
+  if (idemScope) {
+    const replayed = sendStored(reply, await findStoredResponse(db, idemScope));
+    if (replayed) return replayed;
+  }
 
   // A self create must carry consent when the domain gates go-live on
   // `consent_required` and a profile_creation statement is configured: the
@@ -309,6 +337,7 @@ export const create_item_handler = async (
         }
       }
 
+      if (idemScope) await saveResponse(tx, idemScope, 201, createdBody(c));
       return c;
     });
 
@@ -353,12 +382,14 @@ export const create_item_handler = async (
         .catch((err) => request.log.warn({ err }, 'item-lifecycle notify (create) failed'));
     }
 
-    return reply.code(201).send({
-      item_type: created.itemType,
-      item_id: created.itemId,
-      ...liveLimitMessage(created),
-    });
+    return reply.code(201).send(createdBody(created));
   } catch (err) {
+    // A concurrent request with the same key committed first; this one's
+    // write rolled back, so answer with the stored response.
+    if (idemScope && isIdempotencyConflict(err)) {
+      const stored = sendStored(reply, await findStoredResponse(db, idemScope));
+      if (stored) return stored;
+    }
     const mapped = mapCreateItemError(err, request.log, body);
     return reply.code(mapped.status).send(mapped.body);
   }
