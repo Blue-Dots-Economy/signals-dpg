@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import fastify, { type FastifyInstance } from 'fastify';
+import { ALSO_LEGACY_JSON } from '@dpg/schemas';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
   createJsonSchemaTransform,
@@ -149,19 +150,46 @@ const isProblemSchema = (s: unknown): boolean => {
   return typeof props === 'object' && props !== null && PROBLEM_FIELDS.every((f) => f in props);
 };
 
+const PROBLEM_REQUIRED = [...PROBLEM_FIELDS, 'detail', 'error', 'message'];
+
+/** The `{ code?, error, message }` body shared middleware sends as application/json. */
+const LEGACY_ERROR_SCHEMA = {
+  type: 'object',
+  required: ['error', 'message'],
+  properties: {
+    code: { type: 'string' },
+    error: { type: 'string' },
+    message: { type: 'string' },
+  },
+};
+
 /**
  * Documents a 4xx/5xx response whose schema is problem details under
  * `application/problem+json` (the media type `sendProblem` sends), not the
- * default `application/json`.
+ * default `application/json`. A schema marked `ALSO_LEGACY_JSON` is a status
+ * shared middleware also answers before the route runs: it is documented as
+ * full problem details under problem+json and the older body under
+ * application/json.
  */
 function asProblemContent(response: unknown): unknown {
   if (typeof response !== 'object' || response === null) return response;
   return Object.fromEntries(
-    Object.entries(response).map(([status, s]) =>
-      /^[45]/.test(status) && isProblemSchema(s)
-        ? [status, { content: { 'application/problem+json': { schema: s } } }]
-        : [status, s],
-    ),
+    Object.entries(response).map(([status, s]) => {
+      if (!/^[45]/.test(status) || !isProblemSchema(s)) return [status, s];
+      if (typeof s !== 'object' || s === null || !(ALSO_LEGACY_JSON in s)) {
+        return [status, { content: { 'application/problem+json': { schema: s } } }];
+      }
+      const { [ALSO_LEGACY_JSON]: _marker, ...problem } = s;
+      return [
+        status,
+        {
+          content: {
+            'application/problem+json': { schema: { ...problem, required: PROBLEM_REQUIRED } },
+            'application/json': { schema: LEGACY_ERROR_SCHEMA },
+          },
+        },
+      ];
+    }),
   );
 }
 

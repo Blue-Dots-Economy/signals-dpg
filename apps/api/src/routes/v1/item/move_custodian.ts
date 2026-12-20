@@ -1,6 +1,6 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { MoveCustodianBody, MoveCustodianResponse, ProblemResponse } from '@dpg/schemas';
+import { MoveCustodianBody, MoveCustodianResponse, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { authConfig } from '@/config';
 import { acting_org_preHandler } from '@/middleware/acting_org';
@@ -33,20 +33,31 @@ export const move_custodian: FastifyPluginAsyncZod = async (fastify) => {
       summary: 'Move one profile to another custodian org',
       security: [{ apiKeyAuth: [] }],
       body: MoveCustodianBody,
+      // 401 and 503 come only from the auth middleware, as application/json
+      // { code, error, message }; they are described by the security schemes.
       response: {
         200: MoveCustodianResponse,
-        400: ProblemResponse,
-        401: ProblemResponse,
-        403: ProblemResponse,
-        404: ProblemResponse,
-        409: ProblemResponse,
+        400: ProblemOrLegacyResponse,
+        403: ProblemOrLegacyResponse,
+        404: ProblemOrLegacyResponse,
+        409: ProblemOrLegacyResponse,
         422: ProblemResponse,
-        500: ProblemResponse,
+        500: ProblemOrLegacyResponse,
       },
     },
+    errorHandler: moveCustodianErrorHandler,
     handler: moveCustodianHandler,
   });
 };
+
+/** This route's body-validation and unexpected errors, as problem details. */
+function moveCustodianErrorHandler(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validation) {
+    return sendProblem(request, reply, 400, 'INVALID_REQUEST', error.message);
+  }
+  request.log.error({ err: error }, 'custodian move failed');
+  return sendProblem(request, reply, 500, 'INTERNAL_ERROR', 'The custodian move could not be completed.');
+}
 
 async function moveCustodianHandler(request: MoveCustodianRequest, reply: FastifyReply) {
   const principal = await resolveServicePrincipal(request);

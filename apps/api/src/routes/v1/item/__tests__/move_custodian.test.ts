@@ -98,6 +98,23 @@ describe('POST /item/custodian', () => {
     expect(moveCustodian).not.toHaveBeenCalled();
   });
 
+  it('answers a body validation error as 400 problem details', async () => {
+    const res = await post(SERVICE, { ...BODY, item_id: 'not-a-uuid' });
+    expect(res.statusCode).toBe(400);
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    expect(res.json()).toMatchObject({ status: 400, code: 'invalid_request', error: 'INVALID_REQUEST' });
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
+  it('answers an unexpected failure as 500 problem details without the cause', async () => {
+    vi.mocked(moveCustodian).mockRejectedValue(new Error('connection reset by db-7'));
+    const res = await post(SERVICE);
+    expect(res.statusCode).toBe(500);
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    expect(res.json()).toMatchObject({ status: 500, code: 'internal_error', error: 'INTERNAL_ERROR' });
+    expect(res.body).not.toContain('db-7');
+  });
+
   it('403s a service acting for a network_service org', async () => {
     const res = await post({ 'x-api-key': 'k', 'x-test-org-type': 'network_service' });
     expect(res.statusCode).toBe(403);

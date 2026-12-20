@@ -19,13 +19,24 @@ export const ProblemDetails = z.object({
 export type ProblemDetails = z.infer<typeof ProblemDetails>;
 
 /**
- * An error response a route declares: problem details from the route itself,
- * or the older `{ error, message }` body that shared middleware (auth,
- * acting-org, body validation) still sends before the handler runs.
+ * OpenAPI marker read by the API's document transform: this status is sent as
+ * problem details by the route AND as `application/json` `{ code?, error,
+ * message }` by shared middleware (auth, acting-org) before the route runs, so
+ * the document lists both content types.
  */
-export const ProblemResponse = ProblemDetails.partial().extend({
-  error: z.string(),
-  message: z.string(),
-});
+export const ALSO_LEGACY_JSON = 'x-also-legacy-json';
+
+/**
+ * An error status a route answers with problem details and nothing else.
+ */
+export const ProblemResponse = ProblemDetails;
+
+/**
+ * An error status that also comes from shared middleware in the older
+ * `{ code?, error, message }` shape. Both bodies serialize through it.
+ */
+export const ProblemOrLegacyResponse = ProblemDetails.partial()
+  .extend({ error: z.string(), message: z.string() })
+  .meta({ [ALSO_LEGACY_JSON]: true });
 
 export const PROBLEM_TYPE_BASE = 'https://docs.bluedotseconomy.org/errors/';
