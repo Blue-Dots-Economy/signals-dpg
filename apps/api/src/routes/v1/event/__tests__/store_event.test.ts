@@ -9,6 +9,8 @@ const {
   validateActionEventPayload,
   ensureActionEventPartition,
   insertActionEvent,
+  findStoredResponse,
+  saveResponse,
 } = vi.hoisted(() => ({
   isServedDomainBinding: vi.fn(),
   replyForUnservedDomain: vi.fn(),
@@ -17,9 +19,19 @@ const {
   validateActionEventPayload: vi.fn(),
   ensureActionEventPartition: vi.fn(),
   insertActionEvent: vi.fn(),
+  findStoredResponse: vi.fn(),
+  saveResponse: vi.fn(),
 }));
 
-vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
+vi.mock('@api/db/postgres/drizzle_config', () => ({
+  db: { transaction: async (cb: (tx: unknown) => Promise<unknown>) => cb('tx') },
+}));
+vi.mock('@/services/idempotency_headers', () => ({ IdempotencyHeaders: {} }));
+vi.mock('@/services/idempotency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/idempotency')>()),
+  findStoredResponse: (...a: unknown[]) => findStoredResponse(...a),
+  saveResponse: (...a: unknown[]) => saveResponse(...a),
+}));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
   auth_middleware_if_enabled: async () => {},
@@ -62,6 +74,8 @@ interface FakeReply {
   body: unknown;
   code(c: number): FakeReply;
   send(b: unknown): FakeReply;
+  header(k: string, v: string): FakeReply;
+  headers: Record<string, string>;
 }
 
 function makeReply(): FakeReply {
@@ -74,6 +88,11 @@ function makeReply(): FakeReply {
     },
     send(b) {
       this.body = b;
+      return this;
+    },
+    headers: {},
+    header(k, v) {
+      this.headers[k] = v;
       return this;
     },
   };
@@ -102,11 +121,11 @@ function makeBody(overrides: Record<string, unknown> = {}) {
 
 const log = { error: vi.fn() };
 
-function call(body: Record<string, unknown>) {
+function call(body: Record<string, unknown>, headers: Record<string, string> = {}) {
   const reply = makeReply();
   return store_event_handler(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    { body, log } as any,
+    { body, log, headers, user: { id: 'u1' } } as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     reply as any,
   ).then(() => reply);
@@ -121,6 +140,62 @@ describe('store_event_handler', () => {
     validateActionEventPayload.mockReturnValue(undefined);
     ensureActionEventPartition.mockResolvedValue(undefined);
     insertActionEvent.mockResolvedValue({ event_id: 'e1' });
+    findStoredResponse.mockResolvedValue({ kind: 'none' });
+    saveResponse.mockResolvedValue(undefined);
+  });
+
+  describe('Idempotency-Key', () => {
+    it('stores nothing and looks nothing up without the header', async () => {
+      const reply = await call(makeBody());
+      expect(reply.statusCode).toBe(201);
+      expect(findStoredResponse).not.toHaveBeenCalled();
+      expect(saveResponse).toHaveBeenCalledWith(expect.anything(), null, 201, expect.anything());
+    });
+
+    it('stores the 201 body in the insert transaction', async () => {
+      const reply = await call(makeBody(), { 'idempotency-key': 'k1' });
+      expect(reply.statusCode).toBe(201);
+      expect(insertActionEvent).toHaveBeenCalledWith('tx', expect.anything());
+      expect(saveResponse).toHaveBeenCalledWith(
+        'tx',
+        expect.objectContaining({ callerId: 'u1', route: 'event.store', key: 'k1' }),
+        201,
+        reply.body,
+      );
+    });
+
+    it('replays a stored response without inserting again', async () => {
+      findStoredResponse.mockResolvedValue({ kind: 'replay', status: 201, body: { event_id: 'old' } });
+      const reply = await call(makeBody(), { 'idempotency-key': 'k1' });
+      expect(reply.statusCode).toBe(201);
+      expect(reply.body).toEqual({ event_id: 'old' });
+      expect(reply.headers['idempotent-replayed']).toBe('true');
+      expect(insertActionEvent).not.toHaveBeenCalled();
+    });
+
+    it('422 when the key was used with a different body', async () => {
+      findStoredResponse.mockResolvedValue({ kind: 'mismatch' });
+      const reply = await call(makeBody(), { 'idempotency-key': 'k1' });
+      expect(reply.statusCode).toBe(422);
+      expect(reply.body).toMatchObject({ error: 'IDEMPOTENCY_KEY_REUSED' });
+      expect(insertActionEvent).not.toHaveBeenCalled();
+    });
+
+    it('400 for an invalid key', async () => {
+      const reply = await call(makeBody(), { 'idempotency-key': 'has space' });
+      expect(reply.statusCode).toBe(400);
+      expect(reply.body).toMatchObject({ error: 'INVALID_IDEMPOTENCY_KEY' });
+    });
+
+    it('replays the winner when a concurrent request with the key committed first', async () => {
+      saveResponse.mockRejectedValue({ code: '23505', constraint: 'idempotency_key_pkey' });
+      findStoredResponse
+        .mockResolvedValueOnce({ kind: 'none' })
+        .mockResolvedValueOnce({ kind: 'replay', status: 201, body: { event_id: 'winner' } });
+      const reply = await call(makeBody(), { 'idempotency-key': 'k1' });
+      expect(reply.statusCode).toBe(201);
+      expect(reply.body).toEqual({ event_id: 'winner' });
+    });
   });
 
   it('delegates to the unserved-domain reply when the source binding is not served', async () => {
@@ -234,7 +309,7 @@ describe('store_event_handler', () => {
 
     // Partition pruning contract: keyed on item_network + action_type.
     expect(ensureActionEventPartition).toHaveBeenCalledWith(
-      {},
+      expect.objectContaining({ transaction: expect.any(Function) }),
       'blue_dot',
       'apply',
     );

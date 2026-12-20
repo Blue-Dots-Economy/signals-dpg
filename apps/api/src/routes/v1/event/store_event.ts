@@ -16,6 +16,9 @@ import {
   insertActionEvent,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
+import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
+import { withIdempotencyKey } from '@/services/idempotency_route';
+import { IdempotencyHeaders } from '@/services/idempotency_headers';
 
 type StoreEventRequest = FastifyRequest<{
   Body: z.infer<typeof StoreEventBodySchema>;
@@ -36,6 +39,7 @@ export const store_event: FastifyPluginAsyncZod = async function (fastify) {
     preHandler: auth_middleware_if_enabled,
     schema: {
       tags: ['event'],
+      headers: IdempotencyHeaders,
       body: StoreEventBodySchema,
       response: {
         201: StoreEventResponseSchema,
@@ -45,10 +49,13 @@ export const store_event: FastifyPluginAsyncZod = async function (fastify) {
   });
 };
 
-export const store_event_handler = async (
+export const store_event_handler = withIdempotencyKey('event.store', storeEvent);
+
+async function storeEvent(
   request: StoreEventRequest,
-  reply: FastifyReply
-) => {
+  reply: FastifyReply,
+  idemScope: IdempotencyScope | null
+) {
   const body = request.body;
 
   if (
@@ -106,13 +113,17 @@ export const store_event_handler = async (
     });
   }
 
-  const created = await insertActionEvent(db, body);
-
-  return reply.code(201).send({
-    event_id: created?.event_id ?? null,
-    action_id: body.action_id,
-    action_type: body.action_type,
-    action_status: body.action_status,
-    update_count: body.update_count,
+  const response = await db.transaction(async (tx) => {
+    const created = await insertActionEvent(tx, body);
+    const out = {
+      event_id: created?.event_id ?? null,
+      action_id: body.action_id,
+      action_type: body.action_type,
+      action_status: body.action_status,
+      update_count: body.update_count,
+    };
+    await saveResponse(tx, idemScope, 201, out);
+    return out;
   });
-};
+  return reply.code(201).send(response);
+}

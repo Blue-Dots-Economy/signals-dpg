@@ -169,6 +169,20 @@
       "when": 1797758590639,
       "tag": "0023_items_column_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797758596420,
+      "tag": "0024_idempotency_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797758596891,
+      "tag": "0025_idempotency_key_comments",
+      "breakpoints": true
     }
   ]
 }

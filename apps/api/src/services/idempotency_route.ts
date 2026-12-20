@@ -1,0 +1,59 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { db } from '@api/db/postgres/drizzle_config';
+import {
+  findStoredResponse,
+  isIdempotencyConflict,
+  readIdempotencyKey,
+  sendInvalidKey,
+  sendStored,
+  type IdempotencyScope,
+} from '@/services/idempotency';
+
+type KeyedHandler<R extends FastifyRequest> = (
+  request: R,
+  reply: FastifyReply,
+  scope: IdempotencyScope | null,
+) => Promise<FastifyReply>;
+
+/**
+ * Adds Idempotency-Key handling to a create route (docs/standards/api-standard.md,
+ * safe retries): a retry is answered from the stored response before the handler
+ * runs, and a request that lost a race on the same key answers with the winner's
+ * response. The handler stores its response with `saveResponse` inside its own
+ * write transaction, and must let an `isIdempotencyConflict` error propagate.
+ */
+export function withIdempotencyKey<R extends FastifyRequest>(
+  route: string,
+  handler: KeyedHandler<R>,
+) {
+  // Resolves undefined once the reply is sent, which is what Fastify's typed
+  // route handlers accept.
+  return async (request: R, reply: FastifyReply): Promise<void> => {
+    const read = readIdempotencyKey({
+      header: request.headers['idempotency-key'],
+      userId: request.user?.id,
+      actingOrgId: request.acting_org?.org_id,
+      route,
+      body: request.body,
+    });
+    if (!read.ok) {
+      sendInvalidKey(reply);
+      return;
+    }
+    const scope = read.scope;
+    const stored = scope
+      ? sendStored(reply, await findStoredResponse(db, scope))
+      : undefined;
+    if (stored) return;
+    try {
+      await handler(request, reply, scope);
+    } catch (err) {
+      const winner =
+        scope && isIdempotencyConflict(err)
+          ? sendStored(reply, await findStoredResponse(db, scope))
+          : undefined;
+      if (winner) return;
+      throw err;
+    }
+  };
+}

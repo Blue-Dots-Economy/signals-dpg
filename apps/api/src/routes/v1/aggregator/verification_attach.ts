@@ -2,6 +2,9 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import z from '@dpg/schemas';
 import { attachVerification } from '@/services/verification/attach';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
+import type { IdempotencyScope } from '@/services/idempotency';
+import { withIdempotencyKey } from '@/services/idempotency_route';
+import { IdempotencyHeaders } from '@/services/idempotency_headers';
 
 const AttachBody = z
   .object({
@@ -42,14 +45,15 @@ export const aggregator_verification_attach: FastifyPluginAsync = async (app) =>
     method: 'POST',
     schema: {
       tags: ['aggregator'],
+      headers: IdempotencyHeaders,
       body: AttachBody,
       response: { 200: AttachSuccess, 201: AttachSuccess, 400: AttachError, 403: AttachError, 404: AttachError, 409: AttachError, 422: AttachError, 503: AttachError },
     },
-    handler: attachHandler,
+    handler: withIdempotencyKey('aggregator.verification.attach', attachHandler),
   });
 };
 
-async function attachHandler(request: AttachRequest, reply: FastifyReply) {
+async function attachHandler(request: AttachRequest, reply: FastifyReply, idemScope: IdempotencyScope | null) {
   const acting = request.acting_org;
   if (acting?.org_type !== 'aggregator') {
     return reply.code(403).send({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED', message: 'an aggregator acting organisation is required' });
@@ -61,6 +65,7 @@ async function attachHandler(request: AttachRequest, reply: FastifyReply) {
     source: body.source,
     uploadId: body.upload_id ?? null,
     signedRecord: body.signed_record,
+    idempotency: idemScope,
   });
   if (!outcome.ok) {
     request.log.info({ operation: 'aggregator.verification.attach', item_id: body.item_id, outcome: outcome.error });

@@ -4,6 +4,7 @@ import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { user } from '@api/db/postgres/schema/auth';
 import { item_verification, type VerifiedAttribute } from '@api/db/postgres/schema';
+import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { verificationConfig } from '@/config';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { servedNetworks } from '@/routes/v1/admin/_participant_items.js';
@@ -31,6 +32,8 @@ export type AttachInput = {
   source: 'individual' | 'bulk_upload';
   uploadId: string | null;
   signedRecord: Record<string, unknown>;
+  /** Stored with the new record, in its transaction, when the caller sent an Idempotency-Key. */
+  idempotency?: IdempotencyScope | null;
 };
 
 export type AttachSuccess = {
@@ -203,6 +206,8 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       .update(items)
       .set({ verification_status: 'verified' })
       .where(itemKeyMatch(key));
-    return { ok: true, created: true, network: key.network, domain: key.domain, body: successBody(row, active?.recordId ?? null) };
+    const body = successBody(row, active?.recordId ?? null);
+    if (input.idempotency) await saveResponse(tx, input.idempotency, 201, body);
+    return { ok: true, created: true, network: key.network, domain: key.domain, body };
   });
 }

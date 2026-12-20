@@ -22,6 +22,9 @@ import {
   ItemServiceError,
   resolveGoLiveGates,
 } from '@/services/item_service';
+import { isIdempotencyConflict, saveResponse, type IdempotencyScope } from '@/services/idempotency';
+import { withIdempotencyKey } from '@/services/idempotency_route';
+import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getWardAge } from '@/services/minor_guardian_repo';
@@ -48,6 +51,7 @@ export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, d
     preHandler: auth_middleware_if_enabled,
     schema: {
       tags: ['item'],
+      headers: IdempotencyHeaders,
       body: CreateItemBodySchema,
       response: {
         201: z.object({
@@ -62,6 +66,45 @@ export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, d
   });
   done();
 };
+
+/**
+ * Owner-facing create email. Fire-and-forget after commit, lazy-imported to
+ * keep the notification chain off this route's static graph. `userId` is the
+ * resolved owner on both paths. `lifecycleStatus` picks "you're live" vs
+ * "complete your profile", since a 201 can commit a draft. A profile the live
+ * limit kept in draft is complete, so neither of those fits: skip it. An
+ * aggregator's create sends the onboarding email instead, which still applies.
+ */
+function notifyCreated(
+  request: CreateItemRequest,
+  userId: string,
+  body: CreateItemRequest['body'],
+  created: { itemId: string; blockedByLiveLimit: boolean; lifecycleStatus: string }
+) {
+  const actingOrgType = request.acting_org?.org_type ?? null;
+  if (!created.blockedByLiveLimit || actingOrgType === 'aggregator') {
+    void import('@/notifications/notify_item_lifecycle')
+      .then(({ dispatchItemLifecycleNotification }) =>
+        dispatchItemLifecycleNotification(
+          {
+            op: 'create',
+            ownerId: userId,
+            itemId: created.itemId,
+            domain: body.item_domain,
+            network: body.item_network,
+            actingOrgType,
+            lifecycleStatus: created.lifecycleStatus,
+          },
+          request.log,
+        ),
+      )
+      .catch((err) => request.log.warn({ err }, 'item-lifecycle notify (create) failed'));
+  }
+}
+
+function createdBody(c: { itemType: string; itemId: string; blockedByLiveLimit: boolean }) {
+  return { item_type: c.itemType, item_id: c.itemId, ...liveLimitMessage(c) };
+}
 
 /** Maps a create-item failure to its HTTP status + error body, logging where appropriate. */
 function mapCreateItemError(
@@ -145,10 +188,13 @@ async function resolveSelfConsentPromotes(
   return !(age === null || isMinor(age));
 }
 
-export const create_item_handler = async (
+export const create_item_handler = withIdempotencyKey('item.create', createItem);
+
+async function createItem(
   request: CreateItemRequest,
-  reply: FastifyReply
-) => {
+  reply: FastifyReply,
+  idemScope: IdempotencyScope | null
+) {
   const callerId = request.user?.id;
   const callerRole = request.user?.role;
   const body = request.body;
@@ -309,6 +355,7 @@ export const create_item_handler = async (
         }
       }
 
+      await saveResponse(tx, idemScope, 201, createdBody(c));
       return c;
     });
 
@@ -327,39 +374,13 @@ export const create_item_handler = async (
       request.log.warn({ err }, 'cache invalidation after create failed'),
     );
 
-    // Owner-facing create email. Fire-and-forget after commit, lazy-imported to
-    // keep the notification chain off this route's static graph. `userId` is
-    // the resolved owner on both paths. `lifecycleStatus` picks "you're live"
-    // vs "complete your profile", since a 201 can commit a draft. A profile the
-    // live limit kept in draft is complete, so neither of those fits: skip it.
-    // An aggregator's create sends the onboarding email instead, which still applies.
-    const actingOrgType = request.acting_org?.org_type ?? null;
-    if (!created.blockedByLiveLimit || actingOrgType === 'aggregator') {
-      void import('@/notifications/notify_item_lifecycle')
-        .then(({ dispatchItemLifecycleNotification }) =>
-          dispatchItemLifecycleNotification(
-            {
-              op: 'create',
-              ownerId: userId,
-              itemId: created.itemId,
-              domain: body.item_domain,
-              network: body.item_network,
-              actingOrgType,
-              lifecycleStatus: created.lifecycleStatus,
-            },
-            request.log,
-          ),
-        )
-        .catch((err) => request.log.warn({ err }, 'item-lifecycle notify (create) failed'));
-    }
+    notifyCreated(request, userId, body, created);
 
-    return reply.code(201).send({
-      item_type: created.itemType,
-      item_id: created.itemId,
-      ...liveLimitMessage(created),
-    });
+    return reply.code(201).send(createdBody(created));
   } catch (err) {
+    // A concurrent request with the same key won; withIdempotencyKey answers it.
+    if (isIdempotencyConflict(err)) throw err;
     const mapped = mapCreateItemError(err, request.log, body);
     return reply.code(mapped.status).send(mapped.body);
   }
-};
+}
