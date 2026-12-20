@@ -1,9 +1,7 @@
 import z from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
-import { eq } from 'drizzle-orm';
-import { db } from '@api/db/postgres/drizzle_config';
-import { user } from '@api/db/postgres/schema/auth';
+import { readContact } from '@/services/accounts/account_store';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { NotifyTransportError, SUPPORT_REQUEST, type NotifyEvent } from '@dpg/notification';
 import { supportConfig } from '@/config';
@@ -163,12 +161,8 @@ export const submit_support_handler = async (
 
   // The submitted contact details are the source of truth for the email; the
   // account's verified phone gets the requester's SMS confirmation.
-  const [row] = await db
-    .select({ id: user.id, phone: user.phoneNumber, phoneVerified: user.phoneNumberVerified })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  if (!row) {
+  const requesterContact = await readContact(userId);
+  if (!requesterContact) {
     return reply.code(401).send({ error: 'UNAUTHORIZED', message: 'User not found' });
   }
 
@@ -186,7 +180,7 @@ export const submit_support_handler = async (
     recipients,
     submittedEmail,
     submittedPhone,
-    requesterPhone: smsPhone(row.phone, row.phoneVerified === true),
+    requesterPhone: smsPhone(requesterContact.phone, requesterContact.phoneVerified),
     attachments,
     reference,
     teamName,

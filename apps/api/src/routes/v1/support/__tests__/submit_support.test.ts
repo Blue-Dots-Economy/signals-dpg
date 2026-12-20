@@ -42,16 +42,13 @@ function mockDeps(cfg: {
     instance: { INSTANCE_NAME: 'Blue Dot' },
     authConfig: { phone_countries: ['IN'] },
   }));
-  vi.doMock('@api/db/postgres/drizzle_config', () => ({
-    db: {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () => Promise.resolve([{ id: 'u1', ...(cfg.account ?? { phone: null, phoneVerified: false }) }]),
-          }),
-        }),
-      }),
-    },
+  vi.doMock('@/services/accounts/account_store', () => ({
+    readContact: async () => ({
+      name: null,
+      email: null,
+      emailVerified: false,
+      ...(cfg.account ?? { phone: null, phoneVerified: false }),
+    }),
   }));
 }
 

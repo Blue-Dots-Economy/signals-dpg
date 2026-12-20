@@ -103,21 +103,21 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   const base_url = `http://localhost:${listen_port}`;
 
   // Adult seeker — initiates both applications.
-  const seeker_user_id = `usr_${randomUUID()}`;
+  const seeker_user_id = randomUUID();
   const seeker_apikey_id = `key_${randomUUID()}`;
   const seeker_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const seeker_email = `u18-accept-seeker-${Date.now()}@signals.local`;
   const seeker_item_id = randomUUID();
 
   // Provider (minor) — the accepting ward, has guardian details on file.
-  const minor_provider_user_id = `usr_${randomUUID()}`;
+  const minor_provider_user_id = randomUUID();
   const minor_provider_apikey_id = `key_${randomUUID()}`;
   const minor_provider_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const minor_provider_email = `u18-accept-minor-${Date.now()}@signals.local`;
   const minor_provider_item_id = randomUUID();
 
   // Provider (adult) — no minor_guardian row at all.
-  const adult_provider_user_id = `usr_${randomUUID()}`;
+  const adult_provider_user_id = randomUUID();
   const adult_provider_apikey_id = `key_${randomUUID()}`;
   const adult_provider_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const adult_provider_email = `u18-accept-adult-${Date.now()}@signals.local`;
@@ -211,18 +211,23 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       throw err;
     }
 
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
+    const { createAccount } = await import('@/services/accounts/account_store');
     const now = new Date();
 
     const seedUser = async (userId: string, email: string, apikeyId: string, rawKey: string) => {
-      await db.insert(user).values({
+      const seeded = await createAccount({
         id: userId,
-        email,
+        accountType: 'participant',
+        subject: `sub-${userId}`,
         name: email,
+        email,
         emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
+        phone: null,
+        phoneVerified: false,
+        actor: 'service:integration-test',
       });
+      if (!seeded.ok) throw new Error(`account seed failed: ${seeded.code}`);
       const hashed = createHash('sha256').update(rawKey).digest('base64url');
       await db.insert(apikey).values({
         id: apikeyId,
@@ -309,7 +314,8 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   });
 
   afterAll(async () => {
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
+    const { deleteAccount } = await import('@/services/accounts/account_store');
     try {
       await db
         .delete(itemActionsTable)
@@ -346,7 +352,7 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
             adult_provider_apikey_id,
           ]),
         );
-      await db.delete(user).where(inArray(user.id, seeded_user_ids));
+      for (const id of seeded_user_ids) await deleteAccount(id);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('u18_update_action_status integration test cleanup failed:', err);

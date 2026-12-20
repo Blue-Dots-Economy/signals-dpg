@@ -50,10 +50,11 @@ describeIf(`consent status + accept endpoints (integration)${
 
   // Test user + apikey (seeded directly via drizzle — no participant
   // onboarding needed because consent_record has no FK to items).
-  const test_user_id = `usr_${randomUUID()}`;
+  const test_user_id = randomUUID();
   const apikey_id = `key_${randomUUID()}`;
   const raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const user_email = `consent-int-${Date.now()}@signals.local`;
+  const user_phone = `+9190${String(Date.now()).slice(-8)}`;
 
   // The network used in happy-path tests — resolved from the first
   // served_domains entry at runtime so the suite isn't hardcoded.
@@ -62,7 +63,7 @@ describeIf(`consent status + accept endpoints (integration)${
   // Profile-consent seed: an item owned by the test user + a second user who
   // does NOT own it (for the NOT_ITEM_OWNER 403 case).
   const test_item_id = randomUUID();
-  const other_user_id = `usr_${randomUUID()}`;
+  const other_user_id = randomUUID();
   const other_apikey_id = `key_${randomUUID()}`;
   const other_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const other_user_email = `profile-consent-other-${Date.now()}@signals.local`;
@@ -106,17 +107,22 @@ describeIf(`consent status + accept endpoints (integration)${
       throw err;
     }
 
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
     const now = new Date();
+    const { createAccount } = await import('@/services/accounts/account_store');
 
-    await db.insert(user).values({
+    const seeded = await createAccount({
       id: test_user_id,
-      email: user_email,
+      accountType: 'participant',
+      subject: `sub-${test_user_id}`,
       name: `consent-int-user-${Date.now()}`,
+      email: user_email,
       emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
+      phone: user_phone,
+      phoneVerified: true,
+      actor: 'service:integration-test',
     });
+    if (!seeded.ok) throw new Error(`user seed failed: ${seeded.code}`);
 
     const hashed_key = createHash('sha256').update(raw_key).digest('base64url');
     await db.insert(apikey).values({
@@ -164,14 +170,19 @@ describeIf(`consent status + accept endpoints (integration)${
 
     // Second user (no ownership) for the NOT_ITEM_OWNER test.
     const now2 = new Date();
-    await db.insert(user).values({
+    const { createAccount: createOther } = await import('@/services/accounts/account_store');
+    const other = await createOther({
       id: other_user_id,
-      email: other_user_email,
+      accountType: 'participant',
+      subject: `sub-${other_user_id}`,
       name: `profile-consent-other-${Date.now()}`,
+      email: other_user_email,
       emailVerified: true,
-      createdAt: now2,
-      updatedAt: now2,
+      phone: null,
+      phoneVerified: false,
+      actor: 'service:integration-test',
     });
+    if (!other.ok) throw new Error(`other user seed failed: ${other.code}`);
     const hashed_other = createHash('sha256')
       .update(other_raw_key)
       .digest('base64url');
@@ -192,13 +203,14 @@ describeIf(`consent status + accept endpoints (integration)${
   });
 
   afterAll(async () => {
-    const { user, apikey } = authSchema;
+    const { apikey } = authSchema;
+    const { deleteAccount } = await import('@/services/accounts/account_store');
     try {
       await db
         .delete(consentRecordTable)
         .where(eq(consentRecordTable.userId, other_user_id));
       await db.delete(apikey).where(eq(apikey.id, other_apikey_id));
-      await db.delete(user).where(eq(user.id, other_user_id));
+      await deleteAccount(other_user_id);
       await db.delete(itemsTable).where(
         and(
           eq(itemsTable.item_network, served_network),
@@ -211,7 +223,7 @@ describeIf(`consent status + accept endpoints (integration)${
         .delete(consentRecordTable)
         .where(eq(consentRecordTable.userId, test_user_id));
       await db.delete(apikey).where(eq(apikey.id, apikey_id));
-      await db.delete(user).where(eq(user.id, test_user_id));
+      await deleteAccount(test_user_id);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('consent integration test cleanup failed:', err);
@@ -378,6 +390,17 @@ describeIf(`consent status + accept endpoints (integration)${
     const body = res.json() as { statuses: { terms: number[]; privacy: number[] } };
     expect(body.statuses.terms).toEqual([1]);
     expect(body.statuses.privacy).toEqual([1]);
+  });
+
+  it("consent status by identifier finds a phone given without '+'", async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/consent/status-by-identifier?network=${served_network}&phone=${user_phone.slice(1)}`,
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { statuses: { terms: number[]; privacy: number[] } };
+    expect(body.statuses.terms).toEqual([1]);
   });
 
   it('GET /status-by-identifier with unknown identifier returns empty statuses', async () => {

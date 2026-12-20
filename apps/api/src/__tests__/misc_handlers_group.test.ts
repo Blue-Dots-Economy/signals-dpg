@@ -78,17 +78,6 @@ function thenable(queue: unknown[][]) {
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
-    select: () => {
-      dbState.selectCalls += 1;
-      return {
-        from: () => ({
-          where: (w: unknown) => {
-            dbState.whereArgs.push(w);
-            return thenable(userRows);
-          },
-        }),
-      };
-    },
     selectDistinct: () => ({
       from: () => ({
         where: (w: unknown) => {
@@ -107,13 +96,21 @@ vi.mock('@api/db/secondary/redis', () => ({
   },
 }));
 
-vi.mock('@api/db/postgres/schema', () => ({
-  user: {
-    id: 'user.id',
-    age: 'user.age',
-    email: 'user.email',
-    phoneNumber: 'user.phoneNumber',
-  },
+// The account store normalises identifiers itself; these fakes pop the next
+// queued account (or null) and record the raw identifier they were given.
+const { lookups } = vi.hoisted(() => ({
+  lookups: [] as Array<{ by: 'email' | 'phone'; raw: string }>,
+}));
+
+function nextAccount(by: 'email' | 'phone', raw: string) {
+  dbState.selectCalls += 1;
+  lookups.push({ by, raw });
+  return nextRows(userRows).then((rows) => rows[0] ?? null);
+}
+
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountByEmail: (raw: string) => nextAccount('email', raw),
+  findAccountByPhone: (raw: string) => nextAccount('phone', raw),
 }));
 
 vi.mock('@dpg/database', () => ({
@@ -245,6 +242,7 @@ beforeEach(() => {
   dbState.failWith = null;
   dbState.selectCalls = 0;
   dbState.whereArgs.length = 0;
+  lookups.length = 0;
   vi.clearAllMocks();
   redisIncr.mockImplementation(async () => 1);
   redisExpire.mockImplementation(async () => 1);
@@ -342,27 +340,26 @@ describe('u18_precheck', () => {
     expect(dbState.selectCalls).toBe(0);
   });
 
-  it('matches on the trimmed, lower-cased email', async () => {
+  it('looks the account up by email, leaving normalisation to the store', async () => {
     const route = await loadPrecheckRoute();
     userRows.push([]);
 
     await callPrecheck(route, {
-      body: { network: 'blue_dot', email: '  Mixed.Case@Example.COM  ' },
+      body: { network: 'blue_dot', email: 'Mixed.Case@Example.COM' },
     });
 
-    expect(eq).toHaveBeenCalledWith('user.email', 'mixed.case@example.com');
+    expect(lookups).toEqual([{ by: 'email', raw: 'Mixed.Case@Example.COM' }]);
   });
 
-  it('falls back to the trimmed phone number when no email is supplied', async () => {
+  it('falls back to the phone number when no email is supplied', async () => {
     const route = await loadPrecheckRoute();
     userRows.push([]);
 
     await callPrecheck(route, {
-      body: { network: 'blue_dot', phoneNumber: ' +919999999999 ' },
+      body: { network: 'blue_dot', phoneNumber: '+919999999999' },
     });
 
-    expect(eq).toHaveBeenCalledWith('user.phoneNumber', '+919999999999');
-    expect(eq).not.toHaveBeenCalledWith('user.email', expect.anything());
+    expect(lookups).toEqual([{ by: 'phone', raw: '+919999999999' }]);
   });
 
   it('returns false for an unknown identifier (no enumeration signal)', async () => {

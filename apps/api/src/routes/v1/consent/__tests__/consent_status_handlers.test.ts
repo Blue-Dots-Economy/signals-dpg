@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 // One shared FIFO of result sets; each drizzle chain shifts the next entry.
-// `get_consent_status_by_identifier` runs TWO queries (user lookup, then the
+// `get_consent_status_by_identifier` runs TWO queries (account lookup, then the
 // consent read), so ordering in the queue matters for those tests.
-const { rowQueue, getWardAge, dbState } = vi.hoisted(() => ({
+const { rowQueue, getWardAge, dbState, findAccountByEmail, findAccountByPhone } = vi.hoisted(() => ({
   rowQueue: [] as unknown[][],
   getWardAge: vi.fn(),
+  findAccountByEmail: vi.fn(),
+  findAccountByPhone: vi.fn(),
   // Set `failWith` to make the next query reject, without monkey-patching the
   // queue (an override there leaks into every later test in the file).
   dbState: { failWith: null as Error | null },
@@ -49,11 +51,11 @@ vi.mock('@api/db/postgres/schema', () => ({
     itemId: 'cr.itemId',
     source: 'cr.source',
   },
-  user: { id: 'user.id', email: 'user.email', phoneNumber: 'user.phoneNumber' },
 }));
 
-vi.mock('@api/db/postgres/schema/auth', () => ({
-  user: { id: 'user.id', email: 'user.email', phoneNumber: 'user.phoneNumber' },
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountByEmail: (...a: unknown[]) => findAccountByEmail(...a),
+  findAccountByPhone: (...a: unknown[]) => findAccountByPhone(...a),
 }));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
@@ -130,6 +132,8 @@ beforeEach(() => {
   // later test in the file.
   getWardAge.mockReset();
   getWardAge.mockResolvedValue(null);
+  findAccountByEmail.mockResolvedValue(null);
+  findAccountByPhone.mockResolvedValue(null);
 });
 
 describe('get_consent_status_handler', () => {
@@ -332,7 +336,6 @@ describe('get_consent_status_by_identifier_handler', () => {
   });
 
   it('returns empty statuses for an unknown identifier rather than 404', async () => {
-    rowQueue.push([]); // user lookup finds nobody
 
     const reply = await call(get_consent_status_by_identifier_handler, {
       query: { network: 'blue_dot', email: 'nobody@example.com' },
@@ -343,7 +346,7 @@ describe('get_consent_status_by_identifier_handler', () => {
   });
 
   it('resolves by email and returns that user consent versions', async () => {
-    rowQueue.push([{ id: 'u1' }]); // user lookup
+    findAccountByEmail.mockResolvedValue({ id: 'u1' });
     rowQueue.push([
       { consentCategory: 'terms', documentVersion: 2 },
       { consentCategory: 'privacy', documentVersion: 2 },
@@ -359,7 +362,7 @@ describe('get_consent_status_by_identifier_handler', () => {
 
   it('never reports a variant, even for a known minor — it would disclose that a number belongs to a minor (#626)', async () => {
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([{ id: 'minor-1' }]);
+    findAccountByEmail.mockResolvedValue({ id: 'minor-1' });
     rowQueue.push([{ consentCategory: 'terms', documentVersion: 2 }]);
 
     const reply = await call(get_consent_status_by_identifier_handler, {
@@ -373,7 +376,7 @@ describe('get_consent_status_by_identifier_handler', () => {
   });
 
   it('resolves by phone alone', async () => {
-    rowQueue.push([{ id: 'u1' }]);
+    findAccountByPhone.mockResolvedValue({ id: 'u1' });
     rowQueue.push([{ consentCategory: 'terms', documentVersion: 1 }]);
 
     const reply = await call(get_consent_status_by_identifier_handler, {
@@ -390,7 +393,7 @@ describe('get_consent_status_by_identifier_handler', () => {
     // instead, and `accept_consent` re-derives the variant server-side, so the
     // ledger stays correct without disclosing anything here.
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([{ id: 'u1' }]);
+    findAccountByPhone.mockResolvedValue({ id: 'u1' });
     rowQueue.push([{ consentCategory: 'terms', documentVersion: 1 }]);
 
     const reply = await call(get_consent_status_by_identifier_handler, {
@@ -404,7 +407,7 @@ describe('get_consent_status_by_identifier_handler', () => {
   });
 
   it('500 CONSENT_READ_FAILED when the lookup throws', async () => {
-    dbState.failWith = new Error('db down');
+    findAccountByEmail.mockRejectedValue(new Error('db down'));
 
     const reply = await call(get_consent_status_by_identifier_handler, {
       query: { network: 'blue_dot', email: 'a@b.com' },
@@ -428,7 +431,6 @@ describe('get_consent_status_by_identifier_handler', () => {
 
   it('fails open (serves the request) when the rate-limit backend is unavailable', async () => {
     rlState.throw = true;
-    rowQueue.push([]); // user lookup finds nobody
 
     const reply = await call(get_consent_status_by_identifier_handler, {
       query: { network: 'blue_dot', email: 'a@b.com' },

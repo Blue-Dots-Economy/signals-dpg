@@ -40,21 +40,26 @@ export interface U18TestUserContext {
  */
 export async function seedU18TestUser(): Promise<U18TestUserContext> {
   const { db } = await import('@api/db/postgres/drizzle_config');
-  const { user, apikey } = await import('../../../../../db/postgres/schema/auth.js');
+  const { apikey } = await import('../../../../../db/postgres/schema/auth.js');
+  const { createAccount, deleteAccount } = await import('@/services/accounts/account_store');
 
-  const userId = `test-u18-${randomUUID()}`;
+  const userId = randomUUID();
   const rawKey = `sk_signals_${randomBytes(24).toString('hex')}`;
   const now = new Date();
   const wardEmail = `u18-int-${Date.now()}-${randomUUID()}@signals.local`;
 
-  await db.insert(user).values({
+  const seeded = await createAccount({
     id: userId,
-    email: wardEmail,
+    accountType: 'participant',
+    subject: `sub-${userId}`,
     name: `u18-int-user-${Date.now()}`,
+    email: wardEmail,
     emailVerified: true,
-    createdAt: now,
-    updatedAt: now,
+    phone: null,
+    phoneVerified: false,
+    actor: 'service:integration-test',
   });
+  if (!seeded.ok) throw new Error(`ward seed failed: ${seeded.code}`);
 
   const hashed_key = createHash('sha256').update(rawKey).digest('base64url');
   await db.insert(apikey).values({
@@ -74,7 +79,7 @@ export async function seedU18TestUser(): Promise<U18TestUserContext> {
 
   const close = async () => {
     await db.delete(apikey).where(eq(apikey.userId, userId));
-    await db.delete(user).where(eq(user.id, userId));
+    await deleteAccount(userId);
   };
 
   return { userId, rawKey, wardEmail, close };

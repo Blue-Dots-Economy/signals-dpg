@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
-const { dbSelectRows, dbExecute, dbUpdateWhere, txInsert, dbTransaction } =
+const { dbSelectRows, dbExecute, dbUpdateWhere, txInsert, dbTransaction, findAccountById, updateAccount } =
   vi.hoisted(() => ({
+    findAccountById: vi.fn(),
+    updateAccount: vi.fn(),
     dbSelectRows: [] as unknown[][],
     dbExecute: vi.fn(),
     dbUpdateWhere: vi.fn(),
@@ -37,7 +39,11 @@ vi.mock('@api/db/postgres/schema', () => ({
     guardianContactType: 'mg.guardianContactType',
     guardianVerified: 'mg.guardianVerified',
   },
-  user: { id: 'user.id', age: 'user.age' },
+}));
+
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountById: (...a: unknown[]) => findAccountById(...a),
+  updateAccount: (...a: unknown[]) => updateAccount(...a),
 }));
 
 vi.mock('@/services/guardian_pii', () => ({
@@ -69,6 +75,8 @@ import {
 } from '../minor_guardian_repo';
 
 beforeEach(() => {
+  findAccountById.mockReset();
+  updateAccount.mockReset();
   dbSelectRows.length = 0;
   vi.clearAllMocks();
 });
@@ -250,33 +258,33 @@ describe('isGuardianWardLimitReached', () => {
 
 describe('getWardAge / setWardAge', () => {
   it('returns the stored age', async () => {
-    dbSelectRows.push([{ age: 15 }]);
+    findAccountById.mockResolvedValue({ age: 15 });
 
     await expect(getWardAge('u1')).resolves.toBe(15);
   });
 
-  it('returns null when no user row exists', async () => {
-    dbSelectRows.push([]);
+  it('returns null when no account exists', async () => {
+    findAccountById.mockResolvedValue(null);
 
     await expect(getWardAge('u1')).resolves.toBeNull();
   });
 
   it('returns null when age is unset', async () => {
-    dbSelectRows.push([{ age: null }]);
+    findAccountById.mockResolvedValue({ age: null });
 
     await expect(getWardAge('u1')).resolves.toBeNull();
   });
 
-  it('setWardAge issues the update', async () => {
+  it('setWardAge writes the age with the ward as the audit actor', async () => {
     await setWardAge('u1', 16);
 
-    expect(dbUpdateWhere).toHaveBeenCalledTimes(1);
+    expect(updateAccount).toHaveBeenCalledWith('u1', { age: 16 }, 'account:u1', expect.anything());
   });
 });
 
 describe('requireMinorWard', () => {
   it('DOB_REQUIRED when no age is stored', async () => {
-    dbSelectRows.push([]);
+    findAccountById.mockResolvedValue(null);
 
     await expect(requireMinorWard('u1')).resolves.toEqual({
       ok: false,
@@ -285,7 +293,7 @@ describe('requireMinorWard', () => {
   });
 
   it('NOT_A_MINOR for an adult', async () => {
-    dbSelectRows.push([{ age: 22 }]);
+    findAccountById.mockResolvedValue({ age: 22 });
 
     await expect(requireMinorWard('u1')).resolves.toEqual({
       ok: false,
@@ -294,13 +302,13 @@ describe('requireMinorWard', () => {
   });
 
   it('ok with the age for a minor', async () => {
-    dbSelectRows.push([{ age: 15 }]);
+    findAccountById.mockResolvedValue({ age: 15 });
 
     await expect(requireMinorWard('u1')).resolves.toEqual({ ok: true, age: 15 });
   });
 
   it('treats exactly 18 as not a minor', async () => {
-    dbSelectRows.push([{ age: 18 }]);
+    findAccountById.mockResolvedValue({ age: 18 });
 
     await expect(requireMinorWard('u1')).resolves.toEqual({
       ok: false,

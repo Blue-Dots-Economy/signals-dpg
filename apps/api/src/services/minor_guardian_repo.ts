@@ -1,9 +1,10 @@
 import { and, eq, ne, count, sql } from 'drizzle-orm';
 import { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
-import { minor_guardian, user } from '@api/db/postgres/schema';
+import { minor_guardian } from '@api/db/postgres/schema';
 import { encryptGuardianField, decryptGuardianField, guardianRef } from '@/services/guardian_pii';
 import { apiConfig } from '@/config';
+import { findAccountById, updateAccount } from '@/services/accounts/account_store';
 import { isMinor } from '@/services/minor';
 import type { DbOrTx } from './item_service';
 
@@ -95,17 +96,13 @@ export function guardianContactMatchesWard(args: {
 
 /** The ward's stored age (years, snapshot at registration), or null. */
 export async function getWardAge(userId: string, exec: DbOrTx = db): Promise<number | null> {
-  const [row] = await exec
-    .select({ age: user.age })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  return row?.age ?? null;
+  const account = await findAccountById(userId, exec);
+  return account?.age ?? null;
 }
 
-/** Persist the ward's age on the user row. */
+/** Persist the ward's age on their account; only the ward records their own age, so they are the audit actor. */
 export async function setWardAge(userId: string, age: number, exec: DbOrTx = db): Promise<void> {
-  await exec.update(user).set({ age, updatedAt: new Date() }).where(eq(user.id, userId));
+  await updateAccount(userId, { age }, `account:${userId}`, exec);
 }
 
 /**
