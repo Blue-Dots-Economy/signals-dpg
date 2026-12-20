@@ -3,9 +3,8 @@ import type {
   FastifyReply,
   FastifyRequest,
 } from 'fastify';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { user } from '../../../../db/postgres/schema/auth.js';
 import { consent_record } from '@api/db/postgres/schema';
 import z, {
   GetParticipantRequest as GetParticipantRequestSchema,
@@ -14,6 +13,7 @@ import z, {
   type ParticipantComplianceKey,
 } from '@dpg/schemas';
 import { readItemsForUser, servedNetworks } from './_participant_items.js';
+import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { isMinor } from '@/services/minor';
 
@@ -88,24 +88,8 @@ export const participant_read_handler = async (
   }
   const acting_org = orgCheck.acting_org;
 
-  const conditions = [];
-  if (email_norm) conditions.push(eq(user.email, email_norm));
-  if (phone_norm) conditions.push(eq(user.phoneNumber, phone_norm));
-  const whereClause =
-    conditions.length === 1 ? conditions[0] : or(...conditions);
-
-  const existingRows = await db
-    .select({
-      id: user.id,
-      email: user.email,
-      phoneNumber: user.phoneNumber,
-      onboardedByOrgId: user.onboardedByOrgId,
-    })
-    .from(user)
-    .where(whereClause!)
-    .limit(1);
-
-  const existing = existingRows[0] ?? null;
+  const byEmail = email_norm ? await findAccountByEmail(email_norm) : null;
+  const existing = byEmail ?? (phone_norm ? await findAccountByPhone(phone_norm) : null);
 
   if (!existing) {
     return reply.code(200).send({
@@ -130,12 +114,7 @@ export const participant_read_handler = async (
     });
   }
 
-  const [ageRow] = await db
-    .select({ age: user.age })
-    .from(user)
-    .where(eq(user.id, existing.id))
-    .limit(1);
-  const age = ageRow?.age ?? null;
+  const age = existing.age;
 
   // A minor is not readable by `network_service` callers (e.g. the voice bot):
   // the POST refuses minors for every caller, so the bot is told plainly to

@@ -13,7 +13,7 @@
  * is described as `.skip` so CI without a DB stays green.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -27,6 +27,13 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
+
+// Keycloak is outside this suite: the realm identity is stubbed so onboarding
+// reaches the database.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -47,6 +54,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
   let authSchema: typeof import('../../../../../db/postgres/schema/auth.js');
   let itemsTable: typeof import('@dpg/database').items;
   let consentTable: typeof import('@api/db/postgres/schema').consent_record;
+  let store: typeof import('@/services/accounts/account_store');
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const ts = Date.now();
@@ -75,8 +83,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     slug: `ns-int-read-${ts}`,
   };
 
-  const svc_user_id = `usr_${randomUUID()}`;
-  const svc_user_email = `signals-read-int-${ts}@signals.local`;
+  const svc_user_id = randomUUID();
 
   const onboarded_user_ids: string[] = [];
   let primary: ResolvedBinding;
@@ -89,6 +96,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     authSchema = auth_mod;
     itemsTable = database_pkg.items;
     consentTable = (await import('@api/db/postgres/schema')).consent_record;
+    store = await import('@/services/accounts/account_store');
 
     const resolved = await resolveBindings();
     primary = resolved.primary;
@@ -115,17 +123,21 @@ describeIf(`GET /api/v1/admin/participant (integration)${
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
-    await db.insert(user).values({
+    const svc = await store.createAccount({
       id: svc_user_id,
-      email: svc_user_email,
+      accountType: 'service',
+      subject: `svc-read-int-${ts}`,
       name: 'read endpoint svc',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
+      email: null,
+      emailVerified: false,
+      phone: null,
+      phoneVerified: false,
+      actor: 'service:integration-test',
     });
+    if (!svc.ok) throw new Error(`service account seed failed: ${svc.code}`);
 
     await db.insert(organization).values([
       {
@@ -194,18 +206,24 @@ describeIf(`GET /api/v1/admin/participant (integration)${
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     try {
       if (onboarded_user_ids.length > 0) {
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.created_by, onboarded_user_ids));
-        await db.delete(user).where(inArray(user.id, onboarded_user_ids));
+        await db
+          .delete(consentTable)
+          .where(inArray(consentTable.userId, onboarded_user_ids));
+        for (const id of onboarded_user_ids) await store.deleteAccount(id);
       }
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
-      await db.delete(user).where(eq(user.id, svc_user_id));
+      await db
+        .delete(member)
+        .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id]));
+      await store.deleteAccount(svc_user_id);
       await db
         .delete(organization)
         .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));
@@ -364,6 +382,37 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     expect(body.items).toEqual([]);
   });
 
+  it("participant read by phone without '+' finds the participant", async () => {
+    const digits = `9198${String(Date.now()).slice(-8)}`;
+    const seed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: {
+        'x-api-key': ns.raw_key,
+        'x-acting-org-id': ns.org_id,
+        'content-type': 'application/json',
+      },
+      payload: {
+        phone_number: `+${digits}`,
+        name: 'Phone Only',
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+      },
+    });
+    expect(seed.statusCode).toBe(200);
+    const seeded_id: string = seed.json().user_id;
+    onboarded_user_ids.push(seeded_id);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${digits}`,
+      headers: { 'x-api-key': ns.raw_key, 'x-acting-org-id': ns.org_id },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user_id).toBe(seeded_id);
+  });
+
   it('missing both email and phone_number returns 400', async () => {
     const res = await app.inject({
       method: 'GET',
@@ -373,9 +422,8 @@ describeIf(`GET /api/v1/admin/participant (integration)${
         'x-acting-org-id': ns.org_id,
       },
     });
+    // The query schema's refine rejects this before the handler runs.
     expect(res.statusCode).toBe(400);
-    const body = res.json();
-    expect(body.error).toBe('MISSING_IDENTIFIER');
   });
 
   it('GET returns compliance + per-item profile_consent_accepted', async () => {
@@ -498,10 +546,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     const userId = createRes.json().user_id;
     onboarded_user_ids.push(userId);
 
-    await db
-      .update(authSchema.user)
-      .set({ age: 15 })
-      .where(eq(authSchema.user.id, userId));
+    await store.updateAccount(userId, { age: 15 }, 'service:integration-test');
 
     const res = await app.inject({
       method: 'GET',

@@ -31,6 +31,7 @@ const {
   decryptImpl,
   networkCfgState,
   consentVersionState,
+  accountState,
 } = vi.hoisted(() => ({
     // One shared FIFO of result sets; each drizzle chain shifts the next entry.
     rowQueue: [] as unknown[][],
@@ -65,6 +66,14 @@ const {
         brand?: string | null;
         network: string;
       }>,
+    },
+    // The account store: every lookup by email/phone, in order, and each item
+    // creator's onboarding org and contact for the decrypt route.
+    accountState: {
+      lookups: [] as Array<{ by: 'email' | 'phone'; value: string }>,
+      creatorOrg: new Map<string, string | null>(),
+      noAccount: new Set<string>(),
+      contacts: new Map<string, { name: string | null; email: string | null; phone: string | null }>(),
     },
   }));
 
@@ -153,32 +162,36 @@ vi.mock('@dpg/database', () => ({
   },
 }));
 
-// The user table is mocked under BOTH specifiers it is imported by: the `@api`
-// alias and the relative `.js` path that participant_read/participant_decrypt
-// actually use. The stub is inlined in each factory rather than shared via a
-// top-level const, because vi.mock factories are hoisted above top-level
-// declarations ("Cannot access 'x' before initialization"); only a `vi.hoisted`
-// binding would be safe to reference.
-vi.mock('@api/db/postgres/schema/auth', () => ({
-  user: {
-    toString: () => 'user',
-    id: 'user.id',
-    email: 'user.email',
-    phoneNumber: 'user.phoneNumber',
-    age: 'user.age',
-    onboardedByOrgId: 'user.onboardedByOrgId',
-  },
-}));
-vi.mock('../../../../../db/postgres/schema/auth.js', () => ({
-  user: {
-    toString: () => 'user',
-    id: 'user.id',
-    email: 'user.email',
-    phoneNumber: 'user.phoneNumber',
-    age: 'user.age',
-    onboardedByOrgId: 'user.onboardedByOrgId',
-  },
-}));
+// Accounts come from the store. A lookup by email or phone takes the next
+// queued result set, so tests queue the participant as before; the account row
+// carries its `age`. An item's creator was onboarded by 'org_agg' unless a test
+// says otherwise.
+vi.mock('@/services/accounts/account_store', () => {
+  const lookup = (by: 'email' | 'phone') => async (value: string) => {
+    accountState.lookups.push({ by, value });
+    const [row] = (await nextRows()) as Array<Record<string, unknown>>;
+    return row ? { age: null, ...row } : null;
+  };
+  return {
+    findAccountByEmail: vi.fn(lookup('email')),
+    findAccountByPhone: vi.fn(lookup('phone')),
+    findAccountsByIds: vi.fn(async (ids: string[]) =>
+      [...new Set(ids)].filter((id) => !accountState.noAccount.has(id)).map((id) => ({
+        id,
+        onboardedByOrgId: accountState.creatorOrg.has(id) ? accountState.creatorOrg.get(id) : 'org_agg',
+      })),
+    ),
+    readContacts: vi.fn(
+      async (ids: string[]) =>
+        new Map(
+          ids.flatMap((id) => {
+            const c = accountState.contacts.get(id);
+            return c ? [[id, { ...c, emailVerified: false, phoneVerified: false }]] : [];
+          }),
+        ),
+    ),
+  };
+});
 
 vi.mock('@api/db/postgres/schema', () => ({
   consent_record: {
@@ -353,6 +366,11 @@ function compliance(terms: boolean, privacy: boolean, hasAge: boolean) {
   ];
 }
 
+/** The participant lookup's result set, with the account's age on the row. */
+function withAge(rows: Array<Record<string, unknown>>, age: number | null) {
+  return rows.map((r) => ({ ...r, age }));
+}
+
 function itemRow(overrides: Record<string, unknown> = {}) {
   return {
     item_id: 'i1',
@@ -381,6 +399,10 @@ beforeEach(() => {
   consentVersionState.calls.length = 0;
   declaredDomains.value = ['seeker'];
   networkCfgState.cfg = null;
+  accountState.lookups.length = 0;
+  accountState.creatorOrg.clear();
+  accountState.noAccount.clear();
+  accountState.contacts.clear();
   vi.clearAllMocks();
   decryptImpl.mockImplementation((row: { item_state: Record<string, unknown> }) => ({
     mergedState: { ...row.item_state, phone: '+919999900000' },
@@ -398,13 +420,7 @@ describe('participant_read_handler — identifier normalisation', () => {
       query: { email: '  MiXeD@Example.COM  ' },
     });
 
-    expect(queries[0].table).toBe('user');
-    // A single identifier is passed as a bare condition, not wrapped in or().
-    expect(queries[0].where).toEqual({
-      op: 'eq',
-      a: 'user.email',
-      b: 'mixed@example.com',
-    });
+    expect(accountState.lookups).toEqual([{ by: 'email', value: 'mixed@example.com' }]);
   });
 
   it('prepends the missing "+" so a bare E.164 phone still matches', async () => {
@@ -415,11 +431,7 @@ describe('participant_read_handler — identifier normalisation', () => {
       query: { phone_number: ' 919876543210 ' },
     });
 
-    expect(queries[0].where).toEqual({
-      op: 'eq',
-      a: 'user.phoneNumber',
-      b: '+919876543210',
-    });
+    expect(accountState.lookups).toEqual([{ by: 'phone', value: '+919876543210' }]);
   });
 
   it('keeps an already-canonical phone untouched', async () => {
@@ -430,22 +442,33 @@ describe('participant_read_handler — identifier normalisation', () => {
       query: { phone_number: '+919876543210' },
     });
 
-    expect((queries[0].where as Cond).b).toBe('+919876543210');
+    expect(accountState.lookups).toEqual([{ by: 'phone', value: '+919876543210' }]);
   });
 
-  it('ORs the two conditions when both email and phone are supplied', async () => {
-    rowQueue.push([]);
+  it('tries the phone when both are supplied and the email finds nobody', async () => {
+    rowQueue.push([]); // email: nobody
+    rowQueue.push([]); // phone: nobody
 
     await call(participant_read_handler, {
       acting_org: NETSVC,
       query: { email: 'a@b.com', phone_number: '919876543210' },
     });
 
-    expect((queries[0].where as Cond).op).toBe('or');
-    expect(leaves(queries[0].where)).toEqual([
-      { op: 'eq', a: 'user.email', b: 'a@b.com' },
-      { op: 'eq', a: 'user.phoneNumber', b: '+919876543210' },
+    expect(accountState.lookups).toEqual([
+      { by: 'email', value: 'a@b.com' },
+      { by: 'phone', value: '+919876543210' },
     ]);
+  });
+
+  it('does not look up the phone when the email already found the participant', async () => {
+    rowQueue.push([{ id: 'u1', onboardedByOrgId: 'org_other', age: 30 }]);
+
+    await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com', phone_number: '919876543210' },
+    });
+
+    expect(accountState.lookups).toEqual([{ by: 'email', value: 'a@b.com' }]);
   });
 
   it('400 MISSING_IDENTIFIER when both identifiers are blank strings', async () => {
@@ -486,7 +509,7 @@ describe('participant_read_handler — ownership disclosure', () => {
       compliance: EMPTY_COMPLIANCE,
       items: [],
     });
-    expect(queries).toHaveLength(1); // no items / consent reads at all
+    expect(queries).toHaveLength(0); // the account is read from the store; no items / consent reads at all
   });
 
   it('an aggregator that did not onboard the user gets the id but no data', async () => {
@@ -510,8 +533,9 @@ describe('participant_read_handler — ownership disclosure', () => {
       compliance: EMPTY_COMPLIANCE,
       items: [],
     });
-    // Existence is acknowledged, but nothing beyond the user lookup is read.
-    expect(queries).toHaveLength(1);
+    // Existence is acknowledged, but nothing beyond the account lookup is read.
+    expect(accountState.lookups).toHaveLength(1);
+    expect(queries).toHaveLength(0);
   });
 
   it('a user with no onboarding org is not disclosed to an aggregator', async () => {
@@ -525,14 +549,13 @@ describe('participant_read_handler — ownership disclosure', () => {
     });
 
     expect((reply.body as { items: unknown[] }).items).toEqual([]);
-    expect(queries).toHaveLength(1);
+    expect(queries).toHaveLength(0);
   });
 
   it('network_service reads a user it did not onboard', async () => {
-    rowQueue.push([
+    rowQueue.push(withAge([
       { id: 'u1', email: 'a@b.com', phoneNumber: null, onboardedByOrgId: 'org_other' },
-    ]);
-    rowQueue.push([{ age: 20 }]);
+    ], 20));
     rowQueue.push([itemRow()]);
     rowQueue.push([{ itemId: 'i1' }]);
     rowQueue.push([
@@ -583,8 +606,7 @@ describe('participant_read_handler — item ordering', () => {
     // (the voice bot truncates the response to N characters) must get the
     // participant's most recent profile, and a participant accumulates profiles
     // because a POST without `item_id` inserts a new one every call.
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
     rowQueue.push([]);
     rowQueue.push([]);
@@ -604,8 +626,7 @@ describe('participant_read_handler — item + consent projection', () => {
   ];
 
   it('merges decrypted private state, drops the raw blob and ISO-formats dates', async () => {
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: null }]);
+    rowQueue.push(withAge(onboarded, null));
     rowQueue.push([itemRow()]);
     rowQueue.push([{ itemId: 'i1', version: 1, brand: null }]);
     rowQueue.push([]);
@@ -638,8 +659,7 @@ describe('participant_read_handler — item + consent projection', () => {
   });
 
   it('flags profile_consent_accepted per item from the item-level ledger', async () => {
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([
       itemRow({ item_id: 'i1' }),
       itemRow({ item_id: 'i2' }),
@@ -667,7 +687,7 @@ describe('participant_read_handler — item + consent projection', () => {
     ]);
     // The consent lookup is scoped to item-level profile_creation rows for
     // exactly the ids just read.
-    const consentWhere = queries[3].where;
+    const consentWhere = queries[1].where;
     expect(leafFor(consentWhere, 'cr.level')).toEqual({
       op: 'eq',
       a: 'cr.level',
@@ -701,10 +721,9 @@ describe('participant_read_handler — item + consent projection', () => {
   });
 
   it('skips the item-consent query entirely when the user has no items', async () => {
-    rowQueue.push(onboarded);
     // age 17 would be a minor, but this caller is an aggregator — the U18 gate
     // is scoped to voice/network_service, so the read proceeds.
-    rowQueue.push([{ age: 17 }]);
+    rowQueue.push(withAge(onboarded, 17));
     rowQueue.push([]); // no items
     rowQueue.push([{ category: 'terms', version: 1 }]);
     consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
@@ -718,19 +737,13 @@ describe('participant_read_handler — item + consent projection', () => {
     expect((reply.body as { compliance: unknown }).compliance).toEqual(
       compliance(true, false, true),
     );
-    // user lookup + age + items + user-consent — the item-consent read is
-    // short-circuited for an empty id list.
-    expect(queries.map((q) => q.table)).toEqual([
-      'user',
-      'user',
-      'items',
-      'consent_record',
-    ]);
+    // items + user-consent (the account and its age come from the store) — the
+    // item-consent read is short-circuited for an empty id list.
+    expect(queries.map((q) => q.table)).toEqual(['items', 'consent_record']);
   });
 
-  it('reports has_age false when the user row is missing entirely', async () => {
-    rowQueue.push(onboarded);
-    rowQueue.push([]); // age lookup returns nothing
+  it('reports has_age false when the account has no age', async () => {
+    rowQueue.push(withAge(onboarded, null));
     rowQueue.push([]);
     rowQueue.push([]);
     consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
@@ -746,8 +759,7 @@ describe('participant_read_handler — item + consent projection', () => {
   });
 
   it('ignores non terms/privacy categories and scopes the user-consent read to the network', async () => {
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 25 }]);
+    rowQueue.push(withAge(onboarded, 25));
     rowQueue.push([]);
     rowQueue.push([
       { category: 'profile_creation', version: 1 },
@@ -763,7 +775,7 @@ describe('participant_read_handler — item + consent projection', () => {
     expect((reply.body as { compliance: unknown }).compliance).toEqual(
       compliance(false, true, true),
     );
-    const userConsentWhere = queries[3].where;
+    const userConsentWhere = queries[1].where;
     expect(leafFor(userConsentWhere, 'cr.level')).toEqual({
       op: 'eq',
       a: 'cr.level',
@@ -790,8 +802,7 @@ describe('participant_read_handler — item + consent projection', () => {
       { network: 'blue_dot', domain: 'provider' },
       { network: 'yellow_dot', domain: 'student' },
     ];
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 25 }]);
+    rowQueue.push(withAge(onboarded, 25));
     rowQueue.push([]);
     rowQueue.push([]);
     consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
@@ -803,7 +814,7 @@ describe('participant_read_handler — item + consent projection', () => {
       query: { email: 'a@b.com', network: 'blue_dot' },
     });
 
-    const itemsWhere = queries[2].where;
+    const itemsWhere = queries[0].where;
     expect(leafFor(itemsWhere, 'items.created_by')).toEqual({
       op: 'eq',
       a: 'items.created_by',
@@ -819,8 +830,7 @@ describe('participant_read_handler — item + consent projection', () => {
 
   it('drops the network filter when no domains are served', async () => {
     configState.served_domains = [];
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 25 }]);
+    rowQueue.push(withAge(onboarded, 25));
     rowQueue.push([]);
     rowQueue.push([]);
     consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
@@ -832,7 +842,7 @@ describe('participant_read_handler — item + consent projection', () => {
       query: { email: 'a@b.com', network: 'blue_dot' },
     });
 
-    expect(queries[2].where).toEqual({
+    expect(queries[0].where).toEqual({
       op: 'eq',
       a: 'items.created_by',
       b: 'u1',
@@ -841,8 +851,7 @@ describe('participant_read_handler — item + consent projection', () => {
 
   it('narrows the items read to the requested lifecycle statuses', async () => {
     configState.served_domains = [];
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 25 }]);
+    rowQueue.push(withAge(onboarded, 25));
     rowQueue.push([]);
     rowQueue.push([]);
     consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
@@ -852,14 +861,13 @@ describe('participant_read_handler — item + consent projection', () => {
       query: { email: 'a@b.com', network: 'blue_dot', lifecycle_status: 'live,draft' },
     });
 
-    expect(JSON.stringify(queries[2].where)).toContain('items.lifecycle_status');
-    expect(JSON.stringify(queries[2].where)).toContain('"live","draft"');
+    expect(JSON.stringify(queries[0].where)).toContain('items.lifecycle_status');
+    expect(JSON.stringify(queries[0].where)).toContain('"live","draft"');
   });
 
   it('keeps only the newest `limit` items, and adds no LIMIT when none is asked for', async () => {
     const queue = () => {
-      rowQueue.push(onboarded);
-      rowQueue.push([{ age: 25 }]);
+      rowQueue.push(withAge(onboarded, 25));
       rowQueue.push([]);
       rowQueue.push([]);
     };
@@ -892,8 +900,7 @@ describe('participant_read_handler — item + consent projection', () => {
     age?: number | null;
     userConsentRows?: { category: string; version: number }[];
   }) {
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: opts.age ?? 30 }]);
+    rowQueue.push(withAge(onboarded, opts.age ?? 30));
     rowQueue.push([]); // no items — item-consent read is short-circuited
     rowQueue.push(opts.userConsentRows ?? []);
   }
@@ -981,8 +988,7 @@ describe('participant_read_handler — item + consent projection', () => {
   });
 
   it('an item consented at a superseded version drops out of the item flag', async () => {
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([itemRow({ item_id: 'i1' })]);
     // The row EXISTS — it is simply at a superseded version. Returning rows
     // here (rather than none) is what makes this test fail if the version
@@ -1005,8 +1011,7 @@ describe('participant_read_handler — item + consent projection', () => {
   it('flags an item consented AT the current version', async () => {
     // The positive half of the pair above: same query, same shape, only the
     // row's version differs — so together they pin the comparison itself.
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([itemRow({ item_id: 'i1' })]);
     rowQueue.push([{ itemId: 'i1', version: 2, brand: null }]);
     rowQueue.push([]);
@@ -1024,10 +1029,9 @@ describe('participant_read_handler — item + consent projection', () => {
   });
 
   it('rejects a minor for network_service', async () => {
-    rowQueue.push([
+    rowQueue.push(withAge([
       { id: 'u1', email: 'a@b.com', phoneNumber: null, onboardedByOrgId: 'org_x' },
-    ]);
-    rowQueue.push([{ age: 15 }]);
+    ], 15));
 
     const reply = await call(participant_read_handler, {
       acting_org: NETSVC,
@@ -1083,8 +1087,7 @@ describe('participant_read_handler — item + consent projection', () => {
       { network: 'blue_dot', domain: 'seeker' },
       { network: 'yellow_dot', domain: 'student' },
     ];
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
 
     const reply = await call(participant_read_handler, {
       acting_org: AGG,
@@ -1109,7 +1112,7 @@ describe('participant_read_handler — item + consent projection', () => {
     });
 
     expect(reply.statusCode).toBe(200);
-    expect(leafFor(queries[3].where, 'cr.network')).toEqual({
+    expect(leafFor(queries[1].where, 'cr.network')).toEqual({
       op: 'eq',
       a: 'cr.network',
       b: 'yellow_dot',
@@ -1183,8 +1186,7 @@ describe('participant_read_handler — item + consent projection', () => {
     // v1 is still current FOR UPSDM and must read true; resolving only the
     // default would have compared it against 2 and reported a false false —
     // and the inverse (brand bumped, default not) a false TRUE.
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([]);
     rowQueue.push([
       { category: 'terms', version: 1, brand: 'upsdm' },
@@ -1210,8 +1212,7 @@ describe('participant_read_handler — item + consent projection', () => {
   });
 
   it("reports false when the row's brand has moved on", async () => {
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([]);
     rowQueue.push([{ category: 'terms', version: 1, brand: 'upsdm' }]);
     consentVersionState.current = { 'terms|adult|upsdm': 2, 'privacy|adult|': 1 };
@@ -1230,8 +1231,7 @@ describe('participant_read_handler — item + consent projection', () => {
     // A typo (`blue-dot`) used to return 200 with every flag false — a confident
     // "not consented" for a network we know nothing about, which for a voice
     // channel means re-collecting consent the participant already gave.
-    rowQueue.push(onboarded);
-    rowQueue.push([{ age: 30 }]);
+    rowQueue.push(withAge(onboarded, 30));
 
     const reply = await call(participant_read_handler, {
       acting_org: AGG,
@@ -1274,27 +1274,43 @@ describe('participant_read_handler — item + consent projection', () => {
 
 // --- participant_decrypt ---------------------------------------------------
 
+/** An item row as the decrypt route selects it: with its creator, account 'u1'. */
+function decryptRow(overrides: Record<string, unknown> = {}) {
+  return itemRow({ created_by: 'u1', ...overrides });
+}
+
 describe('participant_decrypt_handler — item_ids mode', () => {
   it('gates an aggregator on the creator onboarded_by_org_id, not item_metrics', async () => {
-    rowQueue.push([]);
+    // Ownership comes from the creator's account, keyed on `items.created_by`.
+    accountState.creatorOrg.set('u2', 'org_other');
+    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2', created_by: 'u2' })]);
 
-    await call(participant_decrypt_handler, {
+    const reply = await call(participant_decrypt_handler, {
       acting_org: AGG,
-      body: { item_ids: ['i1'] },
+      body: { item_ids: ['i1', 'i2'] },
     });
 
     expect(queries).toHaveLength(1);
     expect(queries[0].table).toBe('items');
-    // Ownership comes from the joined user row, keyed on the creator.
-    expect(queries[0].joined).toEqual(['user']);
-    expect(leafFor(queries[0].where, 'user.onboardedByOrgId')).toEqual({
-      op: 'eq',
-      a: 'user.onboardedByOrgId',
-      b: 'org_agg',
-    });
+    expect(queries[0].joined).toEqual([]);
     expect(leaves(queries[0].where).map((c) => c.a)).not.toContain(
       'item_metrics.org_id',
     );
+    const body = reply.body as { profiles: Array<{ item_id: string }>; skipped: string[] };
+    expect(body.profiles.map((p) => p.item_id)).toEqual(['i1']);
+    expect(body.skipped).toEqual(['i2']);
+  });
+
+  it('skips an item whose creator has no account', async () => {
+    rowQueue.push([decryptRow({ created_by: 'gone' })]);
+    accountState.noAccount.add('gone');
+
+    const reply = await call(participant_decrypt_handler, {
+      acting_org: NETSVC,
+      body: { item_ids: ['i1'] },
+    });
+
+    expect((reply.body as { skipped: string[] }).skipped).toEqual(['i1']);
   });
 
   it('also scopes an aggregator to the domains its org declares', async () => {
@@ -1391,7 +1407,7 @@ describe('participant_decrypt_handler — item_ids mode', () => {
   });
 
   it('returns decrypted snapshots and lists unreturned ids as skipped', async () => {
-    rowQueue.push([itemRow({ item_id: 'i2' })]);
+    rowQueue.push([decryptRow({ item_id: 'i2' })]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1417,7 +1433,7 @@ describe('participant_decrypt_handler — item_ids mode', () => {
   });
 
   it('a snapshot never carries lifecycle_status, locations or the raw blob', async () => {
-    rowQueue.push([itemRow()]);
+    rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1441,7 +1457,7 @@ describe('participant_decrypt_handler — item_ids mode', () => {
     decryptImpl.mockImplementationOnce(() => {
       throw new Error('bad key');
     });
-    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
+    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1479,7 +1495,7 @@ describe('participant_decrypt_handler — item_ids mode', () => {
 
 describe('participant_decrypt_handler — user_id mode', () => {
   it('scopes to the creator and still enforces the aggregator ownership join', async () => {
-    rowQueue.push([itemRow()]);
+    rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: AGG,
@@ -1491,11 +1507,6 @@ describe('participant_decrypt_handler — user_id mode', () => {
       a: 'items.created_by',
       b: 'u1',
     });
-    expect(leafFor(queries[0].where, 'user.onboardedByOrgId')).toEqual({
-      op: 'eq',
-      a: 'user.onboardedByOrgId',
-      b: 'org_agg',
-    });
     expect((reply.body as { profiles: unknown[] }).profiles).toHaveLength(1);
     expect((reply.body as { skipped: string[] }).skipped).toEqual([]);
   });
@@ -1505,7 +1516,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
     // stops it drifting from the sibling routes — which is the failure the
     // shared `ITEMS_NEWEST_FIRST` exists to prevent, and it is only real if the
     // test pins the same value the read path is pinned to.
-    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
+    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
 
     await call(participant_decrypt_handler, {
       acting_org: AGG,
@@ -1516,7 +1527,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
   });
 
   it('audits user_id mode with requested_count 1 regardless of rows returned', async () => {
-    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
+    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
 
     await call(participant_decrypt_handler, {
       acting_org: AGG,
@@ -1541,7 +1552,7 @@ describe('participant_decrypt_handler — user_id mode', () => {
     decryptImpl.mockImplementationOnce(() => {
       throw new Error('bad key');
     });
-    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
+    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1596,7 +1607,7 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
     decryptImpl.mockImplementationOnce(() => ({
       mergedState: { full_name: 'Real Name', mobile: '+911234567890' },
     }));
-    rowQueue.push([itemRow()]);
+    rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1622,13 +1633,12 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
     decryptImpl.mockImplementationOnce(() => ({
       mergedState: { full_name: 'Real Name', mobile: '+911234567890' },
     }));
-    rowQueue.push([
-      itemRow({
-        user_name: 'Account Name',
-        user_email: 'account@example.com',
-        user_phone: '+910000000000',
-      }),
-    ]);
+    accountState.contacts.set('u1', {
+      name: 'Account Name',
+      email: 'account@example.com',
+      phone: '+910000000000',
+    });
+    rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1662,9 +1672,8 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
       ],
     };
     decryptImpl.mockImplementationOnce(() => ({ mergedState: { full_name: 'Real Name' } }));
-    rowQueue.push([
-      itemRow({ user_name: 'Account Name', user_email: 'account@example.com', user_phone: null }),
-    ]);
+    accountState.contacts.set('u1', { name: 'Account Name', email: 'account@example.com', phone: null });
+    rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1681,9 +1690,7 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
       domains: [{ id: 'seeker', item_schemas: {}, contact_fields: {} }],
     };
     decryptImpl.mockImplementationOnce(() => ({ mergedState: { full_name: 'Real Name' } }));
-    rowQueue.push([
-      itemRow({ user_name: 'Account Name', user_email: null, user_phone: null }),
-    ]);
+    rowQueue.push([decryptRow()]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1696,7 +1703,7 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
   });
 
   it('include_locations: true returns the row\'s item_locations, without touching contact/fields', async () => {
-    rowQueue.push([itemRow({ item_locations: [{ lat: 1, lng: 2, label: 'home' }] })]);
+    rowQueue.push([decryptRow({ item_locations: [{ lat: 1, lng: 2, label: 'home' }] })]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: NETSVC,
@@ -1717,8 +1724,8 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
       mergedState: { ...row.item_state },
     }));
     rowQueue.push([
-      itemRow({ item_id: 'i1', item_state: { full_name: 'A' }, item_locations: [{ lat: 1, lng: 1 }] }),
-      itemRow({ item_id: 'i2', item_state: { full_name: 'B' }, item_locations: [{ lat: 2, lng: 2 }] }),
+      decryptRow({ item_id: 'i1', item_state: { full_name: 'A' }, item_locations: [{ lat: 1, lng: 1 }] }),
+      decryptRow({ item_id: 'i2', item_state: { full_name: 'B' }, item_locations: [{ lat: 2, lng: 2 }] }),
     ]);
 
     const reply = await call(participant_decrypt_handler, {
@@ -1746,7 +1753,8 @@ describe('participant_decrypt_handler — fields / contact / locations (#521)', 
         },
       ],
     };
-    rowQueue.push([itemRow({ user_name: 'Account Name' })]);
+    accountState.contacts.set('u1', { name: 'Account Name', email: null, phone: null });
+    rowQueue.push([decryptRow()]);
 
     await call(participant_decrypt_handler, {
       acting_org: NETSVC,

@@ -22,7 +22,7 @@ import {
  * `participant_decrypt.test.ts` (colocated) covers request-validation and
  * acting-org gating without ever reaching the db query; this file exercises
  * the actual row → snapshot path with a chained
- * `select().from().innerJoin().where()` db stub, modeled on
+ * `select().from().where()` db stub, modeled on
  * `aggregator/__tests__/dashboard.test.ts`'s `makeChain` helper — no real
  * Postgres/Redis needed.
  */
@@ -85,8 +85,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
       then: (onOk: (v: unknown) => unknown, onErr?: (e: unknown) => unknown) =>
         Promise.resolve(state.rows).then(onOk, onErr),
     };
-    const innerJoinChain = { where: vi.fn(() => whereChain) };
-    const fromChain = { innerJoin: vi.fn(() => innerJoinChain) };
+    const fromChain = { where: vi.fn(() => whereChain) };
     return { from: vi.fn(() => fromChain) };
   };
 
@@ -95,8 +94,26 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
   };
 });
 
+// The creator's account: every row's creator exists and was onboarded by the
+// acting org; its contact is the row's `user_*` fixture values.
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountsByIds: vi.fn(async (ids: string[]) =>
+    ids.map((id) => ({ id, onboardedByOrgId: 'org_test' })),
+  ),
+  readContacts: vi.fn(
+    async () =>
+      new Map(
+        state.rows.map((r) => [
+          r.created_by,
+          { name: r.user_name, email: r.user_email, phone: r.user_phone, emailVerified: false, phoneVerified: false },
+        ]),
+      ),
+  ),
+}));
+
 // Import the route AFTER mocks are set up.
 import { participant_decrypt } from '../participant_decrypt.js';
+import { readContacts } from '@/services/accounts/account_store';
 
 async function buildApp(orgType: 'aggregator' | 'network_service' = 'network_service') {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();
@@ -111,8 +128,11 @@ async function buildApp(orgType: 'aggregator' | 'network_service' = 'network_ser
 
 const item_id = '22222222-2222-4222-8222-222222222222';
 
+const creator_id = '33333333-3333-4333-8333-333333333333';
+
 const baseRow = (overrides: Record<string, unknown> = {}) => ({
   item_id,
+  created_by: creator_id,
   item_network: 'blue_dot',
   item_domain: 'seeker',
   item_type: 'profile_1.0',
@@ -149,6 +169,7 @@ describe('POST /api/v1/admin/participant/decrypt — field/contact/locations res
     state.rows = [];
     state.network_cfg = null;
     state.network_cfg_reject = false;
+    vi.mocked(readContacts).mockClear();
     app = await buildApp();
   });
 
@@ -169,6 +190,8 @@ describe('POST /api/v1/admin/participant/decrypt — field/contact/locations res
     });
     expect(body.profiles[0]).not.toHaveProperty('contact');
     expect(body.profiles[0]).not.toHaveProperty('locations');
+    // No contact requested, so the creator's account PII is never read.
+    expect(vi.mocked(readContacts)).not.toHaveBeenCalled();
   });
 
   it('fields: ["bio"] → a pure item_state projection, no canonical mapping applied', async () => {

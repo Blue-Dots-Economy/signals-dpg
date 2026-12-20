@@ -12,8 +12,9 @@
  *   4. unknown item_id → skipped; invariant profiles+skipped == requested
  *   5. user_id mode returns A's items for A, empty for B
  *   6. a corrupt private blob is skipped, not 500 — the batch survives
+ *   7. the contact block falls back to the creator's account contact
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -25,6 +26,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { encryptPiiBlob, getPiiKey } from '@dpg/auth';
 import { resolveBindings, generateMinimalItemState, type ResolvedBinding } from '../../__tests__/integration_helpers';
 
+// Keycloak is outside this suite: the realm identity is stubbed so onboarding
+// reaches the database.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
+
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
 const describeIf = can_run ? describe : describe.skip;
@@ -35,11 +43,11 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
   let db: typeof import('@api/db/postgres/drizzle_config').db;
   let authSchema: typeof import('../../../../../db/postgres/schema/auth.js');
   let itemsTable: typeof import('@dpg/database').items;
+  let store: typeof import('@/services/accounts/account_store');
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const ts = Date.now();
-  const svc_user_id = `usr_${randomUUID()}`;
-  const svc_user_email = `decrypt-int-${ts}@signals.local`;
+  const svc_user_id = randomUUID();
 
   const mk = (label: string) => ({
     org_id: `org_${randomUUID()}`,
@@ -55,11 +63,14 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
   let primary: ResolvedBinding;
   let participant_user_id = '';
   let item_id = '';
+  const extra_user_ids: string[] = [];
+  const extra_item_ids: string[] = [];
 
   beforeAll(async () => {
     const drizzle_mod = await import('@api/db/postgres/drizzle_config');
     authSchema = await import('../../../../../db/postgres/schema/auth.js');
     itemsTable = (await import('@dpg/database')).items;
+    store = await import('@/services/accounts/account_store');
     db = drizzle_mod.db;
 
     primary = (await resolveBindings()).primary;
@@ -71,16 +82,19 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
     await app.listen({ port: listen_port, host: '127.0.0.1' });
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
-    await db.insert(user).values({
-      id: svc_user_id, email: svc_user_email, name: 'decrypt svc',
-      emailVerified: true, createdAt: now, updatedAt: now,
+    const svc = await store.createAccount({
+      id: svc_user_id, accountType: 'service', subject: `svc-decrypt-int-${ts}`, name: 'decrypt svc',
+      email: null, emailVerified: false, phone: null, phoneVerified: false, actor: 'service:integration-test',
     });
+    if (!svc.ok) throw new Error(`service account seed failed: ${svc.code}`);
+    // Decrypt refuses an aggregator that declares no domains.
+    const aggMetadata = JSON.stringify({ domains: [primary.domain] });
     await db.insert(organization).values([
-      { id: agg_a.org_id, slug: agg_a.slug, name: agg_a.slug, type: 'aggregator', createdAt: now },
-      { id: agg_b.org_id, slug: agg_b.slug, name: agg_b.slug, type: 'aggregator', createdAt: now },
+      { id: agg_a.org_id, slug: agg_a.slug, name: agg_a.slug, type: 'aggregator', metadata: aggMetadata, createdAt: now },
+      { id: agg_b.org_id, slug: agg_b.slug, name: agg_b.slug, type: 'aggregator', metadata: aggMetadata, createdAt: now },
       { id: ns.org_id, slug: ns.slug, name: ns.slug, type: 'network_service', createdAt: now },
     ]);
     await db.insert(member).values([agg_a, agg_b, ns].map((v) => ({
@@ -137,11 +151,12 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     try {
-      await db.delete(itemsTable).where(eq(itemsTable.item_id, item_id));
-      await db.delete(user).where(inArray(user.id, [participant_user_id, svc_user_id]));
+      await db.delete(itemsTable).where(inArray(itemsTable.item_id, [item_id, ...extra_item_ids]));
+      for (const id of [participant_user_id, ...extra_user_ids, svc_user_id]) await store.deleteAccount(id);
       await db.delete(apikey).where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
+      await db.delete(member).where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id]));
       await db.delete(organization).where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -224,5 +239,43 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
         })
         .where(eq(itemsTable.item_id, item_id));
     }
+  });
+
+  it("decrypt returns the creator's name, email and phone from the new tables", async () => {
+    const email = `contact-${ts}@a.test`;
+    const phone = `+9197${String(ts).slice(-8)}`;
+    const onboard = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+      payload: {
+        email,
+        phone_number: phone,
+        name: 'Kavya Iyer',
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(onboard.statusCode).toBe(200);
+    const body = onboard.json();
+    extra_user_ids.push(body.user_id);
+    const contactItemId: string = body.items[0].item_id;
+    extra_item_ids.push(contactItemId);
+    // No contact values on the profile itself, so every value comes from the account.
+    await db
+      .update(itemsTable)
+      .set({ item_state: {}, item_private_state: encryptPiiBlob(JSON.stringify({}), getPiiKey()) })
+      .where(eq(itemsTable.item_id, contactItemId));
+
+    const res = await post(agg_a, { item_ids: [contactItemId], contact: true });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().profiles[0].contact).toEqual({
+      name: { value: 'Kavya Iyer', source: 'user' },
+      email: { value: email, source: 'user' },
+      phone: { value: phone, source: 'user' },
+    });
   });
 });

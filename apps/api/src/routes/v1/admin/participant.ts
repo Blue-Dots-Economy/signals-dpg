@@ -4,10 +4,9 @@ import type {
   FastifyRequest,
 } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureItemPartition, items } from '@dpg/database';
-import { user } from '../../../../db/postgres/schema/auth.js';
 import { create_profile_item } from '@/lib/profile_item';
 import { resolveDefaultAggregator } from '@/services/aggregator/default_aggregator';
 import { updateItemInternal, liveLimitMessage, type DbOrTx } from '@/services/item_service';
@@ -32,6 +31,13 @@ import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { createParticipantKeycloakIdentity } from '@/services/auth/participant_identity';
 import { insertLocalUser } from '@/services/auth/user_writer';
+import {
+  deleteAccount,
+  findAccountByEmail,
+  findAccountByPhone,
+  updateAccount,
+  type AccountRow,
+} from '@/services/accounts/account_store';
 import { parseKnownPhone, parseMobilePhone } from '@/services/phone';
 
 /**
@@ -238,13 +244,12 @@ async function signUpAndOnboardUser(params: {
         tx
       );
 
-      if (!written.ok) {
-        // Thrown so the transaction rolls back; classified by the catch below.
-        throw Object.assign(new Error(written.message), {
-          statusCode: written.code === 'IDENTITY_CONFLICT' ? 409 : 500,
-          errorCode:
-            written.code === 'IDENTITY_CONFLICT' ? 'USER_ALREADY_EXISTS' : 'ONBOARD_FAILED',
-        });
+      // Thrown so the transaction rolls back; classified by the catch below.
+      if (!written.ok) throw onboardWriteError(written.code, written.message);
+      // Onboarding never adopts an account it did not create: one that appeared
+      // between the lookup and this write is the same conflict as a taken identifier.
+      if (!written.created) {
+        throw onboardWriteError('IDENTITY_CONFLICT', 'email or phone already in use');
       }
 
       await withinTx(tx, user_id);
@@ -288,6 +293,23 @@ async function signUpAndOnboardUser(params: {
   return { ok: true, user_id };
 }
 
+/** The route's response for a failed account write, as a throwable for the transaction. */
+function onboardWriteError(
+  code: 'IDENTITY_CONFLICT' | 'CONTACT_REQUIRED' | 'USER_WRITE_FAILED',
+  message: string,
+): Error {
+  if (code === 'IDENTITY_CONFLICT') {
+    return Object.assign(new Error(message), { statusCode: 409, errorCode: 'USER_ALREADY_EXISTS' });
+  }
+  if (code === 'CONTACT_REQUIRED') {
+    return Object.assign(new Error('either email or phone_number is required'), {
+      statusCode: 400,
+      errorCode: 'MISSING_IDENTIFIER',
+    });
+  }
+  return Object.assign(new Error(message), { statusCode: 500, errorCode: 'ONBOARD_FAILED' });
+}
+
 /** Best-effort orphan removal; a failed delete is logged for manual cleanup. */
 async function deleteOrphanUser(
   user_id: string,
@@ -296,7 +318,7 @@ async function deleteOrphanUser(
   warnMessage: string,
 ): Promise<void> {
   try {
-    await db.delete(user).where(eq(user.id, user_id));
+    await deleteAccount(user_id);
     log.warn({ orphan_user_id: user_id, ...warnFields }, warnMessage);
   } catch (cleanupErr) {
     log.error(
@@ -353,14 +375,8 @@ function classifyOnboardFailure(
   };
 }
 
-/** The matched `user` row, as selected by {@link findExistingUser}. */
-type ExistingUser = {
-  id: string;
-  email: string | null;
-  phoneNumber: string | null;
-  onboardedByOrgId: string | null;
-  age: number | null;
-};
+/** The matched participant account, as found by {@link findExistingUser}. */
+type ExistingUser = AccountRow;
 
 /** Everything the verdict branches below share; resolved once by the handler. */
 type ParticipantCtx = {
@@ -446,30 +462,14 @@ function validateParticipantPayload(
   return null;
 }
 
-/** Resolve the participant by either identifier. */
+/** Resolve the participant by either identifier, email first. */
 async function findExistingUser(
   email_norm: string | null,
   phone_norm: string | null,
 ): Promise<ExistingUser | null> {
-  const conditions = [];
-  if (email_norm) conditions.push(eq(user.email, email_norm));
-  if (phone_norm) conditions.push(eq(user.phoneNumber, phone_norm));
-  const whereClause =
-    conditions.length === 1 ? conditions[0] : or(...conditions);
-
-  const rows = await db
-    .select({
-      id: user.id,
-      email: user.email,
-      phoneNumber: user.phoneNumber,
-      onboardedByOrgId: user.onboardedByOrgId,
-      age: user.age,
-    })
-    .from(user)
-    .where(whereClause!)
-    .limit(1);
-
-  return rows[0] ?? null;
+  const byEmail = email_norm ? await findAccountByEmail(email_norm) : null;
+  if (byEmail) return byEmail;
+  return phone_norm ? findAccountByPhone(phone_norm) : null;
 }
 
 /**
@@ -719,10 +719,7 @@ async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: Exis
     try {
       await db.transaction(async (tx) => {
         if (body.age != null) {
-          await tx
-            .update(user)
-            .set({ age: body.age, updatedAt: new Date() })
-            .where(eq(user.id, existing.id));
+          await updateAccount(existing.id, { age: body.age }, auditActor(request), tx);
         }
         if (hasCompliance) {
           const consent = await recordParticipantConsent(tx, {
@@ -818,10 +815,7 @@ async function handleUpdateItem(
       // Age first, as insert_item does: the user row, then the owner lock the
       // profile write takes. One order on both paths, so they cannot deadlock.
       if (body.age != null) {
-        await tx
-          .update(user)
-          .set({ age: body.age, updatedAt: new Date() })
-          .where(eq(user.id, existing.id));
+        await updateAccount(existing.id, { age: body.age }, auditActor(request), tx);
       }
       // Coordinates alone are a valid update: a caller re-sending a profile's
       // exact point (e.g. the address was re-picked from an autocomplete) need
@@ -924,10 +918,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
       // Persist age before recording consent so promoteItemOnProfileConsent sees
       // the adult age and can flip the new profile live under the guardian gate.
       if (body.age != null) {
-        await tx
-          .update(user)
-          .set({ age: body.age, updatedAt: new Date() })
-          .where(eq(user.id, existing.id));
+        await updateAccount(existing.id, { age: body.age }, auditActor(request), tx);
       }
       const created = await create_profile_item({
         tx,

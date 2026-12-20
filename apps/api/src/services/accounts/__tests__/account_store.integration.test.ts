@@ -5,11 +5,14 @@ import { contact, user_identities, users } from '@api/db/postgres/schema';
 import { uuidv7 } from '@api/db/postgres/uuidv7';
 import {
   createAccount,
+  deleteAccount,
   findAccountByEmail,
   findAccountById,
   findAccountByPhone,
   findAccountBySubject,
+  findAccountsByIds,
   readContact,
+  readContacts,
   updateContact,
   type NewAccount,
 } from '../account_store';
@@ -169,5 +172,51 @@ describe('account store (integration)', () => {
     const first = await make();
     const again = await createAccount(input({ id: first.id, subject: `${tag}-other-${n++}` }));
     expect(again).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+  });
+
+  it('deleteAccount removes the account, its identity and its contact', async () => {
+    const i = await make({ email: `${tag}del@b.org` });
+    const before = await findAccountById(i.id);
+    await deleteAccount(i.id);
+    expect(await findAccountById(i.id)).toBeNull();
+    expect(await findAccountBySubject(i.subject)).toBeNull();
+    expect(await db.select().from(user_identities).where(eq(user_identities.userId, i.id))).toHaveLength(0);
+    expect(await db.select().from(contact).where(eq(contact.id, before?.contactId ?? ''))).toHaveLength(0);
+  });
+
+  it('deleteAccount keeps a contact another account still uses', async () => {
+    const i = await make();
+    const owner = await findAccountById(i.id);
+    const sharerId = uuidv7();
+    await db.insert(users).values({
+      id: sharerId,
+      accountType: 'service',
+      contactId: owner?.contactId ?? null,
+      createdBy: 'service:test',
+      updatedBy: 'service:test',
+    });
+    createdIds.push(sharerId);
+    await deleteAccount(i.id);
+    expect(await findAccountById(i.id)).toBeNull();
+    expect(await db.select().from(contact).where(eq(contact.id, owner?.contactId ?? ''))).toHaveLength(1);
+  });
+
+  it('deleteAccount of an unknown or non-uuid id is a no-op', async () => {
+    await expect(deleteAccount(uuidv7())).resolves.toBeUndefined();
+    await expect(deleteAccount('usr_not-a-uuid')).resolves.toBeUndefined();
+  });
+
+  it('findAccountsByIds and readContacts read many accounts in one call, skipping unknown ids', async () => {
+    const a = await make({ email: `${tag}many-a@b.org`, name: 'A One' });
+    const b = await make({ name: 'B Two' });
+    const ids = [a.id, b.id, uuidv7(), 'usr_not-a-uuid'];
+    const rows = await findAccountsByIds(ids);
+    expect(rows.map((r) => r.id).sort()).toEqual([a.id, b.id].sort());
+    const contacts = await readContacts(ids);
+    expect(contacts.size).toBe(2);
+    expect(contacts.get(a.id)).toMatchObject({ name: 'A One', email: `${tag}many-a@b.org`, phone: a.phone });
+    expect(contacts.get(b.id)).toMatchObject({ name: 'B Two', email: null, phone: b.phone });
+    expect(await findAccountsByIds([])).toEqual([]);
+    expect((await readContacts([])).size).toBe(0);
   });
 });

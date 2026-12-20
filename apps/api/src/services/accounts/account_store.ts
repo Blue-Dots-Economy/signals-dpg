@@ -4,7 +4,7 @@
  * never written without its hash.
  */
 
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
 import { decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
 import z, { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -121,6 +121,16 @@ export async function findAccountByEmail(raw: string, exec: DbOrTx = db): Promis
   return findParticipantByContactHash('email', emailLookupHash(raw), exec);
 }
 
+type ContactRow = { nameEnc: string | null; c: typeof contact.$inferSelect | null };
+
+const toContactDetails = (row: ContactRow): ContactDetails => ({
+  name: row.nameEnc === null ? null : dec(row.nameEnc),
+  email: row.c?.emailEnc ? dec(row.c.emailEnc) : null,
+  phone: row.c?.phoneEnc ? dec(row.c.phoneEnc) : null,
+  emailVerified: row.c?.emailVerifiedAt != null,
+  phoneVerified: row.c?.phoneVerifiedAt != null,
+});
+
 export async function readContact(accountId: string, exec: DbOrTx = db): Promise<ContactDetails | null> {
   const [row] = await exec
     .select({ nameEnc: users.nameEnc, c: contact })
@@ -128,14 +138,47 @@ export async function readContact(accountId: string, exec: DbOrTx = db): Promise
     .leftJoin(contact, eq(contact.id, users.contactId))
     .where(eq(users.id, accountId))
     .limit(1);
-  if (!row) return null;
-  return {
-    name: row.nameEnc === null ? null : dec(row.nameEnc),
-    email: row.c?.emailEnc ? dec(row.c.emailEnc) : null,
-    phone: row.c?.phoneEnc ? dec(row.c.phoneEnc) : null,
-    emailVerified: row.c?.emailVerifiedAt != null,
-    phoneVerified: row.c?.phoneVerifiedAt != null,
-  };
+  return row ? toContactDetails(row) : null;
+}
+
+/** Accounts by primary key in one query; ids that are not UUIDs or name no account are left out. */
+export async function findAccountsByIds(accountIds: string[], exec: DbOrTx = db): Promise<AccountRow[]> {
+  const ids = [...new Set(accountIds.filter((id) => UUID_RE.test(id)))];
+  if (ids.length === 0) return [];
+  return exec.select().from(users).where(inArray(users.id, ids));
+}
+
+/** {@link readContact} for many accounts in one query, keyed by account id. */
+export async function readContacts(accountIds: string[], exec: DbOrTx = db): Promise<Map<string, ContactDetails>> {
+  const ids = [...new Set(accountIds.filter((id) => UUID_RE.test(id)))];
+  if (ids.length === 0) return new Map();
+  const rows = await exec
+    .select({ id: users.id, nameEnc: users.nameEnc, c: contact })
+    .from(users)
+    .leftJoin(contact, eq(contact.id, users.contactId))
+    .where(inArray(users.id, ids));
+  return new Map(rows.map((row) => [row.id, toContactDetails(row)]));
+}
+
+/**
+ * Deletes an account; its identities go with it (cascade). Its contact is
+ * deleted too unless another account still uses it.
+ */
+export async function deleteAccount(accountId: string, exec: DbOrTx = db): Promise<void> {
+  if (!UUID_RE.test(accountId)) return;
+  await exec.transaction(async (tx) => {
+    const [gone] = await tx.delete(users).where(eq(users.id, accountId)).returning({ contactId: users.contactId });
+    const contactId = gone?.contactId;
+    if (!contactId) return;
+    await tx
+      .delete(contact)
+      .where(
+        and(
+          eq(contact.id, contactId),
+          notExists(tx.select({ id: users.id }).from(users).where(eq(users.contactId, contactId))),
+        ),
+      );
+  });
 }
 
 export async function createAccount(

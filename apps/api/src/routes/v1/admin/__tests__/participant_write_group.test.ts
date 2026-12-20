@@ -46,6 +46,7 @@ const { state } = vi.hoisted(() => ({
     consentFail: null as unknown,
     /** Thrown after the transaction callback resolves (commit failure). */
     txCommitFail: null as unknown,
+    /** Thrown by the store's createAccount. */
     userInsertFail: null as unknown,
     userInserts: [] as Array<Record<string, unknown>>,
     deleteFail: null as unknown,
@@ -107,7 +108,6 @@ vi.mock('@dpg/database', async (importOriginal) => {
 vi.mock('@api/db/postgres/drizzle_config', () => {
   const classify = (proj: Record<string, unknown>) => {
     const keys = Object.keys(proj);
-    if (keys.includes('onboardedByOrgId')) return 'user';
     // The ownership pre-flight now also reads the item's key columns (#557).
     if (keys.includes('created_by') && !keys.includes('item_state')) return 'item_owner';
     return 'items_list';
@@ -121,7 +121,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
           if (mode === 'items_list') state.itemsWhere = whereArg;
           return {
             limit: vi.fn((_n: number) => {
-              if (mode === 'user') return Promise.resolve(state.userRows);
               if (mode === 'item_owner') {
                 return Promise.resolve(
                   state.itemOwner
@@ -156,33 +155,36 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     })),
   }));
 
-  const deleteFn = vi.fn((_t: unknown) => ({
-    where: vi.fn((_w: unknown) => {
-      if (state.deleteFail) return Promise.reject(state.deleteFail);
-      state.deletes += 1;
-      return Promise.resolve();
-    }),
-  }));
-
-  // insertLocalUser writes the user row INSIDE the transaction since #517, so the
-  // tx executor needs a working insert chain. `insert: vi.fn()` used to be enough
-  // only because better-auth's signUpEmail wrote the row outside the tx.
-  const txInsert = vi.fn((_t: unknown) => ({
-    values: vi.fn((values: Record<string, unknown>) => {
-      if (state.userInsertFail) return Promise.reject(state.userInsertFail);
-      state.userInserts.push(values);
-      return Promise.resolve();
-    }),
-  }));
-
   const transaction = vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
     state.txCalls += 1;
-    const result = await cb({ select, update, insert: txInsert });
+    const result = await cb({ select, update });
     if (state.txCommitFail) throw state.txCommitFail;
     return result;
   });
 
-  return { db: { select, update, delete: deleteFn, transaction } };
+  return { db: { select, update, transaction } };
+});
+
+// Accounts are read and written through the store; its state lives here.
+vi.mock('@/services/accounts/account_store', () => {
+  const found = () => Promise.resolve(state.userRows[0] ?? null);
+  return {
+    findAccountByEmail: vi.fn(found),
+    findAccountByPhone: vi.fn(found),
+    findAccountBySubject: vi.fn(async () => null),
+    createAccount: vi.fn(async (input: { id: string; email: string | null; phone: string | null }) => {
+      if (state.userInsertFail) throw state.userInsertFail;
+      state.userInserts.push({ id: input.id, email: input.email, phoneNumber: input.phone });
+      return { ok: true, id: input.id };
+    }),
+    updateAccount: vi.fn(async (_id: string, patch: Record<string, unknown>) => {
+      state.updates.push(patch);
+    }),
+    deleteAccount: vi.fn(async () => {
+      if (state.deleteFail) throw state.deleteFail;
+      state.deletes += 1;
+    }),
+  };
 });
 
 vi.mock('@/lib/profile_item', () => ({
@@ -266,6 +268,7 @@ vi.mock('@/services/minor', () => ({
 }));
 
 // Imported after the mocks.
+import { updateAccount } from '@/services/accounts/account_store';
 import { participant_handler } from '../participant.js';
 import { ensureItemPartition } from '@dpg/database';
 import { create_profile_item } from '@/lib/profile_item';
@@ -320,6 +323,9 @@ const run = async (opts: {
         ? undefined
         : (opts.acting ?? { org_id: 'org_agg_1', org_type: 'aggregator' }),
     log,
+    // Production auth always sets both; the route records the caller as the audit actor.
+    user: { id: 'svc-user-1' },
+    service_client_id: 'test-client',
   } as unknown as HandlerRequest;
 
   await participant_handler(request, reply as unknown as HandlerReply);
@@ -750,6 +756,12 @@ describe('POST /admin/participant — write/failure paths', () => {
     expect(state.txCalls).toBe(1);
     expect(state.updates).toHaveLength(1);
     expect(state.updates[0].age).toBe(24);
+    expect(vi.mocked(updateAccount)).toHaveBeenCalledWith(
+      EXISTING_USER.id,
+      { age: 24 },
+      'service:test-client',
+      expect.anything(),
+    );
     expect(vi.mocked(promoteEligibleDraftsForUser)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(recordParticipantConsent)).not.toHaveBeenCalled();
     expect(res.body.items).toHaveLength(1);
