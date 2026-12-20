@@ -16,14 +16,8 @@ import {
   insertActionEvent,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
-import {
-  findStoredResponse,
-  isIdempotencyConflict,
-  readIdempotencyKey,
-  saveResponse,
-  sendInvalidKey,
-  sendStored,
-} from '@/services/idempotency';
+import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
+import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 
 type StoreEventRequest = FastifyRequest<{
@@ -55,10 +49,13 @@ export const store_event: FastifyPluginAsyncZod = async function (fastify) {
   });
 };
 
-export const store_event_handler = async (
+export const store_event_handler = withIdempotencyKey('event.store', storeEvent);
+
+async function storeEvent(
   request: StoreEventRequest,
-  reply: FastifyReply
-) => {
+  reply: FastifyReply,
+  idemScope: IdempotencyScope | null
+) {
   const body = request.body;
 
   if (
@@ -116,40 +113,17 @@ export const store_event_handler = async (
     });
   }
 
-  const idem = readIdempotencyKey({
-    header: request.headers['idempotency-key'],
-    userId: request.user?.id,
-    actingOrgId: request.acting_org?.org_id,
-    route: 'event.store',
-    body,
+  const response = await db.transaction(async (tx) => {
+    const created = await insertActionEvent(tx, body);
+    const out = {
+      event_id: created?.event_id ?? null,
+      action_id: body.action_id,
+      action_type: body.action_type,
+      action_status: body.action_status,
+      update_count: body.update_count,
+    };
+    await saveResponse(tx, idemScope, 201, out);
+    return out;
   });
-  if (!idem.ok) return sendInvalidKey(reply);
-  const idemScope = idem.scope;
-  if (idemScope) {
-    const replayed = sendStored(reply, await findStoredResponse(db, idemScope));
-    if (replayed) return replayed;
-  }
-
-  try {
-    const response = await db.transaction(async (tx) => {
-      const created = await insertActionEvent(tx, body);
-      const out = {
-        event_id: created?.event_id ?? null,
-        action_id: body.action_id,
-        action_type: body.action_type,
-        action_status: body.action_status,
-        update_count: body.update_count,
-      };
-      if (idemScope) await saveResponse(tx, idemScope, 201, out);
-      return out;
-    });
-    return reply.code(201).send(response);
-  } catch (err) {
-    // A concurrent request with the same key committed first; this one rolled back.
-    if (idemScope && isIdempotencyConflict(err)) {
-      const stored = sendStored(reply, await findStoredResponse(db, idemScope));
-      if (stored) return stored;
-    }
-    throw err;
-  }
-};
+  return reply.code(201).send(response);
+}

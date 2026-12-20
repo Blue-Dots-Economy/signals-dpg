@@ -951,7 +951,7 @@ describe('Idempotency-Key', () => {
     const reply = await call({ user: { id: 'u1' }, body: baseBody() });
     expect(reply.statusCode).toBe(201);
     expect(findStoredResponse).not.toHaveBeenCalled();
-    expect(saveResponse).not.toHaveBeenCalled();
+    expect(saveResponse).toHaveBeenCalledWith(expect.anything(), null, 201, expect.anything());
   });
 
   it('stores the 201 body inside the create transaction', async () => {

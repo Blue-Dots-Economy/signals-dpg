@@ -87,11 +87,12 @@ export async function findStoredResponse(
  */
 export async function saveResponse(
   tx: DbOrTx,
-  scope: IdempotencyScope,
+  scope: IdempotencyScope | null,
   status: number,
   body: unknown,
   now: Date = new Date()
 ): Promise<void> {
+  if (!scope) return;
   await tx
     .delete(idempotency_key)
     .where(and(eq(idempotency_key.callerId, scope.callerId), lt(idempotency_key.expiresAt, now)));

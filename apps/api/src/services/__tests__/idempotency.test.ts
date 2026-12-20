@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isIdempotencyConflict, readIdempotencyKey } from '@/services/idempotency';
+import { isIdempotencyConflict, readIdempotencyKey, saveResponse } from '@/services/idempotency';
 
 const base = { route: 'item.create', userId: 'u1', body: { b: 1, a: [2, 3] } };
 
@@ -41,5 +41,12 @@ describe('isIdempotencyConflict', () => {
     expect(isIdempotencyConflict({ code: '23505', constraint: 'items_pkey' })).toBe(false);
     expect(isIdempotencyConflict(new Error('x'))).toBe(false);
     expect(isIdempotencyConflict(null)).toBe(false);
+  });
+});
+
+describe('saveResponse', () => {
+  it('does nothing without a key', async () => {
+    const tx = new Proxy({}, { get: () => { throw new Error('tx used'); } });
+    await expect(saveResponse(tx as never, null, 201, {})).resolves.toBeUndefined();
   });
 });

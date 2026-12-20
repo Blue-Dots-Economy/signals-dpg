@@ -149,7 +149,7 @@ describe('store_event_handler', () => {
       const reply = await call(makeBody());
       expect(reply.statusCode).toBe(201);
       expect(findStoredResponse).not.toHaveBeenCalled();
-      expect(saveResponse).not.toHaveBeenCalled();
+      expect(saveResponse).toHaveBeenCalledWith(expect.anything(), null, 201, expect.anything());
     });
 
     it('stores the 201 body in the insert transaction', async () => {
