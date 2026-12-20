@@ -16,7 +16,7 @@ const { rowQueue, updates, executes, dbState, auth_middleware_if_enabled } = vi.
      * had no domain AND owned no items, so this call claimed it. `{ rows: [] }`
      * = declined, which sends the handler on to `readLockedDomains`. */
     claim: { rows: [{ id: 'u1' }] } as { rows: Array<{ id: string }> },
-    /** `readLockedDomains`' column read (`SELECT domains FROM "user"`). */
+    /** The account `findAccountById` returns; `rows[0]` absent means no such account. */
     heldColumn: { rows: [] } as { rows: Array<{ domains: string[] | null }> },
     /** `readLockedDomains`' items fallback, reached only when the column is
      * empty. This is the path a legacy row (blank column, existing items)
@@ -62,9 +62,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
       if (text.includes('SELECT DISTINCT item_domain')) {
         return Promise.resolve(dbState.heldItems);
       }
-      if (text.includes('SELECT domains FROM')) {
-        return Promise.resolve(dbState.heldColumn);
-      }
       return Promise.resolve(dbState.claim);
     },
     update: (table: unknown) => ({
@@ -79,8 +76,11 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 
-vi.mock('@api/db/postgres/schema', () => ({
-  user: { id: 'user.id', domains: 'user.domains', updatedAt: 'user.updatedAt' },
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountById: async () => {
+    if (dbState.failWith) throw dbState.failWith;
+    return dbState.heldColumn.rows[0] ?? null;
+  },
 }));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
@@ -236,7 +236,7 @@ describe('GET /domains', () => {
   });
 
   it('returns the stored domains for the current user', async () => {
-    rowQueue.push([{ domains: ['student', 'mentor'] }]);
+    dbState.heldColumn = { rows: [{ domains: ['student', 'mentor'] }] };
 
     const reply = await call('GET', { user: { id: 'u1' } });
 
@@ -245,7 +245,7 @@ describe('GET /domains', () => {
   });
 
   it('returns an empty array when the column is null', async () => {
-    rowQueue.push([{ domains: null }]);
+    dbState.heldColumn = { rows: [{ domains: null }] };
 
     const reply = await call('GET', { user: { id: 'u1' } });
 
@@ -254,7 +254,7 @@ describe('GET /domains', () => {
   });
 
   it('returns an empty array when no user row is found', async () => {
-    rowQueue.push([]);
+    dbState.heldColumn = { rows: [] };
 
     const reply = await call('GET', { user: { id: 'ghost' } });
 
@@ -318,7 +318,6 @@ describe('POST /domains', () => {
     expect(reply.body).toEqual({ domains: ['student'] });
     // Claimed by the guarded UPDATE, so no follow-up read was needed.
     expect(executes).toHaveLength(1);
-    expect(rowQueue).toHaveLength(0);
   });
 
   it('the claim carries BOTH guards, scoped to the caller', async () => {
@@ -338,6 +337,7 @@ describe('POST /domains', () => {
     expect(q.text).toMatch(/RETURNING id/);
     expect(q.values).toContain('student');
     expect(q.values).toContain('u1');
+    expect(q.values).toContain('account:u1');
   });
 
   it('shares one implementation with the create path', async () => {
@@ -348,7 +348,7 @@ describe('POST /domains', () => {
     const routeSql = ((executes[0] as { text: string }).text ?? '').replace(/\s+/g, ' ').trim();
 
     expect(routeSql).toBe(
-      'UPDATE "user" SET domains = ARRAY[?]::text[], updated_at = now() ' +
+      'UPDATE users SET domains = ARRAY[?]::text[], version = version + 1, updated_at = now(), updated_by = ? ' +
         'WHERE id = ? AND (domains IS NULL OR cardinality(domains) = 0) ' +
         'AND NOT EXISTS (SELECT 1 FROM items WHERE created_by = ?) RETURNING id',
     );
@@ -480,7 +480,7 @@ describe('POST /user/domains — default-aggregator tagging (SS-3, #640)', () =>
     });
     expect(reply.statusCode).toBe(200);
     expect(tagUserForDomain).toHaveBeenCalledTimes(1);
-    expect(tagUserForDomain).toHaveBeenCalledWith(expect.anything(), 'u1', 'student');
+    expect(tagUserForDomain).toHaveBeenCalledWith(expect.anything(), 'u1', 'student', 'account:u1');
   });
 
   // A tagging failure must not fail the domain write the client is waiting on.

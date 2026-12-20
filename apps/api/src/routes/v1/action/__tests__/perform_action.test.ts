@@ -66,33 +66,20 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
   auth_middleware: vi.fn(async () => {}),
 }));
 
-// --- mock @api/db/postgres/drizzle_config: db.select for onboarded_by lookup ---
+// --- state served by the mocked account store for the onboarded_by lookup ---
 const dbState: {
   userRows: Array<{ id: string; onboardedByOrgId: string | null }>;
 } = {
   userRows: [],
 };
 
-vi.mock('@api/db/postgres/drizzle_config', () => {
-  // The route does TWO selects via db.select():
-  //   (a) `resolve_acting_actor` looks up user.onboarded_by_org_id (only
-  //       when acting_org is aggregator) — returns dbState.userRows.
-  //   (b) `fetchLocalItemSnapshot` is itself mocked below, so the second
-  //       select is never actually invoked through this mock. We still
-  //       toggle to keep the mock shape generic, but the only call we
-  //       care about returns userRows.
-  return {
-    db: {
-      select: vi.fn(() => ({
-        from: vi.fn(() => ({
-          where: vi.fn(() => ({
-            limit: vi.fn(() => Promise.resolve(dbState.userRows)),
-          })),
-        })),
-      })),
-    },
-  };
-});
+vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
+
+// `resolve_acting_actor` reads the target's `onboarded_by_org_id` through the
+// account store (only when acting_org is an aggregator); this serves `userRows`.
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountById: vi.fn(async () => dbState.userRows[0] ?? null),
+}));
 
 // --- mock fetch() so the proxy hop returns a deterministic response ---
 const fetchCalls: Array<{ url: string; body: any; headers: Record<string, string> }> = [];

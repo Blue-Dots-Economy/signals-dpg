@@ -15,6 +15,7 @@ import {
   publishItemEvents,
   type ItemEventKey,
 } from '@/utils/publish_item_event';
+import { requestActor } from '@/utils/audit_actor';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
   UpsertParticipantRequest,
@@ -87,7 +88,7 @@ type OnboardingFields = {
   source_id: string | undefined;
   /**
    * The domain this participant is being onboarded into, when the caller named
-   * one. Recorded on `user.domains` so the single-domain lock has something to
+   * one. Recorded on `users.domains` so the single-domain lock has something to
    * lock against.
    *
    * Undefined for an aggregator caller that omits `domain` on the account-only
@@ -147,11 +148,6 @@ async function resolveOnboardingOwnerOrg(
   return { owner_org_id: org_id, onboarded_by_default: true };
 }
 
-/** The audit identity of whoever is onboarding: the calling service, else the signed-in account. */
-const auditActor = (request: FastifyRequest): string =>
-  request.service_client_id !== undefined
-    ? `service:${request.service_client_id}`
-    : `account:${request.user.id}`;
 
 const buildOnboardingSet = (f: OnboardingFields) => ({
   // Age snapshot: integrating DPGs derive it from the birth year; no birth date
@@ -664,7 +660,7 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
     name: body.name,
     fields,
     log: request.log,
-    actor: auditActor(request),
+    actor: requestActor(request),
     withinTx: async (tx, user_id) => {
       const consent = await recordParticipantConsent(tx, {
         compliance: body.compliance,
@@ -719,7 +715,7 @@ async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: Exis
     try {
       await db.transaction(async (tx) => {
         if (body.age != null) {
-          await updateAccount(existing.id, { age: body.age }, auditActor(request), tx);
+          await updateAccount(existing.id, { age: body.age }, requestActor(request), tx);
         }
         if (hasCompliance) {
           const consent = await recordParticipantConsent(tx, {
@@ -815,7 +811,7 @@ async function handleUpdateItem(
       // Age first, as insert_item does: the user row, then the owner lock the
       // profile write takes. One order on both paths, so they cannot deadlock.
       if (body.age != null) {
-        await updateAccount(existing.id, { age: body.age }, auditActor(request), tx);
+        await updateAccount(existing.id, { age: body.age }, requestActor(request), tx);
       }
       // Coordinates alone are a valid update: a caller re-sending a profile's
       // exact point (e.g. the address was re-picked from an autocomplete) need
@@ -918,7 +914,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
       // Persist age before recording consent so promoteItemOnProfileConsent sees
       // the adult age and can flip the new profile live under the guardian gate.
       if (body.age != null) {
-        await updateAccount(existing.id, { age: body.age }, auditActor(request), tx);
+        await updateAccount(existing.id, { age: body.age }, requestActor(request), tx);
       }
       const created = await create_profile_item({
         tx,
@@ -929,6 +925,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         payload: body.item_state ?? {},
         item_locations: body.item_locations,
         source_id: body.source_id,
+        actor: requestActor(request),
       });
       const { item_id } = created;
       insertedItemId = item_id;
@@ -1013,7 +1010,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
     name: body.name,
     fields,
     log: request.log,
-    actor: auditActor(request),
+    actor: requestActor(request),
     withinTx: async (tx, user_id) => {
       const { item_id } = await create_profile_item({
         tx,
@@ -1024,6 +1021,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         payload: body.item_state ?? {},
         item_locations: body.item_locations,
         source_id: body.source_id,
+        actor: requestActor(request),
       });
       onboarded_item_id = item_id;
 

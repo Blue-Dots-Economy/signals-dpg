@@ -837,7 +837,7 @@ describe('parked signup details (Keycloak self-signup)', () => {
       { domains: ['seeker'], age: 20 },
       `account:${SUB}`
     );
-    expect(tagUserForDomain).toHaveBeenCalledWith(expect.anything(), SUB, 'seeker');
+    expect(tagUserForDomain).toHaveBeenCalledWith(expect.anything(), SUB, 'seeker', `account:${SUB}`);
   });
 
   it('is a no-op for a user with nothing parked (migrated / admin-onboarded)', async () => {

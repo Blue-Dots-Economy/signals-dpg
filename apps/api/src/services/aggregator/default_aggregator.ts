@@ -1,5 +1,5 @@
-import { eq, sql, type SQL } from 'drizzle-orm';
-import { user } from '@api/db/postgres/schema/auth';
+import { sql, type SQL } from 'drizzle-orm';
+import { findAccountById } from '@/services/accounts/account_store';
 import type { DbOrTx } from '@/services/db_types';
 import { resolveServedNetworkForDomain } from '@/utils/served_domain_guard';
 
@@ -47,7 +47,7 @@ export async function resolveDefaultAggregator(
 }
 
 /**
- * Fill `user.onboarded_by_org_id` from the default aggregator, only if unset.
+ * Fill `users.onboarded_by_org_id` from the default aggregator, only if unset.
  *
  * `IS NULL` makes the tag write-once at the database level, so moving someone
  * between aggregators stays an explicit operation.
@@ -60,6 +60,10 @@ export async function resolveDefaultAggregator(
  * account-only creates write one with a null org) is kept: `item_metrics.age_days`
  * and `profile_status` derive from it.
  *
+ * Stays one conditional statement so the write-once check and the write cannot
+ * be separated by a concurrent tag. `actor` is the `updated_by` identity of the
+ * caller that triggered the tag.
+ *
  * @returns whether this call actually wrote the tag.
  */
 export async function tagUserWithDefaultAggregator(
@@ -67,6 +71,7 @@ export async function tagUserWithDefaultAggregator(
   userId: string,
   network: string,
   domain: string,
+  actor: string,
 ): Promise<{ tagged: boolean }> {
   const binding = bindingKey(network, domain);
 
@@ -74,7 +79,7 @@ export async function tagUserWithDefaultAggregator(
   // this is cheap enough for every profile create. The EXISTS avoids writing
   // NULL over NULL (a wasted row version) when no default is nominated.
   const updated = (await exec.execute(sql`
-    UPDATE "user"
+    UPDATE users
        SET onboarded_by_org_id = (
              SELECT id FROM organization
               WHERE default_for_bindings && ARRAY[${binding}]::text[]
@@ -83,7 +88,9 @@ export async function tagUserWithDefaultAggregator(
            onboarded_by_default = true,
            onboarded_via = coalesce(onboarded_via, 'self'),
            onboarded_at  = coalesce(onboarded_at, now()),
-           updated_at    = now()
+           version       = version + 1,
+           updated_at    = now(),
+           updated_by    = ${actor}
      WHERE id = ${userId}
        AND onboarded_by_org_id IS NULL
        AND EXISTS (
@@ -112,11 +119,7 @@ export async function resolveOwnerGateContext(
   network: string,
   domain: string,
 ): Promise<OwnerGateContext> {
-  const [owner] = await exec
-    .select({ onboardedByOrgId: user.onboardedByOrgId })
-    .from(user)
-    .where(eq(user.id, ownerUserId))
-    .limit(1);
+  const owner = await findAccountById(ownerUserId, exec);
 
   const resolution = await resolveDefaultAggregator(exec, network, domain);
 
@@ -129,12 +132,12 @@ export async function resolveOwnerGateContext(
 
 /**
  * Tag a user from the default aggregator for the domain they just joined.
- * Called where `user.domains` is established: `applySignupExtras`
+ * Called where `users.domains` is established: `applySignupExtras`
  * (provisioning) and `POST /api/v1/user/domains`. `create_item` calls
  * `tagUserWithDefaultAggregator` directly with the request's concrete network.
  *
  * Derives the network from the instance's served bindings because
- * `user.domains` stores a bare domain; an unserved or ambiguous domain leaves
+ * `users.domains` stores a bare domain; an unserved or ambiguous domain leaves
  * the user untagged (see `resolveServedNetworkForDomain`).
  *
  * @returns whether the tag was written.
@@ -143,10 +146,11 @@ export async function tagUserForDomain(
   exec: DbOrTx,
   userId: string,
   domain: string,
+  actor: string,
 ): Promise<boolean> {
   const network = resolveServedNetworkForDomain(domain);
   if (!network) return false;
 
-  const { tagged } = await tagUserWithDefaultAggregator(exec, userId, network, domain);
+  const { tagged } = await tagUserWithDefaultAggregator(exec, userId, network, domain, actor);
   return tagged;
 }

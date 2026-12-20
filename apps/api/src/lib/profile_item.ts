@@ -33,6 +33,8 @@ export interface CreateProfileItemInput {
   item_locations?: ItemLocation[];
   /** The partner's batch id (a bulk upload) this profile comes from. */
   source_id?: string;
+  /** `updated_by` identity of the caller that onboards this participant. */
+  actor: string;
 }
 
 export interface CreateProfileItemResult {
@@ -63,6 +65,7 @@ export const create_profile_item = async (
     item_locations,
     created_by: input.user_id,
     source_id: input.source_id,
+    actor: input.actor,
   });
 
   return { item_id: result.itemId, blockedByLiveLimit: result.blockedByLiveLimit };

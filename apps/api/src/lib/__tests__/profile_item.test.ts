@@ -30,6 +30,7 @@ const input = {
   domain: 'seeker',
   item_type: 'profile_1.0',
   payload: { fullName: 'Ada', address: '1 Main St' },
+  actor: 'service:test-client',
 };
 
 describe('create_profile_item', () => {

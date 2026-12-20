@@ -889,6 +889,7 @@ async function insertDomainRecords(
             : [],
         created_by: identity.id,
         skip_profile_limit: true,
+        actor: 'service:seed_purple_dot',
       });
     } catch (err) {
       // ITEM_ALREADY_EXISTS is idempotent re-run noise; everything else surfaces.

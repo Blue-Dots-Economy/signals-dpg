@@ -558,6 +558,7 @@ describe('server-owned fields', () => {
     expect(payload).not.toHaveProperty('lifecycle_status');
     // Only the explicit allow-list reaches the service.
     expect(Object.keys(payload).sort()).toEqual([
+      'actor',
       'consent_accepted',
       'created_by',
       'item_domain',

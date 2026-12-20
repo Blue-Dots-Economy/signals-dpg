@@ -139,8 +139,14 @@ vi.mock('@dpg/database', () => ({
   },
 }));
 
+// The real store imports the schemas package this file mocks piecemeal. The
+// stand-in answers through the exec the test built, so each test decides what
+// the account lookup returns.
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountById: (id: string, exec: { findAccount: (id: string) => Promise<unknown> }) => exec.findAccount(id),
+}));
+
 vi.mock('@api/db/postgres/schema', () => ({
-  user: { id: 'user.id', age: 'user.age' },
   consent_record: {
     id: 'cr.id',
     userId: 'cr.userId',
@@ -239,8 +245,10 @@ function makeExec() {
      * which sends `assertSingleDomain` on to its SELECT — feed that read via
      * `queue`. */
     domainClaim: { rows: [{ id: 'u1' }] } as { rows: Array<{ id: string }> },
-    /** `readLockedDomains`' column read (`SELECT domains FROM "user"`). */
-    heldColumn: { rows: [] } as { rows: Array<{ domains: string[] | null }> },
+    /** The account `findAccountById` returns for `readLockedDomains`. While null,
+     * the lookup takes the next `queue` entry like any other select (the ward
+     * age read). */
+    heldColumn: null as { rows: Array<{ domains: string[] | null }> } | null,
     /** `readLockedDomains`' items fallback, reached only when the column read
      * came back empty — the pre-0015 legacy state. */
     itemDomains: { rows: [] } as { rows: Array<{ item_domain: string }> },
@@ -262,6 +270,13 @@ function makeExec() {
   });
 
   const exec = {
+    findAccount: async (_id: string) => {
+      if (state.heldColumn) return state.heldColumn.rows[0] ?? null;
+      rec.order.push('select');
+      rec.selectWheres.push(undefined);
+      const [row] = await thenableRows();
+      return row ?? null;
+    },
     select: (_cols?: Row) => ({
       from: (_table: unknown) => ({
         where: (w?: unknown) => {
@@ -285,9 +300,6 @@ function makeExec() {
       // matches the looser pattern.
       if (text.includes('SELECT DISTINCT item_domain')) {
         return Promise.resolve(state.itemDomains);
-      }
-      if (text.includes('SELECT domains FROM')) {
-        return Promise.resolve(state.heldColumn);
       }
       return Promise.resolve(state.domainClaim);
     },
@@ -382,6 +394,7 @@ const createParams = (over: Partial<Parameters<typeof createItemInternal>[1]> = 
   item_domain: 'student',
   item_type: 'profile_1.0',
   created_by: 'u1',
+  actor: 'account:u1',
   ...over,
 });
 
@@ -615,8 +628,10 @@ describe('createItemInternal — single-domain lock', () => {
 
     const claim = rec.executes[0] as { sql?: string; queryChunks?: unknown[]; values: unknown[] };
     const text = sqlTextOf(claim);
-    expect(text).toMatch(/UPDATE "user"/);
+    expect(text).toMatch(/UPDATE users/);
     expect(text).toMatch(/SET domains = ARRAY/);
+    expect(text).toMatch(/version = version \+ 1/);
+    expect(text).toMatch(/updated_by = /);
     // Write-once at the database level: a later create can never re-point an
     // existing lock, so moving someone stays an explicit operation.
     expect(text).toMatch(/domains IS NULL OR cardinality\(domains\) = 0/);
@@ -643,7 +658,7 @@ describe('createItemInternal — single-domain lock', () => {
   });
 
   it('falls back to the item domains when the column is empty (pre-0015 rows)', async () => {
-    // `admin/participant` never wrote `user.domains`, so a legacy participant
+    // `admin/participant` never wrote `users.domains`, so a legacy participant
     // can hold a seeker profile with an empty column. The claim declines
     // (NOT EXISTS items fails), and the truth comes off `items`.
     const { exec, queue, rec, state } = makeExec();

@@ -37,6 +37,8 @@
  *  12. action gated while target paused RESUMES after unpause (accept succeeds)
  */
 
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -122,7 +124,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     slug: `lc-int-ns-${ts}`,
   };
 
-  const svc_user_id = `usr_${randomUUID()}`;
+  const svc_user_id = randomUUID();
   const svc_user_email = `signals-lc-int-${ts}@signals.local`;
 
   const onboarded_user_ids: string[] = [];
@@ -187,17 +189,10 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
-    await db.insert(user).values({
-      id: svc_user_id,
-      email: svc_user_email,
-      name: 'lifecycle integration svc',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(svc_user_id, { accountType: 'participant', email: svc_user_email, name: 'lifecycle integration svc' });
 
     await db.insert(organization).values([
       {
@@ -266,7 +261,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, apikey } = authSchema;
     try {
       // Clean up item_actions rows inserted by scenarios 6 and 10 to avoid
       // cross-run accumulation.
@@ -285,12 +280,12 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.created_by, onboarded_user_ids));
-        await db.delete(user).where(inArray(user.id, onboarded_user_ids));
+        await Promise.all(onboarded_user_ids.map((id) => deleteAccount(id)));
       }
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
-      await db.delete(user).where(eq(user.id, svc_user_id));
+      await deleteAccount(svc_user_id);
       await db
         .delete(organization)
         .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));

@@ -196,6 +196,7 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       item_type: servedItemType,
       item_state,
       created_by: ctx.userId,
+      actor: `account:${ctx.userId}`,
     });
     itemId = created.itemId;
 
@@ -291,6 +292,7 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       item_type: servedItemType,
       item_state,
       created_by: ctx.userId,
+      actor: `account:${ctx.userId}`,
     });
     preSeededItemId = created.itemId;
 

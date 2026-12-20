@@ -10,6 +10,8 @@
  *   docker compose up -d db redis
  *   pnpm --filter api test:integration src/services/items/__tests__/profile_limits.integration.test.ts
  */
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -66,7 +68,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
     slug: `pl-int-ns-${ts}`,
   };
-  const svc_user_id = `usr_${randomUUID()}`;
+  const svc_user_id = randomUUID();
   const owner_ids: string[] = [];
 
   beforeAll(async () => {
@@ -89,16 +91,9 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
     // Schemas resolve through the instance URL, which points at this port.
     await app.listen({ port: listen_port, host: '127.0.0.1' });
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
-    await db.insert(user).values({
-      id: svc_user_id,
-      email: `signals-pl-int-${ts}@signals.local`,
-      name: 'profile limits integration svc',
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await seedAccount(svc_user_id, { accountType: 'participant', email: `signals-pl-int-${ts}@signals.local`, name: 'profile limits integration svc' });
     await db.insert(organization).values({
       id: ns.org_id,
       slug: ns.slug,
@@ -130,15 +125,15 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, apikey } = authSchema;
     try {
       if (owner_ids.length > 0) {
         await db.delete(consentRecordTable).where(inArray(consentRecordTable.userId, owner_ids));
         await db.delete(itemsTable).where(inArray(itemsTable.created_by, owner_ids));
-        await db.delete(user).where(inArray(user.id, owner_ids));
+        await Promise.all(owner_ids.map((id) => deleteAccount(id)));
       }
       await db.delete(apikey).where(eq(apikey.id, ns.apikey_id));
-      await db.delete(user).where(eq(user.id, svc_user_id));
+      await deleteAccount(svc_user_id);
       await db.delete(organization).where(eq(organization.id, ns.org_id));
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -149,7 +144,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
 
   /** An adult owner, so a guardian-gated domain does not block go-live. */
   async function newOwner(): Promise<string> {
-    const id = `usr_${randomUUID()}`;
+    const id = randomUUID();
     const now = new Date();
     await db.insert(authSchema.user).values({
       id,
@@ -173,6 +168,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
         item_type: primary.item_type,
         item_state: generateMinimalItemState(primary.schema),
         created_by: owner,
+        actor: `account:${owner}`,
         consent_accepted: consent,
       }),
     );

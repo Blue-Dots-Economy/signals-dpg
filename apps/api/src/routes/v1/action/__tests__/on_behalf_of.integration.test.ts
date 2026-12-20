@@ -52,6 +52,8 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { and, eq, inArray } from 'drizzle-orm';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import {
   generateMinimalItemState,
@@ -88,7 +90,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
   // Aggregator A — performs an on-behalf-of action successfully.
   const agg_a = {
     org_id: `org_${randomUUID()}`,
-    user_id: `usr_${randomUUID()}`,
+    user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -99,7 +101,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
   // Aggregator B — used for the 403 NOT_AUTHORIZED_FOR_TARGET case.
   const agg_b = {
     org_id: `org_${randomUUID()}`,
-    user_id: `usr_${randomUUID()}`,
+    user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -112,7 +114,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
   // which aggregator onboarded the target user.
   const ns = {
     org_id: `org_${randomUUID()}`,
-    user_id: `usr_${randomUUID()}`,
+    user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -210,7 +212,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       throw err;
     }
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
 
     // Seed aggregator + network_service orgs directly. The on-behalf-of
@@ -229,14 +231,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         type: org_type,
         createdAt: now,
       });
-      await db.insert(user).values({
-        id: v.user_id,
-        email: v.user_email,
-        name: v.slug,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      });
+      await seedAccount(v.user_id, { accountType: 'participant', email: v.user_email, name: v.slug });
       await db.insert(member).values({
         id: v.member_id,
         organizationId: v.org_id,
@@ -351,7 +346,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, apikey } = authSchema;
     try {
       // item_actions has FK ON DELETE CASCADE on the target item via
       // (target_item_network, ..., target_item_id), so dropping the
@@ -375,16 +370,14 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
           .where(inArray(itemsTable.created_by, seeded_participant_ids));
         // Finally the users themselves — cascades take care of account
         // / member rows.
-        await db.delete(user).where(inArray(user.id, seeded_participant_ids));
+        await Promise.all(seeded_participant_ids.map((id) => deleteAccount(id)));
       }
       // Aggregator service users + apikey rows cascade away with the user
       // delete; orgs need an explicit drop (member rows cascade).
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
-      await db
-        .delete(user)
-        .where(inArray(user.id, [agg_a.user_id, agg_b.user_id, ns.user_id]));
+      await Promise.all([agg_a.user_id, agg_b.user_id, ns.user_id].map((id) => deleteAccount(id)));
       await db
         .delete(organization)
         .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));

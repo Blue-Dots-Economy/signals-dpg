@@ -1,5 +1,7 @@
 /** Profile verification against a real database: `items.verification_status` must always match the active record. */
 
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -70,7 +72,7 @@ describeIf('profile verification (real database)', () => {
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
     slug: `verif-int-ns-${ts}`,
   };
-  const svc_user_id = `usr_${randomUUID()}`;
+  const svc_user_id = randomUUID();
   const headersFor = (o: { raw_key: string; org_id: string }) => ({ 'x-api-key': o.raw_key, 'x-acting-org-id': o.org_id, 'content-type': 'application/json' });
   const headers = headersFor(org);
 
@@ -184,9 +186,9 @@ describeIf('profile verification (real database)', () => {
     await app.register(network_routes, { prefix: '/api/v1/network' });
     await app.listen({ port: listen_port, host: '127.0.0.1' });
 
-    const { user, organization, member, apikey } = authSchema;
+    const { organization, member, apikey } = authSchema;
     const now = new Date();
-    await db.insert(user).values({ id: svc_user_id, email: `svc-${org.slug}@signals.local`, name: 'verif svc', emailVerified: true, createdAt: now, updatedAt: now });
+    await seedAccount(svc_user_id, { accountType: 'participant', email: `svc-${org.slug}@signals.local`, name: 'verif svc' });
     await db.insert(organization).values([
       { id: org.org_id, slug: org.slug, name: org.slug, type: 'aggregator', createdAt: now },
       { id: ns.org_id, slug: ns.slug, name: ns.slug, type: 'network_service', createdAt: now },
@@ -241,15 +243,15 @@ describeIf('profile verification (real database)', () => {
   });
 
   afterAll(async () => {
-    const { user, organization, apikey } = authSchema;
+    const { organization, apikey } = authSchema;
     if (itemId) await db.delete(item_verification).where(eq(item_verification.itemId, itemId));
     if (userId) {
       await db.delete(consent_record).where(eq(consent_record.userId, userId));
       await db.delete(items).where(eq(items.created_by, userId));
-      await db.delete(user).where(eq(user.id, userId));
+      await deleteAccount(userId);
     }
     await db.delete(apikey).where(inArray(apikey.id, [org.apikey_id, ns.apikey_id]));
-    await db.delete(user).where(eq(user.id, svc_user_id));
+    await deleteAccount(svc_user_id);
     await db.delete(organization).where(inArray(organization.id, [org.org_id, ns.org_id]));
     if (app) await app.close();
   });

@@ -46,7 +46,8 @@ import { eq, and, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items, ensureItemPartition } from '@dpg/database';
-import { user } from '@api/db/postgres/schema';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { resolveBindings } from '../../routes/v1/__tests__/integration_helpers';
 import { fetchLocalMarkers } from '../item_fetch_runtime';
 
@@ -177,7 +178,7 @@ describeIf(
     let NET: string;
     let DOMAIN: string;
     const TYPE = `map_probe_${randomUUID().slice(0, 8)}`;
-    const OWNER_ID = `map-probe-suite-user-${randomUUID().slice(0, 8)}`;
+    const OWNER_ID = randomUUID();
 
     let facetField: string;
     let facetValueA: string;
@@ -264,7 +265,7 @@ describeIf(
       [secondValueA, secondValueB] = foundSecond.values;
 
       await ensureItemPartition(db, NET, DOMAIN);
-      await db.insert(user).values({ id: OWNER_ID, name: 'Map Probe Suite' });
+      await seedAccount(OWNER_ID, { name: 'Map Probe Suite' });
 
       const inAId = await seedItem('inA', [inA], facetValueA);
       const inBId = await seedItem('inB', [inB], facetValueB, secondValueB);
@@ -309,7 +310,7 @@ describeIf(
       await db.execute(
         sql`DELETE FROM item_search WHERE item_network = ${NET} AND item_type = ${NOISE_TYPE}`
       );
-      await db.delete(user).where(eq(user.id, OWNER_ID));
+      await deleteAccount(OWNER_ID);
     });
 
     // A function (not a plain object) deliberately: NET/DOMAIN are only
@@ -581,7 +582,7 @@ describeIf('fetchLocalMarkers bbox fallback (empty item_search)', () => {
   let NET: string;
   let DOMAIN: string;
   let TYPE: string;
-  const OWNER_ID = `map-fallback-owner-${randomUUID().slice(0, 8)}`;
+  const OWNER_ID = randomUUID();
   const ids: Record<string, string> = {};
 
   async function seedItem(
@@ -614,7 +615,7 @@ describeIf('fetchLocalMarkers bbox fallback (empty item_search)', () => {
     TYPE = primary.item_type;
 
     await ensureItemPartition(db, NET, DOMAIN);
-    await db.insert(user).values({ id: OWNER_ID, name: 'Map Fallback Suite' });
+    await seedAccount(OWNER_ID, { name: 'Map Fallback Suite' });
 
     // item_search is a rebuildable read-model (the signals-search sweep
     // re-creates rows from `items` within a cycle), so clearing the resolved
@@ -654,7 +655,7 @@ describeIf('fetchLocalMarkers bbox fallback (empty item_search)', () => {
     await db.execute(
       sql`DELETE FROM item_search WHERE item_network = ${NET} AND item_domain = ${DOMAIN}`
     );
-    await db.delete(user).where(eq(user.id, OWNER_ID));
+    await deleteAccount(OWNER_ID);
   });
 
   function bboxFilters() {

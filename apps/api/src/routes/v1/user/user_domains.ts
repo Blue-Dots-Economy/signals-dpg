@@ -1,11 +1,11 @@
 import z from '@dpg/schemas';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { eq } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { user } from '@api/db/postgres/schema';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
+import { findAccountById } from '@/services/accounts/account_store';
+import { requestActor } from '@/utils/audit_actor';
 import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
 import {
   claimDomain,
@@ -23,9 +23,9 @@ type SetReq = FastifyRequest<{ Body: z.infer<typeof SetDomainsBody> }>;
  * The domain role the current user may create profiles in. Persisted at
  * signup. The profile form uses it to narrow its domain picker.
  *
- * This is an authorization boundary. `user.domains` is the single-domain lock
+ * This is an authorization boundary. `users.domains` is the single-domain lock
  * (`services/items/single_domain_lock.ts`), and that invariant is what allows a
- * different default aggregator per domain: `user.onboarded_by_org_id` grants
+ * different default aggregator per domain: `users.onboarded_by_org_id` grants
  * PII-decrypt rights per account, so an account spanning two domains would let
  * one domain's default decrypt the other's participant.
  *
@@ -34,7 +34,7 @@ type SetReq = FastifyRequest<{ Body: z.infer<typeof SetDomainsBody> }>;
  * same `DOMAIN_LOCKED` body `create_item` returns.
  *
  * No reset path: clearing a domain is a support operation
- * (`UPDATE "user" SET domains='{}' WHERE id=…`). Deleting your last profile
+ * (`UPDATE users SET domains='{}' WHERE id=…`). Deleting your last profile
  * does not release the lock.
  *
  * Null column → empty array.
@@ -62,8 +62,8 @@ export const user_domains: FastifyPluginAsyncZod = async (fastify) => {
 const get_domains_handler = async (request: FastifyRequest, reply: FastifyReply) => {
   const userId = request.user?.id;
   if (!userId) return reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Authenticated user is required' });
-  const [row] = await db.select({ domains: user.domains }).from(user).where(eq(user.id, userId)).limit(1);
-  return reply.code(200).send({ domains: row?.domains ?? [] });
+  const account = await findAccountById(userId);
+  return reply.code(200).send({ domains: account?.domains ?? [] });
 };
 
 const set_domains_handler = async (request: SetReq, reply: FastifyReply) => {
@@ -79,12 +79,13 @@ const set_domains_handler = async (request: SetReq, reply: FastifyReply) => {
   }
 
   const requested = request.body.domains[0] as string;
+  const actor = requestActor(request);
 
   // Write-once, through the same primitives as the create path. Do not inline a
   // copy of the claim: its `NOT EXISTS items` guard is what stops an account
   // with an empty column but existing items from gaining a second domain.
   let effective = [requested];
-  if (!(await claimDomain(db, userId, requested))) {
+  if (!(await claimDomain(db, userId, requested, actor))) {
     const held = await readLockedDomains(db, userId);
     // Empty ⇒ the user row is gone. Nothing to lock, nothing to grant.
     if (held.length > 0 && !held.includes(requested)) {
@@ -103,7 +104,7 @@ const set_domains_handler = async (request: SetReq, reply: FastifyReply) => {
   // Best-effort: a tagging failure must not fail the domain write.
   for (const domain of effective) {
     try {
-      await tagUserForDomain(db, userId, domain);
+      await tagUserForDomain(db, userId, domain, actor);
     } catch (err) {
       request.log.error({ err, userId, domain }, 'default-aggregator tagging failed');
     }

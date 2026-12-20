@@ -29,15 +29,13 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
       rows: sqlText.includes('UPDATE') ? dbState.taggedRows : dbState.orgRows,
     });
   });
-  const select = vi.fn(() => ({
-    from: vi.fn(() => ({
-      where: vi.fn(() => ({
-        limit: vi.fn(() => Promise.resolve(dbState.userRows)),
-      })),
-    })),
-  }));
-  return { db: { select, execute } };
+  return { db: { execute } };
 });
+
+// The real store imports the schemas package; the stand-in serves `userRows`.
+vi.mock('@/services/accounts/account_store', () => ({
+  findAccountById: async () => dbState.userRows[0] ?? null,
+}));
 
 const { db } = await import('@api/db/postgres/drizzle_config');
 const {
@@ -88,14 +86,14 @@ describe('tagUserWithDefaultAggregator', () => {
   it('reports tagged when the guarded UPDATE wrote a row', async () => {
     dbState.taggedRows = [{ id: 'user_1' }];
     await expect(
-      tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker'),
+      tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1'),
     ).resolves.toEqual({ tagged: true });
   });
 
   it('reports not tagged when it matched no rows', async () => {
     dbState.taggedRows = [];
     await expect(
-      tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker'),
+      tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1'),
     ).resolves.toEqual({ tagged: false });
   });
 
@@ -103,13 +101,13 @@ describe('tagUserWithDefaultAggregator', () => {
   // that matches nothing — the org lookup never runs for them.
   it('is a single statement, not resolve-then-write', async () => {
     dbState.taggedRows = [{ id: 'user_1' }];
-    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker');
+    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1');
     expect(dbState.executed).toHaveLength(1);
   });
 
   it('guards on IS NULL so the tag is write-once, and scopes to the binding', async () => {
     dbState.taggedRows = [{ id: 'user_1' }];
-    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker');
+    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1');
     const stmt = JSON.stringify(dbState.executed[0]);
     expect(stmt).toContain('onboarded_by_org_id IS NULL');
     expect(stmt).toContain('blue_dot/seeker');
@@ -117,12 +115,21 @@ describe('tagUserWithDefaultAggregator', () => {
     expect(stmt).toContain('EXISTS');
   });
 
+  it('bumps the version and names the actor on every write', async () => {
+    dbState.taggedRows = [{ id: 'user_1' }];
+    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1');
+    const stmt = JSON.stringify(dbState.executed[0]);
+    expect(stmt).toContain('UPDATE users');
+    expect(stmt).toContain('version       = version + 1');
+    expect(stmt).toContain('account:user_1');
+  });
+
   // A participant onboarded months ago already carries a real onboarded_at, and
   // item_metrics.age_days / profile_status derive from it — overwriting would
   // resurface a dormant user as brand new.
   it('coalesces onboarded_at and onboarded_via rather than overwriting', async () => {
     dbState.taggedRows = [{ id: 'user_1' }];
-    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker');
+    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1');
     const stmt = JSON.stringify(dbState.executed[0]);
     expect(stmt).toContain("coalesce(onboarded_via, 'self')");
     expect(stmt).toContain('coalesce(onboarded_at, now())');

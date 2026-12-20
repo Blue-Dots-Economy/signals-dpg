@@ -561,7 +561,7 @@ async function applySignupExtras(
     // default aggregator can now own them. No-op when they already have an
     // owner or no default is nominated.
     if (extras.domain) {
-      await tagUserForDomain(db, userId, extras.domain);
+      await tagUserForDomain(db, userId, extras.domain, `account:${userId}`);
     }
     log.info(
       { user_id: userId, domain: extras.domain ?? null, age: extras.age ?? null },

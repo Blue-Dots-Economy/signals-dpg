@@ -25,6 +25,7 @@ import {
 import { isIdempotencyConflict, saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { requestActor } from '@/utils/audit_actor';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getWardAge } from '@/services/minor_guardian_repo';
@@ -300,6 +301,7 @@ async function createItem(
     // Item + consent in one transaction: a consent-write failure rolls the item
     // back (never a PII item without a consent row). Event and cache
     // invalidation happen only after commit.
+    const actor = requestActor(request);
     const created = await db.transaction(async (tx) => {
       // Tag the user with the default aggregator before the item is
       // classified: `classify_item` reads the tag through `owner_required`, so
@@ -310,7 +312,7 @@ async function createItem(
       // makes it a no-op for an already-owned user. Uses the request's network
       // because deriving it from the bare domain is ambiguous when two served
       // networks declare the same domain.
-      await tagUserWithDefaultAggregator(tx, userId, body.item_network, body.item_domain);
+      await tagUserWithDefaultAggregator(tx, userId, body.item_network, body.item_domain, actor);
 
       const c = await createItemInternal(tx, {
         item_network: body.item_network,
@@ -324,6 +326,7 @@ async function createItem(
         // callers omit it and stay draft until /consent/profile-accept; a
         // gated minor is forced draft.
         consent_accepted: selfConsentPromotes,
+        actor,
       });
 
       if (body.consent) {

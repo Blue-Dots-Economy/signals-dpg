@@ -1,9 +1,10 @@
 import { sql } from 'drizzle-orm';
 import type { DbOrTx } from '@/services/db_types';
+import { findAccountById } from '@/services/accounts/account_store';
 
 /**
  * The single-domain lock: an account holds profiles in exactly one domain, for
- * life, because the per-account PII tenancy key (`user.onboarded_by_org_id`)
+ * life, because the per-account PII tenancy key (`users.onboarded_by_org_id`)
  * must not span domains. Shared by every item create and
  * `POST /api/v1/user/domains` so the rule cannot drift.
  *
@@ -17,6 +18,7 @@ import type { DbOrTx } from '@/services/db_types';
  * advisory lock (a concurrent caller re-evaluates the WHERE after the row lock).
  * `NOT EXISTS items` stops an account with an empty column but existing items
  * (not yet backfilled, legacy, or support-reset) from claiming a second domain.
+ * `actor` is the `updated_by` identity of whoever made the request.
  *
  * @returns whether this call recorded the domain. `false` means the account
  *   already has one, owns items, or does not exist; call
@@ -26,11 +28,14 @@ export async function claimDomain(
   exec: DbOrTx,
   userId: string,
   domain: string,
+  actor: string,
 ): Promise<boolean> {
   const claimed = (await exec.execute(sql`
-    UPDATE "user"
+    UPDATE users
        SET domains = ARRAY[${domain}]::text[],
-           updated_at = now()
+           version = version + 1,
+           updated_at = now(),
+           updated_by = ${actor}
      WHERE id = ${userId}
        AND (domains IS NULL OR cardinality(domains) = 0)
        AND NOT EXISTS (SELECT 1 FROM items WHERE created_by = ${userId})
@@ -40,7 +45,7 @@ export async function claimDomain(
 }
 
 /**
- * The domains an account is locked to: `user.domains`, else the domains of the
+ * The domains an account is locked to: `users.domains`, else the domains of the
  * items it owns (the source of truth; the column is a cache). The fallback runs
  * only when the column is empty.
  *
@@ -51,11 +56,7 @@ export async function claimDomain(
  *   two domains before the lock existed; callers honour all of them.
  */
 export async function readLockedDomains(exec: DbOrTx, userId: string): Promise<string[]> {
-  const fromColumn = (await exec.execute(sql`
-    SELECT domains FROM "user" WHERE id = ${userId} LIMIT 1
-  `)) as unknown as { rows?: Array<{ domains: string[] | null }> };
-
-  const declared = fromColumn.rows?.[0]?.domains ?? [];
+  const declared = (await findAccountById(userId, exec))?.domains ?? [];
   if (declared.length > 0) return declared;
 
   const fromItems = (await exec.execute(sql`
