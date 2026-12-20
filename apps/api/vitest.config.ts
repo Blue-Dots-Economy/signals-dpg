@@ -8,6 +8,7 @@ export default defineConfig({
     include: [
       'src/**/__tests__/**/*.test.ts',
       'plugins/**/__tests__/**/*.test.ts',
+      'scripts/**/__tests__/**/*.test.mjs',
     ],
     exclude: [
       'src/**/__tests__/**/*.integration.test.ts',
