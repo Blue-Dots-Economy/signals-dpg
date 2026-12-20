@@ -954,8 +954,8 @@ effective actor — `403 SOURCE_ITEM_NOT_OWNED_BY_ACTOR` otherwise.
 | Session cookie or apikey-as-self | present | `400 CANNOT_OVERRIDE_SELF` |
 | `aggregator` apikey + acting_org | absent | `400 MISSING_ACTING_AS_USER_ID` |
 | `aggregator` apikey + acting_org | present, user not found | `404 USER_NOT_FOUND` |
-| `aggregator` apikey + acting_org | present, own user | `201` |
-| `aggregator` apikey + acting_org | present, other-aggregator or self-registered | `403 NOT_AUTHORIZED_FOR_TARGET` |
+| `aggregator` apikey + acting_org | present, `source_item` is that user's profile and in this aggregator's custody | `201` |
+| `aggregator` apikey + acting_org | present, `source_item` in another org's custody, with no custodian, or not that user's profile | `403 NOT_AUTHORIZED_FOR_TARGET` |
 | `network_service` apikey + acting_org | absent | `400 MISSING_ACTING_AS_USER_ID` |
 | `network_service` apikey + acting_org | present, user not found | `404 USER_NOT_FOUND` |
 | `network_service` apikey + acting_org | present, user exists | `201` |
@@ -993,6 +993,65 @@ either:
 - Skip the status update (Plan B's metrics rollup counts statuses
   across rows; the cache catches the next perform without needing a
   formal update-status call).
+
+## Moving a profile to another custodian (`POST /api/v1/item/custodian`)
+
+Every profile has one custodian org (`items.custodian_org_id`). At creation it is
+the org that onboarded the person. aggregator-dpg moves **one profile** to another
+aggregator with this route; it decides which org may receive it (Signals holds no
+org tree).
+
+**Who may call.** Only a service principal listed in Signals'
+`CUSTODIAN_MOVE_CLIENT_IDS` (set it to `aggregator-dpg`; empty refuses every
+caller), acting for an `aggregator` org (`x-acting-org-id`). The principal is the
+Keycloak client id of a service token, or, for an `x-api-key`, the slug of the
+service org that owns the key. The acting org need not be the current custodian.
+
+**Body**
+
+```json
+{
+  "item_network": "blue_dot",
+  "item_domain": "seeker",
+  "item_type": "profile_1.0",
+  "item_id": "0b4396c3-1dd2-4fb8-ad20-28364249871a",
+  "to_org_id": "org_..."
+}
+```
+
+**Responses.** `200 { item_id, from_org_id, to_org_id, changed }`. Moving to the
+current custodian is a no-op with `changed: false`, so a retry is safe. The
+route's own errors are `application/problem+json` and carry `error` and `message`
+like every other Signals error:
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | Body fails validation |
+| 403 | `SERVICE_CALLER_REQUIRED` | Caller not in the allowlist, or acting org is not an aggregator |
+| 404 | `ITEM_NOT_FOUND` | No such profile, or a network/domain this instance does not serve |
+| 409 | `ITEM_RETIRED` | The profile is retired |
+| 422 | `TARGET_ORG_NOT_FOUND` | `to_org_id` is not an aggregator org known to this instance |
+| 500 | `INTERNAL_ERROR` | Unexpected failure; nothing was changed |
+
+Authentication and acting-org failures (401, 403, 404, 503) come from the shared
+middleware as `application/json` `{ code?, error, message }`, as on every other route.
+
+**What moves, and what stays.**
+
+- Only the named profile moves. The person's other profiles keep their custodians.
+- The account stays with the org that onboarded the person: age, user-level consent
+  (`user_terms`, `user_privacy`), adding new profiles, and whether
+  `GET /api/v1/admin/participant` acknowledges the person.
+- After a move, access is per profile. The new custodian can decrypt, read, update
+  (`POST /admin/participant` with `item_id`), act on behalf of the person from that
+  profile, attach verification, and sees it on its dashboard and export. The old org
+  loses all of that for this profile at once.
+- A custodian that did not onboard the person gets `403 ACCOUNT_NOT_OWNED_BY_ORG` if
+  an update sends `age` or user-level consent. Item-level changes are allowed.
+- On `/action/perform`, an aggregator acting for a person whose `source_item` it does
+  not hold gets `403 NOT_AUTHORIZED_FOR_TARGET` (it used to be checked per person).
+- Signals publishes no "custodian changed" event yet (only the usual item upsert
+  for the search index); that comes with the outbox (signals-dpg#1024). aggregator-dpg should treat its own `200` as the record of the move.
 
 ## Voice DPG follows the same pattern
 
