@@ -94,7 +94,7 @@ function itemRow(overrides: Record<string, unknown> = {}) {
     itemState: PROFILE,
     itemPrivateState: null,
     lifecycle: 'live',
-    onboardedBy: 'org-1',
+    custodian: 'org-1',
     sourceId: null,
     ...overrides,
   };
@@ -138,7 +138,7 @@ describe('attachVerification', () => {
   });
 
   it('404s when another organisation onboarded the profile', async () => {
-    state.selects = [[itemRow({ onboardedBy: 'org-2' })]];
+    state.selects = [[itemRow({ custodian: 'org-2' })]];
     expect(await attachVerification(input())).toMatchObject({ status: 404, error: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
   });
 

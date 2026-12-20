@@ -278,4 +278,38 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
       phone: { value: phone, source: 'user' },
     });
   });
+
+  // #1048: access follows the profile's custodian, not the account's onboarding org.
+  it('after a custodian move, decrypt and participant read follow the new custodian', async () => {
+    const { moveCustodian } = await import('@/services/items/move_custodian');
+    const key = { item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_id };
+    const read = (v: typeof agg_a) =>
+      app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/participant?email=${encodeURIComponent(`participant-${ts}@a.test`)}`,
+        headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id },
+      });
+
+    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id })).toMatchObject({ kind: 'moved' });
+    try {
+      const a = (await post(agg_a, { item_ids: [item_id] })).json();
+      expect(a.profiles).toEqual([]);
+      expect(a.skipped).toEqual([item_id]);
+      expect((await post(agg_a, { user_id: participant_user_id })).json().profiles).toEqual([]);
+
+      const b = (await post(agg_b, { item_ids: [item_id] })).json();
+      expect(b.profiles[0].item_state.name).toBe('Velu Murugan');
+      expect((await post(agg_b, { user_id: participant_user_id })).json().profiles).toHaveLength(1);
+
+      // A still onboarded the account, so it sees the person but no longer this profile.
+      const readA = await read(agg_a);
+      expect(readA.statusCode).toBe(200);
+      expect(readA.json().items).toEqual([]);
+      const readB = await read(agg_b);
+      expect(readB.statusCode).toBe(200);
+      expect(readB.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([item_id]);
+    } finally {
+      await moveCustodian({ ...key, to_org_id: agg_a.org_id });
+    }
+  });
 });

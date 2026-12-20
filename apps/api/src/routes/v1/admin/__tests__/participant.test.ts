@@ -289,6 +289,9 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
               return Promise.resolve([
                 {
                   created_by: owner,
+                  // A profile's custodian starts as its owner's onboarding org (#1045).
+                  custodian_org_id:
+                    dbState.existingUserRows.find((u) => u.id === owner)?.onboardedByOrgId ?? null,
                   item_network: seeded?.item_network ?? 'blue_dot',
                   item_domain: seeded?.item_domain ?? 'seeker',
                   item_type: seeded?.item_type ?? 'profile_1.0',

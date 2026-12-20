@@ -16,6 +16,7 @@ import { pii_reveal_audit } from '@api/db/postgres/schema';
 import { apiConfig, getCurrentApiBaseUrl } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
+import { isServiceCaller } from '@/utils/service_caller';
 import { incrWithinWindow, refundWithinWindow } from '@/utils/rate_window';
 import { buildOwnedActionsWhere, scopedItemIds } from '@/services/actions/owned_actions';
 import { visibleItemName } from '@/services/actions/visible_name';
@@ -179,16 +180,6 @@ async function refund(request: ExportRequest, key: string): Promise<void> {
 function auditFilters<F extends { q?: string; action_ids?: string[] }>(filters: F) {
   const { q, action_ids, ...rest } = filters;
   return { ...rest, has_search: Boolean(q), action_ids_count: action_ids?.length ?? 0 };
-}
-
-/**
- * An integrating DPG's machine identity rather than a signed-in person: an
- * `x-api-key` caller, or a Keycloak client-credentials token (the only path
- * that sets `service_client_id`). Not `user.role`: the service
- * marker is `member.role = 'service'`, which `request.user` does not carry.
- */
-function isServiceCaller(request: FastifyRequest): boolean {
-  return typeof request.headers['x-api-key'] === 'string' || Boolean(request.service_client_id);
 }
 
 /**

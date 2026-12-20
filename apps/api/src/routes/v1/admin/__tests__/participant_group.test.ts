@@ -157,6 +157,7 @@ vi.mock('@dpg/database', () => ({
     item_locations: 'items.item_locations',
     item_private_state: 'items.item_private_state',
     created_by: 'items.created_by',
+    custodian_org_id: 'items.custodian_org_id',
     created_at: 'items.created_at',
     updated_at: 'items.updated_at',
   },
@@ -533,9 +534,9 @@ describe('participant_read_handler — ownership disclosure', () => {
       compliance: EMPTY_COMPLIANCE,
       items: [],
     });
-    // Existence is acknowledged, but nothing beyond the account lookup is read.
+    // Existence is acknowledged; only the "is it custodian of any profile" probe runs.
     expect(accountState.lookups).toHaveLength(1);
-    expect(queries).toHaveLength(0);
+    expect(queries.map((q) => q.table)).toEqual(['items']);
   });
 
   it('a user with no onboarding org is not disclosed to an aggregator', async () => {
@@ -549,7 +550,7 @@ describe('participant_read_handler — ownership disclosure', () => {
     });
 
     expect((reply.body as { items: unknown[] }).items).toEqual([]);
-    expect(queries).toHaveLength(0);
+    expect(queries.map((q) => q.table)).toEqual(['items']);
   });
 
   it('network_service reads a user it did not onboard', async () => {
@@ -842,10 +843,13 @@ describe('participant_read_handler — item + consent projection', () => {
       query: { email: 'a@b.com', network: 'blue_dot' },
     });
 
+    // An aggregator still reads only the profiles it is the custodian of.
     expect(queries[0].where).toEqual({
-      op: 'eq',
-      a: 'items.created_by',
-      b: 'u1',
+      op: 'and',
+      args: [
+        { op: 'eq', a: 'items.created_by', b: 'u1' },
+        { op: 'eq', a: 'items.custodian_org_id', b: AGG.org_id },
+      ],
     });
   });
 
@@ -1274,16 +1278,18 @@ describe('participant_read_handler — item + consent projection', () => {
 
 // --- participant_decrypt ---------------------------------------------------
 
-/** An item row as the decrypt route selects it: with its creator, account 'u1'. */
+/** An item row as the decrypt route selects it: creator 'u1', custodian 'org_agg'. */
 function decryptRow(overrides: Record<string, unknown> = {}) {
-  return itemRow({ created_by: 'u1', ...overrides });
+  return itemRow({ created_by: 'u1', custodian_org_id: 'org_agg', ...overrides });
 }
 
 describe('participant_decrypt_handler — item_ids mode', () => {
-  it('gates an aggregator on the creator onboarded_by_org_id, not item_metrics', async () => {
-    // Ownership comes from the creator's account, keyed on `items.created_by`.
-    accountState.creatorOrg.set('u2', 'org_other');
-    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2', created_by: 'u2' })]);
+  it('gates an aggregator on each profile custodian_org_id, not the account or item_metrics', async () => {
+    // The creator of i2 was onboarded by this aggregator, but i2 moved to another custodian.
+    rowQueue.push([
+      decryptRow({ item_id: 'i1' }),
+      decryptRow({ item_id: 'i2', created_by: 'u2', custodian_org_id: 'org_other' }),
+    ]);
 
     const reply = await call(participant_decrypt_handler, {
       acting_org: AGG,

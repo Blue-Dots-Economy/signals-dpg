@@ -38,9 +38,9 @@ import {
  * POST /api/v1/admin/participant/decrypt
  *
  * Returns decrypted profile item_state for a set of item_ids or a user_id.
- * Ownership is keyed on the item creator's `users.onboarded_by_org_id`, never on
- * the lazily materialised `item_metrics` cache.
- *  - aggregator: only items whose creator it onboarded, in its declared domains.
+ * Ownership is keyed on each profile's custodian (`items.custodian_org_id`), never
+ * on the lazily materialised `item_metrics` cache.
+ *  - aggregator: only profiles it is the custodian of, in its declared domains.
  *  - network_service: all items in served networks.
  * Requested ids that are not found / not in a served network / not owned / fail
  * to decrypt land in `skipped` with no distinction (no existence leak).
@@ -70,6 +70,7 @@ export const participant_decrypt: FastifyPluginAsync = async (app) => {
 const ITEM_COLUMNS_BASE = {
   item_id: items.item_id,
   created_by: items.created_by,
+  custodian_org_id: items.custodian_org_id,
   item_network: items.item_network,
   item_domain: items.item_domain,
   item_type: items.item_type,
@@ -90,6 +91,7 @@ function buildSelectColumns(opts: SnapshotOptions) {
 type DecryptableRow = {
   item_id: string;
   created_by: string;
+  custodian_org_id: string | null;
   item_network: string;
   item_domain: string;
   item_type: string;
@@ -105,20 +107,19 @@ type DecryptableRow = {
 type CreatorContacts = Map<string, ContactDetails>;
 
 /**
- * Keeps the rows whose creator has an account and, for an aggregator, was
- * onboarded by it: the ownership half of the scope, which lives on the account.
+ * Keeps the rows whose creator has an account and, for an aggregator, whose
+ * profile it holds (`items.custodian_org_id`): the ownership half of the scope.
  */
 async function scopeRowsToCreators(
   rows: DecryptableRow[],
   isAgg: boolean,
   actingOrgId: string,
 ): Promise<DecryptableRow[]> {
-  if (rows.length === 0) return rows;
-  const accounts = await findAccountsByIds(rows.map((r) => r.created_by));
-  const allowed = new Set(
-    accounts.filter((a) => !isAgg || a.onboardedByOrgId === actingOrgId).map((a) => a.id),
-  );
-  return rows.filter((r) => allowed.has(r.created_by));
+  const inCustody = isAgg ? rows.filter((r) => r.custodian_org_id === actingOrgId) : rows;
+  if (inCustody.length === 0) return inCustody;
+  const accounts = await findAccountsByIds(inCustody.map((r) => r.created_by));
+  const withAccount = new Set(accounts.map((a) => a.id));
+  return inCustody.filter((r) => withAccount.has(r.created_by));
 }
 
 /**
@@ -323,7 +324,7 @@ function countAccountFallback(profiles: DecryptedProfileSnapshot[]): {
 /**
  * Served-network and domain scoping shared by both query modes. Aggregators are
  * restricted to their declared `metadata.domains` (defence in depth against an
- * account spanning two domains) here, and to items whose creator they onboarded
+ * account spanning two domains) here, and to profiles they are the custodian of
  * by {@link scopeRowsToCreators}. The domain scope is read live, so narrowing an
  * org's domains revokes decrypt for participants it already onboarded.
  *

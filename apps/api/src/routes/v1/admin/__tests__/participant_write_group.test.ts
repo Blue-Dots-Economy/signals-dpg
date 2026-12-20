@@ -127,6 +127,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
                     ? [
                         {
                           created_by: state.itemOwner,
+                          custodian_org_id: 'org_agg_1',
                           item_network: 'blue_dot',
                           item_domain: 'seeker',
                           item_type: 'profile_1.0',
