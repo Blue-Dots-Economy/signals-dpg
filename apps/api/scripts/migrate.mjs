@@ -6,8 +6,9 @@
  * HOLD_BEFORE_TAG → account copy → the remaining migrations.
  * Run: pnpm --filter api db:migrate:deploy
  */
+import { realpathSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
@@ -159,7 +160,21 @@ async function main() {
   console.log('db:migrate:deploy complete.');
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+/**
+ * Whether `argv1` (the path node was started with) names the module at
+ * `moduleUrl`. Compared after resolving symlinks, so a symlinked or relative
+ * invocation still runs main() rather than exiting 0 having migrated nothing.
+ */
+export function isEntryPoint(argv1, moduleUrl) {
+  if (!argv1) return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint(process.argv[1], import.meta.url)) {
   main().catch((err) => {
     console.error('db:migrate:deploy failed:', err);
     process.exit(1);
