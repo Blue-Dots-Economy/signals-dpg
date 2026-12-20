@@ -72,6 +72,29 @@ describe('contact, users and user_identities (integration)', () => {
     expect(a.id).not.toBe(b.id);
   });
 
+  it('allows an email-only contact and several of them', async () => {
+    const rows = await db
+      .insert(contact)
+      .values([
+        { ...by, emailEnc: 'enc', emailHash: fresh('e') },
+        { ...by, emailEnc: 'enc', emailHash: fresh('e') },
+      ])
+      .returning();
+    contactIds.push(...rows.map((r) => r.id));
+    expect(rows.map((r) => r.phoneHash)).toEqual([null, null]);
+  });
+
+  it('refuses a contact with neither phone nor email', async () => {
+    expect(await pgCode(db.insert(contact).values({ ...by }))).toBe('23514');
+  });
+
+  it('refuses a phone without its hash, or an email without its hash', async () => {
+    expect(await pgCode(db.insert(contact).values({ ...by, phoneEnc: 'enc' }))).toBe('23514');
+    expect(
+      await pgCode(db.insert(contact).values({ ...by, phoneEnc: 'enc', phoneHash: fresh('p'), emailEnc: 'enc' })),
+    ).toBe('23514');
+  });
+
   it('requires a contact on a participant but not on a service account', async () => {
     const noContact = db.insert(users).values({ ...by, accountType: 'participant', contactId: null });
     expect(await pgCode(noContact)).toBe('23514');

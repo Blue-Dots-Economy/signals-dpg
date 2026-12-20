@@ -75,7 +75,7 @@
     "contact": {
       "class": "entity",
       "owner": "signals-dpg",
-      "note": "Contact details, encrypted; one per phone (#1019)"
+      "note": "Contact details, encrypted; one per phone or email (#1019)"
     },
     "users": {
       "class": "entity",
