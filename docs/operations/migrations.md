@@ -14,10 +14,11 @@ deploy runner:
    `apps/api/db/postgres/schema/` (`auth.ts`, `metrics.ts`,
    `pii_reveal_audit.ts`, `consent_record.ts`; re-exported from `index.ts`).
    `apps/api/drizzle.config.ts` points `out` at `./drizzle`, `schema` at
-   `./db/postgres/schema`. Tables: `user`, `apikey`, `organization`, `member`
-   (the four that outlived better-auth — `account`, `verification`,
+   `./db/postgres/schema`. Tables: `apikey`, `organization`, `member`
+   (survivors of better-auth, as is the old `user` table, which nothing reads; `account`, `verification`,
    `invitation`, `team` and `team_member` were dropped by `0018`, #517) plus
-   `item_metrics`, `pii_reveal_audit`, `consent_record`.
+   `item_metrics`, `pii_reveal_audit`, `consent_record`, and `contact`,
+   `users`, `user_identities` (`contact_account.ts`).
    Migrations are **generated and committed** under `apps/api/drizzle/`
    (`pnpm db:generate:api`) and applied at deploy by `drizzle-orm`'s runtime
    `migrate()` — **not** `drizzle-kit` (a devDependency, absent from the prod
@@ -30,7 +31,7 @@ deploy runner:
      created by common-services, locally by the dev superuser.
    - `core/create_items.sql` — the LIST-partitioned `items` table + the
      `item_search` table (`vector(1024)` embedding, `geography` geo, HNSW/GiST
-     indexes) + the `items_created_by_fk` FK to the Drizzle-owned `"user"`.
+     indexes) + the `items_created_by_fk` FK to the Drizzle-owned `users` table (migration 0030 drops the old FK; #1044 restores it).
    - `core/create_actions_events.sql` — the partitioned `item_actions` /
      `action_events` tables.
    - `migrations/NNNN_*.sql` — ordered version migrations (ALTER/backfill for

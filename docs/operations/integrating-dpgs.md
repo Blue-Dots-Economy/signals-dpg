@@ -93,7 +93,7 @@ per request.
 that DPG's service org in signals.** There is no new table and no extra claim
 — the client id is looked up as a slug, and the org's member with
 `role='service'` is the identity the request runs as. That is the same
-`organization` / `member` / `user` triple the seed script already creates, so
+`organization` / `member` / service account triple the seed script already creates, so
 an existing deployment needs no data migration; the service user id an
 integrating DPG resolves to is identical on both credentials.
 
@@ -146,7 +146,7 @@ taking it on trust.
 `acting_org_preHandler` today validates that the asserted org exists and is an
 allowed type, and that the caller is a member of *some* org. It never checks
 membership of the **asserted** org. Since `POST /api/v1/admin/participant/decrypt`
-scopes decrypted participant PII by `user.onboarded_by_org_id == acting_org.org_id`,
+scopes decrypted participant PII by `users.onboarded_by_org_id == acting_org.org_id`,
 a caller asserting another aggregator's org id reads that aggregator's
 participants. That has been held together by the trusted-intermediary model; a
 bearer token lets signals verify it instead, because a claim cannot be forged by
@@ -268,7 +268,7 @@ re-running it does not mint new keys. For each entry in its `SERVICES` list it
 ensures:
 
 1. An `organization` row with `type='network_service'` and the service slug.
-2. A `user` row for the service identity (e.g. `aggregator-dpg-svc@signals.local`).
+2. A service account (`users` row with `account_type = 'service'`) for the service identity; it has no contact.
 3. A `member` row linking that user to its network-service org with
    `role='service'`.
 4. An `apikey` row (prefix `sk_signals_`) owned by that user.
@@ -465,7 +465,7 @@ or every entry was `false`/unrecognised).
 - **`user_terms` + `user_privacy` are a both-or-none pair** → one without the
   other is `400 USER_LEVEL_INCOMPLETE`.
 - **On guardian-gated domains** (e.g. `seeker`), sending the consent pair
-  requires `age` (integer years, stored as the `user.age` snapshot, #331) →
+  requires `age` (integer years, stored as the `users.age` snapshot, #331) →
   else `400 DOB_REQUIRED`. Non-gated domains don't require it; an age already
   on file satisfies it.
 - **Activation:** target an existing profile with `item_id` (no `item_state`
@@ -912,7 +912,7 @@ Two `acting_org.org_type` values may use `acting_as_user_id` on
 `POST /api/v1/action/perform`:
 
 - **`aggregator`** — scoped to users that aggregator onboarded
-  (`user.onboarded_by_org_id === acting_org.org_id`). For
+  (`users.onboarded_by_org_id === acting_org.org_id`). For
   counsellor-driven applications, future delegation models, etc.
 - **`network_service`** — unrestricted; may act for any user in the
   network. The Raya voice bot runs at this tier (network-hosted service).
