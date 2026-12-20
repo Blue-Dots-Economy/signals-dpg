@@ -2,7 +2,7 @@ import { createHmac, hkdfSync } from 'node:crypto';
 import { PiiCryptoError } from './pii_crypto';
 import { getPiiKey } from './pii_key';
 
-const E164 = /^\+[1-9][0-9]{9,14}$/;
+const E164 = /^\+[1-9]\d{9,14}$/;
 const LOOKUP_INFO = 'contact-lookup:v1';
 
 let derived: { from: Buffer; key: Buffer } | null = null;

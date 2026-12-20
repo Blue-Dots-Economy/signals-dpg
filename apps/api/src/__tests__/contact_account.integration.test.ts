@@ -66,8 +66,10 @@ describe('contact, users and user_identities (integration)', () => {
   });
 
   it('allows several contacts without an email', async () => {
-    await addContact();
-    await addContact();
+    const a = await addContact();
+    const b = await addContact();
+    expect([a.emailHash, b.emailHash]).toEqual([null, null]);
+    expect(a.id).not.toBe(b.id);
   });
 
   it('requires a contact on a participant but not on a service account', async () => {
