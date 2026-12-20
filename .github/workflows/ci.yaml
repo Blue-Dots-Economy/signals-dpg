@@ -221,12 +221,15 @@ jobs:
         # Separate reportsDirectory so this lcov does not clobber the unit one.
         # continue-on-error for the same reason as the unit run: keep the scan
         # reporting rather than going stale on one flaky suite.
+        # reportOnFailure: vitest writes no coverage when any test fails, so
+        # without it one failing suite drops every integration-tested line.
         run: |
           pnpm --filter api exec vitest run \
             --config vitest.integration.config.ts \
             --coverage.enabled \
             --coverage.provider=v8 \
             --coverage.reporter=lcov \
+            --coverage.reportOnFailure \
             --coverage.reportsDirectory=./coverage-integration
         continue-on-error: true
 
