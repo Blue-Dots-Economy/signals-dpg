@@ -1,38 +1,30 @@
 /**
- * The one place a local `user` row is created, shared by first-login
+ * The one place a local account is created, shared by first-login
  * provisioning (`provisioning.ts`) and admin onboarding
- * (`routes/v1/admin/participant.ts`) so columns and 23505 race handling cannot
- * drift between them.
+ * (`routes/v1/admin/participant.ts`) so the identity and conflict handling
+ * cannot drift between them.
  *
- * No `account` row, password or synthesised email is written: `user.email` is
- * nullable, and a phone-only participant has no email.
+ * It writes `contact`, `users` and `user_identities` through the account store.
+ * No password or synthesised email is written: a phone-only participant has no
+ * email.
  */
 
-import { eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
-import { user as userTable } from '@api/db/postgres/schema/auth';
-
-/** Postgres unique-violation. Concurrent creates surface as this. */
-const PG_UNIQUE_VIOLATION = '23505';
-
-function pgErrorCode(err: unknown): string | undefined {
-  const e = err as { code?: string; cause?: { code?: string } } | null;
-  return e?.code ?? e?.cause?.code;
-}
-
-/**
- * The query surface this module uses, so a caller can pass `db` or a
- * transaction (admin onboarding rolls the insert back with the profile item).
- */
-export type UserWriteExecutor = Pick<typeof db, 'insert' | 'select'>;
+import {
+  createAccount,
+  findAccountBySubject,
+  type AccountRow,
+  type NewAccount,
+} from '@/services/accounts/account_store';
+import type { DbOrTx } from '@/services/db_types';
 
 /** A bare UUID, the shape Keycloak ids take. An invariant check, not a conversion. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface LocalUserInsert {
   /**
-   * The row's primary key, which is the Keycloak `sub`. Must be a bare UUID:
+   * The account's primary key and its Keycloak `sub`. Must be a bare UUID:
    * `items.created_by` and every `*_owner` column key on it, and a prefixed id
    * (the `usr_` form `seed_service_users.ts` uses for service accounts) could
    * never be a Keycloak subject.
@@ -43,43 +35,54 @@ export interface LocalUserInsert {
   emailVerified: boolean;
   phoneNumber: string | null;
   phoneNumberVerified: boolean;
+  /** Defaults to `participant`. */
+  accountType?: NewAccount['accountType'];
+  /** Recorded as `created_by` / `updated_by`: `account:<uuid>` or `service:<client_id>`. */
+  actor: string;
   /**
-   * Columns the caller owns. First-login provisioning sets the consent booleans
-   * here; admin onboarding supplies onboarding attribution, age and domains and
-   * leaves the consent booleans alone, because consent lives in the ledger.
+   * Account columns the caller owns. First-login provisioning sets the consent
+   * booleans here; admin onboarding supplies onboarding attribution, age and
+   * domains and leaves the consent booleans alone, because consent lives in the
+   * ledger.
    */
-  extra?: Partial<typeof userTable.$inferInsert>;
+  extra?: NewAccount['account'];
 }
 
 export type LocalUserWriteResult =
   | { ok: true; created: true; id: string }
   /**
-   * A concurrent caller won the race and the row already existed. The row it
-   * wrote is returned so the caller can answer from it rather than re-reading.
+   * A concurrent caller won the race and the account already existed. The row
+   * it wrote is returned so the caller can answer from it rather than
+   * re-reading.
    */
-  | { ok: true; created: false; id: string; existing: typeof userTable.$inferSelect }
-  | { ok: false; code: 'IDENTITY_CONFLICT' | 'USER_WRITE_FAILED'; message: string };
+  | { ok: true; created: false; id: string; existing: AccountRow }
+  | {
+      ok: false;
+      code: 'IDENTITY_CONFLICT' | 'CONTACT_REQUIRED' | 'USER_WRITE_FAILED';
+      message: string;
+    };
 
 /**
- * Insert the local `user` row.
+ * Create the account, its contact row and its sign-in identity.
  *
  * @param exec - Transaction handle, when the insert must roll back with adjacent
  *   work. Defaults to the shared `db`.
  * @returns `created: true` on a fresh insert; `created: false` plus the winning
- *   row when a concurrent caller got there first; `IDENTITY_CONFLICT` when the
- *   identifiers belong to a different row; `USER_WRITE_FAILED` otherwise.
- *   Never throws for an expected failure.
+ *   row when a concurrent caller created the same sign-in identity first;
+ *   `IDENTITY_CONFLICT` when the phone or email belongs to a different account;
+ *   `CONTACT_REQUIRED` when a participant has neither; `USER_WRITE_FAILED`
+ *   otherwise. Never throws for an expected failure.
  */
 export async function insertLocalUser(
   input: LocalUserInsert,
   log: FastifyBaseLogger,
-  exec: UserWriteExecutor = db
+  exec: DbOrTx = db,
 ): Promise<LocalUserWriteResult> {
   if (!UUID_RE.test(input.id)) {
-    // A row whose id cannot be a Keycloak subject could never log in.
+    // An account whose id cannot be a Keycloak subject could never log in.
     log.error(
       { user_id: input.id },
-      'user_writer: refusing to insert a user whose id is not a bare UUID',
+      'user_writer: refusing to create an account whose id is not a bare UUID',
     );
     return {
       ok: false,
@@ -88,53 +91,45 @@ export async function insertLocalUser(
     };
   }
 
-  const now = new Date();
-
   try {
-    await exec.insert(userTable).values({
-      id: input.id,
-      name: input.name,
-      email: input.email,
-      emailVerified: input.emailVerified,
-      phoneNumber: input.phoneNumber,
-      phoneNumberVerified: input.phoneNumberVerified,
-      image: '',
-      role: 'user',
-      banned: false,
-      banReason: '',
-      banExpires: null,
-      createdAt: now,
-      updatedAt: now,
-      ...input.extra,
-    });
-  } catch (err) {
-    if (pgErrorCode(err) === PG_UNIQUE_VIOLATION) {
-      log.warn({ user_id: input.id }, 'user_writer: concurrent create, re-reading');
-      const [row] = await exec
-        .select()
-        .from(userTable)
-        .where(eq(userTable.id, input.id))
-        .limit(1);
+    const created = await createAccount(
+      {
+        id: input.id,
+        accountType: input.accountType ?? 'participant',
+        subject: input.id,
+        name: input.name,
+        email: input.email,
+        emailVerified: input.emailVerified,
+        phone: input.phoneNumber,
+        phoneVerified: input.phoneNumberVerified,
+        actor: input.actor,
+        account: { role: 'user', ...input.extra },
+      },
+      exec,
+    );
 
-      if (row) return { ok: true, created: false, id: row.id, existing: row };
+    if (created.ok) return { ok: true, created: true, id: input.id };
+    if (created.code === 'CONTACT_REQUIRED') return created;
 
-      // The violation was on `email` or `phone_number`: a different row holds
-      // these identifiers. Never merge or re-key; that would repoint domain data.
-      return {
-        ok: false,
-        code: 'IDENTITY_CONFLICT',
-        message:
-          'This email or phone number is already registered under a different account.',
-      };
+    // The conflict is either this same sign-in identity created concurrently
+    // or a phone/email held by someone else. Never merge or re-key: that would
+    // repoint domain data.
+    const existing = await findAccountBySubject(input.id, exec);
+    if (existing) {
+      log.warn({ user_id: input.id }, 'user_writer: concurrent create, using the existing account');
+      return { ok: true, created: false, id: existing.id, existing };
     }
-
-    log.error({ err, user_id: input.id }, 'user_writer: failed to insert the user row');
+    return {
+      ok: false,
+      code: 'IDENTITY_CONFLICT',
+      message: 'This email or phone number is already registered under a different account.',
+    };
+  } catch (err) {
+    log.error({ err, user_id: input.id }, 'user_writer: failed to create the account');
     return {
       ok: false,
       code: 'USER_WRITE_FAILED',
       message: 'Could not create the local user record',
     };
   }
-
-  return { ok: true, created: true, id: input.id };
 }

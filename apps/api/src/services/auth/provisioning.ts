@@ -29,6 +29,7 @@ import { materializeSignupGuardian } from '@/services/signup_guardian';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
+import { readContact } from '@/services/accounts/account_store';
 import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
 import { actingOrgGrant, grantIsWildcard } from '@/utils/keycloak_token';
 import type { KeycloakClaims } from '@/utils/keycloak_token';
@@ -362,13 +363,10 @@ async function createMirror(
       emailVerified: identity.emailVerified,
       phoneNumber: identity.phoneNumber,
       phoneNumberVerified: identity.phoneNumberVerified,
-      extra: {
-        // Reaching a completed login means the consent screens were passed.
-        // Age stays null here; it is captured post-login, or written by
-        // signup extras / guardian materialization below.
-        termsAccepted: true,
-        privacyAccepted: true,
-      },
+      // The account creates itself at first sign-in. Age stays null here; it
+      // is captured post-login, or written by signup extras / guardian
+      // materialization below.
+      actor: `account:${identity.sub}`,
     },
     log
   );
@@ -385,10 +383,16 @@ async function createMirror(
     // Two concurrent first logins; the other one won. The org join is still
     // checked, as on every login.
     const row = written.existing;
+    const details = await readContact(row.id);
     await ensureOrgMembership(row.id, identity, log);
     return {
       ok: true,
-      user: { id: row.id, email: row.email ?? '', name: row.name, role: row.role },
+      user: {
+        id: row.id,
+        email: details?.email ?? '',
+        name: details?.name ?? '',
+        role: row.role ?? 'user',
+      },
       created: false,
     };
   }

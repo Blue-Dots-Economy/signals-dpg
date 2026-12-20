@@ -141,9 +141,13 @@ async function resolveOnboardingOwnerOrg(
   return { owner_org_id: org_id, onboarded_by_default: true };
 }
 
+/** The audit identity of whoever is onboarding: the calling service, else the signed-in account. */
+const auditActor = (request: FastifyRequest): string =>
+  request.service_client_id !== undefined
+    ? `service:${request.service_client_id}`
+    : `account:${request.user.id}`;
+
 const buildOnboardingSet = (f: OnboardingFields) => ({
-  phoneNumber: f.phone_norm,
-  phoneNumberVerified: false,
   // Age snapshot: integrating DPGs derive it from the birth year; no birth date
   // is accepted. Consent booleans are not written here; consent lives in the
   // ledger.
@@ -153,7 +157,6 @@ const buildOnboardingSet = (f: OnboardingFields) => ({
   onboardedVia: f.channel,
   onboardedSourceId: f.source_id ?? null,
   onboardedAt: f.now,
-  updatedAt: f.now,
   // Only when the caller named a domain — never write an empty array, which
   // would read as "locked to nothing" rather than "not yet decided".
   ...(f.domain ? { domains: [f.domain] } : {}),
@@ -199,6 +202,8 @@ async function signUpAndOnboardUser(params: {
   name: string;
   fields: OnboardingFields;
   log: FastifyRequest['log'];
+  /** Audit identity for the new account: `service:<client_id>` or `account:<uuid>`. */
+  actor: string;
   /**
    * Caller-specific work — consent, and the profile item for `create_new_user`.
    * Runs inside the transaction that carries the onboarding columns. Must throw
@@ -206,7 +211,7 @@ async function signUpAndOnboardUser(params: {
    */
   withinTx: (tx: DbOrTx, user_id: string) => Promise<void>;
 }): Promise<SignUpResult> {
-  const { email_norm, name, fields, log, withinTx } = params;
+  const { email_norm, name, fields, log, actor, withinTx } = params;
 
   // Signals owns the id, and it must be a bare UUID because it becomes the
   // Keycloak `sub` (enforced by insertLocalUser).
@@ -226,6 +231,7 @@ async function signUpAndOnboardUser(params: {
           emailVerified: false,
           phoneNumber: fields.phone_norm,
           phoneNumberVerified: false,
+          actor,
           extra: buildOnboardingSet(fields),
         },
         log,
@@ -658,6 +664,7 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
     name: body.name,
     fields,
     log: request.log,
+    actor: auditActor(request),
     withinTx: async (tx, user_id) => {
       const consent = await recordParticipantConsent(tx, {
         compliance: body.compliance,
@@ -1015,6 +1022,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
     name: body.name,
     fields,
     log: request.log,
+    actor: auditActor(request),
     withinTx: async (tx, user_id) => {
       const { item_id } = await create_profile_item({
         tx,
