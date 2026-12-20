@@ -24,6 +24,7 @@ type FetchItemsRequest = FastifyRequest<{
 export const fetch_items: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/fetch',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: {

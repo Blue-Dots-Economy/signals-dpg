@@ -42,6 +42,7 @@ type SetReq = FastifyRequest<{ Body: z.infer<typeof SetDomainsBody> }>;
 export const user_domains: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/domains',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: { tags: ['user'], response: { 200: DomainsResponse } },
@@ -50,6 +51,7 @@ export const user_domains: FastifyPluginAsyncZod = async (fastify) => {
 
   fastify.route({
     url: '/domains',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: { tags: ['user'], body: SetDomainsBody, response: { 200: DomainsResponse } },

@@ -99,6 +99,7 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
 ) {
   fastify.route({
     url: '/action/perform',
+    config: { rbac: { access: 'peer' } },
     method: 'POST',
     // Peer-only (AUTH-VULN-05). This body asserts identity (`source_item_owner`,
     // `performed_by_*`) that the handler cannot check independently, so the

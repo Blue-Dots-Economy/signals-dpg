@@ -39,6 +39,7 @@ const AuthConfigResponse = z.object({
 export const auth_config: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/config',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     schema: {
       tags: ['auth'],

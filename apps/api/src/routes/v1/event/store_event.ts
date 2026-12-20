@@ -35,6 +35,7 @@ const StoreEventResponseSchema = z.object({
 export const store_event: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/store',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {

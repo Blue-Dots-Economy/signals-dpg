@@ -84,26 +84,31 @@ type VerifyReq = FastifyRequest<{ Body: U18ProfileConsentVerifyBody }>;
 export const u18_profile_consent: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/u18/profile-consent/issue', method: 'POST', preHandler: auth_middleware_if_enabled,
+    config: { rbac: { access: 'signed_in' } },
     schema: { tags: ['consent'], body: U18ProfileConsentBodySchema, response: { 200: U18ProfileConsentResponseSchema } },
     handler: issue_handler,
   });
   fastify.route({
     url: '/u18/profile-consent/verify', method: 'POST', preHandler: auth_middleware_if_enabled,
+    config: { rbac: { access: 'signed_in' } },
     schema: { tags: ['consent'], body: U18ProfileConsentVerifyBodySchema, response: { 200: U18ProfileConsentVerifyResponseSchema } },
     handler: verify_handler,
   });
   fastify.route({
     url: '/u18/profile-consent/precreate/issue', method: 'POST', preHandler: auth_middleware_if_enabled,
+    config: { rbac: { access: 'signed_in' } },
     schema: { tags: ['consent'], body: U18ProfilePrecreateBodySchema, response: { 200: U18ProfilePrecreateResponseSchema } },
     handler: precreate_issue_handler,
   });
   fastify.route({
     url: '/u18/profile-consent/precreate/verify', method: 'POST', preHandler: auth_middleware_if_enabled,
+    config: { rbac: { access: 'signed_in' } },
     schema: { tags: ['consent'], body: U18ProfilePrecreateVerifyBodySchema, response: { 200: U18ProfilePrecreateVerifyResponseSchema } },
     handler: precreate_verify_handler,
   });
   fastify.route({
     url: '/u18/profile-consent/finalize', method: 'POST', preHandler: auth_middleware_if_enabled,
+    config: { rbac: { access: 'signed_in' } },
     schema: { tags: ['consent'], body: U18ProfileFinalizeBodySchema, response: { 200: U18ProfileFinalizeResponseSchema } },
     handler: finalize_handler,
   });

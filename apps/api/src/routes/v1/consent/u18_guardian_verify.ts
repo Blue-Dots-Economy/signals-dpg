@@ -19,6 +19,7 @@ const GUARDIAN_USER_DOCS = ['terms', 'privacy'] as const;
 export const u18_guardian_verify: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/u18/guardian/verify',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: { tags: ['consent'], body: U18GuardianVerifyBodySchema, response: { 200: U18GuardianVerifyResponseSchema } },

@@ -87,6 +87,7 @@ export function splitSupportRecipients(
 export const submit_support: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     // Fastify's 1 MB default applies per route; every other route keeps it.

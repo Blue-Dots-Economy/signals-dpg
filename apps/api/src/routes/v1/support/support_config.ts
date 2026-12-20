@@ -32,6 +32,7 @@ const SupportConfigResponse = z.object({
 export const support_config: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/config',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: {

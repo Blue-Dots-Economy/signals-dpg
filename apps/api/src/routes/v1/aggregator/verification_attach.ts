@@ -42,6 +42,7 @@ type AttachRequest = FastifyRequest<{ Body: z.infer<typeof AttachBody> }>;
 export const aggregator_verification_attach: FastifyPluginAsync = async (app) => {
   app.route({
     url: '/item/verification/attach',
+    config: { rbac: { capability: 'profiles.verify' } },
     method: 'POST',
     schema: {
       tags: ['aggregator'],

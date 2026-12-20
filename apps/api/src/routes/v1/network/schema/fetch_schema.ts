@@ -20,6 +20,7 @@ const ReadSchemaParamsSchema = z.object({
 export const fetch_schema: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/schema/:network/:domain/:itemType',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     schema: {
       tags: ['network'],

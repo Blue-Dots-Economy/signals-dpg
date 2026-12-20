@@ -30,6 +30,7 @@ type FetchItemsLocalRequest = FastifyRequest<{
 export const fetch_item: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/item/fetch',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     // Unauthenticated by design (public network browse). Each call can fan out
     // to every peer instance in the network config, so an unthrottled caller
@@ -56,6 +57,7 @@ export const fetch_item: FastifyPluginAsyncZod = async function (fastify) {
 
   fastify.route({
     url: '/item/count_local',
+    config: { rbac: { access: 'peer' } },
     method: 'POST',
     preHandler: peer_instance_guard,
     schema: {
@@ -72,6 +74,7 @@ export const fetch_item: FastifyPluginAsyncZod = async function (fastify) {
 
   fastify.route({
     url: '/item/fetch_local',
+    config: { rbac: { access: 'peer' } },
     method: 'POST',
     preHandler: peer_instance_guard,
     schema: {

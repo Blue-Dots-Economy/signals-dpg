@@ -22,6 +22,7 @@ type Req = FastifyRequest<{ Params: Params }>;
 export const get_action_contact_details: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/:action_id/contact-details',
+    config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
     schema: {

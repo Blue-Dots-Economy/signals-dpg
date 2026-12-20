@@ -25,6 +25,7 @@ export const update_item: FastifyPluginCallbackZod = function (fastify, _opts, d
   fastify.route({
     method: 'PATCH',
     url: '/:itemId',
+    config: { rbac: { access: 'signed_in' } },
     preHandler: auth_middleware_if_enabled,
     schema: {
       tags: ['item'],

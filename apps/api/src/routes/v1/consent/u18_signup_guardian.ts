@@ -79,6 +79,7 @@ function guardianOtpErrorStatus(code: GuardianOtpError['code']): number {
 export const u18_signup_guardian: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     url: '/u18/signup/guardian',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['consent'],
@@ -90,6 +91,7 @@ export const u18_signup_guardian: FastifyPluginAsyncZod = async (fastify) => {
 
   fastify.route({
     url: '/u18/signup/guardian/verify',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['consent'],

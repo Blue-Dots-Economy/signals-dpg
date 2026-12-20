@@ -61,6 +61,7 @@ const REVEAL_AUDIT_BATCH = 1000;
 export const export_actions: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
     url: '/export',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     // Room for the largest selection the body schema allows
     // (EXPORT_ACTION_IDS_MAX UUIDs ≈ 39 bytes each in JSON) — above Fastify's

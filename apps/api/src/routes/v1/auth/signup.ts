@@ -53,6 +53,7 @@ const STATUS: Record<string, ErrorStatus> = {
 export const auth_signup: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
     url: '/signup',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['auth'],

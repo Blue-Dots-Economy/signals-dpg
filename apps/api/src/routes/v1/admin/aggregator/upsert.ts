@@ -29,6 +29,7 @@ type UpsertRequest = FastifyRequest<{
 export const aggregator_upsert: FastifyPluginAsync = async (app) => {
   app.route({
     url: '/aggregator/upsert',
+    config: { rbac: { capability: 'orgs.onboard' } },
     method: 'POST',
     schema: {
       tags: ['admin'],

@@ -52,6 +52,7 @@ type DecryptRequestType = FastifyRequest<{ Body: DecryptParticipantRequestType }
 export const participant_decrypt: FastifyPluginAsync = async (app) => {
   app.route({
     url: '/participant/decrypt',
+    config: { rbac: { capability: 'profiles.view_pii' } },
     method: 'POST',
     schema: {
       tags: ['admin'],

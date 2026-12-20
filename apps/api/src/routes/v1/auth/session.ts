@@ -181,6 +181,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
    */
   fastify.route({
     url: '/session/login',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     // Unauthenticated, and each call writes a flow-state key into the shared
     // Redis. Generous enough that a human retrying a login never notices.
@@ -233,6 +234,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
    */
   fastify.route({
     url: '/session/callback',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     schema: {
       tags: ['auth'],
@@ -340,6 +342,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
    */
   fastify.route({
     url: '/session',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     schema: {
       tags: ['auth'],
@@ -371,6 +374,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
    */
   fastify.route({
     url: '/session/logout',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['auth'],
@@ -416,6 +420,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
    */
   fastify.route({
     url: '/session/switch',
+    config: { rbac: { access: 'public' } },
     method: 'GET',
     preHandler: public_rate_limit('auth_session_switch', 60),
     schema: {
@@ -467,6 +472,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
    */
   fastify.route({
     url: '/session/backchannel-logout',
+    config: { rbac: { access: 'public' } },
     method: 'POST',
     schema: {
       tags: ['auth'],

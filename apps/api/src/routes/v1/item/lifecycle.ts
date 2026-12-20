@@ -120,6 +120,7 @@ export const item_lifecycle: FastifyPluginAsyncZod = async function (fastify) {
 
   fastify.route({
     url: '/lifecycle',
+    config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     schema: {
