@@ -78,26 +78,26 @@ There is no period where both tables are kept up to date. One release stops usin
 
 **Ids are kept (decided 2026-12-20).** An existing person's `users.id` is their current `user.id`, which is already a UUID (better-auth used `randomUUID`; Keycloak ids are UUIDs) and their Keycloak `sub`, so `request.user.id` and every stored owner id keep their values. Service accounts are the exception: their ids are `usr_<uuid>`, and their `users.id` is the UUID after the prefix. Only the rows holding a service id change. New accounts get uuid v7, and a new person's Keycloak id is set to it, as `/admin/participant` does today.
 
-**The two foreign keys to `user` are dropped in this release and come back with #1044.** Once #1051 has removed `member` and `apikey`, only `items.created_by` and `item_actions.performed_by_service_user_id` point at `user`. A new account has no `user` row, so those keys must go at the cut. They cannot simply be re-pointed: the migration runs before the backfill has filled `users`, and Postgres 17 cannot add a foreign key `NOT VALID` (checked later) on a partitioned table. So:
+**The four foreign keys to `user` are dropped in this release and come back with #1044:** `items.created_by`, `item_actions.performed_by_service_user_id`, `member.user_id` and `apikey.user_id`. A new account has no `user` row, so those keys must go at the cut. `member` and `apikey` stay until #1051, which waits on every caller using tokens (#1049 phase B, #419, signals-search's key check) and on the acting org coming from the token (#1052, #1054). They cannot simply be re-pointed: the migration runs before the backfill has filled `users`, and Postgres 17 cannot add a foreign key `NOT VALID` (checked later) on a partitioned table. So:
 
-- **This release:** the migration drops both keys; the columns stay `text`. The backfill strips `usr_` from both columns, as from every other user-id column.
+- **This release:** the migration drops all four keys; the columns stay `text`. The backfill strips `usr_` from them, as from every other user-id column, so service-account lookup through `member` keeps working.
 - **Until #1044:** no database check that a creator exists. The only writer is the API, which sets these columns from the signed-in account.
-- **#1044:** changes both columns to `uuid` and adds the foreign keys to `users`, fully checked against every row when added, together with dropping `user`, after every instance passes in the test cluster.
+- **#1044:** changes the columns to `uuid` and adds the foreign keys to `users`, fully checked against every row when added (for `member` and `apikey` only if #1051 has not removed them by then), together with dropping `user`, after every instance passes in the test cluster.
 
 Every other column holding a user id keeps `text`; its values already equal `users.id` once the backfill strips `usr_`. Making them `uuid` is #1080's standard work.
 
-**Depends on #1051**, which removes `member` and `apikey` first. Service accounts then resolve without `member`; how is #1051's design.
+**Does not depend on #1051.** `member` and `apikey` keep working with the kept ids.
 
 **Cut-over per instance (maintenance window):**
 
 1. Take a database snapshot. Scale the API to zero.
-2. Deploy the release: the migrations drop the two foreign keys to `user`.
+2. Deploy the release: the migrations drop the four foreign keys to `user`.
 3. Run the backfill (adhoc-scripts): contacts, accounts and identities with the kept ids; strip `usr_` in the user-id columns. It must finish with nothing blocked.
 4. Start the API.
 
 Rollback is the previous release with the snapshot restored: the old release cannot read accounts created after the cut.
 
-**Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only). bluedots-automation's `provision_service_users.sql` writes `user`, `member` and `apikey`; it changes with #1051.
+**Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only). bluedots-automation's `provision_service_users.sql` writes `user`, `member` and `apikey`: it must write the service account through `users`/`user_identities` instead of `user` (a plain uuid id, no `usr_`), in the same release. signals-search reads `apikey.user_id` as the caller id; the values change only by losing `usr_`.
 
 **#1044** then drops the old columns and `user` and adds the two item foreign keys to `users`, after every instance passes in the test cluster. Until then nothing reads `user`.
 

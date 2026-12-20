@@ -18,7 +18,7 @@
 - Name, phone and email are stored encrypted (`encryptPiiBlob(value, getPiiKey())`) and read through `decryptPiiBlob`. Reveal rules do not change: no new response field may carry them.
 - `created_by` / `updated_by` on the new tables: `account:<uuid>` for a person acting, `service:<client_id>` for a service, `system:signals-api` when the server acts on its own (first sign-in, token sync).
 - No user-id column changes type in this release; all stay `text`. The two item foreign keys to `user` are dropped, not re-pointed (Postgres 17 cannot add `NOT VALID` foreign keys on partitioned tables).
-- Depends on #1051 (removes `member` and `apikey`): rebase on `feature` after it merges and before Task 4. `auth_middleware.ts` and `service_account.ts` change there, not here.
+- Does not depend on #1051: `member` and `apikey` stay; their foreign keys to `user` are dropped (Task 1b) and their `user_id` values lose `usr_` in the backfill. `auth_middleware.ts` and `service_account.ts` read the account through the store (Task 4).
 - Repo rules: no `any`, no `as` casts (Zod), `===`, routes never throw, comments say what the code cannot, no `// TODO`, tests in `__tests__/` beside the code, short Conventional Commits, no AI attribution in commits or PR bodies. Never hand-edit a generated migration; custom ones via `drizzle-kit generate --custom`.
 
 ## Review Focus
@@ -46,6 +46,18 @@
 - [ ] **Step 3: Write the migration** dropping `items_created_by_fk` and `item_actions_performed_by_service_user_id_user_id_fk` (`IF EXISTS`), with a header like `0027`. Change the two SQL scripts so a fresh `schema.sql` and new partitions never re-create them. `pnpm schema:bundle`.
 - [ ] **Step 4: Run the test, expect PASS**; `pnpm --filter api test`, `pnpm schema:bundle:check`, `db:check:standard`.
 - [ ] **Step 5: Commit** `feat(api): drop the item foreign keys to the old user table`
+
+### Task 1b: Drop the `member` and `apikey` foreign keys to `user`
+
+**Files:**
+- Create: `apps/api/drizzle/0031_*` (generated: remove `.references(() => user.id, …)` from `member.userId` and `apikey.userId` in `db/postgres/schema/auth.ts`), regenerate `schema.sql`
+- Test: extend `apps/api/src/__tests__/account_cutover_fks.integration.test.ts`
+
+- [ ] **Step 1: Failing test** `accepts member and apikey rows for an account that exists only in users`; extend the `pg_constraint` test to `member` and `apikey`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3:** remove the two `.references(...)` in the schema, `drizzle-kit generate --name drop_member_apikey_user_fks`, `pnpm schema:bundle`; keep or add the index on each `user_id` (table standard).
+- [ ] **Step 4: Run, expect PASS**; unit suite, `schema:bundle:check`, `db:check:standard`.
+- [ ] **Step 5: Commit** `feat(api): drop the member and apikey foreign keys to the old user table`
 
 ### Task 2: Account store
 
@@ -92,7 +104,7 @@
 ### Task 4: Sign-in and self sign-up
 
 **Files:**
-- Modify: `src/services/auth/provisioning.ts`, `src/services/auth/self_signup.ts`, `plugins/auth/resolve_session.ts` (only if it reads `user`), `src/routes/v1/auth/me.ts` (only if needed)
+- Modify: `src/services/auth/provisioning.ts`, `src/services/auth/self_signup.ts`, `src/services/auth/service_account.ts` (client → org → `member` → account, read through the store), `plugins/auth/auth_middleware.ts` (API-key owner → account through the store), `plugins/auth/resolve_session.ts` (only if it reads `user`), `src/routes/v1/auth/me.ts` (only if needed)
 - Test: `src/services/auth/__tests__/provisioning.test.ts`, `self_signup` tests
 
 **Interfaces:**
@@ -147,7 +159,7 @@
 ### Task 8: Scripts and the done-when check
 
 **Files:**
-- Modify: `apps/api/scripts/create_admin_user.ts`, `apps/api/scripts/seed_purple_dot.ts`, `apps/api/scripts/seed_service_users.ts` (if #1051 kept it), any remaining test helper that inserts `user`
+- Modify: `apps/api/scripts/create_admin_user.ts`, `apps/api/scripts/seed_purple_dot.ts`, `apps/api/scripts/seed_service_users.ts`, any remaining test helper that inserts `user`
 - Unchanged: `scripts/migrate_users_to_keycloak.ts`, `src/services/auth/migrate_core.ts` (deleted with `user` in #1044)
 
 - [ ] **Step 1: Switch** the scripts to `insertLocalUser` / the account store; `seed_service_users` creates `service` accounts with plain uuid v7 ids (no `usr_`).
@@ -164,6 +176,16 @@
 
 - [ ] **Step 1: Write the failing tests.** `keeps a participant's id as the account id`; `strips usr_ from a service id`; `blocks an id that is not a UUID after stripping` (reason `id_not_uuid`).
 - [ ] **Step 2: Run `npm test`, expect FAIL.**
-- [ ] **Step 3: Implement.** `userId` = old id (prefix stripped); identity `subject` = old id unchanged. After the inserts, in the same transaction: `UPDATE ... SET col = regexp_replace(col, '^usr_', '') WHERE col LIKE 'usr\_%'` for the text user-id columns (`consent_record.user_id`, `minor_guardian.user_id`, `pii_reveal_audit.viewer_user_id`, `pii_reveal_audit.revealed_item_owner`, the metrics owner id, `item_verification.verified_by`, `aggregator_default_audit.changed_by`, `item_actions.source_item_owner`/`target_item_owner`, `action_events.source_item_owner`/`target_item_owner`, `items.created_by`, `item_actions.performed_by_service_user_id`). The schema check also requires the two item foreign keys to `user` to be gone (migration 0030). README: the four-step window from the spec.
+- [ ] **Step 3: Implement.** `userId` = old id (prefix stripped); identity `subject` = old id unchanged. After the inserts, in the same transaction: `UPDATE ... SET col = regexp_replace(col, '^usr_', '') WHERE col LIKE 'usr\_%'` for the text user-id columns (`consent_record.user_id`, `minor_guardian.user_id`, `pii_reveal_audit.viewer_user_id`, `pii_reveal_audit.revealed_item_owner`, the metrics owner id, `item_verification.verified_by`, `aggregator_default_audit.changed_by`, `item_actions.source_item_owner`/`target_item_owner`, `action_events.source_item_owner`/`target_item_owner`, `items.created_by`, `item_actions.performed_by_service_user_id`, `member.user_id`, `apikey.user_id`). The schema check also requires the four foreign keys to `user` to be gone (migrations 0030, 0031). README: the four-step window from the spec.
 - [ ] **Step 4: Run `npm test` and the real-Postgres run** (seed a participant, a `usr_` service account with an `item_actions` row, a non-UUID id): expect the non-UUID one blocked, the rest moved, and no `usr_` value left in any listed column.
 - [ ] **Step 5: Commit** `feat(contact-account-backfill): keep ids and strip usr_ for the cut-over`
+
+### Task 10 (bluedots-automation repo): service-user provisioning writes accounts
+
+**Files:**
+- Modify: `helm/signals/charts/api/files/provision_service_users.sql` (and its render/snapshot tests)
+
+- [ ] **Step 1:** a new service user gets a `users` row (`account_type = 'service'`, plain uuid id, no `usr_`, `created_by = 'service:provision-service-users'`) and a `user_identities` row (`provider = 'keycloak'`, `subject` = the id); an existing one is found by its `member` row for the org (`role = 'service'`) instead of `user.email`. `member` and `apikey` writes are unchanged apart from the id.
+- [ ] **Step 2:** run the chart's tests and render; run the SQL twice against a migrated database (idempotent), confirm no `user` row is written.
+- [ ] **Step 3: Commit** `feat(signals): provision service users as accounts`; ships in the same release as the cut-over.
+
