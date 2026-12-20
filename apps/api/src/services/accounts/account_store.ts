@@ -21,6 +21,14 @@ export interface ContactDetails {
   phoneVerified: boolean;
 }
 
+/** Account columns a caller may set; ids, contact link, name and audit columns are managed here. */
+export type AccountPatch = Partial<
+  Omit<
+    typeof users.$inferInsert,
+    'id' | 'accountType' | 'contactId' | 'nameEnc' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' | 'version'
+  >
+>;
+
 export interface NewAccount {
   id: string;
   accountType: 'participant' | 'service';
@@ -31,7 +39,7 @@ export interface NewAccount {
   phone: string | null;
   phoneVerified: boolean;
   actor: string;
-  account?: Partial<Omit<typeof users.$inferInsert, 'id' | 'accountType' | 'contactId' | 'nameEnc'>>;
+  account?: AccountPatch;
 }
 
 type ConflictResult = { ok: false; code: 'IDENTITY_CONFLICT'; message: string };
@@ -182,7 +190,8 @@ export async function updateContact(
   patch: ContactPatch,
   actor: string,
   exec: DbOrTx = db,
-): Promise<{ ok: true } | ConflictResult> {
+): Promise<{ ok: true } | ConflictResult | { ok: false; code: 'CONTACT_REQUIRED'; message: string }> {
+  let refused = false;
   try {
     await exec.transaction(async (tx) => {
       const [row] = await tx
@@ -193,7 +202,8 @@ export async function updateContact(
         .limit(1);
       if (!row) return;
 
-      if (patch.name !== undefined) {
+      const writeName = async () => {
+        if (patch.name === undefined) return;
         await tx
           .update(users)
           .set({
@@ -203,10 +213,13 @@ export async function updateContact(
             version: sql`${users.version} + 1`,
           })
           .where(eq(users.id, accountId));
-      }
+      };
 
       // A service account has no contact row, so contact fields do not apply.
-      if (!row.c) return;
+      if (!row.c) {
+        await writeName();
+        return;
+      }
       const current = row.c;
       const set: Partial<typeof contact.$inferInsert> = {};
 
@@ -235,7 +248,9 @@ export async function updateContact(
       }
 
       const hasValue = (kind: 'email' | 'phone') =>
-        (kind === 'email' ? set.emailHash ?? current.emailHash : set.phoneHash ?? current.phoneHash) != null;
+        (kind === 'email'
+          ? 'emailHash' in set ? set.emailHash : current.emailHash
+          : 'phoneHash' in set ? set.phoneHash : current.phoneHash) != null;
       if (patch.emailVerified !== undefined && hasValue('email')) {
         const when = set.emailVerifiedAt === undefined ? current.emailVerifiedAt : set.emailVerifiedAt;
         set.emailVerifiedAt = patch.emailVerified ? (when ?? new Date()) : null;
@@ -245,6 +260,13 @@ export async function updateContact(
         set.phoneVerifiedAt = patch.phoneVerified ? (when ?? new Date()) : null;
       }
 
+      const finalPhone = 'phoneHash' in set ? set.phoneHash : current.phoneHash;
+      const finalEmail = 'emailHash' in set ? set.emailHash : current.emailHash;
+      if (finalPhone == null && finalEmail == null) {
+        refused = true;
+        return;
+      }
+      await writeName();
       if (Object.keys(set).length === 0) return;
       await tx
         .update(contact)
@@ -257,12 +279,15 @@ export async function updateContact(
     }
     throw err;
   }
+  if (refused) {
+    return { ok: false, code: 'CONTACT_REQUIRED', message: 'An account needs a phone or an email.' };
+  }
   return { ok: true };
 }
 
 export async function updateAccount(
   accountId: string,
-  patch: NewAccount['account'],
+  patch: AccountPatch | undefined,
   actor: string,
   exec: DbOrTx = db,
 ): Promise<void> {

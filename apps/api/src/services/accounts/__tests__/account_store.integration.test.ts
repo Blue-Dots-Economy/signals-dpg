@@ -124,6 +124,33 @@ describe('account store (integration)', () => {
     expect(row?.version).toBe(2);
   });
 
+  it('does not set email_verified_at when the same patch clears the email', async () => {
+    const i = await make({ email: `${tag}c@b.org` });
+    expect(await updateContact(i.id, { email: null, emailVerified: true }, 'service:test')).toEqual({ ok: true });
+    const acc = await findAccountBySubject(i.subject);
+    const [row] = await db.select().from(contact).where(eq(contact.id, acc?.contactId ?? ''));
+    expect(row?.emailHash).toBeNull();
+    expect(row?.emailEnc).toBeNull();
+    expect(row?.emailVerifiedAt).toBeNull();
+  });
+
+  it('refuses to clear the last contact value with CONTACT_REQUIRED and writes nothing', async () => {
+    const i = await make({ phone: null, email: `${tag}l@b.org` });
+    const r = await updateContact(i.id, { email: null, name: 'Changed' }, 'service:test');
+    expect(r).toMatchObject({ ok: false, code: 'CONTACT_REQUIRED' });
+    const c = await readContact(i.id);
+    expect(c?.email).toBe(`${tag}l@b.org`);
+    expect(c?.name).toBe('Asha Rao');
+  });
+
+  it('rolls back the contact and account when the identity subject already exists', async () => {
+    const first = await make();
+    const second = input({ subject: first.subject });
+    expect(await createAccount(second)).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+    expect(await findAccountByPhone(second.phone ?? '')).toBeNull();
+    expect(await db.select().from(users).where(eq(users.id, second.id))).toHaveLength(0);
+  });
+
   it("findAccountByPhone returns null for 'not a phone'", async () => {
     expect(await findAccountByPhone('not a phone')).toBeNull();
   });
