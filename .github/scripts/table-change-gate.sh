@@ -9,7 +9,7 @@ set -euo pipefail
 
 EXCLUDE='(/__tests__/|\.test\.[cm]?[jt]s$)'
 touched=$(printf '%s\n' "${FILES:-}" | grep -E "$SCHEMA_PATHS" | grep -Ev "$EXCLUDE" || true)
-if [ -z "$touched" ]; then
+if [[ -z "$touched" ]]; then
   echo "table-change-gate: no schema or migration files changed"
   exit 0
 fi
@@ -29,7 +29,7 @@ filled=$(printf '%s\n' "$body" | awk '
   inside && NF > 0 { found = 1 }
   END { print found ? "yes" : "no" }')
 
-if [ "$filled" = "yes" ]; then
+if [[ "$filled" == "yes" ]]; then
   echo "table-change-gate: ER diagram present"
   exit 0
 fi
