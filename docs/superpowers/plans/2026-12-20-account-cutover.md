@@ -4,7 +4,7 @@
 
 **Goal:** Stop every read and write of the old `user` table in one release: accounts, contact details and sign-in identities come from `users`, `contact` and `user_identities`.
 
-**Architecture:** One module, `src/services/accounts/account_store.ts`, owns every query on the three tables (find by identity, phone or email; read and decrypt contact details; create; update). Every caller of the old table moves onto it. Ids keep their values; `items.created_by` and `item_actions.performed_by_service_user_id` become `uuid` foreign keys to `users`, added `NOT VALID` and validated by the backfill.
+**Architecture:** One module, `src/services/accounts/account_store.ts`, owns every query on the three tables (find by identity, phone or email; read and decrypt contact details; create; update). Every caller of the old table moves onto it. Ids keep their values; the two item foreign keys to `user` are dropped (they return, pointing at `users`, with #1044).
 
 **Tech Stack:** Fastify, Drizzle (Postgres 17), Vitest, `@dpg/auth` (PII crypto, lookup hashes), `@dpg/schemas` (`normalizeE164Phone`).
 
@@ -17,7 +17,7 @@
 - Phone lookups hash the E.164 form from `normalizeE164Phone`; email lookups use `emailLookupHash` (trims, lowercases). An input that does not normalise is "not found", never an error to the caller.
 - Name, phone and email are stored encrypted (`encryptPiiBlob(value, getPiiKey())`) and read through `decryptPiiBlob`. Reveal rules do not change: no new response field may carry them.
 - `created_by` / `updated_by` on the new tables: `account:<uuid>` for a person acting, `service:<client_id>` for a service, `system:signals-api` when the server acts on its own (first sign-in, token sync).
-- Only `items.created_by` and `item_actions.performed_by_service_user_id` change type. Other user-id columns stay `text`.
+- No user-id column changes type in this release; all stay `text`. The two item foreign keys to `user` are dropped, not re-pointed (Postgres 17 cannot add `NOT VALID` foreign keys on partitioned tables).
 - Depends on #1051 (removes `member` and `apikey`): rebase on `feature` after it merges and before Task 4. `auth_middleware.ts` and `service_account.ts` change there, not here.
 - Repo rules: no `any`, no `as` casts (Zod), `===`, routes never throw, comments say what the code cannot, no `// TODO`, tests in `__tests__/` beside the code, short Conventional Commits, no AI attribution in commits or PR bodies. Never hand-edit a generated migration; custom ones via `drizzle-kit generate --custom`.
 
@@ -31,22 +31,21 @@
 
 ---
 
-### Task 1: Item foreign keys point at `users`
+### Task 1: Drop the item foreign keys to `user`
 
 **Files:**
 - Create: `apps/api/drizzle/0030_account_cutover_fks.sql` (custom), its snapshot and journal entry
-- Modify: `packages/database/src/drizzle_ref_tables/items.ts`, `packages/database/src/drizzle_ref_tables/item_actions.ts` (column type `uuid`), `apps/api/db/postgres/schema.sql` (via `pnpm schema:bundle`)
+- Modify: `packages/database/src/utils/sql_scripts/core/create_items.sql`, `packages/database/src/utils/sql_scripts/core/create_actions_events.sql` (stop declaring and re-adding the foreign keys to `"user"`), `apps/api/db/postgres/schema.sql` (via `pnpm schema:bundle`)
 - Test: `apps/api/src/__tests__/account_cutover_fks.integration.test.ts`
 
 **Interfaces:**
-- Produces: `items.created_by uuid NOT NULL`, `item_actions.performed_by_service_user_id uuid`, constraints `items_created_by_users_fk` and `item_actions_service_user_users_fk` (both `NOT VALID`, `ON DELETE RESTRICT`). The backfill validates them by these names.
+- Produces: no foreign key from `items.created_by` or `item_actions.performed_by_service_user_id` to `"user"`; both columns stay `text`. #1044 adds the `uuid` type and the foreign keys to `users`.
 
-- [ ] **Step 1: Write the failing test.** On a fresh migrated DB: `it('refuses an item whose creator has no account')` inserts an item with a random uuid `created_by` → `23503`; `it('accepts an item whose creator has an account')` creates a `users` row (service account, no contact) and an item with that id → ok; `it('keeps existing rows readable before validation')` asserts `pg_constraint.convalidated = false` for both names.
-- [ ] **Step 2: Run it, expect FAIL** (`created_by` is still text with the old FK).
-  Run: `pnpm --filter api exec vitest run --config vitest.integration.config.ts src/__tests__/account_cutover_fks.integration.test.ts`
-- [ ] **Step 3: Write the migration.** Drop `items_created_by_fk` and `item_actions_performed_by_service_user_id_user_id_fk`; `ALTER COLUMN ... TYPE uuid USING regexp_replace(col, '^usr_', '')::uuid` on both parents (partitions follow); add the two foreign keys to `users(id)` `NOT VALID`. Comment header like `0027`. Update the ref-table column types, then `pnpm schema:bundle`.
-- [ ] **Step 4: Run the test, expect PASS.** Then grep raw SQL for `created_by` / `performed_by_service_user_id` compared with an explicit `::text` cast and drop the cast; run `pnpm --filter api test` (expect all pass) and `pnpm schema:bundle:check`, `db:check:standard`.
-- [ ] **Step 5: Commit** `feat(api): point item creator foreign keys at users`
+- [ ] **Step 1: Write the failing test.** On a migrated DB: `it('accepts an item whose creator exists only in users')` creates a `users` row (service account, no contact) and an item (and an action with that id as `performed_by_service_user_id`) → ok; `it('has no foreign key from items or item_actions to user')` asserts `pg_constraint` has no row with `confrelid = '"user"'::regclass` and `conrelid` in (`items`, `item_actions`) or any of their partitions.
+- [ ] **Step 2: Run it, expect FAIL** (the old keys refuse a creator missing from `user`).
+- [ ] **Step 3: Write the migration** dropping `items_created_by_fk` and `item_actions_performed_by_service_user_id_user_id_fk` (`IF EXISTS`), with a header like `0027`. Change the two SQL scripts so a fresh `schema.sql` and new partitions never re-create them. `pnpm schema:bundle`.
+- [ ] **Step 4: Run the test, expect PASS**; `pnpm --filter api test`, `pnpm schema:bundle:check`, `db:check:standard`.
+- [ ] **Step 5: Commit** `feat(api): drop the item foreign keys to the old user table`
 
 ### Task 2: Account store
 
@@ -162,10 +161,9 @@
 - Modify: `lib/plan.mjs`, `lib/db.mjs`, `backfill.mjs`, `README.md`, `test/plan.test.mjs`
 
 **Interfaces:**
-- Consumes: constraint names from Task 1.
 
 - [ ] **Step 1: Write the failing tests.** `keeps a participant's id as the account id`; `strips usr_ from a service id`; `blocks an id that is not a UUID after stripping` (reason `id_not_uuid`).
 - [ ] **Step 2: Run `npm test`, expect FAIL.**
-- [ ] **Step 3: Implement.** `userId` = old id (prefix stripped); identity `subject` = old id unchanged. After the inserts, in the same transaction: `UPDATE ... SET col = regexp_replace(col, '^usr_', '') WHERE col LIKE 'usr\_%'` for the text user-id columns (`consent_record.user_id`, `minor_guardian.user_id`, `pii_reveal_audit.viewer_user_id`, `pii_reveal_audit.revealed_item_owner`, the metrics owner id, `item_verification.verified_by`, `aggregator_default_audit.changed_by`, `item_actions.source_item_owner`/`target_item_owner`, `action_events.source_item_owner`/`target_item_owner`); then `ALTER TABLE items VALIDATE CONSTRAINT items_created_by_users_fk` and the same for `item_actions_service_user_users_fk`. The schema check also requires both constraints. README: the four-step window from the spec.
-- [ ] **Step 4: Run `npm test` and the real-Postgres run** (seed a participant, a `usr_` service account with an `item_actions` row, a non-UUID id): expect the non-UUID one blocked, the rest moved, both constraints `convalidated = true`.
-- [ ] **Step 5: Commit** `feat(contact-account-backfill): keep ids, strip usr_ and validate item foreign keys for the cut-over`
+- [ ] **Step 3: Implement.** `userId` = old id (prefix stripped); identity `subject` = old id unchanged. After the inserts, in the same transaction: `UPDATE ... SET col = regexp_replace(col, '^usr_', '') WHERE col LIKE 'usr\_%'` for the text user-id columns (`consent_record.user_id`, `minor_guardian.user_id`, `pii_reveal_audit.viewer_user_id`, `pii_reveal_audit.revealed_item_owner`, the metrics owner id, `item_verification.verified_by`, `aggregator_default_audit.changed_by`, `item_actions.source_item_owner`/`target_item_owner`, `action_events.source_item_owner`/`target_item_owner`, `items.created_by`, `item_actions.performed_by_service_user_id`). The schema check also requires the two item foreign keys to `user` to be gone (migration 0030). README: the four-step window from the spec.
+- [ ] **Step 4: Run `npm test` and the real-Postgres run** (seed a participant, a `usr_` service account with an `item_actions` row, a non-UUID id): expect the non-UUID one blocked, the rest moved, and no `usr_` value left in any listed column.
+- [ ] **Step 5: Commit** `feat(contact-account-backfill): keep ids and strip usr_ for the cut-over`

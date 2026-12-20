@@ -78,24 +78,28 @@ There is no period where both tables are kept up to date. One release stops usin
 
 **Ids are kept (decided 2026-12-20).** An existing person's `users.id` is their current `user.id`, which is already a UUID (better-auth used `randomUUID`; Keycloak ids are UUIDs) and their Keycloak `sub`, so `request.user.id` and every stored owner id keep their values. Service accounts are the exception: their ids are `usr_<uuid>`, and their `users.id` is the UUID after the prefix. Only the rows holding a service id change. New accounts get uuid v7, and a new person's Keycloak id is set to it, as `/admin/participant` does today.
 
-**Columns that change type:** only the two foreign keys to `user` that remain once #1051 has removed `member` and `apikey`: `items.created_by` and `item_actions.performed_by_service_user_id` become `uuid` (stripping `usr_`) and point at `users`. Every other column holding a user id keeps `text`; its values already equal `users.id` once the backfill strips `usr_`. Making them `uuid` is #1080's standard work.
+**The two foreign keys to `user` are dropped in this release and come back with #1044.** Once #1051 has removed `member` and `apikey`, only `items.created_by` and `item_actions.performed_by_service_user_id` point at `user`. A new account has no `user` row, so those keys must go at the cut. They cannot simply be re-pointed: the migration runs before the backfill has filled `users`, and Postgres 17 cannot add a foreign key `NOT VALID` (checked later) on a partitioned table. So:
 
-**The foreign keys are added `NOT VALID`.** The migration runs before the backfill has filled `users`, so a normal foreign key would fail the deploy. `NOT VALID` enforces the rule for every new row at once and leaves existing rows unchecked; the backfill's last step runs `VALIDATE CONSTRAINT`, which checks every existing row and fails, naming them, if any points at no account.
+- **This release:** the migration drops both keys; the columns stay `text`. The backfill strips `usr_` from both columns, as from every other user-id column.
+- **Until #1044:** no database check that a creator exists. The only writer is the API, which sets these columns from the signed-in account.
+- **#1044:** changes both columns to `uuid` and adds the foreign keys to `users`, fully checked against every row when added, together with dropping `user`, after every instance passes in the test cluster.
+
+Every other column holding a user id keeps `text`; its values already equal `users.id` once the backfill strips `usr_`. Making them `uuid` is #1080's standard work.
 
 **Depends on #1051**, which removes `member` and `apikey` first. Service accounts then resolve without `member`; how is #1051's design.
 
 **Cut-over per instance (maintenance window):**
 
 1. Take a database snapshot. Scale the API to zero.
-2. Deploy the release: the migrations change the two columns and add the foreign keys `NOT VALID`.
-3. Run the backfill (adhoc-scripts): contacts, accounts and identities with the kept ids; strip `usr_` in the text columns; validate the foreign keys. It must finish with nothing blocked.
+2. Deploy the release: the migrations drop the two foreign keys to `user`.
+3. Run the backfill (adhoc-scripts): contacts, accounts and identities with the kept ids; strip `usr_` in the user-id columns. It must finish with nothing blocked.
 4. Start the API.
 
 Rollback is the previous release with the snapshot restored: the old release cannot read accounts created after the cut.
 
 **Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only). bluedots-automation's `provision_service_users.sql` writes `user`, `member` and `apikey`; it changes with #1051.
 
-**#1044** then drops the old columns and `user`, after every instance passes in the test cluster. Until then nothing reads them.
+**#1044** then drops the old columns and `user` and adds the two item foreign keys to `users`, after every instance passes in the test cluster. Until then nothing reads `user`.
 
 ## Out of scope
 
