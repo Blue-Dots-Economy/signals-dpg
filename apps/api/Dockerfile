@@ -147,7 +147,8 @@ COPY --from=builder /app/apps/api/dist ./apps/api/dist
 
 # Deploy migration assets — the image self-migrates the DB via
 # `node apps/api/scripts/migrate.mjs`: extension preflight -> auto-baseline ->
-# one drizzle migrate() over apps/api/drizzle/. Invoked directly with node, not
+# migrations before the hold -> account copy -> the rest of apps/api/drizzle/
+# (the copy needs SIGNALS_PII_KEY when old accounts remain). Invoked directly with node, not
 # through the `pnpm --filter api db:migrate:deploy` alias, because pnpm does not
 # exist in this image. Prod deps only (drizzle-orm + pg) — no drizzle-kit.
 COPY --from=builder /app/apps/api/scripts ./apps/api/scripts
