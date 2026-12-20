@@ -1,0 +1,5 @@
+# Table changes need tech lead or architect sign-off
+# (docs/standards/table-standard.md, sign-off gate).
+/apps/api/drizzle/ @AniketSaki @maheshkumargangula
+/apps/api/db/ @AniketSaki @maheshkumargangula
+/packages/database/src/ @AniketSaki @maheshkumargangula

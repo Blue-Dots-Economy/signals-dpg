@@ -1,0 +1,35 @@
+name: Table change gate
+
+# A PR that changes schema or migration files must include an ER diagram and a
+# data-model note, or say "No table change: <reason>" (Signals-DPG
+# docs/standards/table-standard.md, sign-off gate). Code-owner approval is the
+# other half of the gate (.github/CODEOWNERS).
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  table-change-gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the PR description for table sign-off material
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BODY: ${{ github.event.pull_request.body }}
+          SCHEMA_PATHS: '^(apps/api/drizzle/|apps/api/db/|packages/database/src/)'
+        run: |
+          FILES=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          export FILES
+          bash .github/scripts/table-change-gate.sh
