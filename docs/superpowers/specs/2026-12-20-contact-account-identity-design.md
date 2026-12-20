@@ -88,14 +88,15 @@ Every other column holding a user id keeps `text`; its values already equal `use
 
 **Does not depend on #1051.** `member` and `apikey` keep working with the kept ids.
 
-**Cut-over per instance (maintenance window):**
+**Cut-over per instance (scheduled downtime):** no request may reach the API between the deploy and the end of the backfill. A sign-in in that gap gives an existing person a new, empty account (no domains, tags, `onboarded_*` or age, and an admin loses the role) that the backfill then skips, and a service caller fails. The downtime keeps every caller out; there is no guard in code.
 
-1. Take a database snapshot. Scale the API to zero.
-2. Deploy the release: the migrations drop the four foreign keys to `user`.
-3. Run the backfill (adhoc-scripts): contacts, accounts and identities with the kept ids; strip `usr_` in the user-id columns. It must finish with nothing blocked.
-4. Start the API.
+1. Announce the downtime and stop every caller: close the Signals API ingress (or put it in maintenance mode), scale aggregator-dpg's api and worker to zero, stop the voice bot and signals-search's relevance calls, and suspend the platform-sync and s3-export CronJobs.
+2. Scale the API to zero, then take the database snapshot, so no write is lost on rollback.
+3. Deploy the release with the API kept at zero (umbrella value `api.replicaCount=0`): the migrations drop the four foreign keys to `user`.
+4. Run the backfill (adhoc-scripts), dry run then apply: contacts, accounts and identities with the kept ids; strip `usr_` in the user-id columns. It must finish with nothing blocked.
+5. Scale the API up, reopen the ingress, and resume the callers and CronJobs.
 
-Rollback is the previous release with the snapshot restored: the old release cannot read accounts created after the cut.
+Rollback, any time before step 5: restore the snapshot and deploy the previous release. After step 5 there is no rollback: the old release cannot read accounts created after the cut. The step-by-step runbook is the backfill README in adhoc-scripts (`contact-account-backfill/README.md`).
 
 **Outside Signals:** aggregator-dpg stores no Signals user id (its tables hold org ids only). bluedots-automation's `provision_service_users.sql` writes `user`, `member` and `apikey`: it must write the service account through `users`/`user_identities` instead of `user` (a plain uuid id, no `usr_`), in the same release. signals-search reads `apikey.user_id` as the caller id; the values change only by losing `usr_`.
 
