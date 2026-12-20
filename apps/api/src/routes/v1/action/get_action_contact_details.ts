@@ -212,20 +212,29 @@ export const get_action_contact_details_handler = async (
       includePrivateState: true,
     });
     otherItem = revealedResult.items[0] ?? maskedItem;
-    try {
-      await db.insert(pii_reveal_audit).values({
-        actionId: action.action_id,
-        viewerUserId: userId,
-        revealedItemId: other.id,
-        revealedItemOwner: other.owner ?? otherItem.created_by ?? '',
-        revealedActionType: action.action_type,
-        revealedActionStatusAtView: action.action_status,
-      });
-    } catch (err) {
-      request.log.error(
-        { err, action_id, viewer_user_id: userId, revealed_item_id: other.id },
-        'Failed to write pii_reveal_audit row'
+    // An empty string is no owner either: the column is uuid.
+    const revealedItemOwner = other.owner || otherItem.created_by || null;
+    if (revealedItemOwner === null) {
+      request.log.warn(
+        { action_id, viewer_user_id: userId, revealed_item_id: other.id },
+        'pii_reveal_audit row skipped: the revealed item has no owner'
       );
+    } else {
+      try {
+        await db.insert(pii_reveal_audit).values({
+          actionId: action.action_id,
+          viewerUserId: userId,
+          revealedItemId: other.id,
+          revealedItemOwner,
+          revealedActionType: action.action_type,
+          revealedActionStatusAtView: action.action_status,
+        });
+      } catch (err) {
+        request.log.error(
+          { err, action_id, viewer_user_id: userId, revealed_item_id: other.id },
+          'Failed to write pii_reveal_audit row'
+        );
+      }
     }
   }
 

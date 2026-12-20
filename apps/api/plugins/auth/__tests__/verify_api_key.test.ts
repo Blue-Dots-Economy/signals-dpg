@@ -135,24 +135,18 @@ describe('verifyApiKey', () => {
     });
   });
 
-  it('falls back to referenceId when userId is null', async () => {
+  it('rejects a key with no account even when reference_id holds an org id', async () => {
     const { executor } = fakeExecutor([
-      { userId: null, referenceId: 'ref-9', remaining: null, expiresAt: null },
+      { userId: null, referenceId: 'org_9', remaining: null, expiresAt: null },
     ]);
-    await expect(verifyApiKey('k', executor)).resolves.toEqual({
-      valid: true,
-      userId: 'ref-9',
-    });
+    await expect(verifyApiKey('k', executor)).resolves.toEqual({ valid: false });
   });
 
-  it('is valid with a null owner when neither id is set', async () => {
+  it('rejects a key with neither id set', async () => {
     const { executor } = fakeExecutor([
       { userId: null, referenceId: null, remaining: null, expiresAt: null },
     ]);
-    await expect(verifyApiKey('k', executor)).resolves.toEqual({
-      valid: true,
-      userId: null,
-    });
+    await expect(verifyApiKey('k', executor)).resolves.toEqual({ valid: false });
   });
 
   it('rejects an unknown key', async () => {

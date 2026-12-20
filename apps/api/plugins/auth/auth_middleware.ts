@@ -44,21 +44,18 @@ export async function auth_middleware(
     }
 
     const keyUserId = verified.userId;
+    const owner = await findAccountById(keyUserId);
+    // A service owner has no contact row, so its email is ''.
+    const details = owner ? await readContact(owner.id) : null;
 
-    if (keyUserId) {
-      const owner = await findAccountById(keyUserId);
-      // A service owner has no contact row, so its email is ''.
-      const details = owner ? await readContact(owner.id) : null;
-
-      request.user = owner
-        ? {
-            id: owner.id,
-            email: details?.email ?? '',
-            name: details?.name ?? '',
-            role: owner.role,
-          }
-        : ({ id: keyUserId } as typeof request.user);
-    }
+    request.user = owner
+      ? {
+          id: owner.id,
+          email: details?.email ?? '',
+          name: details?.name ?? '',
+          role: owner.role,
+        }
+      : ({ id: keyUserId } as typeof request.user);
 
     return;
   }
