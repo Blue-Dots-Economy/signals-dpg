@@ -1,0 +1,41 @@
+import { createHmac, hkdfSync } from 'node:crypto';
+import { PiiCryptoError } from './pii_crypto';
+import { getPiiKey } from './pii_key';
+
+const E164 = /^\+[1-9][0-9]{9,14}$/;
+const LOOKUP_INFO = 'contact-lookup:v1';
+
+let derived: { from: Buffer; key: Buffer } | null = null;
+
+// A subkey keeps lookup hashes independent of the encryption key's use.
+function lookupKey(): Buffer {
+  const pii = getPiiKey();
+  if (derived?.from !== pii) {
+    derived = { from: pii, key: Buffer.from(hkdfSync('sha256', pii, '', LOOKUP_INFO, 32)) };
+  }
+  return derived.key;
+}
+
+const hmac = (value: string): string =>
+  createHmac('sha256', lookupKey()).update(value).digest('hex');
+
+/**
+ * Keyed hash used to find a contact by phone. Never log the input.
+ *
+ * @throws {PiiCryptoError} `INVALID_INPUT` unless the phone is E.164; `KEY_MISSING` without a PII key.
+ */
+export function phoneLookupHash(e164: string): string {
+  if (!E164.test(e164)) {
+    throw new PiiCryptoError('INVALID_INPUT', 'phone must be E.164');
+  }
+  return hmac(e164);
+}
+
+/**
+ * Keyed hash used to find a contact by email, after lowercasing and trimming.
+ *
+ * @throws {PiiCryptoError} `KEY_MISSING` without a PII key.
+ */
+export function emailLookupHash(email: string): string {
+  return hmac(email.trim().toLowerCase());
+}

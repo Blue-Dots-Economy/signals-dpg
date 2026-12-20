@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-type PiiCryptoErrorCode = 'KEY_MISSING' | 'BAD_FORMAT' | 'DECRYPT_FAILED';
+type PiiCryptoErrorCode = 'KEY_MISSING' | 'BAD_FORMAT' | 'DECRYPT_FAILED' | 'INVALID_INPUT';
 
 export class PiiCryptoError extends Error {
   readonly code: PiiCryptoErrorCode;
