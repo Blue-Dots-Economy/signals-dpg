@@ -28,13 +28,13 @@ const standardColumns = {
 
 export const accountType = pgEnum('account_type', ['participant', 'service']);
 
-/** One row per phone number: what finds and reaches a person. Phone and email are encrypted. */
+/** One row per person's phone or email: what finds and reaches them. Phone and email are encrypted. */
 export const contact = pgTable(
   'contact',
   {
     id: uuid('id').primaryKey().$defaultFn(uuidv7),
-    phoneEnc: text('phone_enc').notNull(),
-    phoneHash: text('phone_hash').notNull(),
+    phoneEnc: text('phone_enc'),
+    phoneHash: text('phone_hash'),
     emailEnc: text('email_enc'),
     emailHash: text('email_hash'),
     phoneVerifiedAt: timestamp('phone_verified_at', tz),
@@ -42,8 +42,11 @@ export const contact = pgTable(
     ...standardColumns,
   },
   (t) => [
-    uniqueIndex('contact_phone_hash_unique').on(t.phoneHash),
+    uniqueIndex('contact_phone_hash_unique').on(t.phoneHash).where(sql`${t.phoneHash} IS NOT NULL`),
     uniqueIndex('contact_email_hash_unique').on(t.emailHash).where(sql`${t.emailHash} IS NOT NULL`),
+    check('contact_phone_or_email_chk', sql`${t.phoneHash} IS NOT NULL OR ${t.emailHash} IS NOT NULL`),
+    check('contact_phone_pair_chk', sql`(${t.phoneEnc} IS NULL) = (${t.phoneHash} IS NULL)`),
+    check('contact_email_pair_chk', sql`(${t.emailEnc} IS NULL) = (${t.emailHash} IS NULL)`),
   ],
 );
 

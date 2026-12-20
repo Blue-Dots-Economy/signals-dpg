@@ -15,17 +15,17 @@ One `user` row is today the sign-in, the phone and email (plain text), the name,
 | 3 | Phone, email and name are stored encrypted with the existing PII key (`encryptPiiBlob`). Phone and email are found by a keyed hash: HMAC-SHA256 with a subkey derived from the same PII key (HKDF, label `contact-lookup:v1`). | All three are personal data on every instance so far. No new secret: every instance already has the PII key. The derived subkey keeps lookup hashes separate from encryption. |
 | 3a | Reading them follows today's reveal rules for private profile fields: the person themself, a counterparty with an accepted connection, or an aggregator with `profiles.view_pii` gets the decrypted value; everyone else gets it masked, as phone and email are on cards today. | Same rules as every other private field; no new reveal path. |
 | 4 | Contact id is random (uuid v7), not a hash of email and phone. | A derived id changes when the phone or email changes, and the foreign keys cascade. |
-| 5 | Phone required, email optional; one contact per phone, one per email. | Many participants are phone-only. |
+| 5 | Phone and email are each optional, but a contact has at least one (check constraint); one contact per phone, one per email. | Many participants are phone-only, and every instance also allows email-only sign-up (`LOGIN_CHANNELS` includes `email`). Changed 2026-12-20 from "phone required" when the backfill found email-only users. |
 
 ## Tables
 
-**`contact`** (class `entity`): one row per phone number. It holds only what finds and reaches a person.
+**`contact`** (class `entity`): one row per person's phone or email. It holds only what finds and reaches a person.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid v7 | |
-| `phone_enc` | text, not null | encrypted E.164 phone |
-| `phone_hash` | text, not null, unique | keyed hash of the E.164 phone |
+| `phone_enc` | text, null | encrypted E.164 phone; set together with `phone_hash` |
+| `phone_hash` | text, null, unique when set | keyed hash of the E.164 phone; at least one of `phone_hash`, `email_hash` is set |
 | `email_enc` | text, null | encrypted, lowercased and trimmed |
 | `email_hash` | text, null, unique when set | keyed hash |
 | `phone_verified_at`, `email_verified_at` | timestamptz, null | replace the two boolean flags |
