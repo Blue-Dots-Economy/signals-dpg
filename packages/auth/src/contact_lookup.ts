@@ -16,8 +16,9 @@ function lookupKey(): Buffer {
   return derived.key;
 }
 
-const hmac = (value: string): string =>
-  createHmac('sha256', lookupKey()).update(value).digest('hex');
+// The kind prefix keeps a phone hash and an email hash of the same text apart.
+const hmac = (kind: 'phone' | 'email', value: string): string =>
+  createHmac('sha256', lookupKey()).update(`${kind}:${value}`).digest('hex');
 
 /**
  * Keyed hash used to find a contact by phone. Never log the input.
@@ -28,14 +29,18 @@ export function phoneLookupHash(e164: string): string {
   if (!E164.test(e164)) {
     throw new PiiCryptoError('INVALID_INPUT', 'phone must be E.164');
   }
-  return hmac(e164);
+  return hmac('phone', e164);
 }
 
 /**
  * Keyed hash used to find a contact by email, after lowercasing and trimming.
  *
- * @throws {PiiCryptoError} `KEY_MISSING` without a PII key.
+ * @throws {PiiCryptoError} `INVALID_INPUT` on an empty email; `KEY_MISSING` without a PII key.
  */
 export function emailLookupHash(email: string): string {
-  return hmac(email.trim().toLowerCase());
+  const normalised = email.trim().toLowerCase();
+  if (normalised === '') {
+    throw new PiiCryptoError('INVALID_INPUT', 'email must not be empty');
+  }
+  return hmac('email', normalised);
 }

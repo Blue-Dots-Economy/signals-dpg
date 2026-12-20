@@ -45,6 +45,20 @@ describe('contact lookup hashes', () => {
     expect(codeOf(() => phoneLookupHash('+91 98765 43210'))).toBe('INVALID_INPUT');
   });
 
+  it('refuses an empty or blank email', () => {
+    expect(codeOf(() => emailLookupHash(''))).toBe('INVALID_INPUT');
+    expect(codeOf(() => emailLookupHash('   '))).toBe('INVALID_INPUT');
+  });
+
+  it('never gives a phone and an email the same hash for the same text', () => {
+    expect(emailLookupHash('+919876543210')).not.toBe(phoneLookupHash('+919876543210'));
+  });
+
+  it('keeps the stored hash format fixed', () => {
+    expect(phoneLookupHash('+919876543210')).toBe('f4ef8d724254f387711bb68dada20c705536df6ad58c6bfaf24416401b926bfe');
+    expect(emailLookupHash('a@b.org')).toBe('697fc92c2375f2de6ca1d8d487bda21d61ac4aae604abcb11bb52349915b0d3e');
+  });
+
   it('hashes with a subkey, not the PII key itself', () => {
     const plain = createHmac('sha256', KEY).update('+919876543210').digest('hex');
     expect(phoneLookupHash('+919876543210')).not.toBe(plain);

@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 
 /**
  * RFC 9562 uuid v7: a 48-bit Unix millisecond timestamp, then random bits, so
- * ids sort by creation time. Generated in the app because Postgres before 18
+ * ids sort by creation time (ids from the same millisecond are in no set order).
+ * Generated in the app because Postgres before 18
  * has no `uuidv7()`.
  */
 export function uuidv7(): string {
