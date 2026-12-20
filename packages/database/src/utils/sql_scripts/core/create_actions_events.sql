@@ -199,15 +199,3 @@ BEGIN
 END
 $$;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'item_actions_performed_by_service_user_id_user_id_fk'
-  ) THEN
-    ALTER TABLE item_actions
-      ADD CONSTRAINT item_actions_performed_by_service_user_id_user_id_fk
-      FOREIGN KEY (performed_by_service_user_id) REFERENCES "user"(id);
-  END IF;
-END
-$$;

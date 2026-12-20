@@ -46,9 +46,7 @@ CREATE TABLE IF NOT EXISTS items (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-  CONSTRAINT items_pk PRIMARY KEY (item_network, item_domain, item_type, item_id),
-  CONSTRAINT items_created_by_fk FOREIGN KEY (created_by)
-    REFERENCES "user" (id) ON DELETE RESTRICT
+  CONSTRAINT items_pk PRIMARY KEY (item_network, item_domain, item_type, item_id)
 )
 PARTITION BY LIST (item_network);
 
@@ -331,19 +329,6 @@ BEGIN
     ALTER TABLE item_actions
       ADD CONSTRAINT item_actions_performed_by_org_id_organization_id_fk
       FOREIGN KEY (performed_by_org_id) REFERENCES "organization"(id);
-  END IF;
-END
-$$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'item_actions_performed_by_service_user_id_user_id_fk'
-  ) THEN
-    ALTER TABLE item_actions
-      ADD CONSTRAINT item_actions_performed_by_service_user_id_user_id_fk
-      FOREIGN KEY (performed_by_service_user_id) REFERENCES "user"(id);
   END IF;
 END
 $$;
