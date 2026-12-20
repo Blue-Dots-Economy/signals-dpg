@@ -202,8 +202,20 @@ jobs:
       - name: Tables follow the table standard
         # docs/standards/table-standard.md. Fails on any break not in the
         # baseline of apps/api/db/table-classes.json, including a table with
-        # no class there.
-        run: pnpm --filter api db:check:standard
+        # no class there. Checks a database built by the deploy migration
+        # runner, not by drizzle-kit push: push skips the custom migrations
+        # that carry the COMMENT ON statements.
+        env:
+          POSTGRES_URL: postgres://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@127.0.0.1:5432/table_standard
+        run: |
+          admin="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB"
+          psql "$admin" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE table_standard'
+          psql "$POSTGRES_URL" -v ON_ERROR_STOP=1 \
+            -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' -c 'CREATE EXTENSION IF NOT EXISTS cube' \
+            -c 'CREATE EXTENSION IF NOT EXISTS earthdistance' -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+            -c 'CREATE EXTENSION IF NOT EXISTS postgis'
+          pnpm --filter api db:migrate:deploy
+          pnpm --filter api db:check:standard
 
       - name: API integration tests with coverage
         # Separate reportsDirectory so this lcov does not clobber the unit one.

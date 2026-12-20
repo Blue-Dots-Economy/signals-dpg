@@ -162,6 +162,13 @@
       "when": 1796799876461,
       "tag": "0022_items_verification_status",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797758590639,
+      "tag": "0023_items_column_comments",
+      "breakpoints": true
     }
   ]
 }
