@@ -1,0 +1,273 @@
+/**
+ * The only module that queries `contact`, `users` and `user_identities`.
+ * Phone and email are stored encrypted and found by keyed hash; a value is
+ * never written without its hash.
+ */
+
+import { and, eq, sql } from 'drizzle-orm';
+import { decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
+import z, { normalizeE164Phone } from '@dpg/schemas';
+import { db } from '@api/db/postgres/drizzle_config';
+import { contact, user_identities, users } from '@api/db/postgres/schema';
+import type { DbOrTx } from '@/services/db_types';
+
+export type AccountRow = typeof users.$inferSelect;
+
+export interface ContactDetails {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+}
+
+export interface NewAccount {
+  id: string;
+  accountType: 'participant' | 'service';
+  subject: string;
+  name: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  phone: string | null;
+  phoneVerified: boolean;
+  actor: string;
+  account?: Partial<Omit<typeof users.$inferInsert, 'id' | 'accountType' | 'contactId' | 'nameEnc'>>;
+}
+
+type ConflictResult = { ok: false; code: 'IDENTITY_CONFLICT'; message: string };
+
+const IDP_PROVIDER = 'keycloak';
+const PG_UNIQUE_VIOLATION = '23505';
+const CONFLICT_CONSTRAINTS = new Set([
+  'contact_phone_hash_unique',
+  'contact_email_hash_unique',
+  'user_identities_pkey',
+]);
+
+const pgErrorSchema = z.object({ code: z.string().optional(), constraint: z.string().optional() });
+
+// Drizzle wraps the driver error, so the Postgres fields sit on `cause`.
+function isIdentityConflict(err: unknown): boolean {
+  const candidates = [err, err instanceof Error ? err.cause : undefined];
+  return candidates.some((c) => {
+    const parsed = pgErrorSchema.safeParse(c);
+    return (
+      parsed.success &&
+      parsed.data.code === PG_UNIQUE_VIOLATION &&
+      parsed.data.constraint !== undefined &&
+      CONFLICT_CONSTRAINTS.has(parsed.data.constraint)
+    );
+  });
+}
+
+const enc = (value: string): string => encryptPiiBlob(value, getPiiKey());
+const dec = (blob: string): string => decryptPiiBlob(blob, getPiiKey());
+
+async function findParticipantByContactHash(
+  column: 'phone' | 'email',
+  hash: string,
+  exec: DbOrTx,
+): Promise<AccountRow | null> {
+  const hashCol = column === 'phone' ? contact.phoneHash : contact.emailHash;
+  const [row] = await exec
+    .select({ account: users })
+    .from(contact)
+    .innerJoin(users, eq(users.contactId, contact.id))
+    .where(and(eq(hashCol, hash), eq(users.accountType, 'participant')))
+    .limit(1);
+  return row?.account ?? null;
+}
+
+export async function findAccountBySubject(subject: string, exec: DbOrTx = db): Promise<AccountRow | null> {
+  const [row] = await exec
+    .select({ account: users })
+    .from(user_identities)
+    .innerJoin(users, eq(users.id, user_identities.userId))
+    .where(and(eq(user_identities.provider, IDP_PROVIDER), eq(user_identities.subject, subject)))
+    .limit(1);
+  return row?.account ?? null;
+}
+
+export async function findAccountByPhone(raw: string, exec: DbOrTx = db): Promise<AccountRow | null> {
+  const e164 = normalizeE164Phone(raw);
+  if (e164 === null) return null;
+  return findParticipantByContactHash('phone', phoneLookupHash(e164), exec);
+}
+
+export async function findAccountByEmail(raw: string, exec: DbOrTx = db): Promise<AccountRow | null> {
+  if (raw.trim() === '') return null;
+  return findParticipantByContactHash('email', emailLookupHash(raw), exec);
+}
+
+export async function readContact(accountId: string, exec: DbOrTx = db): Promise<ContactDetails | null> {
+  const [row] = await exec
+    .select({ nameEnc: users.nameEnc, c: contact })
+    .from(users)
+    .leftJoin(contact, eq(contact.id, users.contactId))
+    .where(eq(users.id, accountId))
+    .limit(1);
+  if (!row) return null;
+  return {
+    name: row.nameEnc === null ? null : dec(row.nameEnc),
+    email: row.c?.emailEnc ? dec(row.c.emailEnc) : null,
+    phone: row.c?.phoneEnc ? dec(row.c.phoneEnc) : null,
+    emailVerified: row.c?.emailVerifiedAt != null,
+    phoneVerified: row.c?.phoneVerifiedAt != null,
+  };
+}
+
+export async function createAccount(
+  input: NewAccount,
+  exec: DbOrTx = db,
+): Promise<{ ok: true; id: string } | { ok: false; code: 'IDENTITY_CONFLICT' | 'CONTACT_REQUIRED'; message: string }> {
+  const phone = input.phone === null ? null : normalizeE164Phone(input.phone);
+  const email = input.email !== null && input.email.trim() !== '' ? input.email.trim() : null;
+  const isService = input.accountType === 'service';
+
+  if (!isService && phone === null && email === null) {
+    return { ok: false, code: 'CONTACT_REQUIRED', message: 'A participant needs a phone or an email.' };
+  }
+
+  try {
+    // Nested inside a caller's transaction this becomes a savepoint.
+    await exec.transaction(async (tx) => {
+      let contactId: string | null = null;
+      if (!isService) {
+        const verifiedAt = (flag: boolean) => (flag ? new Date() : null);
+        const [c] = await tx
+          .insert(contact)
+          .values({
+            phoneEnc: phone === null ? null : enc(phone),
+            phoneHash: phone === null ? null : phoneLookupHash(phone),
+            emailEnc: email === null ? null : enc(email),
+            emailHash: email === null ? null : emailLookupHash(email),
+            phoneVerifiedAt: phone === null ? null : verifiedAt(input.phoneVerified),
+            emailVerifiedAt: email === null ? null : verifiedAt(input.emailVerified),
+            createdBy: input.actor,
+            updatedBy: input.actor,
+          })
+          .returning({ id: contact.id });
+        if (!c) throw new Error('contact insert returned no row');
+        contactId = c.id;
+      }
+      await tx.insert(users).values({
+        ...input.account,
+        id: input.id,
+        accountType: input.accountType,
+        contactId,
+        nameEnc: input.name === null ? null : enc(input.name),
+        createdBy: input.actor,
+        updatedBy: input.actor,
+      });
+      await tx.insert(user_identities).values({
+        provider: IDP_PROVIDER,
+        subject: input.subject,
+        userId: input.id,
+        createdBy: input.actor,
+      });
+    });
+  } catch (err) {
+    if (isIdentityConflict(err)) {
+      return { ok: false, code: 'IDENTITY_CONFLICT', message: 'That phone, email or sign-in already belongs to an account.' };
+    }
+    throw err;
+  }
+  return { ok: true, id: input.id };
+}
+
+type ContactPatch = Partial<Pick<ContactDetails, 'name' | 'email' | 'phone' | 'emailVerified' | 'phoneVerified'>>;
+
+export async function updateContact(
+  accountId: string,
+  patch: ContactPatch,
+  actor: string,
+  exec: DbOrTx = db,
+): Promise<{ ok: true } | ConflictResult> {
+  try {
+    await exec.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ contactId: users.contactId, c: contact })
+        .from(users)
+        .leftJoin(contact, eq(contact.id, users.contactId))
+        .where(eq(users.id, accountId))
+        .limit(1);
+      if (!row) return;
+
+      if (patch.name !== undefined) {
+        await tx
+          .update(users)
+          .set({
+            nameEnc: patch.name === null ? null : enc(patch.name),
+            updatedAt: sql`now()`,
+            updatedBy: actor,
+            version: sql`${users.version} + 1`,
+          })
+          .where(eq(users.id, accountId));
+      }
+
+      // A service account has no contact row, so contact fields do not apply.
+      if (!row.c) return;
+      const current = row.c;
+      const set: Partial<typeof contact.$inferInsert> = {};
+
+      if (patch.email !== undefined) {
+        const next = patch.email === null || patch.email.trim() === '' ? null : patch.email.trim();
+        const nextHash = next === null ? null : emailLookupHash(next);
+        if (nextHash !== current.emailHash) {
+          set.emailEnc = next === null ? null : enc(next);
+          set.emailHash = nextHash;
+          set.emailVerifiedAt = null;
+        }
+      }
+      // A phone that does not normalise leaves the stored phone unchanged.
+      const phone = patch.phone === undefined || patch.phone === null ? null : normalizeE164Phone(patch.phone);
+      if (patch.phone === null) {
+        set.phoneEnc = null;
+        set.phoneHash = null;
+        set.phoneVerifiedAt = null;
+      } else if (phone !== null) {
+        const nextHash = phoneLookupHash(phone);
+        if (nextHash !== current.phoneHash) {
+          set.phoneEnc = enc(phone);
+          set.phoneHash = nextHash;
+          set.phoneVerifiedAt = null;
+        }
+      }
+
+      const hasValue = (kind: 'email' | 'phone') =>
+        (kind === 'email' ? set.emailHash ?? current.emailHash : set.phoneHash ?? current.phoneHash) != null;
+      if (patch.emailVerified !== undefined && hasValue('email')) {
+        const when = set.emailVerifiedAt === undefined ? current.emailVerifiedAt : set.emailVerifiedAt;
+        set.emailVerifiedAt = patch.emailVerified ? (when ?? new Date()) : null;
+      }
+      if (patch.phoneVerified !== undefined && hasValue('phone')) {
+        const when = set.phoneVerifiedAt === undefined ? current.phoneVerifiedAt : set.phoneVerifiedAt;
+        set.phoneVerifiedAt = patch.phoneVerified ? (when ?? new Date()) : null;
+      }
+
+      if (Object.keys(set).length === 0) return;
+      await tx
+        .update(contact)
+        .set({ ...set, updatedAt: sql`now()`, updatedBy: actor, version: sql`${contact.version} + 1` })
+        .where(eq(contact.id, current.id));
+    });
+  } catch (err) {
+    if (isIdentityConflict(err)) {
+      return { ok: false, code: 'IDENTITY_CONFLICT', message: 'That phone or email already belongs to another account.' };
+    }
+    throw err;
+  }
+  return { ok: true };
+}
+
+export async function updateAccount(
+  accountId: string,
+  patch: NewAccount['account'],
+  actor: string,
+  exec: DbOrTx = db,
+): Promise<void> {
+  await exec
+    .update(users)
+    .set({ ...patch, updatedAt: sql`now()`, updatedBy: actor, version: sql`${users.version} + 1` })
+    .where(eq(users.id, accountId));
+}

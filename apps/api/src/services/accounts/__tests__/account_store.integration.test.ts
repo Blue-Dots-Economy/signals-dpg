@@ -1,0 +1,130 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { eq, inArray } from 'drizzle-orm';
+import { db } from '@api/db/postgres/drizzle_config';
+import { contact, user_identities, users } from '@api/db/postgres/schema';
+import { uuidv7 } from '@api/db/postgres/uuidv7';
+import {
+  createAccount,
+  findAccountByEmail,
+  findAccountByPhone,
+  findAccountBySubject,
+  readContact,
+  updateContact,
+  type NewAccount,
+} from '../account_store';
+
+const tag = `as${Date.now()}`;
+let n = 0;
+const createdIds: string[] = [];
+
+// Distinct valid E.164 numbers per call, so runs never collide.
+const freshPhone = () => `+9199${String(Date.now() % 100000).padStart(5, '0')}${String(n++).padStart(3, '0')}`;
+
+const input = (over: Partial<NewAccount> = {}): NewAccount => ({
+  id: uuidv7(),
+  accountType: 'participant',
+  subject: `${tag}-sub-${n++}`,
+  name: 'Asha Rao',
+  email: null,
+  emailVerified: false,
+  phone: freshPhone(),
+  phoneVerified: false,
+  actor: 'service:test',
+  ...over,
+});
+
+const make = async (over: Partial<NewAccount> = {}) => {
+  const i = input(over);
+  const r = await createAccount(i);
+  if (!r.ok) throw new Error(`create failed: ${r.code}`);
+  createdIds.push(r.id);
+  return i;
+};
+
+afterAll(async () => {
+  if (!createdIds.length) return;
+  const rows = await db.select({ c: users.contactId }).from(users).where(inArray(users.id, createdIds));
+  await db.delete(users).where(inArray(users.id, createdIds));
+  const cids = rows.flatMap((r) => (r.c ? [r.c] : []));
+  if (cids.length) await db.delete(contact).where(inArray(contact.id, cids));
+});
+
+describe('account store (integration)', () => {
+  it('creates a participant with contact and identity and finds it by subject, phone and email', async () => {
+    const email = `${tag}a@b.org`;
+    const i = await make({ phone: '+919876543210', email });
+    const bySubject = await findAccountBySubject(i.subject);
+    expect(bySubject?.id).toBe(i.id);
+    expect(bySubject?.contactId).not.toBeNull();
+    expect((await findAccountByPhone('+91 98765 43210'))?.id).toBe(i.id);
+    expect((await findAccountByEmail(`  ${email.toUpperCase()}`))?.id).toBe(i.id);
+  });
+
+  it('reads decrypted contact details', async () => {
+    const email = `${tag}r@b.org`;
+    const i = await make({ email, emailVerified: true });
+    const c = await readContact(i.id);
+    expect(c).toEqual({
+      name: 'Asha Rao',
+      email,
+      phone: i.phone,
+      emailVerified: true,
+      phoneVerified: false,
+    });
+  });
+
+  it('returns all-null contact details for a service account', async () => {
+    const i = await make({ accountType: 'service', phone: null, name: null });
+    expect(await readContact(i.id)).toEqual({
+      name: null,
+      email: null,
+      phone: null,
+      emailVerified: false,
+      phoneVerified: false,
+    });
+  });
+
+  it('returns null name when none is stored', async () => {
+    const i = await make({ name: null });
+    expect((await readContact(i.id))?.name).toBeNull();
+    expect(await readContact(uuidv7())).toBeNull();
+  });
+
+  it('refuses a second account on the same phone with IDENTITY_CONFLICT and writes nothing', async () => {
+    const first = await make();
+    const second = input({ phone: first.phone });
+    const r = await createAccount(second);
+    expect(r).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+    expect(await findAccountBySubject(second.subject)).toBeNull();
+    const rows = await db.select().from(users).where(eq(users.id, second.id));
+    expect(rows).toHaveLength(0);
+    const ids = await db.select().from(user_identities).where(eq(user_identities.subject, second.subject));
+    expect(ids).toHaveLength(0);
+  });
+
+  it('refuses a participant with no phone or email with CONTACT_REQUIRED', async () => {
+    const i = input({ phone: null, email: null });
+    expect(await createAccount(i)).toMatchObject({ ok: false, code: 'CONTACT_REQUIRED' });
+    expect(await findAccountBySubject(i.subject)).toBeNull();
+  });
+
+  it('updateContact changes the email, re-hashes it and clears email_verified_at', async () => {
+    const oldEmail = `${tag}o@b.org`;
+    const newEmail = `${tag}n@b.org`;
+    const i = await make({ email: oldEmail, emailVerified: true });
+    const before = (await db.select().from(users).where(eq(users.id, i.id)))[0];
+    expect(await updateContact(i.id, { email: newEmail }, 'service:test')).toEqual({ ok: true });
+    expect((await findAccountByEmail(newEmail))?.id).toBe(i.id);
+    expect(await findAccountByEmail(oldEmail)).toBeNull();
+    const c = await readContact(i.id);
+    expect(c?.email).toBe(newEmail);
+    expect(c?.emailVerified).toBe(false);
+    const [row] = await db.select().from(contact).where(eq(contact.id, before?.contactId ?? ''));
+    expect(row?.emailVerifiedAt).toBeNull();
+    expect(row?.version).toBe(2);
+  });
+
+  it("findAccountByPhone returns null for 'not a phone'", async () => {
+    expect(await findAccountByPhone('not a phone')).toBeNull();
+  });
+});
