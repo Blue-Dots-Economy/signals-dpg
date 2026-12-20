@@ -13,6 +13,23 @@ vi.mock('@/middleware/acting_org', () => ({
 }));
 vi.mock('@/services/items/move_custodian', () => ({ moveCustodian: vi.fn() }));
 vi.mock('@/utils/publish_item_event', () => ({ publishItemEvent: vi.fn(async () => undefined) }));
+// The authenticated service principal (token client id, or the verified key
+// owner's service org slug); the test header stands in for it.
+vi.mock('@/utils/service_principal', () => ({
+  resolveServicePrincipal: vi.fn(async (req: FastifyRequest) => {
+    const p = req.headers['x-test-principal'];
+    return typeof p === 'string' ? p : null;
+  }),
+}));
+const allowlist = vi.hoisted(() => ({ ids: ['aggregator-dpg'] }));
+vi.mock('@/config', () => ({
+  authConfig: {
+    get custodian_move_client_ids() {
+      return allowlist.ids;
+    },
+  },
+  apiConfig: { served_domains: [{ network: 'blue_dot', domain: 'seeker' }] },
+}));
 
 const { moveCustodian } = await import('@/services/items/move_custodian');
 const { publishItemEvent } = await import('@/utils/publish_item_event');
@@ -35,19 +52,49 @@ async function buildApp() {
   return app;
 }
 
-const SERVICE = { 'x-api-key': 'k', 'x-test-org-type': 'aggregator' };
+const SERVICE = { 'x-api-key': 'k', 'x-test-org-type': 'aggregator', 'x-test-principal': 'aggregator-dpg' };
 
-const post = async (headers: Record<string, string>) =>
-  (await buildApp()).inject({ method: 'POST', url: '/custodian', headers, payload: BODY });
+const post = async (headers: Record<string, string>, payload: Record<string, string> = BODY) =>
+  (await buildApp()).inject({ method: 'POST', url: '/custodian', headers, payload });
 
 describe('POST /item/custodian', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    allowlist.ids = ['aggregator-dpg'];
+  });
 
   it('403s a signed-in person (no service credential) even when acting for an aggregator', async () => {
     const res = await post({ 'x-test-org-type': 'aggregator' });
     expect(res.statusCode).toBe(403);
     expect(res.headers['content-type']).toContain('application/problem+json');
     expect(res.json()).toMatchObject({ status: 403, code: 'service_caller_required' });
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
+  it('403s any other service key (a participant or the voice bot), even acting for an aggregator', async () => {
+    const res = await post({ 'x-api-key': 'k', 'x-test-org-type': 'aggregator', 'x-test-principal': 'raya-voice-bot' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'service_caller_required', error: 'SERVICE_CALLER_REQUIRED' });
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
+  it('403s an x-api-key header with no verified principal behind it', async () => {
+    const res = await post({ 'x-api-key': 'k', 'x-test-org-type': 'aggregator' });
+    expect(res.statusCode).toBe(403);
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
+  it('refuses every caller when the allowlist is empty (fail closed)', async () => {
+    allowlist.ids = [];
+    const res = await post(SERVICE);
+    expect(res.statusCode).toBe(403);
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
+  it('404s a profile in a network/domain this instance does not serve, without moving', async () => {
+    const res = await post(SERVICE, { ...BODY, item_domain: 'provider' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ code: 'item_not_found', error: 'ITEM_NOT_FOUND' });
     expect(moveCustodian).not.toHaveBeenCalled();
   });
 
@@ -65,7 +112,13 @@ describe('POST /item/custodian', () => {
     vi.mocked(moveCustodian).mockResolvedValue(outcome);
     const res = await post(SERVICE);
     expect(res.statusCode).toBe(status);
-    expect(res.json()).toMatchObject({ status, code, type: expect.stringContaining(code) });
+    expect(res.json()).toMatchObject({
+      status,
+      code,
+      type: expect.stringContaining(code),
+      error: code.toUpperCase(),
+      message: expect.any(String),
+    });
     expect(publishItemEvent).not.toHaveBeenCalled();
   });
 

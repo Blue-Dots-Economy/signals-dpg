@@ -44,6 +44,7 @@ export async function auth_middleware(
     }
 
     const keyUserId = verified.userId;
+    request.api_key_user_id = keyUserId;
     const owner = await findAccountById(keyUserId);
     // A service owner has no contact row, so its email is ''.
     const details = owner ? await readContact(owner.id) : null;

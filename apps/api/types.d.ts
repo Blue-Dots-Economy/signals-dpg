@@ -59,5 +59,11 @@ declare module 'fastify' {
      * distinction the retired type got wrong.
      */
     service_client_id?: string;
+    /**
+     * The owner account of the `x-api-key` the auth middleware verified. Set
+     * only on that path, so its presence means the key was checked, unlike the
+     * header itself.
+     */
+    api_key_user_id?: string;
   }
 }

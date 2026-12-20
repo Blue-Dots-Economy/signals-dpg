@@ -1,11 +1,13 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { MoveCustodianBody, MoveCustodianResponse, ProblemDetails } from '@dpg/schemas';
+import { MoveCustodianBody, MoveCustodianResponse, ProblemResponse } from '@dpg/schemas';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
+import { authConfig } from '@/config';
 import { acting_org_preHandler } from '@/middleware/acting_org';
 import { moveCustodian } from '@/services/items/move_custodian';
 import { publishItemEvent } from '@/utils/publish_item_event';
-import { isServiceCaller } from '@/utils/service_caller';
+import { isServedDomainBinding } from '@/utils/served_domain_guard';
+import { resolveServicePrincipal } from '@/utils/service_principal';
 import { sendProblem } from '@/utils/problem';
 
 type MoveCustodianRequest = FastifyRequest<{ Body: MoveCustodianBody }>;
@@ -13,10 +15,11 @@ type MoveCustodianRequest = FastifyRequest<{ Body: MoveCustodianBody }>;
 /**
  * POST /api/v1/item/custodian: hands one profile to another custodian org.
  *
- * Only aggregator-dpg calls this, as a service acting for an aggregator org;
- * it decides which org may receive the profile (Signals holds no org tree).
- * Moving to the current custodian is a no-op that answers 200 with
- * `changed: false`, so a retry is safe.
+ * Only the service principals in `CUSTODIAN_MOVE_CLIENT_IDS` (aggregator-dpg)
+ * may call it, acting for an aggregator org. aggregator-dpg decides which org
+ * may receive the profile (it owns the org tree), so the acting org need not be
+ * the current custodian. Moving to the current custodian is a no-op that
+ * answers 200 with `changed: false`, so a retry is safe.
  */
 export const move_custodian: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
@@ -32,10 +35,13 @@ export const move_custodian: FastifyPluginAsyncZod = async (fastify) => {
       body: MoveCustodianBody,
       response: {
         200: MoveCustodianResponse,
-        403: ProblemDetails,
-        404: ProblemDetails,
-        409: ProblemDetails,
-        422: ProblemDetails,
+        400: ProblemResponse,
+        401: ProblemResponse,
+        403: ProblemResponse,
+        404: ProblemResponse,
+        409: ProblemResponse,
+        422: ProblemResponse,
+        500: ProblemResponse,
       },
     },
     handler: moveCustodianHandler,
@@ -43,39 +49,41 @@ export const move_custodian: FastifyPluginAsyncZod = async (fastify) => {
 };
 
 async function moveCustodianHandler(request: MoveCustodianRequest, reply: FastifyReply) {
-  if (!isServiceCaller(request) || request.acting_org?.org_type !== 'aggregator') {
-    return sendProblem(request, reply, {
-      status: 403,
-      code: 'service_caller_required',
-      title: 'Service caller required',
-      detail: 'Only aggregator-dpg, acting for an aggregator org, may move a profile.',
-    });
+  const principal = await resolveServicePrincipal(request);
+  const acting = request.acting_org;
+  if (
+    principal === null ||
+    !authConfig.custodian_move_client_ids.includes(principal) ||
+    acting?.org_type !== 'aggregator'
+  ) {
+    return sendProblem(
+      request,
+      reply,
+      403,
+      'SERVICE_CALLER_REQUIRED',
+      'Only aggregator-dpg, acting for an aggregator org, may move a profile.',
+    );
   }
 
   const body = request.body;
+  if (!isServedDomainBinding(body.item_network, body.item_domain)) {
+    return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this key exists on this instance.');
+  }
+
   const outcome = await moveCustodian(body);
   switch (outcome.kind) {
     case 'not_found':
-      return sendProblem(request, reply, {
-        status: 404,
-        code: 'item_not_found',
-        title: 'Item not found',
-        detail: 'No profile with this key exists on this instance.',
-      });
+      return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this key exists on this instance.');
     case 'retired':
-      return sendProblem(request, reply, {
-        status: 409,
-        code: 'item_retired',
-        title: 'Item retired',
-        detail: 'A retired profile cannot change custodian.',
-      });
+      return sendProblem(request, reply, 409, 'ITEM_RETIRED', 'A retired profile cannot change custodian.');
     case 'unknown_org':
-      return sendProblem(request, reply, {
-        status: 422,
-        code: 'target_org_not_found',
-        title: 'Target org not found',
-        detail: 'to_org_id is not an aggregator org known to this instance.',
-      });
+      return sendProblem(
+        request,
+        reply,
+        422,
+        'TARGET_ORG_NOT_FOUND',
+        'to_org_id is not an aggregator org known to this instance.',
+      );
     case 'unchanged':
       return reply.code(200).send({
         item_id: body.item_id,
@@ -85,7 +93,15 @@ async function moveCustodianHandler(request: MoveCustodianRequest, reply: Fastif
       });
     case 'moved':
       request.log.info(
-        { item_id: body.item_id, from_org_id: outcome.from_org_id, to_org_id: outcome.to_org_id },
+        {
+          actor: principal,
+          acting_org_id: acting.org_id,
+          item_network: body.item_network,
+          item_domain: body.item_domain,
+          item_id: body.item_id,
+          from_org_id: outcome.from_org_id,
+          to_org_id: outcome.to_org_id,
+        },
         'profile custodian moved',
       );
       await publishItemEvent(
