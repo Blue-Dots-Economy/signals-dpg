@@ -4,7 +4,7 @@
     "user": {
       "class": "entity",
       "owner": "signals-dpg",
-      "note": "Split into contact, account, login_identity (#1019)"
+      "note": "Replaced by contact, users, user_identities (#1019)"
     },
     "organization": {
       "class": "reference_copy",
@@ -71,6 +71,21 @@
       "class": "operational",
       "owner": "signals-dpg",
       "note": "Idempotency-Key responses; 24 h, deleted by the next keyed write"
+    },
+    "contact": {
+      "class": "entity",
+      "owner": "signals-dpg",
+      "note": "Contact details, encrypted; one per phone (#1019)"
+    },
+    "users": {
+      "class": "entity",
+      "owner": "signals-dpg",
+      "note": "Accounts; one per contact per type (#1019)"
+    },
+    "user_identities": {
+      "class": "link",
+      "owner": "signals-dpg",
+      "note": "Sign-in identity to account (#1019)"
     }
   },
   "baseline": [

@@ -84,7 +84,10 @@ Check here before adding a table. The planned direction comes from the rebuild d
 
 | Table | Holds | Planned direction |
 |---|---|---|
-| `user` | Account, contact details, onboarding org, consent flags, admin role | Split into contact, account and login identity (signals-dpg#1019) |
+| `user` | Account, contact details, onboarding org, consent flags, admin role | Retire: replaced by `contact`, `users` and `user_identities` once callers move (signals-dpg#1043, #1044) |
+| `contact` | One row per phone number; encrypted phone and email, found by keyed hash | Keep (signals-dpg#1019) |
+| `users` | Accounts, one per contact per type; encrypted name | Keep; ownership columns move with the profile-ownership Story (signals-dpg#1019) |
+| `user_identities` | Sign-in identity (provider, subject) to account | Keep (signals-dpg#1019) |
 | `organization` | Orgs (aggregator, network service) and default-aggregator bindings | Keep as a reference copy of aggregator-dpg's orgs (signals-dpg#1023) |
 | `member` | User–org membership | Retire once membership comes from the token |
 | `apikey` | Service API keys | Retire once services use Keycloak tokens (signals-dpg#1021) |

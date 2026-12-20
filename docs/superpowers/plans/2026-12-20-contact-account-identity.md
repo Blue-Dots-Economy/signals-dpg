@@ -70,7 +70,7 @@
 
 **Files:**
 - Create: `apps/api/db/postgres/schema/contact_account.ts`; modify `schema/index.ts`
-- Create: generated `apps/api/drizzle/0027_*.sql` (`pnpm db:generate:api`) and custom `0028_contact_account_comments.sql`
+- Create: generated `apps/api/drizzle/0026_contact_account.sql` and custom `0027_contact_account_comments.sql`
 - Modify: `apps/api/db/table-classes.json` (`contact` entity, `users` entity, `user_identities` link; `user` note → "Replaced by contact, users, user_identities (#1019)")
 - Modify: `.claude/rules/table-design.md` existing-tables list (add the three rows)
 - Test: `apps/api/src/db/__tests__/contact_account.integration.test.ts`
