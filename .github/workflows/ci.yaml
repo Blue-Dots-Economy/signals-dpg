@@ -199,6 +199,12 @@ jobs:
           psql "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB" \
             -v ON_ERROR_STOP=1 -f apps/api/db/postgres/schema.sql
 
+      - name: Tables follow the table standard
+        # docs/standards/table-standard.md. Fails on any break not in the
+        # baseline of apps/api/db/table-classes.json, including a table with
+        # no class there.
+        run: pnpm --filter api db:check:standard
+
       - name: API integration tests with coverage
         # Separate reportsDirectory so this lcov does not clobber the unit one.
         # continue-on-error for the same reason as the unit run: keep the scan
