@@ -63,6 +63,12 @@ export const AuthSecretsSchema = z.object({
   ACTING_ORG_SOURCE: z
     .enum(['header', 'claim_preferred', 'claim_required'])
     .default('header'),
+  // Comma-separated service principals allowed to move a profile to another
+  // custodian (`POST /api/v1/item/custodian`): a Keycloak service client id, or
+  // for an x-api-key caller the slug of the key owner's service org (the same
+  // `client id == organization.slug` convention). Normally `aggregator-dpg`.
+  // Empty refuses every caller.
+  CUSTODIAN_MOVE_CLIENT_IDS: z.string().default(''),
 });
 
 /**

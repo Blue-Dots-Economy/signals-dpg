@@ -1,3 +1,6 @@
+import { and, eq } from 'drizzle-orm';
+import { db } from '@api/db/postgres/drizzle_config';
+import { items } from '@dpg/database';
 import { findAccountById } from '@/services/accounts/account_store';
 
 export type ActingOrg = {
@@ -30,15 +33,23 @@ export type ResolveErr = {
 
 export type ResolveActingActorResult = ResolveOk | ResolveErr;
 
+/** The profile the action is performed from, by its partition key. */
+export type SourceItemKey = { item_network: string; item_domain: string; item_id: string };
+
 export type ResolveActingActorInput = {
   acting_org: ActingOrg | undefined;
   request_user_id: string;
   acting_as_user_id: string | undefined;
+  source_item: SourceItemKey;
   /**
-   * `{ onboardedByOrgId }` (possibly null, e.g. self-registered) when the user
-   * row exists; `null` when it does not. The two tiers handle them differently.
+   * `null` when the user does not exist. Otherwise `{ custodianOrgId }`: the
+   * custodian of `source_item` when that user owns it, else `null` (no such
+   * profile, someone else's, or a profile without a custodian).
    */
-  lookup_user: (user_id: string) => Promise<{ onboardedByOrgId: string | null } | null>;
+  lookup_target: (
+    user_id: string,
+    source_item: SourceItemKey,
+  ) => Promise<{ custodianOrgId: string | null } | null>;
 };
 
 /**
@@ -46,8 +57,10 @@ export type ResolveActingActorInput = {
  * (docs/superpowers/specs/2026-05-23-action-on-behalf-of-network-service-tier-design.md).
  *
  * Two tiers:
- *   - `aggregator`: scoped to users with `onboarded_by_org_id ===
- *     acting_org.org_id`.
+ *   - `aggregator`: scoped to profiles it is the custodian of: the source
+ *     profile's `custodian_org_id === acting_org.org_id`. The check is per
+ *     profile, so after a custodian move the old org can no longer act from
+ *     that profile while it can still act from the person's other profiles.
  *   - `network_service`: unrestricted; any user in the network.
  *
  * Every other org type is rejected. The voice channel holds a
@@ -56,7 +69,7 @@ export type ResolveActingActorInput = {
 export const resolve_acting_actor = async (
   input: ResolveActingActorInput,
 ): Promise<ResolveActingActorResult> => {
-  const { acting_org, request_user_id, acting_as_user_id, lookup_user } = input;
+  const { acting_org, request_user_id, acting_as_user_id, source_item, lookup_target } = input;
 
   // 1. Self-acted (no acting_org).
   if (!acting_org) {
@@ -86,16 +99,16 @@ export const resolve_acting_actor = async (
   }
 
   // 4. User existence (both tiers).
-  const userInfo = await lookup_user(acting_as_user_id);
-  if (!userInfo) {
+  const target = await lookup_target(acting_as_user_id, source_item);
+  if (!target) {
     return { ok: false, status: 404, error: 'USER_NOT_FOUND' };
   }
 
-  // 5. Aggregator-only: enforce onboarded_by_org_id === acting_org.org_id.
+  // 5. Aggregator-only: the source profile must be in its custody.
   //    network_service skips this check (network-wide scope).
   if (
     acting_org.org_type === 'aggregator' &&
-    userInfo.onboardedByOrgId !== acting_org.org_id
+    target.custodianOrgId !== acting_org.org_id
   ) {
     return { ok: false, status: 403, error: 'NOT_AUTHORIZED_FOR_TARGET' };
   }
@@ -110,13 +123,27 @@ export const resolve_acting_actor = async (
   };
 };
 
-/** The default `lookup_user` for resolving the on-behalf-of target user. */
-export const lookup_user_for_acting = async (
+/** The default `lookup_target` for resolving the on-behalf-of target. */
+export const lookup_target_for_acting = async (
   user_id: string,
-): Promise<{ onboardedByOrgId: string | null } | null> => {
+  source_item: SourceItemKey,
+): Promise<{ custodianOrgId: string | null } | null> => {
+  // Account first: it rejects a malformed id that the uuid `created_by` would not.
   const account = await findAccountById(user_id);
   if (!account) return null;
-  return { onboardedByOrgId: account.onboardedByOrgId };
+  const [profile] = await db
+    .select({ custodianOrgId: items.custodian_org_id })
+    .from(items)
+    .where(
+      and(
+        eq(items.item_network, source_item.item_network),
+        eq(items.item_domain, source_item.item_domain),
+        eq(items.item_id, source_item.item_id),
+        eq(items.created_by, account.id),
+      ),
+    )
+    .limit(1);
+  return { custodianOrgId: profile?.custodianOrgId ?? null };
 };
 
 /** Human-readable messages for each `ResolveErr.error` code. */
@@ -128,7 +155,7 @@ export const action_error_messages: Record<ResolveErr['error'], string> = {
   ACTING_ORG_TYPE_NOT_ALLOWED:
     'only aggregator-type or network_service-type acting orgs may act on behalf of users.',
   NOT_AUTHORIZED_FOR_TARGET:
-    'acting_as_user_id is not a user onboarded by this aggregator.',
+    'source_item is not a profile of acting_as_user_id that this aggregator is the custodian of.',
   USER_NOT_FOUND:
     'acting_as_user_id does not resolve to any user.',
 };

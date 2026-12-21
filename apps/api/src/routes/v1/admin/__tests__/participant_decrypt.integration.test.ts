@@ -21,7 +21,7 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql as rawSql } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { encryptPiiBlob, getPiiKey } from '@dpg/auth';
 import { resolveBindings, generateMinimalItemState, type ResolvedBinding } from '../../__tests__/integration_helpers';
@@ -277,5 +277,172 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
       email: { value: email, source: 'user' },
       phone: { value: phone, source: 'user' },
     });
+  });
+
+  // #1048: access follows the profile's custodian, not the account's onboarding org.
+  it('after a custodian move, decrypt and participant read follow the new custodian', async () => {
+    const { moveCustodian } = await import('@/services/items/move_custodian');
+    const key = { item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_id };
+    const read = (v: typeof agg_a) =>
+      app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/participant?email=${encodeURIComponent(`participant-${ts}@a.test`)}`,
+        headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id },
+      });
+
+    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id })).toMatchObject({ kind: 'moved' });
+    try {
+      const a = (await post(agg_a, { item_ids: [item_id] })).json();
+      expect(a.profiles).toEqual([]);
+      expect(a.skipped).toEqual([item_id]);
+      expect((await post(agg_a, { user_id: participant_user_id })).json().profiles).toEqual([]);
+
+      const b = (await post(agg_b, { item_ids: [item_id] })).json();
+      expect(b.profiles[0].item_state.name).toBe('Velu Murugan');
+      expect((await post(agg_b, { user_id: participant_user_id })).json().profiles).toHaveLength(1);
+
+      // A still onboarded the account, so it sees the person but no longer this profile.
+      const readA = await read(agg_a);
+      expect(readA.statusCode).toBe(200);
+      expect(readA.json().items).toEqual([]);
+      const readB = await read(agg_b);
+      expect(readB.statusCode).toBe(200);
+      expect(readB.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([item_id]);
+    } finally {
+      await moveCustodian({ ...key, to_org_id: agg_a.org_id });
+    }
+  });
+
+  // #1048 I-2: an update of a profile is authorised by that profile's custodian.
+  it('after a custodian move, the new custodian can update the profile and the old org is refused', async () => {
+    const { moveCustodian } = await import('@/services/items/move_custodian');
+    const key = { item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_id };
+    const update = (v: typeof agg_a) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/participant',
+        headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id, 'content-type': 'application/json' },
+        payload: {
+          email: `participant-${ts}@a.test`,
+          name: 'Velu Murugan',
+          channel: 'bulk',
+          network: primary.network,
+          domain: primary.domain,
+          item_type: primary.item_type,
+          item_id,
+        },
+      });
+
+    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id })).toMatchObject({ kind: 'moved' });
+    try {
+      const byB = await update(agg_b);
+      expect(byB.statusCode).toBe(200);
+      expect(byB.json().owned_elsewhere).not.toBe(true);
+      expect(byB.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([item_id]);
+
+      const byA = await update(agg_a);
+      expect(byA.statusCode).toBe(403);
+      expect(byA.json().error).toBe('ITEM_NOT_OWNED_BY_USER');
+    } finally {
+      await moveCustodian({ ...key, to_org_id: agg_a.org_id });
+    }
+  });
+
+  // #1048 N-1: a custodian that did not onboard the account may change the held
+  // profile only, never account-level state (age, user-level consent).
+  describe('custodian that is not the onboarding org', () => {
+    const update = (v: typeof agg_a, extra: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/participant',
+        headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id, 'content-type': 'application/json' },
+        payload: {
+          email: `participant-${ts}@a.test`,
+          name: 'Velu Murugan',
+          channel: 'bulk',
+          network: primary.network,
+          domain: primary.domain,
+          item_type: primary.item_type,
+          item_id,
+          ...extra,
+        },
+      });
+    const key = () => ({ item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_id });
+
+    let otherDraft = '';
+    const consentCount = async () => {
+      const r = await db.execute<{ n: number }>(
+        rawSql`SELECT COUNT(*)::int AS n FROM consent_record WHERE user_id = ${participant_user_id}`,
+      );
+      return r.rows[0]?.n ?? -1;
+    };
+    const statusOf = async (id: string) => {
+      const r = await db.execute<{ s: string }>(rawSql`SELECT lifecycle_status AS s FROM items WHERE item_id = ${id}`);
+      return r.rows[0]?.s;
+    };
+
+    beforeAll(async () => {
+      // Another of the person's profiles, still a draft, held by A.
+      const r = await db.execute<{ item_id: string }>(rawSql`
+        INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, custodian_org_id, lifecycle_status, item_state)
+        VALUES (${primary.network}, ${primary.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${participant_user_id}, ${agg_a.org_id}, 'draft', ${JSON.stringify(generateMinimalItemState(primary.schema))}::jsonb)
+        RETURNING item_id`);
+      otherDraft = r.rows[0]?.item_id ?? '';
+      extra_item_ids.push(otherDraft);
+      const { moveCustodian } = await import('@/services/items/move_custodian');
+      await moveCustodian({ ...key(), to_org_id: agg_b.org_id });
+    });
+
+    afterAll(async () => {
+      const { moveCustodian } = await import('@/services/items/move_custodian');
+      await moveCustodian({ ...key(), to_org_id: agg_a.org_id });
+    });
+
+    it('refuses age with 403, leaving the account and the other drafts unchanged', async () => {
+      const before = (await store.findAccountById(participant_user_id))?.age ?? null;
+      const res = await update(agg_b, { age: 41 });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('ACCOUNT_NOT_OWNED_BY_ORG');
+      expect((await store.findAccountById(participant_user_id))?.age ?? null).toBe(before);
+      expect(await statusOf(otherDraft)).toBe('draft');
+    });
+
+    it('refuses user-level consent with 403 and records nothing', async () => {
+      const before = await consentCount();
+      const res = await update(agg_b, {
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+        ],
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('ACCOUNT_NOT_OWNED_BY_ORG');
+      expect(await consentCount()).toBe(before);
+    });
+
+    it('allows an item-only update of the held profile', async () => {
+      const res = await update(agg_b, { source_id: `src-${ts}` });
+      expect(res.statusCode).toBe(200);
+    });
+  });
+
+  it('the onboarding org may still set age through an update of a profile it holds', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+      payload: {
+        email: `participant-${ts}@a.test`,
+        name: 'Velu Murugan',
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_id,
+        age: 33,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await store.findAccountById(participant_user_id))?.age).toBe(33);
   });
 });

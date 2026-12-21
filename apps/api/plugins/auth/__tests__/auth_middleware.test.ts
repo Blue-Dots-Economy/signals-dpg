@@ -237,6 +237,8 @@ describe('auth_middleware — api-key path', () => {
     });
     // Owner lookup is keyed on the resolved account id.
     expect(lookedUp).toEqual(['u1']);
+    // The verified key's owner, for routes that judge the service principal.
+    expect(request.api_key_user_id).toBe('u1');
   });
 
   it('wins over a cookie presented alongside it — neither later channel is consulted', async () => {
@@ -306,6 +308,7 @@ describe('auth_middleware — api-key path', () => {
     expect(reply.statusCode).toBe(403);
     expect(bodyOf(reply).code).toBe('INVALID_API_KEY');
     expect(request.user).toBeUndefined();
+    expect(request.api_key_user_id).toBeUndefined();
     expect(lookedUp).toHaveLength(0);
     expect(resolveBrowserSession).not.toHaveBeenCalled();
     expect(resolveKeycloakSession).not.toHaveBeenCalled();

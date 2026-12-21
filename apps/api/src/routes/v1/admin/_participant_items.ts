@@ -23,28 +23,72 @@ import { apiConfig } from '@/config';
 export const ITEMS_NEWEST_FIRST = [desc(items.created_at), desc(items.item_id)];
 
 /** Distinct networks this instance serves, derived from `SERVED_DOMAINS`. */
+/**
+ * The custodian an acting org's participant reads are limited to: its own id
+ * for an aggregator, none for `network_service`, which reads every profile.
+ */
+export const custodianScopeFor = (
+  acting_org: { org_id: string; org_type: string } | undefined,
+): string | undefined => (acting_org?.org_type === 'aggregator' ? acting_org.org_id : undefined);
+
 export const servedNetworks = (): string[] => {
   const set = new Set<string>();
   for (const d of apiConfig.served_domains) set.add(d.network);
   return Array.from(set);
 };
 
+/** Whether `org_id` is the custodian of this user's profile `item_id` in a served network. */
+export async function isCustodianOfProfile(user_id: string, item_id: string, org_id: string): Promise<boolean> {
+  const networks = servedNetworks();
+  const [row] = await db
+    .select({ item_id: items.item_id })
+    .from(items)
+    .where(
+      and(
+        eq(items.item_id, item_id),
+        eq(items.created_by, user_id),
+        eq(items.custodian_org_id, org_id),
+        networks.length > 0 ? inArray(items.item_network, networks) : undefined,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** Whether `org_id` is the custodian of at least one of this user's profiles in a served network. */
+export async function holdsAnyProfileOf(user_id: string, org_id: string): Promise<boolean> {
+  const networks = servedNetworks();
+  const [row] = await db
+    .select({ item_id: items.item_id })
+    .from(items)
+    .where(
+      and(
+        eq(items.created_by, user_id),
+        eq(items.custodian_org_id, org_id),
+        networks.length > 0 ? inArray(items.item_network, networks) : undefined,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 /**
  * Every item this user owns in a served network, ordered by
  * {@link ITEMS_NEWEST_FIRST}, with private state merged in and the raw
- * encrypted blob dropped. `statuses` narrows to those lifecycle statuses and
- * `limit` keeps only the newest that many; omitted, every item comes back.
+ * encrypted blob dropped. `statuses` narrows to those lifecycle statuses,
+ * `limit` keeps only the newest that many and `custodianOrgId` keeps only the
+ * profiles that org is the custodian of; omitted, every item comes back.
  */
 export async function readItemsForUser(
   user_id: string,
-  filter: { statuses?: readonly string[]; limit?: number } = {},
+  filter: { statuses?: readonly string[]; limit?: number; custodianOrgId?: string } = {},
 ) {
-  const { statuses, limit } = filter;
+  const { statuses, limit, custodianOrgId } = filter;
   const networks = servedNetworks();
-  const scope =
-    networks.length > 0
-      ? and(eq(items.created_by, user_id), inArray(items.item_network, networks))
-      : eq(items.created_by, user_id);
+  const conditions = [eq(items.created_by, user_id)];
+  if (networks.length > 0) conditions.push(inArray(items.item_network, networks));
+  if (custodianOrgId !== undefined) conditions.push(eq(items.custodian_org_id, custodianOrgId));
+  const scope = conditions.length === 1 ? conditions[0] : and(...conditions);
   const query = db
     .select({
       item_id: items.item_id,

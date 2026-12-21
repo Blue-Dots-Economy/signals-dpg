@@ -24,7 +24,7 @@ import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import {
   resolve_acting_actor,
   action_error_messages,
-  lookup_user_for_acting,
+  lookup_target_for_acting,
 } from './_resolve_acting_actor.js';
 import { runBulk, BulkItemFailure } from '@/utils/bulk_runner';
 import {
@@ -99,7 +99,8 @@ async function buildBulkGuardianGate(
       acting_org: request.acting_org,
       request_user_id: request.user?.id,
       acting_as_user_id: body.acting_as_user_id,
-      lookup_user: lookup_user_for_acting,
+      source_item: body.source_item,
+      lookup_target: lookup_target_for_acting,
     });
     if (!actor.ok) continue;
     gateItems.push({
@@ -158,7 +159,8 @@ async function runPerformActions(
         acting_org: request.acting_org,
         request_user_id: request.user.id,
         acting_as_user_id: body.acting_as_user_id,
-        lookup_user: lookup_user_for_acting,
+        source_item: body.source_item,
+        lookup_target: lookup_target_for_acting,
       });
       if (!actor.ok) {
         throw new BulkItemFailure(actor.error, action_error_messages[actor.error]);

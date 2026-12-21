@@ -66,19 +66,23 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
   auth_middleware: vi.fn(async () => {}),
 }));
 
-// --- state served by the mocked account store for the onboarded_by lookup ---
+// --- state served by the mocked target lookup: the user and the custodian of the source profile ---
 const dbState: {
-  userRows: Array<{ id: string; onboardedByOrgId: string | null }>;
+  userRows: Array<{ id: string; custodianOrgId: string | null }>;
 } = {
   userRows: [],
 };
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
 
-// `resolve_acting_actor` reads the target's `onboarded_by_org_id` through the
-// account store (only when acting_org is an aggregator); this serves `userRows`.
-vi.mock('@/services/accounts/account_store', () => ({
-  findAccountById: vi.fn(async () => dbState.userRows[0] ?? null),
+// `resolve_acting_actor` reads the target user and its source profile's
+// custodian through `lookup_target_for_acting`; this serves `userRows`.
+vi.mock('../_resolve_acting_actor.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../_resolve_acting_actor.js')>()),
+  lookup_target_for_acting: vi.fn(async () => {
+    const row = dbState.userRows[0];
+    return row ? { custodianOrgId: row.custodianOrgId } : null;
+  }),
 }));
 
 // --- mock fetch() so the proxy hop returns a deterministic response ---
@@ -329,7 +333,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
   });
 
   it('accepts a network_service acting_org acting on behalf of a user', async () => {
-    dbState.userRows = [{ id: 'usr_target', onboardedByOrgId: 'org_agg_2' }];
+    dbState.userRows = [{ id: 'usr_target', custodianOrgId: 'org_agg_2' }];
     const app = buildApp({
       org_id: 'org_signals_1',
       org_type: 'network_service',
@@ -352,9 +356,9 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
   });
 
-  it('422 NOT_AUTHORIZED_FOR_TARGET when target onboarded by another aggregator', async () => {
+  it('422 NOT_AUTHORIZED_FOR_TARGET when the source profile is in another aggregator custody', async () => {
     dbState.userRows = [
-      { id: 'usr_other', onboardedByOrgId: 'org_agg_2' },
+      { id: 'usr_other', custodianOrgId: 'org_agg_2' },
     ];
     const app = buildApp({
       org_id: 'org_agg_1',
@@ -396,7 +400,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
 
   it('aggregator happy path: 201, forwards acting_as_user_id as source_item_owner + populates audit', async () => {
     dbState.userRows = [
-      { id: 'usr_agg_owned', onboardedByOrgId: 'org_agg_1' },
+      { id: 'usr_agg_owned', custodianOrgId: 'org_agg_1' },
     ];
     const app = buildApp({
       org_id: 'org_agg_1',
@@ -422,7 +426,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
 
   it('422 SOURCE_ITEM_NOT_OWNED_BY_ACTOR when snapshot.created_by != effective_user_id', async () => {
     dbState.userRows = [
-      { id: 'usr_agg_owned', onboardedByOrgId: 'org_agg_1' },
+      { id: 'usr_agg_owned', custodianOrgId: 'org_agg_1' },
     ];
     // Override the snapshot mock to return a DIFFERENT owner than acting_as_user_id.
     fetchLocalItemSnapshotMock.mockResolvedValue({
@@ -569,7 +573,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
   describe('network_service tier', () => {
     it('network_service on-behalf-of: 201 when acting for any user in the network', async () => {
       dbState.userRows = [
-        { id: 'usr_voice_owned', onboardedByOrgId: 'org_agg_b' },
+        { id: 'usr_voice_owned', custodianOrgId: 'org_agg_b' },
       ];
       fetchLocalItemSnapshotMock.mockResolvedValue({
         created_by: 'usr_voice_owned',
@@ -599,9 +603,9 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
     });
 
-    it('network_service on-behalf-of: 201 for self-registered user (onboarded_by null)', async () => {
+    it('network_service on-behalf-of: 201 for a profile with no custodian', async () => {
       dbState.userRows = [
-        { id: 'usr_self_reg', onboardedByOrgId: null },
+        { id: 'usr_self_reg', custodianOrgId: null },
       ];
       fetchLocalItemSnapshotMock.mockResolvedValue({
         created_by: 'usr_self_reg',
@@ -653,7 +657,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
   // through guardianGateFailure into a per-item error with no relay fetch.
   describe('U18 action channel block (#395)', () => {
     it('on-behalf + minor on a gated domain → per-item MINOR_ACTION_CHANNEL_BLOCKED, no relay fetch', async () => {
-      dbState.userRows = [{ id: 'usr_agg_owned', onboardedByOrgId: 'org_agg_1' }];
+      dbState.userRows = [{ id: 'usr_agg_owned', custodianOrgId: 'org_agg_1' }];
       vi.mocked(guardianActionGate).mockResolvedValueOnce({
         status: 'external_minor_blocked',
         reason: 'minor',
@@ -686,7 +690,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
 
     it('on-behalf + adult → gate resolves not_required, action proceeds (201)', async () => {
-      dbState.userRows = [{ id: 'usr_agg_owned', onboardedByOrgId: 'org_agg_1' }];
+      dbState.userRows = [{ id: 'usr_agg_owned', custodianOrgId: 'org_agg_1' }];
       const app = buildApp({
         org_id: 'org_agg_1',
         org_type: 'aggregator',
@@ -731,7 +735,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
 
     it('external channel + minor ≥2-item bulk → each item MINOR_ACTION_CHANNEL_BLOCKED, batch gate skipped, no OTP (#450/#393)', async () => {
-      dbState.userRows = [{ id: 'usr_agg_owned', onboardedByOrgId: 'org_agg_1' }];
+      dbState.userRows = [{ id: 'usr_agg_owned', custodianOrgId: 'org_agg_1' }];
       // Two items → the per-action gate runs twice (batch pre-pass is skipped on
       // the external channel), each returning external_minor_blocked.
       const blocked = new BulkItemFailure(

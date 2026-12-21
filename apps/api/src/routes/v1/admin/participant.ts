@@ -23,8 +23,9 @@ import {
   type UpsertParticipantRequest as UpsertBody,
 } from '@dpg/schemas';
 import { resolve_upsert_action } from './_resolve_upsert_action.js';
-import { readItemsForUser } from './_participant_items.js';
+import { custodianScopeFor, isCustodianOfProfile, readItemsForUser } from './_participant_items.js';
 import {
+  acceptsUserLevelConsent,
   recordParticipantConsent,
   promoteEligibleDraftsForUser,
 } from '@/services/participant_consent';
@@ -575,13 +576,16 @@ async function ensurePartitionOrFail(
 
 /** The 200 shape every existing-user branch returns. */
 async function existingUserOk(
-  reply: FastifyReply,
+  ctx: ParticipantCtx,
   user_id: string,
   consent_recorded: number,
   blockedByLiveLimit = false,
   namesProfile = true,
 ) {
-  const itemsList = await readItemsForUser(user_id);
+  const { reply } = ctx;
+  const itemsList = await readItemsForUser(user_id, {
+    custodianOrgId: custodianScopeFor(ctx.request.acting_org),
+  });
   return reply.code(200).send({
     user_id,
     user_existed: true,
@@ -756,7 +760,7 @@ async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: Exis
   // pre-commit lets the worker index the row before the promotion is visible.
   await publishItemEvents(promotedDrafts, 'upsert', request.log);
 
-  return existingUserOk(reply, existing.id, consent_recorded, blockedByLiveLimit, false);
+  return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit, false);
 }
 
 /** `update_item`: update the named item, record consent, publish. */
@@ -770,12 +774,14 @@ async function handleUpdateItem(
   let promotedDrafts: ItemEventKey[] = [];
 
   // Runtime ownership check, ahead of updateItemInternal so a mismatch is
-  // 403 ITEM_NOT_OWNED_BY_USER rather than 404. The event key comes from the row,
-  // not the body: body.network / domain / item_type are optional and need not
-  // describe this item.
+  // 403 ITEM_NOT_OWNED_BY_USER rather than 404. An aggregator must also be the
+  // profile's custodian. The event key comes from the row, not the body:
+  // body.network / domain / item_type are optional and need not describe this item.
+  const custodianOrgId = custodianScopeFor(request.acting_org);
   const [ownerRow] = await db
     .select({
       created_by: items.created_by,
+      custodian_org_id: items.custodian_org_id,
       item_network: items.item_network,
       item_domain: items.item_domain,
       item_type: items.item_type,
@@ -783,10 +789,26 @@ async function handleUpdateItem(
     .from(items)
     .where(eq(items.item_id, item_id))
     .limit(1);
-  if (ownerRow?.created_by !== existing.id) {
+  if (
+    ownerRow?.created_by !== existing.id ||
+    (custodianOrgId !== undefined && ownerRow.custodian_org_id !== custodianOrgId)
+  ) {
     return reply.code(403).send({
       error: 'ITEM_NOT_OWNED_BY_USER',
       message: 'item_id does not belong to the resolved user',
+    });
+  }
+  // A custodian that did not onboard the account holds this profile only: the
+  // account's age (which also promotes the person's other drafts) and its
+  // user-level consent stay with the onboarding org.
+  if (
+    custodianOrgId !== undefined &&
+    existing.onboardedByOrgId !== custodianOrgId &&
+    (body.age != null || acceptsUserLevelConsent(body.compliance))
+  ) {
+    return reply.code(403).send({
+      error: 'ACCOUNT_NOT_OWNED_BY_ORG',
+      message: 'age and user-level consent can only be set by the organisation that onboarded this person',
     });
   }
   const namedItem: ItemEventKey = {
@@ -888,7 +910,7 @@ async function handleUpdateItem(
     );
   }
 
-  return existingUserOk(reply, existing.id, consent_recorded, blockedByLiveLimit);
+  return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit);
 }
 
 /** `insert_item`: add another profile to an existing user. */
@@ -968,7 +990,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
     request.log,
   );
 
-  return existingUserOk(reply, existing.id, consent_recorded, blockedByLiveLimit);
+  return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit);
 }
 
 /** `create_new_user`: onboard the account and its first profile together. */
@@ -1056,7 +1078,9 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
 
   notifyAggregatorInit(ctx, result.user_id, network, domain);
 
-  const itemsList = await readItemsForUser(result.user_id);
+  const itemsList = await readItemsForUser(result.user_id, {
+    custodianOrgId: custodianScopeFor(request.acting_org),
+  });
   return reply.code(200).send({
     user_id: result.user_id,
     user_existed: false,
@@ -1089,9 +1113,16 @@ export const participant_handler = async (
 
   const existing = await findExistingUser(email_norm, phone_norm);
 
+  // An aggregator reaches an existing person it onboarded, or, to update one
+  // profile, the person whose named profile it is the custodian of. A new
+  // profile (no item_id) still needs the onboarding org.
+  const acting = request.acting_org;
   const aggregator_owns_user = Boolean(
-    request.acting_org?.org_type === 'aggregator' &&
-    existing?.onboardedByOrgId === request.acting_org?.org_id,
+    acting?.org_type === 'aggregator' &&
+    existing &&
+    (existing.onboardedByOrgId === acting.org_id ||
+      (body.item_id !== undefined &&
+        (await isCustodianOfProfile(existing.id, body.item_id, acting.org_id)))),
   );
 
   // A create is always an insert: item_state with no item_id creates a new

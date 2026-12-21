@@ -530,6 +530,9 @@ export async function createItemInternal(
       item_private_state: encryptedPrivate,
       item_locations: itemLocations,
       created_by: params.created_by,
+      // Read in the insert itself so it sees default-aggregator tagging done
+      // earlier in this transaction.
+      custodian_org_id: sql`(SELECT onboarded_by_org_id FROM users WHERE id = ${params.created_by})`,
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
     })

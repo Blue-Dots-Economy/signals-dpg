@@ -12,7 +12,12 @@ import z, {
   type GetParticipantRequest as GetParticipantQueryType,
   type ParticipantComplianceKey,
 } from '@dpg/schemas';
-import { readItemsForUser, servedNetworks } from './_participant_items.js';
+import {
+  custodianScopeFor,
+  holdsAnyProfileOf,
+  readItemsForUser,
+  servedNetworks,
+} from './_participant_items.js';
 import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { isMinor } from '@/services/minor';
@@ -25,8 +30,9 @@ import { isMinor } from '@/services/minor';
  * via schema refine). Returns user_id and items if found, filtered by org ownership.
  *
  * For network_service: returns user_id + all items if user exists.
- * For aggregator: returns user_id + items only if user was onboarded by this aggregator,
- *                otherwise returns items: [].
+ * For aggregator: returns user_id + the profiles it is the custodian of, when it
+ *                onboarded the account or holds one of its profiles; otherwise
+ *                items: [] and no compliance.
  * For either tier: returns { user_id: null } if user not found.
  *
  * Consent reporting:
@@ -99,14 +105,17 @@ export const participant_read_handler = async (
     });
   }
 
-  // User exists — check ownership rules. An aggregator sees only the users it
-  // onboarded; `network_service` can always read.
+  // User exists — check ownership rules. An aggregator sees the account if it
+  // onboarded it or is the custodian of one of its profiles, and then only the
+  // profiles it is the custodian of; `network_service` reads everything.
+  const custodianOrgId = custodianScopeFor(acting_org);
   const disclose =
-    acting_org.org_type !== 'aggregator' ||
-    existing.onboardedByOrgId === acting_org.org_id;
+    custodianOrgId === undefined ||
+    existing.onboardedByOrgId === custodianOrgId ||
+    (await holdsAnyProfileOf(existing.id, custodianOrgId));
 
   if (!disclose) {
-    // Aggregator that did not onboard this user — no consent disclosure.
+    // An aggregator with no claim on this user — no consent disclosure.
     return reply.code(200).send({
       user_id: existing.id,
       compliance: EMPTY_COMPLIANCE,
@@ -146,6 +155,7 @@ export const participant_read_handler = async (
   const itemsList = await readItemsForUser(existing.id, {
     statuses: request.query.lifecycle_status?.split(','),
     limit: request.query.limit,
+    custodianOrgId,
   });
   const consentedItemIds = await readProfileConsentedItemIds(
     itemsList.map((i) => i.item_id),

@@ -2,7 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import z, { compareCodeUnits } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
-import { item_verification, users, type VerifiedAttribute } from '@api/db/postgres/schema';
+import { item_verification, type VerifiedAttribute } from '@api/db/postgres/schema';
 import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { verificationConfig } from '@/config';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
@@ -98,11 +98,10 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       itemState: items.item_state,
       itemPrivateState: items.item_private_state,
       lifecycle: items.lifecycle_status,
-      onboardedBy: users.onboardedByOrgId,
+      custodian: items.custodian_org_id,
       sourceId: items.source_id,
     })
     .from(items)
-    .innerJoin(users, eq(users.id, items.created_by))
     .where(and(inArray(items.item_network, servedNetworks()), eq(items.item_id, input.itemId)))
     .limit(1);
   if (!item) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
@@ -112,7 +111,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   if (!settings || !verificationConfig.hash_key || !verificationConfig.did_host) {
     return fail(409, 'VERIFICATION_NOT_ENABLED', 'verification is not on for this profile type');
   }
-  if (item.onboardedBy !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
+  if (item.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
 
   const draftFromUpload =
     item.lifecycle === 'draft' && input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.sourceId;

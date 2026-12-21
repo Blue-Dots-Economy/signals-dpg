@@ -98,6 +98,8 @@ export const authConfig = {
   acting_org_claim_enforced: auth.ACTING_ORG_SOURCE !== 'header',
   /** Refuse acting-org routes for a token with no grant at all. */
   acting_org_claim_required: auth.ACTING_ORG_SOURCE === 'claim_required',
+  /** Service principals allowed to move a profile's custodian; empty refuses all. */
+  custodian_move_client_ids: parseKeycloakAcceptedClientIds(auth.CUSTODIAN_MOVE_CLIENT_IDS),
 };
 
 /**

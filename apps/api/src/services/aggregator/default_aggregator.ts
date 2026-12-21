@@ -78,7 +78,10 @@ export async function tagUserWithDefaultAggregator(
   // For an already-owned user the WHERE fails before the subqueries run, so
   // this is cheap enough for every profile create. The EXISTS avoids writing
   // NULL over NULL (a wasted row version) when no default is nominated.
-  const updated = (await exec.execute(sql`
+  // The second CTE gives the account's existing profiles with no custodian the
+  // same org, so a profile created before the tag still gets counted under it.
+  const updated = await exec.execute<{ id: string }>(sql`
+    WITH tagged AS (
     UPDATE users
        SET onboarded_by_org_id = (
              SELECT id FROM organization
@@ -97,9 +100,16 @@ export async function tagUserWithDefaultAggregator(
              SELECT 1 FROM organization
               WHERE default_for_bindings && ARRAY[${binding}]::text[]
                 AND type = 'aggregator')
-    RETURNING id`)) as unknown as { rows?: Array<{ id: string }> };
+    RETURNING id, onboarded_by_org_id),
+    custodian AS (
+      UPDATE items i
+         SET custodian_org_id = t.onboarded_by_org_id
+        FROM tagged t
+       WHERE i.created_by = t.id
+         AND i.custodian_org_id IS NULL)
+    SELECT id FROM tagged`);
 
-  return { tagged: (updated.rows ?? []).length > 0 };
+  return { tagged: updated.rows.length > 0 };
 }
 
 export interface OwnerGateContext {

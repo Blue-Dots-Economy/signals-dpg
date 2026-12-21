@@ -26,10 +26,12 @@ const retired_voice = {
   service_user_id: 'svc_voice',
 };
 
-const lookup_user_factory = (
-  rows: Record<string, { onboardedByOrgId: string | null }>,
+const SOURCE = { item_network: 'net', item_domain: 'dom', item_id: 'item_1' };
+
+const lookup_target_factory = (
+  rows: Record<string, { custodianOrgId: string | null }>,
 ) =>
-  vi.fn(async (uid: string) => rows[uid] ?? null);
+  vi.fn(async (uid: string, _source: typeof SOURCE) => rows[uid] ?? null);
 
 describe('resolve_acting_actor', () => {
   describe('self-acted (no acting_org)', () => {
@@ -38,7 +40,8 @@ describe('resolve_acting_actor', () => {
         acting_org: undefined,
         request_user_id: 'usr_self',
         acting_as_user_id: undefined,
-        lookup_user: lookup_user_factory({}),
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: true,
@@ -52,7 +55,8 @@ describe('resolve_acting_actor', () => {
         acting_org: undefined,
         request_user_id: 'usr_self',
         acting_as_user_id: 'usr_other',
-        lookup_user: lookup_user_factory({}),
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: false,
@@ -74,8 +78,9 @@ describe('resolve_acting_actor', () => {
         acting_org: retired_voice,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_target',
-        lookup_user: lookup_user_factory({
-          usr_target: { onboardedByOrgId: 'org_someone_else' },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_target: { custodianOrgId: 'org_someone_else' },
         }),
       });
       expect(result).toEqual({
@@ -94,8 +99,9 @@ describe('resolve_acting_actor', () => {
         },
         request_user_id: 'svc',
         acting_as_user_id: 'usr_target',
-        lookup_user: lookup_user_factory({
-          usr_target: { onboardedByOrgId: null },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_target: { custodianOrgId: null },
         }),
       });
       expect(result).toEqual({
@@ -110,7 +116,8 @@ describe('resolve_acting_actor', () => {
         acting_org: aggregator,
         request_user_id: 'svc',
         acting_as_user_id: undefined,
-        lookup_user: lookup_user_factory({}),
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: false,
@@ -124,7 +131,8 @@ describe('resolve_acting_actor', () => {
         acting_org: network_service,
         request_user_id: 'svc',
         acting_as_user_id: undefined,
-        lookup_user: lookup_user_factory({}),
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: false,
@@ -140,7 +148,8 @@ describe('resolve_acting_actor', () => {
         acting_org: aggregator,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_missing',
-        lookup_user: lookup_user_factory({}),
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: false,
@@ -154,7 +163,8 @@ describe('resolve_acting_actor', () => {
         acting_org: network_service,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_missing',
-        lookup_user: lookup_user_factory({}),
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: false,
@@ -165,13 +175,14 @@ describe('resolve_acting_actor', () => {
   });
 
   describe('aggregator tier', () => {
-    it('happy path: user onboarded by this aggregator', async () => {
+    it('happy path: source profile in this aggregator custody', async () => {
       const result = await resolve_acting_actor({
         acting_org: aggregator,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_a',
-        lookup_user: lookup_user_factory({
-          usr_a: { onboardedByOrgId: 'org_agg_a' },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_a: { custodianOrgId: 'org_agg_a' },
         }),
       });
       expect(result).toEqual({
@@ -184,13 +195,14 @@ describe('resolve_acting_actor', () => {
       });
     });
 
-    it('403 NOT_AUTHORIZED_FOR_TARGET when user onboarded by another aggregator', async () => {
+    it('403 NOT_AUTHORIZED_FOR_TARGET when the source profile is in another aggregator custody', async () => {
       const result = await resolve_acting_actor({
         acting_org: aggregator,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_other_agg',
-        lookup_user: lookup_user_factory({
-          usr_other_agg: { onboardedByOrgId: 'org_agg_b' },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_other_agg: { custodianOrgId: 'org_agg_b' },
         }),
       });
       expect(result).toEqual({
@@ -200,13 +212,14 @@ describe('resolve_acting_actor', () => {
       });
     });
 
-    it('403 NOT_AUTHORIZED_FOR_TARGET when user is self-registered (onboarded_by null)', async () => {
+    it('403 NOT_AUTHORIZED_FOR_TARGET when the source profile has no custodian (or is not the user one)', async () => {
       const result = await resolve_acting_actor({
         acting_org: aggregator,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_self_reg',
-        lookup_user: lookup_user_factory({
-          usr_self_reg: { onboardedByOrgId: null },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_self_reg: { custodianOrgId: null },
         }),
       });
       expect(result).toEqual({
@@ -223,8 +236,9 @@ describe('resolve_acting_actor', () => {
         acting_org: network_service,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_a',
-        lookup_user: lookup_user_factory({
-          usr_a: { onboardedByOrgId: 'org_agg_a' },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_a: { custodianOrgId: 'org_agg_a' },
         }),
       });
       expect(result).toEqual({
@@ -242,8 +256,9 @@ describe('resolve_acting_actor', () => {
         acting_org: network_service,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_other_agg',
-        lookup_user: lookup_user_factory({
-          usr_other_agg: { onboardedByOrgId: 'org_agg_b' },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_other_agg: { custodianOrgId: 'org_agg_b' },
         }),
       });
       expect(result.ok).toBe(true);
@@ -258,8 +273,9 @@ describe('resolve_acting_actor', () => {
         acting_org: network_service,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_self_reg',
-        lookup_user: lookup_user_factory({
-          usr_self_reg: { onboardedByOrgId: null },
+        source_item: SOURCE,
+        lookup_target: lookup_target_factory({
+          usr_self_reg: { custodianOrgId: null },
         }),
       });
       expect(result.ok).toBe(true);
@@ -271,28 +287,30 @@ describe('resolve_acting_actor', () => {
   });
 
   describe('branch-order safety', () => {
-    it('lookup_user is NOT called when body field is missing', async () => {
-      const spy = lookup_user_factory({});
+    it('lookup_target is NOT called when body field is missing', async () => {
+      const spy = lookup_target_factory({});
       await resolve_acting_actor({
         acting_org: aggregator,
         request_user_id: 'svc',
         acting_as_user_id: undefined,
-        lookup_user: spy,
+        source_item: SOURCE,
+        lookup_target: spy,
       });
       expect(spy).not.toHaveBeenCalled();
     });
 
-    it('lookup_user IS called for network_service when body field is present', async () => {
-      const spy = lookup_user_factory({
-        usr_a: { onboardedByOrgId: null },
+    it('lookup_target IS called for network_service when body field is present', async () => {
+      const spy = lookup_target_factory({
+        usr_a: { custodianOrgId: null },
       });
       await resolve_acting_actor({
         acting_org: network_service,
         request_user_id: 'svc',
         acting_as_user_id: 'usr_a',
-        lookup_user: spy,
+        source_item: SOURCE,
+        lookup_target: spy,
       });
-      expect(spy).toHaveBeenCalledWith('usr_a');
+      expect(spy).toHaveBeenCalledWith('usr_a', SOURCE);
     });
   });
 });

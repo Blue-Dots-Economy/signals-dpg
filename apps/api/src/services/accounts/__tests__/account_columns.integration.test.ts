@@ -118,15 +118,15 @@ describe('account columns on users (integration)', () => {
       await updateAccount(ownerId, { onboardedByOrgId: orgId }, 'service:integration-test');
       await ensureItemPartition(db, primary.network, primary.domain);
       const inserted = await db.execute(sql`
-        INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, lifecycle_status)
-        VALUES (${primary.network}, ${primary.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${ownerId}, 'live')
+        INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, custodian_org_id, lifecycle_status)
+        VALUES (${primary.network}, ${primary.domain}, ${primary.item_type}, 'http://x', 'http://x/schema', ${ownerId}, ${orgId}, 'live')
         RETURNING item_id
       `);
       const itemId = String(inserted.rows[0]?.item_id);
       return { orgId, ownerId, itemId, network: primary.network, domain: primary.domain };
     };
 
-    it('metrics recompute finds an item through its owner account', async () => {
+    it('metrics recompute finds an item through its custodian', async () => {
       const seeded = await seedOwnedItem();
       const result = await recompute_aggregator_domain_metrics(seeded.orgId, seeded.domain);
       expect(result.processed).toBe(1);

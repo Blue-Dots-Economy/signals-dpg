@@ -40,6 +40,7 @@ export const items = pgTable(
     lifecycle_status: text('lifecycle_status').notNull().default('draft'),
     verification_status: text('verification_status').$type<'pending' | 'verified'>().notNull().default('pending'),
     source_id: text('source_id'),
+    custodian_org_id: text('custodian_org_id'),
   },
   (table) => [
     primaryKey({

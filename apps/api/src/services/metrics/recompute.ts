@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
+import type { Tx } from '@/services/db_types';
+import { lockCustody } from './custody_lock.js';
 import { item_metrics } from '../../../db/postgres/schema/metrics.js';
 import { profile_completion_pct } from './profile_completion.js';
 import { compute_actionable_tags } from './actionable_tags.js';
@@ -108,14 +110,27 @@ const buildInteractionEvents = (
 };
 
 /**
- * Recomputes item_metrics for all items owned by users onboarded by the
- * given aggregator within the given domain. Directional: aggregates actions
+ * Recomputes item_metrics for all items whose custodian is the given
+ * aggregator within the given domain. Directional: aggregates actions
  * into initiated (item-as-source) and received (item-as-target) maps, per the
  * tracked-interactions collected from the network config. Per-item status is
  * evaluated against the domain's status_rules using combined (initiated +
  * received) counts.
  */
-export const recompute_aggregator_domain_metrics = async (
+export const recompute_aggregator_domain_metrics = (
+  aggregator_id: string,
+  domain: string,
+): Promise<RecomputeResult> =>
+  // One transaction under the org's custody lock: a custodian move into or out
+  // of this org cannot land between the read of its profiles and the writes,
+  // which would put a moved profile's row back under the old org.
+  db.transaction(async (tx) => {
+    await lockCustody(tx, [aggregator_id], domain);
+    return recomputeLocked(tx, aggregator_id, domain);
+  });
+
+const recomputeLocked = async (
+  tx: Tx,
   aggregator_id: string,
   domain: string,
 ): Promise<RecomputeResult> => {
@@ -123,11 +138,10 @@ export const recompute_aggregator_domain_metrics = async (
   const now = new Date();
 
   // One-row sample: all items of an (aggregator, domain) share a network.
-  const sample = await db.execute<{ item_network: string }>(sql`
+  const sample = await tx.execute<{ item_network: string }>(sql`
     SELECT i.item_network
     FROM items i
-    JOIN users u ON u.id = i.created_by
-    WHERE u.onboarded_by_org_id = ${aggregator_id}
+    WHERE i.custodian_org_id = ${aggregator_id}
       AND i.item_domain = ${domain}
     LIMIT 1
   `);
@@ -230,7 +244,7 @@ export const recompute_aggregator_domain_metrics = async (
     sql`, `,
   );
 
-  const result = await db.execute<AggregatedRow>(sql`
+  const result = await tx.execute<AggregatedRow>(sql`
     ${actionCountsCte}
     SELECT
       i.item_id            AS item_id,
@@ -239,7 +253,7 @@ export const recompute_aggregator_domain_metrics = async (
       i.item_type          AS item_type,
       i.lifecycle_status   AS lifecycle_status,
       i.created_by         AS owner_user_id,
-      u.onboarded_by_org_id AS onboarded_by_org_id,
+      i.custodian_org_id   AS onboarded_by_org_id,
       u.onboarded_via      AS onboarded_via,
       i.item_state         AS item_state,
       i.created_at         AS profile_created_at,
@@ -249,7 +263,7 @@ export const recompute_aggregator_domain_metrics = async (
     FROM items i
     JOIN users u ON u.id = i.created_by
     LEFT JOIN action_counts ac ON ac.item_id = i.item_id
-    WHERE u.onboarded_by_org_id = ${aggregator_id}
+    WHERE i.custodian_org_id = ${aggregator_id}
       AND i.item_domain = ${domain};
   `);
   const rows: AggregatedRow[] = Array.isArray(result)
@@ -343,13 +357,13 @@ export const recompute_aggregator_domain_metrics = async (
     });
 
     if (buffer.length >= BATCH_SIZE) {
-      await flush(buffer);
+      await flush(tx, buffer);
       processed += buffer.length;
       buffer = [];
     }
   }
   if (buffer.length > 0) {
-    await flush(buffer);
+    await flush(tx, buffer);
     processed += buffer.length;
   }
 
@@ -357,9 +371,10 @@ export const recompute_aggregator_domain_metrics = async (
 };
 
 const flush = async (
+  tx: Tx,
   rows: Array<typeof item_metrics.$inferInsert>,
 ): Promise<void> => {
-  await db
+  await tx
     .insert(item_metrics)
     .values(rows)
     .onConflictDoUpdate({

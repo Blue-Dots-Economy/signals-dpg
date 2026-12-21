@@ -12,6 +12,7 @@ export const CAPABILITIES = [
   'profiles.view_pii',
   'profiles.export',
   'profiles.verify',
+  'profiles.move',
   'network.administer',
 ] as const;
 

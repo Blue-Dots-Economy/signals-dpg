@@ -31,6 +31,7 @@ export const item_metrics = pgTable('item_metrics', {
   ownerUserId: uuid('owner_user_id')
     .notNull()
     .references(() => users.id),
+  // The profile's custodian (`items.custodian_org_id`), not the account's onboarding org.
   onboardedByOrgId: text('onboarded_by_org_id').references(() => organization.id),
   onboardedVia: text('onboarded_via'),
 

@@ -9,6 +9,6 @@ import type { db } from '@api/db/postgres/drizzle_config';
  * a runtime graph, so standalone ops scripts (own pool, no API env validation)
  * can import anything that uses it.
  */
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type DbOrTx = typeof db | Tx;
