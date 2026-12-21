@@ -31,11 +31,12 @@ export function hashApiKey(raw: string): string {
 }
 
 export type ApiKeyVerification =
-  | { valid: true; userId: string | null }
+  | { valid: true; userId: string }
   | { valid: false };
 
 /**
- * Resolves a raw `x-api-key` to its owning user id.
+ * Resolves a raw `x-api-key` to its owning account id. A key with no account
+ * (`user_id` NULL) is invalid: an org id in `reference_id` is not a caller.
  *
  * Returns a flat `valid` verdict rather than throwing: the middleware's
  * contract is `403 INVALID_API_KEY` for every rejection reason, and collapsing
@@ -51,7 +52,6 @@ export async function verifyApiKey(
   const [row] = await executor
     .select({
       userId: apikeyTable.userId,
-      referenceId: apikeyTable.referenceId,
       remaining: apikeyTable.remaining,
       expiresAt: apikeyTable.expiresAt,
     })
@@ -61,7 +61,7 @@ export async function verifyApiKey(
     .where(and(eq(apikeyTable.key, hashed), eq(apikeyTable.enabled, true)))
     .limit(1);
 
-  if (!row) return { valid: false };
+  if (!row?.userId) return { valid: false };
 
   // NULL expiry means "never expires" — the shape every seeded service key has.
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
@@ -73,5 +73,5 @@ export async function verifyApiKey(
     return { valid: false };
   }
 
-  return { valid: true, userId: row.userId ?? row.referenceId ?? null };
+  return { valid: true, userId: row.userId };
 }

@@ -101,7 +101,7 @@ vi.mock('@/utils/action_event_runtime', async () => {
     // seeker vs target provider — a real cross-owner action).
     fetchLocalItemSnapshot: vi.fn(async (_db: unknown, item: { item_id: string }) => ({
       created_by:
-        item.item_id === '11111111-1111-4111-8111-111111111111' ? 'usr_seeker' : 'usr_provider',
+        item.item_id === '11111111-1111-4111-8111-111111111111' ? '5ee6e000-0000-4000-8000-000000000001' : '9a0f1de0-0000-4000-8000-000000000002',
       item_id: item.item_id,
       item_locations: [],
       lifecycle_status: 'live',
@@ -191,7 +191,7 @@ const VALID_BODY = {
     item_id: '22222222-2222-4222-8222-222222222222',
     item_instance_url: BASE_URL,
   },
-  source_item_owner: 'usr_seeker',
+  source_item_owner: '5ee6e000-0000-4000-8000-000000000001',
   requirements_snapshot: {},
 };
 

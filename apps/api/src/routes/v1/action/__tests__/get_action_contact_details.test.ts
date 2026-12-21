@@ -350,6 +350,26 @@ describe('GET /:action_id/contact-details', () => {
     });
   });
 
+  it('skips the audit row (never an empty owner) when the revealed item has no owner', async () => {
+    app = buildApp({ id: SOURCE_OWNER });
+    state.action = buildAction({ target_item_owner: null });
+    state.fetchedItems = [buildItem(TARGET_ITEM_ID, '')];
+    const res = await app.inject({ method: 'GET', url: `/${ACTION_ID}/contact-details` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().revealed).toBe(true);
+    expect(auditInsertMock).not.toHaveBeenCalled();
+  });
+
+  it('writes the audit row with the owner from the action', async () => {
+    app = buildApp({ id: SOURCE_OWNER });
+    state.action = buildAction();
+    state.fetchedItems = [buildItem(TARGET_ITEM_ID, TARGET_OWNER)];
+    await app.inject({ method: 'GET', url: `/${ACTION_ID}/contact-details` });
+    expect(state.auditInserts).toEqual([
+      expect.objectContaining({ revealedItemOwner: TARGET_OWNER, viewerUserId: SOURCE_OWNER }),
+    ]);
+  });
+
   it('audit insert failure does not block the 200', async () => {
     app = buildApp({ id: SOURCE_OWNER });
     state.action = buildAction();

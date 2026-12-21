@@ -1,15 +1,18 @@
-import { pgTable, text, boolean, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, boolean, timestamp, index, uuid } from 'drizzle-orm/pg-core';
+import { users } from './contact_account.js';
 
 /**
  * U18 guardian-consent record, one row per ward, keyed on the ward's user_id.
- * The ward's age lives on `user.age`; `is_minor` is derived at read time
+ * The ward's age lives on `users.age`; `is_minor` is derived at read time
  * (services/minor.ts). The guardian name/contact columns hold PII encrypted at
  * the write path (`minor_guardian_repo.ts`). Guardian approvals and the ward
  * attestation live in `consent_record`.
  */
 export const minor_guardian = pgTable('minor_guardian', {
-  userId: text('user_id').primaryKey(),
-  // Age lives on `user.age`; is_minor derives from it.
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id),
+  // Age lives on `users.age`; is_minor derives from it.
   guardianName: text('guardian_name'),
   // The OTP channel actually used (phone preferred when both are given).
   guardianContact: text('guardian_contact'),

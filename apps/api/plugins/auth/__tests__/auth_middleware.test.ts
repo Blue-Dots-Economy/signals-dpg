@@ -260,22 +260,6 @@ describe('auth_middleware — api-key path', () => {
 
 
 
-  it('falls back to key.referenceId when userId is absent', async () => {
-    verifyApiKey.mockResolvedValue({ valid: true, userId: 'ref-9' });
-    rowQueue.push([{ id: 'ref-9', email: 'r@b.com', name: 'Ref', role: null }]);
-    const request = makeRequest({ headers: { 'x-api-key': 'k-live' } });
-
-    await run(auth_middleware, request);
-
-    expect(lookedUp).toEqual(['ref-9']);
-    expect(request.user).toEqual({
-      id: 'ref-9',
-      email: 'r@b.com',
-      name: 'Ref',
-      role: null,
-    });
-  });
-
   it('normalises a null owner email to an empty string', async () => {
     verifyApiKey.mockResolvedValue({ valid: true, userId: 'u1' });
     rowQueue.push([{ id: 'u1', email: null, name: 'Ada', role: 'user' }]);
@@ -312,16 +296,19 @@ describe('auth_middleware — api-key path', () => {
     expect(request.user).toEqual({ id: 'ghost' });
   });
 
-  it('leaves request.user unset when the key has no owner id at all', async () => {
-    verifyApiKey.mockResolvedValue({ valid: true, userId: null });
-    const request = makeRequest({ headers: { 'x-api-key': 'k-live' } });
+  it('a key with no account gets the unknown-key 403 and no caller lookup runs', async () => {
+    // verifyApiKey answers { valid: false } for a NULL user_id (verify_api_key.test.ts).
+    verifyApiKey.mockResolvedValue({ valid: false });
+    const request = makeRequest({ headers: { 'x-api-key': 'k-org-only' } });
 
     const reply = await run(auth_middleware, request);
 
-    expect(reply.sendCount).toBe(0);
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).code).toBe('INVALID_API_KEY');
     expect(request.user).toBeUndefined();
-    // No owner lookup is attempted without an id.
     expect(lookedUp).toHaveLength(0);
+    expect(resolveBrowserSession).not.toHaveBeenCalled();
+    expect(resolveKeycloakSession).not.toHaveBeenCalled();
   });
 
 

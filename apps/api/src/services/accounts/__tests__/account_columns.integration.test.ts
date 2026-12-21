@@ -26,6 +26,11 @@ const account = async (): Promise<string> => {
 };
 
 afterAll(async () => {
+  // Owned items block the account delete (foreign key), so they go first.
+  for (const id of accountIds) {
+    await db.execute(sql`DELETE FROM item_metrics WHERE owner_user_id = ${id}`);
+    await db.execute(sql`DELETE FROM items WHERE created_by = ${id}`);
+  }
   await Promise.all(accountIds.map((id) => deleteAccount(id)));
   for (const id of orgIds) await db.delete(organization).where(eq(organization.id, id));
 });

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS items (
   item_private_state TEXT NOT NULL DEFAULT '',
 
   item_locations JSONB NOT NULL DEFAULT '[]'::jsonb,
-  created_by TEXT NOT NULL,
+  created_by UUID NOT NULL CONSTRAINT items_created_by_users_id_fk REFERENCES users (id),
 
   lifecycle_status TEXT NOT NULL DEFAULT 'draft',
 

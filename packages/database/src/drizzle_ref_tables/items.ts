@@ -29,7 +29,7 @@ export const items = pgTable(
       .$type<Array<{ lat: number; lng: number; label?: string }>>()
       .notNull()
       .default(sql`'[]'::jsonb`),
-    created_by: text('created_by').notNull(),
+    created_by: uuid('created_by').notNull(),
 
     created_at: timestamp('created_at')
       .$defaultFn(() => /* @__PURE__ */ new Date())

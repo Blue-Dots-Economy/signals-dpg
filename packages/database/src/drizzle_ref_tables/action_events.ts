@@ -28,7 +28,7 @@ export const action_events = pgTable(
     source_item_type: text('source_item_type').notNull(),
     source_item_id: uuid('source_item_id').notNull(),
     source_item_instance_url: text('source_item_instance_url').notNull(),
-    source_item_owner: text('source_item_owner'),
+    source_item_owner: uuid('source_item_owner'),
     source_item_locations: jsonb('source_item_locations')
       .$type<Array<{ lat: number; lng: number; label?: string }>>()
       .notNull()
@@ -39,7 +39,7 @@ export const action_events = pgTable(
     target_item_type: text('target_item_type').notNull(),
     target_item_id: uuid('target_item_id').notNull(),
     target_item_instance_url: text('target_item_instance_url').notNull(),
-    target_item_owner: text('target_item_owner'),
+    target_item_owner: uuid('target_item_owner'),
     target_item_locations: jsonb('target_item_locations')
       .$type<Array<{ lat: number; lng: number; label?: string }>>()
       .notNull()

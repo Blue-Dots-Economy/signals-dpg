@@ -10,6 +10,7 @@ import z, { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { contact, user_identities, users } from '@api/db/postgres/schema';
 import type { DbOrTx } from '@/services/db_types';
+import { isAccountId } from '@/utils/account_id';
 
 export type AccountRow = typeof users.$inferSelect;
 
@@ -97,7 +98,6 @@ export async function findAccountBySubject(subject: string, exec: DbOrTx = db): 
   return row?.account ?? null;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Any account type, by primary key: the ids `member` and `apikey` hold. An id
@@ -105,7 +105,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * error on the uuid column.
  */
 export async function findAccountById(accountId: string, exec: DbOrTx = db): Promise<AccountRow | null> {
-  if (!UUID_RE.test(accountId)) return null;
+  if (!isAccountId(accountId)) return null;
   const [row] = await exec.select().from(users).where(eq(users.id, accountId)).limit(1);
   return row ?? null;
 }
@@ -143,14 +143,14 @@ export async function readContact(accountId: string, exec: DbOrTx = db): Promise
 
 /** Accounts by primary key in one query; ids that are not UUIDs or name no account are left out. */
 export async function findAccountsByIds(accountIds: string[], exec: DbOrTx = db): Promise<AccountRow[]> {
-  const ids = [...new Set(accountIds.filter((id) => UUID_RE.test(id)))];
+  const ids = [...new Set(accountIds.filter((id) => isAccountId(id)))];
   if (ids.length === 0) return [];
   return exec.select().from(users).where(inArray(users.id, ids));
 }
 
 /** {@link readContact} for many accounts in one query, keyed by account id. */
 export async function readContacts(accountIds: string[], exec: DbOrTx = db): Promise<Map<string, ContactDetails>> {
-  const ids = [...new Set(accountIds.filter((id) => UUID_RE.test(id)))];
+  const ids = [...new Set(accountIds.filter((id) => isAccountId(id)))];
   if (ids.length === 0) return new Map();
   const rows = await exec
     .select({ id: users.id, nameEnc: users.nameEnc, c: contact })
@@ -165,7 +165,7 @@ export async function readContacts(accountIds: string[], exec: DbOrTx = db): Pro
  * deleted too unless another account still uses it.
  */
 export async function deleteAccount(accountId: string, exec: DbOrTx = db): Promise<void> {
-  if (!UUID_RE.test(accountId)) return;
+  if (!isAccountId(accountId)) return;
   await exec.transaction(async (tx) => {
     const [gone] = await tx.delete(users).where(eq(users.id, accountId)).returning({ contactId: users.contactId });
     const contactId = gone?.contactId;

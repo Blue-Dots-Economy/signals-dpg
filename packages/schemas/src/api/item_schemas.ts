@@ -9,7 +9,10 @@ const ItemLocationPoint = z.object({
 });
 export const ItemLocationsArray = z.array(ItemLocationPoint);
 
-export const ItemSelectSchema = createSelectSchema(items);
+// Account ids stay plain strings in the API contract, as before the column became uuid.
+const itemAccountColumns = { created_by: z.string() };
+
+export const ItemSelectSchema = createSelectSchema(items, itemAccountColumns);
 export const ItemResponseSchema = ItemSelectSchema.omit({
   item_private_state: true,
   source_id: true,
@@ -20,7 +23,7 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   verification_status: z.enum(['pending', 'verified']).optional(),
   item_locations: ItemLocationsArray,
 });
-export const ItemInsertSchema = createInsertSchema(items);
+export const ItemInsertSchema = createInsertSchema(items, itemAccountColumns);
 // Item shape in a match-score request. Coordinates are flat scalars that the UI
 // derives from item_locations[0] (apps/ui/src/lib/match-score-api.ts).
 export const ItemSnapshotSchema = ItemResponseSchema.omit({

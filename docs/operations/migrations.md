@@ -15,8 +15,9 @@ deploy runner:
    `pii_reveal_audit.ts`, `consent_record.ts`; re-exported from `index.ts`).
    `apps/api/drizzle.config.ts` points `out` at `./drizzle`, `schema` at
    `./db/postgres/schema`. Tables: `apikey`, `organization`, `member`
-   (survivors of better-auth, as is the old `user` table, which nothing reads; `account`, `verification`,
-   `invitation`, `team` and `team_member` were dropped by `0018`, #517) plus
+   (survivors of better-auth; `account`, `verification`,
+   `invitation`, `team` and `team_member` were dropped by `0018`, #517, and the old `user`
+   table by `0033`, #1044) plus
    `item_metrics`, `pii_reveal_audit`, `consent_record`, and `contact`,
    `users`, `user_identities` (`contact_account.ts`).
    Migrations are **generated and committed** under `apps/api/drizzle/`
@@ -31,7 +32,7 @@ deploy runner:
      created by common-services, locally by the dev superuser.
    - `core/create_items.sql` — the LIST-partitioned `items` table + the
      `item_search` table (`vector(1024)` embedding, `geography` geo, HNSW/GiST
-     indexes) + the `items_created_by_fk` FK to the Drizzle-owned `users` table (migration 0030 drops the old FK; #1044 restores it).
+     indexes) + the `items_created_by_fk` FK to the Drizzle-owned `users` table (added by `0032`).
    - `core/create_actions_events.sql` — the partitioned `item_actions` /
      `action_events` tables.
    - `migrations/NNNN_*.sql` — ordered version migrations (ALTER/backfill for
@@ -185,6 +186,29 @@ Plans 2 and 3 fit inside this constraint:
 - **Plan 2** adds 4 nullable columns + an FK + an index on `user`. All
   additive.
 - **Plan 3** adds a new `participant_metrics` table. All additive.
+
+## Account cut-over (one deploy)
+
+The release that moves accounts from `user` to `users` ships in one deploy. The migrate Job (`apps/api/scripts/migrate.mjs`) needs `SIGNALS_PII_KEY` and runs, in order:
+
+1. Migrations up to `0031`.
+2. The account copy: `user` rows become `users`, `contact` and `user_identities` rows, with contact details encrypted and `usr_` stripped from ids.
+3. `0032` (custom): the 13 account-id columns become `uuid`; foreign keys on `items.created_by` and `item_actions.performed_by_service_user_id`.
+4. `0033` (generated): foreign keys on `member` and `apikey` (`ON DELETE CASCADE`), and on `consent_record`, `minor_guardian`, `pii_reveal_audit` and `item_metrics` (`NO ACTION`); indexes; `DROP TABLE "user"`.
+
+The four `*_item_owner` columns are `uuid` with no foreign key (they can name an account on another instance). `apikey.reference_id`, `item_verification.verified_by` and `aggregator_default_audit.changed_by` stay `text`.
+
+Before it writes anything, the step checks for non-uuid ids, ids that match no account, and blocked users. If it finds any, it stops and prints `table.column` with a count and at most 5 ids (no personal data). Fix the named rows and deploy again.
+
+**Runbook per instance (scheduled downtime):**
+
+1. Announce the downtime. Stop every caller: close the API ingress, scale aggregator-dpg's api and worker to zero, stop the voice bot and signals-search relevance calls, suspend the `campaign-manager-platform-sync` and `s3-export-<slug>` CronJobs.
+2. Scale the API to zero.
+3. Take a database snapshot.
+4. Deploy the release. If the migrate step refuses, fix the rows it names and deploy again.
+5. Scale the API up, reopen the ingress, resume the callers and CronJobs.
+
+Rollback before step 5: restore the snapshot and deploy the previous release. After step 5 there is no rollback.
 
 ## Forward path: when additive-only breaks
 

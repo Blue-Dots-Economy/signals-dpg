@@ -270,9 +270,8 @@ export class KeycloakAdminClient {
    * Create one user with its id preserved.
    *
    * Uses `partialImport` rather than `POST /users`, because Keycloak 26.5.5
-   * plain create ignores a client-supplied `id` (see
-   * `migrate_users_to_keycloak.ts --probe`), and `sub` must equal the local
-   * `user.id` that `created_by` / `*_owner` columns point at.
+   * plain create ignores a client-supplied `id`, and `sub` must equal the
+   * local `users.id` that `created_by` / `*_owner` columns point at.
    *
    * Verifies by reading the user back rather than trusting the import counters:
    * a `skipped` result can mean either "already there" or "something else owns

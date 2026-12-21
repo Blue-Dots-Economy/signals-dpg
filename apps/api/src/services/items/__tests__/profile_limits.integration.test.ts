@@ -145,15 +145,11 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
   /** An adult owner, so a guardian-gated domain does not block go-live. */
   async function newOwner(): Promise<string> {
     const id = randomUUID();
-    const now = new Date();
-    await db.insert(authSchema.user).values({
-      id,
+    await seedAccount(id, {
+      accountType: 'participant',
       email: `pl-int-${randomUUID().slice(0, 8)}@signals.local`,
       name: 'Limit Owner',
-      emailVerified: true,
-      age: 30,
-      createdAt: now,
-      updatedAt: now,
+      account: { age: 30 },
     });
     owner_ids.push(id);
     return id;

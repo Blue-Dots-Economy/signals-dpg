@@ -2,6 +2,9 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { db } from '@api/db/postgres/drizzle_config';
 import { consent_record } from '@api/db/postgres/schema';
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { deleteAccount } from '@/services/accounts/account_store';
+import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 
 describe('consent_record table', () => {
   let insertedUserId: string | undefined;
@@ -11,12 +14,14 @@ describe('consent_record table', () => {
       await db
         .delete(consent_record)
         .where(eq(consent_record.userId, insertedUserId));
+      await deleteAccount(insertedUserId);
       insertedUserId = undefined;
     }
   });
 
   it('inserts and reads a user-level row', async () => {
-    const userId = `test-user-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const userId = randomUUID();
+    await seedAccount(userId, { accountType: 'participant' });
     insertedUserId = userId;
     await db.insert(consent_record).values({
       level: 'user',

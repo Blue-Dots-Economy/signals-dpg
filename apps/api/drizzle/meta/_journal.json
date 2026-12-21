@@ -225,6 +225,20 @@
       "when": 1797775586693,
       "tag": "0031_drop_member_apikey_user_fks",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797789726148,
+      "tag": "0032_account_ids_uuid",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797789769538,
+      "tag": "0033_account_id_foreign_keys",
+      "breakpoints": true
     }
   ]
 }

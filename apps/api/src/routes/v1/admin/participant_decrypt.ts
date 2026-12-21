@@ -16,6 +16,7 @@ import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { readConfiguredDomains } from '@/utils/org_metadata';
 import { ITEMS_NEWEST_FIRST, servedNetworks } from './_participant_items.js';
 import { findAccountsByIds, readContacts, type ContactDetails } from '@/services/accounts/account_store';
+import { isAccountId } from '@/utils/account_id';
 import { getNetworkConfigById } from '@/network_configs';
 import {
   projectItemState,
@@ -403,18 +404,16 @@ export const participant_decrypt_handler = async (
   } else {
     mode = 'user_id';
     const userId = body.user_id!;
-    const rows = (await db
-      .select(selectColumns)
-      .from(items)
-      .where(
-        and(
-          eq(items.created_by, userId),
-          ...scopeConditions(isAgg, networks, domains),
-        ),
-      )
-      // Shares the ORDER BY with `readItemsForUser` so the participant routes
-      // list items in the same order.
-      .orderBy(...ITEMS_NEWEST_FIRST)) as DecryptableRow[];
+    // A non-uuid id names no account: an empty result, not a cast error.
+    const rows = isAccountId(userId)
+      ? ((await db
+          .select(selectColumns)
+          .from(items)
+          .where(and(eq(items.created_by, userId), ...scopeConditions(isAgg, networks, domains)))
+          // Shares the ORDER BY with `readItemsForUser` so the participant routes
+          // list items in the same order.
+          .orderBy(...ITEMS_NEWEST_FIRST)) as DecryptableRow[])
+      : [];
 
     const scoped = await scopeRowsToCreators(rows, isAgg, acting.org_id);
     const collected = await collectProfiles(scoped, opts, request.log);

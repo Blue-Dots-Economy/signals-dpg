@@ -19,7 +19,9 @@ matches the running build.
 
 **Ordering matters** (journal-enforced, FK-safe): `0000` (declarative `user`/`organization`/…)
 → `0001_core` (`items.created_by` / `item_actions.performed_by_*` FK the `0000` tables)
-→ `0002_item_search` → later migrations.
+→ `0002_item_search` → later migrations. `0032_account_ids_uuid` is custom and must
+stay ahead of the generated `0033`, which drops `user` (`HOLD_BEFORE_TAG` in
+`scripts/migrate.mjs` runs the account copy just before `0032`).
 
 ## Rules
 

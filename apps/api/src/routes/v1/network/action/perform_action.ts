@@ -25,6 +25,7 @@ import {
   ActionPairCapError,
 } from '@/services/action_pair_cap';
 import { resolveConsentVersion } from '@/services/consent_version';
+import { isAccountId } from '@/utils/account_id';
 import { apiConfig, getCurrentApiBaseUrl } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
 import {
@@ -126,6 +127,14 @@ export const perform_network_action_handler = async (
   reply: FastifyReply
 ) => {
   const body = request.body;
+
+  const accountIds = [body.source_item_owner, body.performed_by_service_user_id ?? null];
+  if (accountIds.some((id) => id !== null && !isAccountId(id))) {
+    return reply.code(400).send({
+      error: 'INVALID_ACCOUNT_ID',
+      message: 'source_item_owner and performed_by_service_user_id must be account ids (uuid)',
+    });
+  }
 
   if (
     !isServedDomainBinding(
