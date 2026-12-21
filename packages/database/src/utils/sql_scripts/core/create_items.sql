@@ -125,8 +125,6 @@ CREATE INDEX IF NOT EXISTS item_search_embedding_hnsw
   ON item_search USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS item_search_geo_gist
   ON item_search USING gist (geo);
-CREATE INDEX IF NOT EXISTS item_search_live
-  ON item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
 
 -- Table-standard comments (signals-dpg#1094). Identical to Drizzle migration
 -- 0043 and the signals-search mirror; change all three together.
@@ -155,3 +153,6 @@ COMMENT ON COLUMN item_search.indexed_at IS
   'When the worker last wrote this row (write time, after embedding). Used for freshness monitoring and as the recency order when no sort is given. Personal data: none.';
 COMMENT ON COLUMN item_search.source_updated_at IS
   'The items.updated_at version that was indexed. The sweep re-indexes a row when items.updated_at is later than this. NULL means indexed before the column existed; the sweep falls back to indexed_at. Personal data: none.';
+-- Kept last: CI schema-parity strips the item_search block up to this index.
+CREATE INDEX IF NOT EXISTS item_search_live
+  ON item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
