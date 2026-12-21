@@ -64,6 +64,17 @@ describe('checkCapability', () => {
     expect((await checkCapability(INPUT, log)).kind).toBe('unavailable');
   });
 
+  it('never follows a redirect from the OPA address', async () => {
+    const fetchMock = respond(200, { result: { allow: true, reasons: [], mode: 'enforce' } });
+    await checkCapability(INPUT, log);
+    expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('error');
+  });
+
+  it('reads a redirect reply as unavailable', async () => {
+    respond(307, {});
+    expect((await checkCapability(INPUT, log)).kind).toBe('unavailable');
+  });
+
   it('reads a network error as unavailable', async () => {
     vi.stubGlobal(
       'fetch',

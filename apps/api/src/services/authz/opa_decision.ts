@@ -39,6 +39,8 @@ export async function checkCapability(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ input: { roles: input.roles, capability: input.capability } }),
       signal: controller.signal,
+      // A redirect could point the decision at another server; never follow one.
+      redirect: 'error',
     });
     if (!response.ok) {
       log.error({ status: response.status }, 'opa_decision_failed');

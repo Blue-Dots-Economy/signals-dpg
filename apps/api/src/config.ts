@@ -235,16 +235,16 @@ export const matchScoreConfig = {
   },
 };
 
-/**
- * Discover BFF -> signals-search. Both fields are optional: when either is
- * unset the BFF uses the native item fetch, so absence must not crash boot.
- */
 /** OPA sidecar for the forwarded-coordinator permission check (#1052). */
 export const opaConfig = {
   url: keycloak.OPA_URL.replace(/\/$/, ''),
   timeout_ms: keycloak.OPA_TIMEOUT_MS,
 };
 
+/**
+ * Discover BFF -> signals-search. Both fields are optional: when either is
+ * unset the BFF uses the native item fetch, so absence must not crash boot.
+ */
 export const signalsSearchConfig = {
   url: signalsSearch.SIGNALS_SEARCH_URL,
   api_key: signalsSearch.SIGNALS_SEARCH_API_KEY,
