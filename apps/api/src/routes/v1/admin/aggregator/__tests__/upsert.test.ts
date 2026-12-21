@@ -173,6 +173,26 @@ describe('POST /aggregator/upsert', () => {
     });
   });
 
+  it('stamps synced_at on create and on update', async () => {
+    const app = await buildApp();
+    const before = Date.now();
+    await app.inject({
+      method: 'POST',
+      url: '/aggregator/upsert',
+      payload: { external_id: 'agg_sync', name: 'Sync', slug: 'sync' },
+    });
+    expect(dbState.inserts[0].syncedAt).toBeInstanceOf(Date);
+    expect((dbState.inserts[0].syncedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+
+    dbState.existingOrgRows = [{ id: 'org_existing', metadata: null }];
+    await app.inject({
+      method: 'POST',
+      url: '/aggregator/upsert',
+      payload: { external_id: 'agg_sync', name: 'Sync 2', slug: 'sync' },
+    });
+    expect(dbState.updates[0].set.syncedAt).toBeInstanceOf(Date);
+  });
+
   it('returns 403 NOT_NETWORK_SERVICE when caller acts as an aggregator', async () => {
     const app = await buildApp({ org_type: 'aggregator' });
     const res = await app.inject({
