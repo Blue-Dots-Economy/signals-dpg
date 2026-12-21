@@ -283,8 +283,10 @@ async function claimContact(
     return c.id;
   }
 
-  const phoneProven = input.phoneVerified || (byPhone?.phoneVerifiedAt ?? null) !== null;
-  const emailProven = input.emailVerified || (byEmail?.emailVerifiedAt ?? null) !== null;
+  // Only the caller's own verification proves a value. A stored verified_at
+  // proves whoever held the contact before (an account since deleted).
+  const phoneProven = input.phoneVerified;
+  const emailProven = input.emailVerified;
   const target = byPhone ?? byEmail;
   if (!target) throw new Error('unreachable: a holder was found');
   if (phone !== null && !byPhone && !emailProven) throw new ContactInUseError();

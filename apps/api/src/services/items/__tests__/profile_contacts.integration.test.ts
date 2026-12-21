@@ -643,6 +643,47 @@ describeIf('profile contacts (integration)', () => {
       expect(await linksOf(itemId)).toEqual([{ contactId: named.id, role: 'hiring_manager' }]);
     });
 
+    // A contact kept after its account was deleted still carries that account's
+    // verified_at; it proves the earlier owner, not the caller.
+    const keptAfterAccountDelete = async (phone: string | null, email: string | null, state: Record<string, unknown>) => {
+      const earlier = await seedOwner(phone, email);
+      const itemId = await nameOnProfile(state);
+      await deleteAccount(earlier);
+      return itemId;
+    };
+
+    it('stored verified_at on kept contacts does not let an unverified claimant merge them', async () => {
+      const phone = freshPhone();
+      const email = `kept-${run}-1@example.com`;
+      track(phone, email);
+      const byPhoneItem = await keptAfterAccountDelete(phone, null, { hmPhone: phone });
+      const byEmailItem = await keptAfterAccountDelete(null, email, { hmEmail: email });
+      const phoneContact = must(await contactByPhone(phone));
+      const emailContact = must(await contactByEmail(email));
+      expect(phoneContact.phoneVerifiedAt).not.toBeNull();
+      expect(emailContact.emailVerifiedAt).not.toBeNull();
+
+      const result = await newParticipant({ phone, email, phoneVerified: false, emailVerified: false });
+      expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+      expect((await contactByEmail(email))?.id).toBe(emailContact.id);
+      expect(await linksOf(byPhoneItem)).toEqual([{ contactId: phoneContact.id, role: 'hiring_manager' }]);
+      expect(await linksOf(byEmailItem)).toEqual([{ contactId: emailContact.id, role: 'hiring_manager' }]);
+    });
+
+    it('stored email verified_at on a kept contact does not let an unverified email claim it with a new phone', async () => {
+      const ownPhone = freshPhone();
+      const email = `kept-${run}-2@example.com`;
+      track(ownPhone, email);
+      const itemId = await keptAfterAccountDelete(null, email, { hmEmail: email });
+      const kept = must(await contactByEmail(email));
+      expect(kept.emailVerifiedAt).not.toBeNull();
+
+      const result = await newParticipant({ phone: ownPhone, email, phoneVerified: true, emailVerified: false });
+      expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+      expect(await contactByEmail(email)).toMatchObject({ id: kept.id, phoneHash: null });
+      expect(await linksOf(itemId)).toEqual([{ contactId: kept.id, role: 'hiring_manager' }]);
+    });
+
     it('a reused phone holder keeps its email unless the new email is verified', async () => {
       const first = freshPhone();
       const second = freshPhone();
