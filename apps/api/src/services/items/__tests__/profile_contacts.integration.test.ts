@@ -451,9 +451,9 @@ describeIf('profile contacts (integration)', () => {
       accountIds.push(id);
       expect(await accountContactId(id)).toBe(named?.id);
       expect(await linksOf(itemId)).toEqual([{ contactId: named?.id, role: 'hiring_manager' }]);
-      // The account's own email replaces the one the profile named.
-      expect((await contactByEmail(ownEmail))?.id).toBe(named?.id);
-      expect(await contactByEmail(namedEmail)).toBeNull();
+      // An unverified email does not overwrite the one already on the contact.
+      expect((await contactByEmail(namedEmail))?.id).toBe(named?.id);
+      expect(await contactByEmail(ownEmail)).toBeNull();
     });
 
     it('self sign-up by email creates the account on the contact named by that email', async () => {
@@ -482,7 +482,7 @@ describeIf('profile contacts (integration)', () => {
       expect(await linksOf(itemId)).toEqual([{ contactId: named?.id, role: 'hiring_manager' }]);
     });
 
-    it('a phone on one named contact and an email on another merge into one contact', async () => {
+    it('a verified phone on one named contact and a verified email on another merge into one contact', async () => {
       const phone = freshPhone();
       const email = `named-${run}-c@example.com`;
       track(phone, email);
@@ -496,9 +496,9 @@ describeIf('profile contacts (integration)', () => {
         subject: `sub-${randomUUID()}`,
         name: 'merged',
         email,
-        emailVerified: false,
+        emailVerified: true,
         phone,
-        phoneVerified: false,
+        phoneVerified: true,
         actor: 'service:integration-test',
       });
       expect(result.ok).toBe(true);
@@ -526,7 +526,7 @@ describeIf('profile contacts (integration)', () => {
       expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
     });
 
-    it('a contact change onto a named-only phone merges the links and leaves one contact', async () => {
+    it('a contact change onto a verified named-only phone merges the links and leaves one contact', async () => {
       const ownPhone = freshPhone();
       const namedPhone = freshPhone();
       track(ownPhone);
@@ -560,7 +560,9 @@ describeIf('profile contacts (integration)', () => {
         createdBy: 'service:integration-test',
       });
 
-      expect(await updateContact(account, { phone: namedPhone }, `account:${account}`)).toEqual({ ok: true });
+      expect(
+        await updateContact(account, { phone: namedPhone, phoneVerified: true }, `account:${account}`),
+      ).toEqual({ ok: true });
       const [{ count } = { count: -1 }] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(contact)
@@ -570,6 +572,118 @@ describeIf('profile contacts (integration)', () => {
       expect(await contactByPhone(ownPhone)).toBeNull();
       expect(await linksOf(onlyNamed)).toEqual([{ contactId: ownContact?.id, role: 'hiring_manager' }]);
       expect(await linksOf(both)).toEqual([{ contactId: ownContact?.id, role: 'hiring_manager' }]);
+    });
+
+    const newParticipant = (over: { phone: string | null; email: string | null; phoneVerified: boolean; emailVerified: boolean }) =>
+      createAccount({
+        id: randomUUID(),
+        accountType: 'participant',
+        subject: `sub-${randomUUID()}`,
+        name: 'new',
+        actor: 'service:integration-test',
+        ...over,
+      }).then((r) => {
+        if (r.ok) accountIds.push(r.id);
+        return r;
+      });
+
+    it("an unverified email of someone else's named contact, with an own new phone, does not pull that contact or its links", async () => {
+      const victimEmail = `victim-${run}-1@example.com`;
+      const ownPhone = freshPhone();
+      track(ownPhone, victimEmail);
+      const victimItem = await nameOnProfile({ hmEmail: victimEmail });
+      const victim = must(await contactByEmail(victimEmail));
+
+      const result = await newParticipant({ phone: ownPhone, email: victimEmail, phoneVerified: true, emailVerified: false });
+      expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+      expect(await contactByEmail(victimEmail)).toMatchObject({ id: victim.id, phoneHash: null });
+      expect(await contactByPhone(ownPhone)).toBeNull();
+      expect(await linksOf(victimItem)).toEqual([{ contactId: victim.id, role: 'hiring_manager' }]);
+    });
+
+    it('an unverified email held by a second named contact is not merged into the phone holder', async () => {
+      const phone = freshPhone();
+      const victimEmail = `victim-${run}-2@example.com`;
+      track(phone, victimEmail);
+      const byPhone = await nameOnProfile({ hmPhone: phone });
+      const victimItem = await nameOnProfile({ hmEmail: victimEmail });
+      const phoneContact = must(await contactByPhone(phone));
+      const victim = must(await contactByEmail(victimEmail));
+
+      const result = await newParticipant({ phone, email: victimEmail, phoneVerified: true, emailVerified: false });
+      expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+      expect((await contactByEmail(victimEmail))?.id).toBe(victim.id);
+      expect(await linksOf(victimItem)).toEqual([{ contactId: victim.id, role: 'hiring_manager' }]);
+      expect(await linksOf(byPhone)).toEqual([{ contactId: phoneContact.id, role: 'hiring_manager' }]);
+    });
+
+    it('a verified email held by a second named contact still needs a verified phone to merge', async () => {
+      const phone = freshPhone();
+      const email = `victim-${run}-3@example.com`;
+      track(phone, email);
+      await nameOnProfile({ hmPhone: phone });
+      const victimItem = await nameOnProfile({ hmEmail: email });
+      const victim = must(await contactByEmail(email));
+
+      const result = await newParticipant({ phone, email, phoneVerified: false, emailVerified: true });
+      expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+      expect(await linksOf(victimItem)).toEqual([{ contactId: victim.id, role: 'hiring_manager' }]);
+    });
+
+    it('a verified own phone plus a verified email held by a named contact without a phone reuses that contact', async () => {
+      const phone = freshPhone();
+      const email = `named-${run}-d@example.com`;
+      track(phone, email);
+      const itemId = await nameOnProfile({ hmEmail: email });
+      const named = must(await contactByEmail(email));
+
+      const result = await newParticipant({ phone, email, phoneVerified: false, emailVerified: true });
+      expect(result.ok).toBe(true);
+      expect((await contactByPhone(phone))?.id).toBe(named.id);
+      expect(await linksOf(itemId)).toEqual([{ contactId: named.id, role: 'hiring_manager' }]);
+    });
+
+    it('a reused phone holder keeps its email unless the new email is verified', async () => {
+      const first = freshPhone();
+      const second = freshPhone();
+      const namedA = `named-${run}-e@example.com`;
+      const namedB = `named-${run}-f@example.com`;
+      const ownA = `own-${run}-e@example.com`;
+      const ownB = `own-${run}-f@example.com`;
+      track(first, namedA);
+      track(second, namedB);
+      track(undefined, ownA);
+      track(undefined, ownB);
+      await nameOnProfile({ hmPhone: first, hmEmail: namedA });
+      await nameOnProfile({ hmPhone: second, hmEmail: namedB });
+      const a = must(await contactByPhone(first));
+      const b = must(await contactByPhone(second));
+
+      expect((await newParticipant({ phone: first, email: ownA, phoneVerified: false, emailVerified: false })).ok).toBe(true);
+      expect((await contactByEmail(namedA))?.id).toBe(a.id);
+      expect(await contactByEmail(ownA)).toBeNull();
+
+      expect((await newParticipant({ phone: second, email: ownB, phoneVerified: false, emailVerified: true })).ok).toBe(true);
+      expect((await contactByEmail(ownB))?.id).toBe(b.id);
+      expect(await contactByEmail(namedB)).toBeNull();
+    });
+
+    it('a contact change onto an unverified named-only phone is a conflict and moves nothing', async () => {
+      const ownPhone = freshPhone();
+      const namedPhone = freshPhone();
+      track(ownPhone);
+      track(namedPhone);
+      const account = await seedOwner(ownPhone);
+      const itemId = await nameOnProfile({ hmPhone: namedPhone });
+      const named = must(await contactByPhone(namedPhone));
+
+      expect(await updateContact(account, { phone: namedPhone }, `account:${account}`)).toMatchObject({
+        ok: false,
+        code: 'IDENTITY_CONFLICT',
+      });
+      expect((await contactByPhone(namedPhone))?.id).toBe(named.id);
+      expect(await contactByPhone(ownPhone)).not.toBeNull();
+      expect(await linksOf(itemId)).toEqual([{ contactId: named.id, role: 'hiring_manager' }]);
     });
 
     it('a contact change onto a phone another account holds is still a conflict', async () => {
