@@ -78,6 +78,12 @@ export interface SyncProfileContactsInput {
 
 const linkKey = (contactId: string, role: string): string => `${contactId}|${role}`;
 
+/** Plain code-point order, the order `lockHolders` gets from Postgres for uuid ids; never locale-dependent. */
+function byCodePoint(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 /**
  * Locks in id order, so two writers removing the same contacts cannot
  * deadlock. Two profiles swapping contacts in concurrent transactions still
@@ -86,7 +92,7 @@ const linkKey = (contactId: string, role: string): string => `${contactId}|${rol
  */
 async function deleteOrphans(tx: Tx, contactIds: Iterable<string>): Promise<number> {
   let deleted = 0;
-  for (const contactId of [...new Set(contactIds)].sort()) {
+  for (const contactId of [...new Set(contactIds)].sort(byCodePoint)) {
     if (await deleteContactIfOrphan(tx, contactId)) deleted += 1;
   }
   return deleted;

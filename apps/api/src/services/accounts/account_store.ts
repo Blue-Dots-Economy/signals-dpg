@@ -263,6 +263,87 @@ async function mergeNamedContact(tx: Tx, from: string, into: string): Promise<vo
   if (!(await deleteContactIfOrphan(tx, from))) throw new ContactInUseError();
 }
 
+/** The normalised values a new participant brings, with their lookup hashes. */
+interface ClaimValues {
+  phone: string | null;
+  phoneHash: string | null;
+  email: string | null;
+  emailHash: string | null;
+}
+
+async function insertClaimedContact(tx: Tx, v: ClaimValues, input: NewAccount, now: Date): Promise<string> {
+  const [c] = await tx
+    .insert(contact)
+    .values({
+      phoneEnc: v.phone === null ? null : enc(v.phone),
+      phoneHash: v.phoneHash,
+      emailEnc: v.email === null ? null : enc(v.email),
+      emailHash: v.emailHash,
+      phoneVerifiedAt: v.phone === null || !input.phoneVerified ? null : now,
+      emailVerifiedAt: v.email === null || !input.emailVerified ? null : now,
+      createdBy: input.actor,
+      updatedBy: input.actor,
+    })
+    .returning({ id: contact.id });
+  if (!c) throw new Error('contact insert returned no row');
+  return c.id;
+}
+
+/** True when the phone and the email are held by two different contacts. */
+function holdersDiffer(byPhone: HolderRow | undefined, byEmail: HolderRow | undefined): boolean {
+  return byPhone !== undefined && byEmail !== undefined && byPhone.id !== byEmail.id;
+}
+
+/**
+ * Only the caller's own verification proves a value. A stored verified_at
+ * proves whoever held the contact before (an account since deleted).
+ */
+function assertClaimProven(
+  v: ClaimValues,
+  byPhone: HolderRow | undefined,
+  byEmail: HolderRow | undefined,
+  input: NewAccount,
+): void {
+  const phoneProven = input.phoneVerified;
+  const emailProven = input.emailVerified;
+  if (v.phone !== null && !byPhone && !emailProven) throw new ContactInUseError();
+  if (holdersDiffer(byPhone, byEmail) && !(phoneProven && emailProven)) throw new ContactInUseError();
+}
+
+function claimPhone(set: ContactSet, target: HolderRow, v: ClaimValues, input: NewAccount): void {
+  if (v.phone === null || target.phoneHash === v.phoneHash) return;
+  if (target.phoneHash !== null && !input.phoneVerified) throw new ContactInUseError();
+  set.phoneEnc = enc(v.phone);
+  set.phoneHash = v.phoneHash;
+  set.phoneVerifiedAt = null;
+}
+
+/**
+ * The merged contact's email arrives through this update; an unverified email
+ * never replaces one already on the reused contact.
+ */
+function claimEmail(
+  set: ContactSet,
+  target: HolderRow,
+  byEmail: HolderRow | undefined,
+  v: ClaimValues,
+  input: NewAccount,
+): void {
+  if (v.email === null || target.emailHash === v.emailHash) return;
+  const emailHeldElsewhere = byEmail !== undefined && byEmail.id !== target.id;
+  if (target.emailHash !== null && !input.emailVerified && !emailHeldElsewhere) return;
+  set.emailEnc = enc(v.email);
+  set.emailHash = v.emailHash;
+  set.emailVerifiedAt = emailHeldElsewhere ? (byEmail?.emailVerifiedAt ?? null) : null;
+}
+
+function claimVerified(set: ContactSet, target: HolderRow, v: ClaimValues, input: NewAccount, now: Date): void {
+  if (input.phoneVerified && v.phone !== null) set.phoneVerifiedAt = target.phoneVerifiedAt ?? now;
+  if (input.emailVerified && v.email !== null && (set.emailHash ?? target.emailHash) === v.emailHash) {
+    set.emailVerifiedAt = target.emailVerifiedAt ?? now;
+  }
+}
+
 /**
  * The contact for a new participant (#1047). The one contact already holding
  * the phone (or, with no phone, the email) is reused when it has no account
@@ -280,60 +361,27 @@ async function claimContact(
   input: NewAccount,
 ): Promise<string> {
   const now = new Date();
-  const phoneHash = phone === null ? null : phoneLookupHash(phone);
-  const emailHash = email === null ? null : emailLookupHash(email);
-  const holders = await lockHolders(tx, phoneHash, emailHash);
-  const byPhone = phoneHash === null ? undefined : holders.find((h) => h.phoneHash === phoneHash);
-  const byEmail = emailHash === null ? undefined : holders.find((h) => h.emailHash === emailHash);
+  const v: ClaimValues = {
+    phone,
+    phoneHash: phone === null ? null : phoneLookupHash(phone),
+    email,
+    emailHash: email === null ? null : emailLookupHash(email),
+  };
+  const holders = await lockHolders(tx, v.phoneHash, v.emailHash);
+  const byPhone = v.phoneHash === null ? undefined : holders.find((h) => h.phoneHash === v.phoneHash);
+  const byEmail = v.emailHash === null ? undefined : holders.find((h) => h.emailHash === v.emailHash);
 
-  if (!byPhone && !byEmail) {
-    const [c] = await tx
-      .insert(contact)
-      .values({
-        phoneEnc: phone === null ? null : enc(phone),
-        phoneHash,
-        emailEnc: email === null ? null : enc(email),
-        emailHash,
-        phoneVerifiedAt: phone === null || !input.phoneVerified ? null : now,
-        emailVerifiedAt: email === null || !input.emailVerified ? null : now,
-        createdBy: input.actor,
-        updatedBy: input.actor,
-      })
-      .returning({ id: contact.id });
-    if (!c) throw new Error('contact insert returned no row');
-    return c.id;
-  }
-
-  // Only the caller's own verification proves a value. A stored verified_at
-  // proves whoever held the contact before (an account since deleted).
-  const phoneProven = input.phoneVerified;
-  const emailProven = input.emailVerified;
   const target = byPhone ?? byEmail;
-  if (!target) throw new Error('unreachable: a holder was found');
-  if (phone !== null && !byPhone && !emailProven) throw new ContactInUseError();
-  if (byPhone && byEmail && byPhone.id !== byEmail.id && !(phoneProven && emailProven)) throw new ContactInUseError();
+  if (!target) return insertClaimedContact(tx, v, input, now);
+
+  assertClaimProven(v, byPhone, byEmail, input);
   if (await hasAccount(tx, target.id, input.accountType)) throw new ContactInUseError();
   if (byPhone && byEmail && byPhone.id !== byEmail.id) await mergeNamedContact(tx, byEmail.id, byPhone.id);
 
   const set: ContactSet = {};
-  if (phone !== null && target.phoneHash !== phoneHash) {
-    if (target.phoneHash !== null && !input.phoneVerified) throw new ContactInUseError();
-    set.phoneEnc = enc(phone);
-    set.phoneHash = phoneHash;
-    set.phoneVerifiedAt = null;
-  }
-  // The merged contact's email arrives through the update below; an
-  // unverified email never replaces one already on the reused contact.
-  const emailHeldElsewhere = byEmail !== undefined && byEmail.id !== target.id;
-  if (email !== null && target.emailHash !== emailHash && (target.emailHash === null || input.emailVerified || emailHeldElsewhere)) {
-    set.emailEnc = enc(email);
-    set.emailHash = emailHash;
-    set.emailVerifiedAt = emailHeldElsewhere ? (byEmail?.emailVerifiedAt ?? null) : null;
-  }
-  if (input.phoneVerified && phone !== null) set.phoneVerifiedAt = target.phoneVerifiedAt ?? now;
-  if (input.emailVerified && email !== null && (set.emailHash ?? target.emailHash) === emailHash) {
-    set.emailVerifiedAt = target.emailVerifiedAt ?? now;
-  }
+  claimPhone(set, target, v, input);
+  claimEmail(set, target, byEmail, v, input);
+  claimVerified(set, target, v, input, now);
   if (Object.keys(set).length > 0) {
     await tx
       .update(contact)
@@ -548,6 +596,46 @@ const contactIdByHash = async (
   return row?.id ?? null;
 };
 
+/** The phone hash when there is a phone, else the email hash, else null. */
+function contactLookupKey(
+  phone: string | null,
+  email: string | null,
+): { column: 'phone' | 'email'; hash: string } | null {
+  if (phone !== null) return { column: 'phone', hash: phoneLookupHash(phone) };
+  if (email !== null) return { column: 'email', hash: emailLookupHash(email) };
+  return null;
+}
+
+/** The email a new contact takes: with a phone, none when another contact already holds the email. */
+async function emailForNewContact(tx: Tx, phone: string | null, email: string | null): Promise<string | null> {
+  if (email === null) return null;
+  if (phone === null) return email;
+  const holder = await contactIdByHash(tx, 'email', emailLookupHash(email), false);
+  return holder === null ? email : null;
+}
+
+/** Inserts a contact; null when a concurrent insert of the same value won. */
+async function insertNamedContact(
+  tx: Tx,
+  phone: string | null,
+  email: string | null,
+  actor: string,
+): Promise<string | null> {
+  const [created] = await tx
+    .insert(contact)
+    .values({
+      phoneEnc: phone === null ? null : enc(phone),
+      phoneHash: phone === null ? null : phoneLookupHash(phone),
+      emailEnc: email === null ? null : enc(email),
+      emailHash: email === null ? null : emailLookupHash(email),
+      createdBy: actor,
+      updatedBy: actor,
+    })
+    .onConflictDoNothing()
+    .returning({ id: contact.id });
+  return created?.id ?? null;
+}
+
 /**
  * The contact for a named phone/email (#1047): found by phone hash when there
  * is a phone, else by email hash, else created with both. A new contact takes
@@ -561,34 +649,15 @@ export async function findOrCreateContact(
 ): Promise<string> {
   const phone = value.phone === undefined ? null : normalizeE164Phone(value.phone);
   const email = value.email === undefined || value.email.trim() === '' ? null : value.email.trim();
-  const key =
-    phone !== null
-      ? { column: 'phone' as const, hash: phoneLookupHash(phone) }
-      : email !== null
-        ? { column: 'email' as const, hash: emailLookupHash(email) }
-        : null;
+  const key = contactLookupKey(phone, email);
   if (key === null) throw new Error('findOrCreateContact needs a valid phone or email');
   // A second pass covers a concurrent insert of the same phone or email.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const found = await contactIdByHash(tx, key.column, key.hash, true);
     if (found !== null) return found;
-    const ownEmail =
-      email !== null && (phone === null || (await contactIdByHash(tx, 'email', emailLookupHash(email), false)) === null)
-        ? email
-        : null;
-    const [created] = await tx
-      .insert(contact)
-      .values({
-        phoneEnc: phone === null ? null : enc(phone),
-        phoneHash: phone === null ? null : phoneLookupHash(phone),
-        emailEnc: ownEmail === null ? null : enc(ownEmail),
-        emailHash: ownEmail === null ? null : emailLookupHash(ownEmail),
-        createdBy: actor,
-        updatedBy: actor,
-      })
-      .onConflictDoNothing()
-      .returning({ id: contact.id });
-    if (created) return created.id;
+    const ownEmail = await emailForNewContact(tx, phone, email);
+    const created = await insertNamedContact(tx, phone, ownEmail, actor);
+    if (created !== null) return created;
   }
   throw new Error('contact neither found nor created after a concurrent insert');
 }
