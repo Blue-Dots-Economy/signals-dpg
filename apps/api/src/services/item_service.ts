@@ -420,14 +420,22 @@ async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<v
  * `MAX_WARDS_PER_GUARDIAN`: the owner's live and draft minor profiles,
  * counted under the same per-owner lock as the profile cap (#1095).
  */
-async function assertWardLimit(exec: DbOrTx, ownerId: string): Promise<void> {
+export const WARD_LIMIT_MESSAGE = (): string =>
+  `A guardian can hold at most ${apiConfig.max_wards_per_guardian} minors' profiles.`;
+
+/**
+ * Whether the owner already holds `MAX_WARDS_PER_GUARDIAN` live/draft minors'
+ * profiles, so one more (a create, or an unpause) would exceed it. Takes the
+ * per-owner lock so concurrent writes are counted one after the other.
+ */
+export async function wardLimitReached(exec: DbOrTx, ownerId: string): Promise<boolean> {
   await lockProfileOwner(exec, ownerId);
-  if ((await countWardProfiles(exec, ownerId)) >= apiConfig.max_wards_per_guardian) {
-    throw new ItemServiceError(
-      409,
-      'GUARDIAN_WARD_LIMIT',
-      `A guardian can hold at most ${apiConfig.max_wards_per_guardian} minors' profiles.`,
-    );
+  return (await countWardProfiles(exec, ownerId)) >= apiConfig.max_wards_per_guardian;
+}
+
+async function assertWardLimit(exec: DbOrTx, ownerId: string): Promise<void> {
+  if (await wardLimitReached(exec, ownerId)) {
+    throw new ItemServiceError(409, 'GUARDIAN_WARD_LIMIT', WARD_LIMIT_MESSAGE());
   }
 }
 

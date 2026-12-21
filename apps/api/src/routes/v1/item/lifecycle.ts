@@ -15,7 +15,10 @@ import {
   isBlockedOnlyByLiveLimit,
   liveSlotForTransition,
   resolveGoLiveGates,
+  wardLimitReached,
+  WARD_LIMIT_MESSAGE,
 } from '@/services/item_service';
+import { isMinorProfile } from '@/services/minor_profile';
 import { hasAcceptedProfileConsent } from '@/services/consent_acceptance';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { buildRetiredItemState } from '@/services/items/retire_pii';
@@ -41,6 +44,7 @@ interface PausedItem {
   item_state: unknown;
   item_private_state: string | null;
   created_by: string;
+  subject_birth_year: number | null;
 }
 
 /**
@@ -58,6 +62,7 @@ async function classifyUnpause(
 ): Promise<
   | { status: 'draft' | 'live' }
   | { liveLimitReached: true }
+  | { wardLimitReached: true }
   | { invalidAction: 'UNPAUSE_REQUIRES_PAUSED' }
 > {
   const { mergedState } = decryptItemPrivate({
@@ -79,6 +84,10 @@ async function classifyUnpause(
   // this one waited for the owner lock.
   const slot = await liveSlotForTransition(tx, gates, existing, 'paused');
   if (slot.stale) return { invalidAction: 'UNPAUSE_REQUIRES_PAUSED' };
+  // A paused minor's profile is outside the ward cap; resuming it must not exceed it.
+  if (isMinorProfile(existing) && (await wardLimitReached(tx, existing.created_by))) {
+    return { wardLimitReached: true };
+  }
   const classification = classify_item({
     schema: itemSchema as { required?: string[] },
     merged_state: mergedState,
@@ -172,6 +181,7 @@ const item_lifecycle_handler = async (
           item_private_state: items.item_private_state,
           lifecycle_status: items.lifecycle_status,
           created_by: items.created_by,
+          subject_birth_year: items.subject_birth_year,
         })
         .from(items)
         .where(eq(items.item_id, item_id))
@@ -322,6 +332,10 @@ const item_lifecycle_handler = async (
         limit_type: 'live',
         message: LIVE_LIMIT_UNPAUSE_MESSAGE,
       });
+    }
+
+    if ('wardLimitReached' in result) {
+      return reply.code(409).send({ error: 'GUARDIAN_WARD_LIMIT', message: WARD_LIMIT_MESSAGE() });
     }
 
     if ('invalidAction' in result) {
