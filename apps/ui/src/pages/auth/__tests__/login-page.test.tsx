@@ -334,8 +334,8 @@ describe('LoginPage', () => {
       expect(requestOtp).not.toHaveBeenCalled();
       expect(navigateMock).not.toHaveBeenCalled();
       // Kept on this device so the guardian's profile form opens on "My child".
-      expect(localStorage.getItem('pendingChildBirthYear')).toBe('2015');
-      localStorage.removeItem('pendingChildBirthYear');
+      expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2015');
+      sessionStorage.removeItem('pendingChildBirthYear');
 
       // Back to an empty form for the parent's or guardian's own number.
       await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));

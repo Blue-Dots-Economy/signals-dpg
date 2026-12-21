@@ -78,6 +78,7 @@ function authValue(
     isKeycloakLogin: false,
     startKeycloakLogin: async () => {},
     completeKeycloakLogin: async () => {},
+    endLocalSession: () => {},
   };
 }
 

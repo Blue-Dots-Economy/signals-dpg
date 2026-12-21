@@ -729,11 +729,11 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
     getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
     // The child's year parked at sign-up opens the form on "My child".
-    localStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
+    sessionStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
   });
 
   afterEach(() => {
-    localStorage.removeItem('pendingChildBirthYear');
+    sessionStorage.removeItem('pendingChildBirthYear');
   });
 
   /** Tick the consent box once the form has opened on "My child". */

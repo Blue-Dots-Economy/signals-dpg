@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const verifyOtp = vi.fn();
 const signOut = vi.fn();
+const endLocalSession = vi.fn();
 const submitU18Dob = vi.fn();
 const navigateMock = vi.fn();
 const fetchMyProfilesLite = vi.fn();
@@ -14,7 +15,7 @@ const fetchMyProfilesLite = vi.fn();
 let currentState: Record<string, unknown> | null = null;
 
 vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ verifyOtp, signOut }),
+  useAuth: () => ({ verifyOtp, signOut, endLocalSession }),
 }));
 vi.mock('@/theme/theme-provider', async () => {
   const { resolveTheme } = await import('@/theme/network-themes');
@@ -69,9 +70,9 @@ beforeEach(() => {
 });
 
 describe('OtpPage — someone aged 18 or under (#1095)', () => {
-  it('shows the hand-over notice when sign-in is refused with MINOR_ACCOUNT', async () => {
+  it('opens the refusal page when sign-in is refused with MINOR_ACCOUNT', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    verifyOtp.mockRejectedValue({
+    verifyOtp.mockRejectedValueOnce({
       isAxiosError: true,
       response: { status: 403, data: { code: 'MINOR_ACCOUNT', error: 'Forbidden' } },
     });
@@ -79,31 +80,27 @@ describe('OtpPage — someone aged 18 or under (#1095)', () => {
     renderPage();
     await userEvent.click(screen.getByTestId('otp-submit'));
 
-    expect(
-      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/auth/minor', { replace: true }));
+    expect(endLocalSession).toHaveBeenCalled();
+    expect(signOut).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalledWith('/', { replace: true });
-
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
-    expect(signOut).toHaveBeenCalled();
-    expect(navigateMock).toHaveBeenCalledWith('/auth/login', { replace: true });
   });
 
-  it('shows the notice when the stored signup age is a minor, and does not land', async () => {
+  it('opens the refusal page when the stored signup age is a minor, and does not land', async () => {
     currentState = {
       userExists: false,
       phoneNumber: '+911234',
       name: 'New User',
       signupExtras: { domain: 'seeker', age: 15 },
     };
-    submitU18Dob.mockResolvedValue({ isMinor: true });
+    submitU18Dob.mockResolvedValueOnce({ isMinor: true });
 
     renderPage();
     await userEvent.click(screen.getByTestId('otp-submit'));
 
-    expect(
-      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
-    ).toBeInTheDocument();
+    // The API ended the session; the client forgets it without a sign-out call.
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/auth/minor', { replace: true }));
+    expect(endLocalSession).toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalledWith('/', { replace: true });
   });
 

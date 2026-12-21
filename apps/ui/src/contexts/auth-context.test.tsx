@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth, resolveKeycloakUser, HOLD } from './auth-context';
@@ -129,6 +129,146 @@ describe('AuthProvider signOut', () => {
     });
 
     expect(client.getQueryData(['consent-status', 'network-a'])).toBeUndefined();
+  });
+});
+
+describe('AuthProvider endLocalSession — the API ended a minor\'s session (#1095)', () => {
+  beforeEach(() => {
+    clearSchemaCache.mockClear();
+    clearCsrfToken.mockClear();
+  });
+
+  it('drops the user, the CSRF token and the per-user caches without a sign-out call', async () => {
+    const authApi = await import('@/lib/auth-api');
+    vi.mocked(authApi.signOut).mockClear();
+    const client = new QueryClient();
+    client.setQueryData(['my-items', 'blue_dot'], [{ item_id: 'p1' }]);
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) });
+
+    act(() => {
+      result.current.endLocalSession();
+    });
+
+    expect(result.current.user).toBeNull();
+    expect(clearCsrfToken).toHaveBeenCalled();
+    expect(clearSchemaCache).toHaveBeenCalled();
+    expect(client.getQueryData(['my-items', 'blue_dot'])).toBeUndefined();
+    // The server already ended the session; nothing is sent.
+    expect(authApi.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthProvider restore — MINOR_ACCOUNT (#1095)', () => {
+  const realLocation = window.location;
+  let href = '';
+  let pathname = '/';
+
+  beforeEach(() => {
+    clearCsrfToken.mockClear();
+    href = '';
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        get pathname() {
+          return pathname;
+        },
+        get search() {
+          return '';
+        },
+        set href(v: string) {
+          href = v;
+        },
+        get href() {
+          return href;
+        },
+      },
+    });
+  });
+
+  afterEach(async () => {
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+    const authApi = await import('@/lib/auth-api');
+    vi.mocked(authApi.getSession).mockResolvedValue(null as never);
+  });
+
+  async function restoreRefused() {
+    const authApi = await import('@/lib/auth-api');
+    vi.mocked(authApi.getSession).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 403'), {
+        isAxiosError: true,
+        response: { status: 403, data: { code: 'MINOR_ACCOUNT', error: 'Forbidden' } },
+      }),
+    );
+    const client = new QueryClient();
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    return result;
+  }
+
+  it('forgets the session and opens the refusal page instead of the app', async () => {
+    pathname = '/';
+    const result = await restoreRefused();
+
+    expect(result.current.user).toBeNull();
+    expect(clearCsrfToken).toHaveBeenCalled();
+    expect(href).toBe('/auth/minor');
+  });
+
+  it('does the same when any request is refused mid-use', async () => {
+    pathname = '/my-actions';
+    const authApi = await import('@/lib/auth-api');
+    vi.mocked(authApi.getSession).mockResolvedValue(null as never);
+    const client = new QueryClient();
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const { emitMinorAccount } = await import('@/lib/auth-events');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    act(() => {
+      emitMinorAccount();
+    });
+
+    expect(clearCsrfToken).toHaveBeenCalled();
+    expect(href).toBe('/auth/minor');
+  });
+
+  it('leaves the sign-in pages to show the refusal themselves', async () => {
+    pathname = '/auth/otp';
+    const client = new QueryClient();
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const { emitMinorAccount } = await import('@/lib/auth-events');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    act(() => {
+      emitMinorAccount();
+    });
+
+    expect(clearCsrfToken).toHaveBeenCalled();
+    expect(href).toBe('');
+  });
+
+  it('does not navigate again when already on the refusal page', async () => {
+    pathname = '/auth/minor';
+    await restoreRefused();
+
+    expect(href).toBe('');
+  });
+});
+
+describe('AuthProvider signOut — the parked child year', () => {
+  it('clears it, so the next person on this device does not inherit it', async () => {
+    sessionStorage.setItem('pendingChildBirthYear', '2014');
+    const client = new QueryClient();
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(client) });
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBeNull();
   });
 });
 

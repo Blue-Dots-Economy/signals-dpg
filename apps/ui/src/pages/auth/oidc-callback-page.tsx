@@ -22,7 +22,7 @@ import {
 import { mergeConsentConfig } from '@/hooks/use-consent-config';
 import { ConsentModal } from '@/components/consent/consent-modal';
 import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
-import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
+import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { getServedScope } from '@/lib/served-binding';
 import { setPendingWrongPortal } from '@/lib/pending-wrong-portal';
@@ -144,7 +144,7 @@ async function needsAccountAge(network: string, heldDomains: string[] | null): P
 export function OidcCallbackPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { completeKeycloakLogin, signOut } = useAuth();
+  const { completeKeycloakLogin, signOut, endLocalSession } = useAuth();
   const { config: authCfg, isLoading: isConfigLoading } = useAuthConfig();
   const { themeId, brand } = useNetworkTheme();
   const [error, setError] = useState<string | null>(null);
@@ -255,6 +255,13 @@ export function OidcCallbackPage() {
         void navigate(landing, { replace: true });
       } catch (err) {
         if (cancelled) return;
+        // Someone aged 18 or under: a page of its own, not an error. The API
+        // holds no session for them, so forget it here too.
+        if (extractCode(err) === 'MINOR_ACCOUNT') {
+          endLocalSession();
+          void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+          return;
+        }
         setErrorCode(extractCode(err));
         setError(extractMessage(err) ?? t('auth.oidc_error_desc'));
       }
@@ -263,7 +270,7 @@ export function OidcCallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [authCfg, brand, completeKeycloakLogin, isConfigLoading, navigate, signOut, t, themeId]);
+  }, [authCfg, brand, completeKeycloakLogin, endLocalSession, isConfigLoading, navigate, signOut, t, themeId]);
 
   /**
    * Accepted the login-time gate. The session exists, so this writes directly.
@@ -353,18 +360,6 @@ export function OidcCallbackPage() {
       void navigate('/auth/login', { replace: true });
     }
   };
-
-  // Someone aged 18 or under: a page of its own, not an error. Ending the
-  // sign-in lets a parent or guardian sign in with their own phone or email.
-  if (errorCode === 'MINOR_ACCOUNT') {
-    return (
-      <AuthShell>
-        <div className="mx-auto max-w-md py-16">
-          <MinorAccountNotice onRestart={() => void switchAccount()} />
-        </div>
-      </AuthShell>
-    );
-  }
 
   // The API's message is English, so prefer a localised equivalent when one
   // exists.

@@ -137,10 +137,11 @@ export function ProfileFormPage() {
   const [consentChecked, setConsentChecked] = React.useState(false);
 
   // Who a new profile is for. A child's year parked at sign-up (the child was
-  // asked to hand over to a parent or guardian on this device) opens the form
-  // on "My child" with the year filled in.
+  // asked to hand over to a parent or guardian in this tab) opens a new
+  // profile on "My child" with the year filled in. Read once, and only when
+  // creating: an edit leaves it for the next create.
   const [subject, setSubject] = React.useState<ProfileSubject>(() => {
-    const parked = takePendingChildBirthYear();
+    const parked = isEdit ? null : takePendingChildBirthYear();
     return parked === null ? SELF_SUBJECT : childSubject(parked);
   });
   // Whether the signed-in account has a stored age. Confirming for a child

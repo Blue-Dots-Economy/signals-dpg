@@ -1082,7 +1082,7 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
   };
 
   afterEach(() => {
-    localStorage.removeItem('pendingChildBirthYear');
+    sessionStorage.removeItem('pendingChildBirthYear');
   });
 
   it('creates no account and asks a parent or guardian to sign in instead', async () => {
@@ -1093,7 +1093,7 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
     expect(signupWithKeycloak).not.toHaveBeenCalled();
     expect(startKeycloakLogin).not.toHaveBeenCalled();
     // Kept on this device so the guardian's profile form opens on "My child".
-    expect(localStorage.getItem('pendingChildBirthYear')).toBe('2015');
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2015');
   });
 
   it('goes back to the chooser so the parent or guardian can sign in', async () => {

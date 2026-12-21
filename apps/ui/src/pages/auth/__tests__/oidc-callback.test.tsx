@@ -50,8 +50,9 @@ vi.mock('@/lib/bff-session', async (orig) => ({
 
 const completeKeycloakLogin = vi.fn(async () => {});
 const signOut = vi.fn(async () => {});
+const endLocalSession = vi.fn();
 vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ completeKeycloakLogin, signOut }),
+  useAuth: () => ({ completeKeycloakLogin, signOut, endLocalSession }),
 }));
 
 vi.mock('@/theme/theme-provider', () => ({
@@ -420,7 +421,7 @@ describe('G4 — year-of-birth gate after sign-in', () => {
 });
 
 describe('MINOR_ACCOUNT — someone aged 18 or under signs in', () => {
-  it('shows the hand-over page, not an error, and ends the sign-in on request', async () => {
+  it('opens the refusal page, not an error, and forgets the session here', async () => {
     completeKeycloakLogin.mockRejectedValueOnce({
       response: {
         status: 403,
@@ -429,13 +430,9 @@ describe('MINOR_ACCOUNT — someone aged 18 or under signs in', () => {
     });
     renderPage();
 
-    expect(
-      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/minor', { replace: true }));
+    expect(endLocalSession).toHaveBeenCalled();
     expect(screen.queryByText(/RAW-API-ENGLISH/)).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
-    await waitFor(() => expect(endBffSession).toHaveBeenCalled());
     expect(startBffLogin).not.toHaveBeenCalled();
   });
 });

@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
 import { acceptConsent, submitU18Dob } from '@/lib/consent-api';
 import type { ConsentAcceptBody } from '@dpg/schemas';
-import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
+import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { setStoredSignupDomain, type SignupExtras } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
@@ -39,14 +39,19 @@ function getAuthIdentifier(state: AuthState): AuthIdentifier {
 export function OtpPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { verifyOtp, signOut } = useAuth();
+  const { verifyOtp, signOut, endLocalSession } = useAuth();
   const { t } = useTranslation();
   const { themeId } = useNetworkTheme();
   const [isLoading, setIsLoading] = useState(false);
   const { countdown, restart: restartCountdown } = useResendCountdown(60);
   const [inlineError, setInlineError] = useState<{ title: string; description: string } | null>(null);
-  // Someone aged 18 or under: shown the hand-over notice instead of signing in.
-  const [minorRefused, setMinorRefused] = useState(false);
+  // Someone aged 18 or under: the API holds no session for them. Forget it
+  // here too (no sign-out call, no "session expired") and open the page that
+  // says why.
+  const refuseMinor = () => {
+    endLocalSession();
+    void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+  };
 
   const state = location.state as AuthState | null;
   const identifierLabel = state?.email ?? state?.phoneNumber;
@@ -79,8 +84,7 @@ export function OtpPage() {
       // Only a rejected code is "incorrect"; network, server and rate-limit failures say so.
       const { status, code } = readApiError(err);
       if (code === 'MINOR_ACCOUNT') {
-        setMinorRefused(true);
-        setIsLoading(false);
+        refuseMinor();
         return;
       }
       setInlineError(
@@ -135,12 +139,12 @@ export function OtpPage() {
           }
         }
         // Age exists only for guardian-gated flows. A minor's age ends the
-        // session server-side: show the hand-over notice instead of landing.
+        // session server-side: open the refusal page instead of landing.
         if (age !== undefined) {
           try {
             const { isMinor } = await submitU18Dob({ network: themeId, age });
             if (isMinor) {
-              setMinorRefused(true);
+              refuseMinor();
               return;
             }
           } catch {
@@ -181,19 +185,6 @@ export function OtpPage() {
   };
 
   if (!identifierLabel) return null;
-
-  if (minorRefused) {
-    return (
-      <AuthShell>
-        <MinorAccountNotice
-          onRestart={() => {
-            void signOut();
-            void navigate('/auth/login', { replace: true });
-          }}
-        />
-      </AuthShell>
-    );
-  }
 
   return (
     <>

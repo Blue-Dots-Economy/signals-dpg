@@ -668,7 +668,7 @@ describe('LoginPage — existing user missing a birth year (u18 pre-check)', () 
     expect(mocks.requestOtp).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
     // Only a new signup parks the child's year for the guardian's profile form.
-    expect(localStorage.getItem('pendingChildBirthYear')).toBeNull();
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBeNull();
   });
 
   it('an existing ADULT clears the step and continues through the ordinary consent path', async () => {
