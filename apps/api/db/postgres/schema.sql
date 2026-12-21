@@ -94,6 +94,10 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS custodian_org_id TEXT
 CREATE INDEX IF NOT EXISTS items_custodian_org_idx
   ON items (custodian_org_id, item_domain);
 
+-- Table-standard columns (signals-dpg#1093, drizzle/0038_item_tables_standard_columns.sql).
+ALTER TABLE items ADD COLUMN IF NOT EXISTS updated_by TEXT;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+
 -- Profile side of the Drizzle-owned profile_contact link (signals-dpg#1047,
 -- drizzle/0036_profile_contact_item_fk.sql): the whole items key, as items is
 -- partitioned. ADD CONSTRAINT has no IF NOT EXISTS, hence the guard.
@@ -259,6 +263,14 @@ ON item_actions (source_item_owner, action_status, updated_at);
 -- Serves the foreign key to users (drizzle/0032_account_ids_uuid.sql).
 CREATE INDEX IF NOT EXISTS item_actions_performed_by_service_user_idx
 ON item_actions (performed_by_service_user_id);
+
+-- Table-standard columns and the organization foreign key's index
+-- (signals-dpg#1093, drizzle/0038_item_tables_standard_columns.sql).
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS created_by TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS updated_by TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX IF NOT EXISTS item_actions_performed_by_org_idx
+ON item_actions (performed_by_org_id);
 
 CREATE INDEX IF NOT EXISTS item_actions_status_idx
 ON item_actions (action_status, created_at DESC);

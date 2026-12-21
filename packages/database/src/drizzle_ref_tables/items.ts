@@ -1,4 +1,5 @@
 import {
+  integer,
   primaryKey,
   jsonb,
   pgTable,
@@ -41,6 +42,9 @@ export const items = pgTable(
     verification_status: text('verification_status').$type<'pending' | 'verified'>().notNull().default('pending'),
     source_id: text('source_id'),
     custodian_org_id: text('custodian_org_id'),
+    // `account:<uuid>` or `service:<client_id>`; created_by above is the owner account (#1045).
+    updated_by: text('updated_by'),
+    version: integer('version').notNull().default(1),
   },
   (table) => [
     primaryKey({

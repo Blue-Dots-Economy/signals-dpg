@@ -43,6 +43,9 @@ export const item_actions = pgTable(
       .default(sql`'{}'::jsonb`),
     remarks: text('remarks'),
     match_score: real('match_score'),
+    created_by: text('created_by'),
+    updated_by: text('updated_by'),
+    version: integer('version').notNull().default(1),
 
     created_at: timestamp('created_at')
       .$defaultFn(() => /* @__PURE__ */ new Date())
@@ -91,5 +94,7 @@ export const item_actions = pgTable(
     index('item_actions_performed_by_service_user_idx').on(
       table.performed_by_service_user_id
     ),
+    // Serves the foreign key to organization. Created by drizzle/0038_item_tables_standard_columns.sql.
+    index('item_actions_performed_by_org_idx').on(table.performed_by_org_id),
   ]
 );
