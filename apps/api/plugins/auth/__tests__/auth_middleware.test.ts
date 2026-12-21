@@ -91,7 +91,13 @@ vi.mock('../resolve_browser_session', () => ({
   clearSessionCookie: vi.fn(),
 }));
 
+// Allows by default so the earlier forwarded cases reach the route as before.
+vi.mock('@api/src/services/authz/opa_decision', () => ({
+  checkCapability: vi.fn(async () => ({ kind: 'decision', allow: true, reasons: [], mode: 'enforce' })),
+}));
+
 import { resolveKeycloakSession } from '../resolve_session';
+import { checkCapability } from '@api/src/services/authz/opa_decision';
 import {
   auth_middleware,
   auth_middleware_if_enabled,
@@ -524,7 +530,7 @@ describe('auth_middleware_if_enabled', () => {
 // ---------------------------------------------------------------------------
 
 describe('forwarded coordinator token — route allowlist', () => {
-  const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal' };
+  const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: ['coordinator'] };
 
   function forwardedOn(rbac: unknown) {
     vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
@@ -561,5 +567,107 @@ describe('forwarded coordinator token — route allowlist', () => {
     const request = { headers: {}, routeOptions: { config: { rbac: { access: 'service' } } } };
     const reply = await run(auth_middleware, request as unknown as FakeRequest);
     expect(reply.sendCount).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Forwarded coordinator token: permission check through OPA (#1052)
+// ---------------------------------------------------------------------------
+
+describe('forwarded coordinator token — OPA permission check', () => {
+  const FORWARDED = {
+    sub: 'kc-1',
+    user_id: 'usr_c1',
+    azp: 'aggregator-portal',
+    roles: ['coordinator'],
+  };
+
+  function forwardedOn(capability: string) {
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, {
+        user: { id: 'usr_service_1', email: 'svc@example.org', name: 'Service' },
+        forwarded_user: FORWARDED,
+      });
+      return { ok: true };
+    });
+    const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() };
+    const request = {
+      headers: {},
+      log,
+      routeOptions: { config: { rbac: { capability } } },
+    } as unknown as FakeRequest;
+    return { request, log };
+  }
+
+  it('sends the roles and the route capability', async () => {
+    const { request } = forwardedOn('profiles.view');
+    await run(auth_middleware, request);
+    expect(checkCapability).toHaveBeenCalledWith(
+      { roles: ['coordinator'], capability: 'profiles.view' },
+      expect.anything(),
+    );
+  });
+
+  it('refuses with 503 when the decision is unavailable', async () => {
+    vi.mocked(checkCapability).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
+    const { request } = forwardedOn('profiles.view');
+    const reply = await run(auth_middleware, request);
+    expect(reply.statusCode).toBe(503);
+    expect(bodyOf(reply).code).toBe('PERMISSIONS_UNAVAILABLE');
+  });
+
+  it('refuses with 403 naming the capability on an enforced deny', async () => {
+    vi.mocked(checkCapability).mockResolvedValueOnce({
+      kind: 'decision',
+      allow: false,
+      reasons: ['role coordinator lacks profiles.export'],
+      mode: 'enforce',
+    });
+    const { request } = forwardedOn('profiles.export');
+    const reply = await run(auth_middleware, request);
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).code).toBe('CAPABILITY_NOT_HELD');
+    expect(String(bodyOf(reply).message)).toContain('profiles.export');
+    expect(JSON.stringify(bodyOf(reply))).not.toContain('lacks');
+  });
+
+  it('logs and continues on a deny in log mode, with no personal data', async () => {
+    vi.mocked(checkCapability).mockResolvedValueOnce({
+      kind: 'decision',
+      allow: false,
+      reasons: ['no role grants profiles.export'],
+      mode: 'log',
+    });
+    const { request, log } = forwardedOn('profiles.export');
+    const reply = await run(auth_middleware, request);
+    expect(reply.sendCount).toBe(0);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    const [fields, message] = log.warn.mock.calls[0] ?? [];
+    expect(message).toBe('capability_check_would_refuse');
+    expect(fields).toEqual({
+      capability: 'profiles.export',
+      roles_count: 1,
+      reasons: ['no role grants profiles.export'],
+      forwarded_sub: 'kc-1',
+    });
+    expect(JSON.stringify(fields)).not.toMatch(/svc@example\.org|Service|phone|email|name/);
+  });
+
+  it('continues on an allow', async () => {
+    const { request, log } = forwardedOn('profiles.view');
+    const reply = await run(auth_middleware, request);
+    expect(reply.sendCount).toBe(0);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('never checks a non-forwarded service bearer', async () => {
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, { user: { id: 'usr_service_1' } });
+      return { ok: true };
+    });
+    const request = { headers: {}, routeOptions: { config: { rbac: { capability: 'profiles.view' } } } };
+    const reply = await run(auth_middleware, request as unknown as FakeRequest);
+    expect(reply.sendCount).toBe(0);
+    expect(checkCapability).not.toHaveBeenCalled();
   });
 });

@@ -109,7 +109,9 @@ Two env vars gate this (both in `packages/config/src/secrets.ts`):
 |---|---|
 | `AUTH_PROVIDER` | `keycloak` is the only value (`dual` and `betterauth` have both been removed — #517). Bearer service auth is therefore **unconditionally live**; it is no longer gated behind a provider flip. |
 | `KEYCLOAK_SERVICE_CLIENT_IDS` | Comma-separated client ids allowed on the service path, e.g. `aggregator-dpg,voice-dpg`. **Empty by default**, so no client can use service auth until an operator names it. |
-| `KEYCLOAK_FORWARDED_CLIENTS` | Comma-separated `<user client>:<service client>` pairs, e.g. `aggregator-portal:aggregator-dpg`. A logged-in user's token from the user client, forwarded by that DPG, runs as the paired service account with the acting org taken from the token (see "Forwarding a coordinator's token" below). **Empty by default** (off). A malformed pair, a user client that is also in either list above, or a service client missing from `KEYCLOAK_SERVICE_CLIENT_IDS` fails startup. |
+| `KEYCLOAK_FORWARDED_CLIENTS` | Comma-separated `<user client>:<service client>` pairs, e.g. `aggregator-portal:aggregator-dpg`. A logged-in user's token from the user client, forwarded by that DPG, runs as the paired service account with the acting org taken from the token (see "Forwarding a coordinator's token" below). **Empty by default** (off). A malformed pair, a user client that is also in either list above, a service client missing from `KEYCLOAK_SERVICE_CLIENT_IDS`, or an empty `OPA_URL` fails startup. |
+| `OPA_URL` | Base URL of the OPA sidecar that checks a forwarded coordinator's roles, e.g. `http://localhost:8181`. Empty by default; **required** when `KEYCLOAK_FORWARDED_CLIENTS` is set. |
+| `OPA_TIMEOUT_MS` | How long Signals waits for OPA before refusing with `503 PERMISSIONS_UNAVAILABLE`. Default `500`. |
 
 `KEYCLOAK_SERVICE_CLIENT_IDS` is deliberately separate from
 `KEYCLOAK_ACCEPTED_CLIENT_IDS` (the human/session clients). Because signals
@@ -127,6 +129,8 @@ and stops an integrating DPG's token being provisioned as a human user.
 | 403 | `SERVICE_CLIENT_NOT_ALLOWED` | Client is not in `KEYCLOAK_SERVICE_CLIENT_IDS`. |
 | 403 | `SERVICE_ACCOUNT_NOT_PROVISIONED` | No service org/user matches the client id (see the slug convention above). |
 | 403 | `FORWARDED_ROUTE_NOT_ALLOWED` | A forwarded user token on a route that does not act for an org. Use the service token for that call. |
+| 403 | `CAPABILITY_NOT_HELD` | A forwarded coordinator whose roles do not allow the route's capability (the message names it). Give the coordinator the role in aggregator-dpg. |
+| 503 | `PERMISSIONS_UNAVAILABLE` | Signals could not get a permission decision from OPA for a forwarded token (down, slow, or no policy loaded). **Retryable.** |
 | 401 | `FORWARDED_TOKEN_REJECTED` | A forwarded user client's token whose `aud` does not include `signals-api` (`KEYCLOAK_API_CLIENT_ID`). Add the audience mapper to the user client. |
 | 503 | `IDENTITY_PROVIDER_UNAVAILABLE` | Signals could not reach Keycloak to verify. **Retryable** — this is not an auth failure. |
 
@@ -210,8 +214,14 @@ its service token. Signals then:
 - accepts the token only when its `azp` is the configured user client **and**
   its `aud` includes `signals-api`;
 - runs the call as the paired service account, as the DPG's own token would;
-  the coordinator (`sub`, `user_id`, `azp`) is logged for audit, never used to
-  authorise;
+  the coordinator (`sub`, `user_id`, `azp`) is logged for audit;
+- asks OPA whether the coordinator's roles allow the route's capability. The
+  roles come from the token's `roles` claim (a string or a list), which
+  aggregator-dpg keeps in step with its database; `acting:<id>:<role>` entries
+  are ignored and no role is inherited from a parent org. The policy, role
+  catalogue and org tree come from aggregator-dpg as an OPA bundle. A refusal
+  is `403 CAPABILITY_NOT_HELD` (when the policy is in `log` mode it is only
+  logged); no answer from OPA is `503 PERMISSIONS_UNAVAILABLE`, in every mode;
 - allows it only on routes that act for an org (they declare a capability,
   for example `/api/v1/admin/participant`); any other route returns
   `403 FORWARDED_ROUTE_NOT_ALLOWED`;

@@ -1,6 +1,7 @@
 import {
   assertCreateTestOtpSafe,
   assertKeycloakConfigured,
+  assertOpaConfiguredForForwarding,
   parseKeycloakAcceptedClientIds,
   parseKeycloakForwardedClients,
   parseServedDomains,
@@ -31,6 +32,7 @@ assertCreateTestOtpSafe(instance.INSTANCE_ENV, auth.CREATE_TEST_OTP);
 
 // Refuses to boot without the required Keycloak settings.
 assertKeycloakConfigured(auth.AUTH_PROVIDER, keycloak);
+assertOpaConfiguredForForwarding(keycloak);
 
 export const apiConfig = {
   domain: api.API_DOMAIN,
@@ -231,6 +233,12 @@ export const matchScoreConfig = {
     api_key: matchScore.SIGNALS_SEARCH_API_KEY,
     path: matchScore.SIGNALS_SEARCH_RELEVANCE_PATH,
   },
+};
+
+/** OPA sidecar for the forwarded-coordinator permission check (#1052). */
+export const opaConfig = {
+  url: keycloak.OPA_URL.replace(/\/$/, ''),
+  timeout_ms: keycloak.OPA_TIMEOUT_MS,
 };
 
 /**

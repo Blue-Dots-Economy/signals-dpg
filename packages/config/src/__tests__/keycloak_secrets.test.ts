@@ -4,6 +4,7 @@ import {
   KeycloakSecretsSchema,
   assertAuthProviderSupported,
   assertKeycloakConfigured,
+  assertOpaConfiguredForForwarding,
   parseKeycloakAcceptedClientIds,
   parseKeycloakForwardedClients,
 } from '../secrets.js';
@@ -218,5 +219,43 @@ describe('KEYCLOAK_FORWARDED_CLIENTS (#1054)', () => {
     expect(() => parseKeycloakForwardedClients('aggregator-portal:unknown-dpg', lists)).toThrow(
       /KEYCLOAK_SERVICE_CLIENT_IDS/
     );
+  });
+});
+
+describe('OPA settings (#1052)', () => {
+  it('defaults to no OPA URL and a 500 ms timeout', () => {
+    const parsed = KeycloakSecretsSchema.parse({});
+    expect(parsed.OPA_URL).toBe('');
+    expect(parsed.OPA_TIMEOUT_MS).toBe(500);
+  });
+
+  it('coerces the timeout from an env string', () => {
+    expect(KeycloakSecretsSchema.parse({ OPA_TIMEOUT_MS: '250' }).OPA_TIMEOUT_MS).toBe(250);
+  });
+
+  it('rejects an OPA URL that is not a URL', () => {
+    expect(() => KeycloakSecretsSchema.parse({ OPA_URL: 'opa' })).toThrow();
+  });
+
+  it('refuses forwarded clients without an OPA URL, naming both settings', () => {
+    const parsed = KeycloakSecretsSchema.parse({
+      KEYCLOAK_FORWARDED_CLIENTS: 'aggregator-portal:aggregator-dpg',
+    });
+    expect(() => assertOpaConfiguredForForwarding(parsed)).toThrow(ConfigError);
+    expect(() => assertOpaConfiguredForForwarding(parsed)).toThrow(
+      /KEYCLOAK_FORWARDED_CLIENTS[\s\S]*OPA_URL/
+    );
+  });
+
+  it('accepts forwarded clients with an OPA URL, and no forwarding without one', () => {
+    expect(() =>
+      assertOpaConfiguredForForwarding(
+        KeycloakSecretsSchema.parse({
+          KEYCLOAK_FORWARDED_CLIENTS: 'aggregator-portal:aggregator-dpg',
+          OPA_URL: 'http://localhost:8181',
+        })
+      )
+    ).not.toThrow();
+    expect(() => assertOpaConfiguredForForwarding(KeycloakSecretsSchema.parse({}))).not.toThrow();
   });
 });

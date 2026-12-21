@@ -670,6 +670,7 @@ describe('forwarded coordinator token (#1054)', () => {
       sub: 'kc-coordinator-1',
       user_id: 'usr_coordinator_1',
       azp: 'aggregator-portal',
+      roles: [],
     });
     expect(logger.child).toHaveBeenCalledWith({
       service_client_id: 'aggregator-dpg',
@@ -698,6 +699,36 @@ describe('forwarded coordinator token (#1054)', () => {
     await resolveKeycloakSession(request);
 
     expect(request.forwarded_user?.user_id).toBeUndefined();
+  });
+
+  describe('roles claim (#1052)', () => {
+    async function rolesFor(roles: unknown) {
+      verifyKeycloakToken.mockResolvedValue({
+        ok: true,
+        claims: roles === undefined ? coordinatorClaims : { ...coordinatorClaims, roles },
+      });
+      const request = makeRequest('Bearer a.b.c');
+      await resolveKeycloakSession(request);
+      return request.forwarded_user?.roles;
+    }
+
+    it('keeps plain roles once and drops acting: entries and empty strings', async () => {
+      expect(await rolesFor(['coordinator', 'acting:abc:org_admin', 'coordinator', ''])).toEqual([
+        'coordinator',
+      ]);
+    });
+
+    it('reads a single string claim as one role', async () => {
+      expect(await rolesFor('org_admin')).toEqual(['org_admin']);
+    });
+
+    it('reads no claim as no roles', async () => {
+      expect(await rolesFor(undefined)).toEqual([]);
+    });
+
+    it('reads a non-string claim as no roles', async () => {
+      expect(await rolesFor(42)).toEqual([]);
+    });
   });
 
   it('maps a missing paired service account to the service failure', async () => {

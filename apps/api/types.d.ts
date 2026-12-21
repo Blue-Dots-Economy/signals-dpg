@@ -62,8 +62,9 @@ declare module 'fastify' {
     /**
      * The coordinator behind a forwarded user token (#1054,
      * `KEYCLOAK_FORWARDED_CLIENTS`). The request runs as the paired service
-     * account (`request.user`, `service_client_id`); this is for audit and
-     * logs only, never for authorization. Its presence makes `acting_org`
+     * account (`request.user`, `service_client_id`); `roles` feed the OPA
+     * permission check in `auth_middleware` (#1052), the rest is for audit and
+     * logs only. Its presence makes `acting_org`
      * take the org from the token grant in every `ACTING_ORG_SOURCE` mode,
      * and keeps the caller out of service-only allowlists.
      */
@@ -74,6 +75,8 @@ declare module 'fastify' {
       user_id: string | undefined;
       /** The user client the token was issued to, e.g. `aggregator-portal`. */
       azp: string;
+      /** Plain entries of the `roles` claim; `acting:` entries dropped. */
+      roles: string[];
     };
     /**
      * The owner account of the `x-api-key` the auth middleware verified. Set
