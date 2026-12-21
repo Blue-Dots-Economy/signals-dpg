@@ -67,4 +67,14 @@ describe('acting_org_preHandler_optional', () => {
     expect(stricts).toHaveLength(0);
     expect((req as any).acting_org).toBeUndefined();
   });
+
+  it('runs strict for a forwarded coordinator token even without a header (#1054)', async () => {
+    stricts.length = 0;
+    const req = {
+      ...makeRequest(),
+      forwarded_user: { sub: 'kc-sub-1', user_id: 'usr_coordinator_1', azp: 'aggregator-portal' },
+    } as unknown as FastifyRequest;
+    await acting_org_preHandler_optional(req, makeReply());
+    expect(stricts).toHaveLength(1);
+  });
 });

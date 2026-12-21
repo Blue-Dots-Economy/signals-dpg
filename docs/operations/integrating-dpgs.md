@@ -109,6 +109,7 @@ Two env vars gate this (both in `packages/config/src/secrets.ts`):
 |---|---|
 | `AUTH_PROVIDER` | `keycloak` is the only value (`dual` and `betterauth` have both been removed — #517). Bearer service auth is therefore **unconditionally live**; it is no longer gated behind a provider flip. |
 | `KEYCLOAK_SERVICE_CLIENT_IDS` | Comma-separated client ids allowed on the service path, e.g. `aggregator-dpg,voice-dpg`. **Empty by default**, so no client can use service auth until an operator names it. |
+| `KEYCLOAK_FORWARDED_CLIENTS` | Comma-separated `<user client>:<service client>` pairs, e.g. `aggregator-portal:aggregator-dpg`. A logged-in user's token from the user client, forwarded by that DPG, runs as the paired service account with the acting org taken from the token (see "Forwarding a coordinator's token" below). **Empty by default** (off). A malformed pair, a user client that is also in either list above, or a service client missing from `KEYCLOAK_SERVICE_CLIENT_IDS` fails startup. |
 
 `KEYCLOAK_SERVICE_CLIENT_IDS` is deliberately separate from
 `KEYCLOAK_ACCEPTED_CLIENT_IDS` (the human/session clients). Because signals
@@ -125,6 +126,7 @@ and stops an integrating DPG's token being provisioned as a human user.
 | 403 | `TOKEN_CLIENT_REJECTED` | Valid realm token, but the client is not one signals serves. |
 | 403 | `SERVICE_CLIENT_NOT_ALLOWED` | Client is not in `KEYCLOAK_SERVICE_CLIENT_IDS`. |
 | 403 | `SERVICE_ACCOUNT_NOT_PROVISIONED` | No service org/user matches the client id (see the slug convention above). |
+| 401 | `FORWARDED_TOKEN_REJECTED` | A forwarded user client's token whose `aud` does not include `signals-api` (`KEYCLOAK_API_CLIENT_ID`). Add the audience mapper to the user client. |
 | 503 | `IDENTITY_PROVIDER_UNAVAILABLE` | Signals could not reach Keycloak to verify. **Retryable** — this is not an auth failure. |
 
 Treat `503` differently from `401`: it means the token was never judged, so a
@@ -198,12 +200,35 @@ Nothing, until signals moves off `header`. When it does:
 - Keep sending `x-acting-org-id` exactly as you do now. Only drop it if your
   grant names exactly one org.
 
+### Forwarding a coordinator's token
+
+A DPG listed in `KEYCLOAK_FORWARDED_CLIENTS` may send its logged-in
+coordinator's own Keycloak access token as `Authorization: Bearer` instead of
+its service token. Signals then:
+
+- accepts the token only when its `azp` is the configured user client **and**
+  its `aud` includes `signals-api`;
+- runs the call as the paired service account, as the DPG's own token would;
+  the coordinator (`sub`, `user_id`, `azp`) is logged for audit, never used to
+  authorise;
+- takes the acting org from the token whatever `ACTING_ORG_SOURCE` says. The
+  grant must name exactly one org:
+
+| Coordinator token's grant | `x-acting-org-id` | Result |
+|---|---|---|
+| `["org_a"]` (or `"org_a"`) | *omitted* or `org_a` | allowed, acting for `org_a` |
+| `["org_a"]` | `org_b` | `403 ACTING_ORG_NOT_GRANTED` |
+| none, `[]`, `["*"]` or two orgs | any | `403 ACTING_ORG_CLAIM_MISSING` |
+
+Service-only allowlists (`CUSTODIAN_MOVE_CLIENT_IDS`, `GEO_RESOLVE_CLIENT_IDS`)
+do not admit a forwarded token; use the service token for those calls.
+
 ### New failure codes
 
 | Status | `code` | Meaning |
 |---|---|---|
 | 403 | `ACTING_ORG_NOT_GRANTED` | The asserted org is outside your token's grant. Not retryable — fix the grant or the assertion. |
-| 403 | `ACTING_ORG_CLAIM_MISSING` | `claim_required` is on and your token carries no grant. Add the mapper. |
+| 403 | `ACTING_ORG_CLAIM_MISSING` | `claim_required` is on and your token carries no grant, or a forwarded user token does not grant exactly one org. Add or fix the mapper. |
 
 The existing `400 MISSING_ACTING_ORG`, `404 ACTING_ORG_NOT_FOUND` and
 `403 ACTING_ORG_TYPE_NOT_ALLOWED` are unchanged.

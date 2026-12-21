@@ -5,6 +5,7 @@ import {
   assertAuthProviderSupported,
   assertKeycloakConfigured,
   parseKeycloakAcceptedClientIds,
+  parseKeycloakForwardedClients,
 } from '../secrets.js';
 import { ConfigError } from '../config_error.js';
 
@@ -168,5 +169,54 @@ describe('assertKeycloakConfigured', () => {
 
   it.each(['keycloak'] as const)('passes on %s when configured', (mode) => {
     expect(() => assertKeycloakConfigured(mode, configured)).not.toThrow();
+  });
+});
+
+describe('KEYCLOAK_FORWARDED_CLIENTS (#1054)', () => {
+  const lists = { session: ['signals-ui'], service: ['aggregator-dpg', 'voice-dpg'] };
+
+  it('defaults to empty, which turns the forwarded path off', () => {
+    expect(KeycloakSecretsSchema.parse({}).KEYCLOAK_FORWARDED_CLIENTS).toBe('');
+    expect(parseKeycloakForwardedClients('', lists)).toEqual([]);
+  });
+
+  it('parses comma-separated <user client>:<service client> pairs', () => {
+    expect(
+      parseKeycloakForwardedClients(' aggregator-portal : aggregator-dpg ,voice-portal:voice-dpg', lists)
+    ).toEqual([
+      { user_client_id: 'aggregator-portal', service_client_id: 'aggregator-dpg' },
+      { user_client_id: 'voice-portal', service_client_id: 'voice-dpg' },
+    ]);
+  });
+
+  it.each(['aggregator-portal', 'aggregator-portal:', ':aggregator-dpg', 'a:b:c'])(
+    'refuses the malformed pair %s at startup',
+    (value) => {
+      expect(() => parseKeycloakForwardedClients(value, lists)).toThrow(ConfigError);
+    }
+  );
+
+  it('refuses a user client listed twice', () => {
+    expect(() =>
+      parseKeycloakForwardedClients('aggregator-portal:aggregator-dpg,aggregator-portal:voice-dpg', lists)
+    ).toThrow(ConfigError);
+  });
+
+  it('refuses a forwarded user client that is also a session client', () => {
+    expect(() => parseKeycloakForwardedClients('signals-ui:aggregator-dpg', lists)).toThrow(
+      /KEYCLOAK_ACCEPTED_CLIENT_IDS/
+    );
+  });
+
+  it('refuses a forwarded user client that is also a service client', () => {
+    expect(() => parseKeycloakForwardedClients('voice-dpg:aggregator-dpg', lists)).toThrow(
+      /KEYCLOAK_SERVICE_CLIENT_IDS/
+    );
+  });
+
+  it('refuses a paired service client that is not a service client', () => {
+    expect(() => parseKeycloakForwardedClients('aggregator-portal:unknown-dpg', lists)).toThrow(
+      /KEYCLOAK_SERVICE_CLIENT_IDS/
+    );
   });
 });

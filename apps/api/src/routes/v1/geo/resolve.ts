@@ -16,7 +16,8 @@ const ErrorResponse = z.object({
  *
  * Always authenticated: `auth_middleware`, never the `_if_enabled` variant.
  * Only the client-credentials path sets `service_client_id`, so API-key and
- * browser callers are refused, as is any client not in `resolve_client_ids`.
+ * browser callers are refused, as is any client not in `resolve_client_ids`,
+ * and a forwarded user token, which carries its paired service's id (#1054).
  */
 export const geo_resolve: FastifyPluginAsyncZod = async function (fastify) {
   fastify.route({
@@ -38,6 +39,7 @@ export const geo_resolve: FastifyPluginAsyncZod = async function (fastify) {
       const clientId = request.service_client_id;
       if (
         typeof request.headers['x-api-key'] === 'string' ||
+        request.forwarded_user ||
         !clientId ||
         !geocodingConfig.resolve_client_ids.includes(clientId)
       ) {

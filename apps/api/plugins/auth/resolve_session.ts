@@ -12,12 +12,14 @@
  */
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { KeycloakForwardedClient } from '@dpg/config';
 import { authConfig, keycloakConfig } from '../../src/config';
 import {
   actingOrgGrant,
   extractBearerToken,
   hasRealmRole,
   isServiceAccountToken,
+  forwardedClient,
   looksLikeKeycloakToken,
   realmRoles,
   verifyKeycloakToken,
@@ -26,7 +28,10 @@ import {
 } from '../../src/utils/keycloak_token';
 import { provisionUserFromClaims } from '../../src/services/auth/provisioning';
 import type { ProvisioningErrorCode } from '../../src/services/auth/provisioning';
-import { resolveServiceAccount } from '../../src/services/auth/service_account';
+import {
+  resolveServiceAccount,
+  resolveServiceAccountForClient,
+} from '../../src/services/auth/service_account';
 import type { ServiceAccountErrorCode } from '../../src/services/auth/service_account';
 
 /** Shape every auth failure shares, matching the existing middleware replies. */
@@ -62,6 +67,12 @@ export const TOKEN_FAILURES: Record<KeycloakTokenErrorCode, AuthFailure> = {
     code: 'TOKEN_CLIENT_REJECTED',
     error: 'Forbidden',
     message: 'This token was not issued for the Signals Stack',
+  },
+  FORWARDED_TOKEN_REJECTED: {
+    status: 401,
+    code: 'FORWARDED_TOKEN_REJECTED',
+    error: 'Unauthorized',
+    message: 'This forwarded user token is not addressed to the Signals API',
   },
   KEYCLOAK_UNAVAILABLE: {
     status: 503,
@@ -245,8 +256,16 @@ export async function resolveKeycloakSession(
     return { ok: false, failure: TOKEN_FAILURES[verified.code] };
   }
 
+  // Checked first: a forwarded token must never reach the plain service path,
+  // which would skip the one-org grant rule acting_org applies to it.
+  const forwarded = forwardedClient(verified.claims);
+  if (forwarded !== undefined) {
+    return resolveForwardedSession(verified.claims, forwarded, request);
+  }
+
   /**
-   * Only an integrating DPG's client-credentials token may authenticate with a
+   * Only an integrating DPG's client-credentials token, or a user token it
+   * forwards (above), may authenticate with a
    * bearer token; a human token gets `BEARER_NOT_A_SESSION`.
    *
    * The fork is on `isServiceAccountToken`, not the client allowlist, so a
@@ -299,6 +318,45 @@ async function resolveServiceSession(
   request.service_client_id = service.client_id;
   request.log = request.log.child({ service_client_id: service.client_id });
   // Acting-org grant, enforced (or not) by acting_org.ts per ACTING_ORG_SOURCE.
+  request.acting_org_grant = actingOrgGrant(claims);
+  return { ok: true };
+}
+
+/**
+ * A coordinator's token forwarded by an integrating DPG (#1054). Runs as the
+ * paired service account, exactly as that DPG's own token would; the
+ * coordinator is kept on `request.forwarded_user` for audit only. acting_org
+ * takes the org from the grant because `forwarded_user` is set.
+ */
+async function resolveForwardedSession(
+  claims: KeycloakClaims,
+  forwarded: KeycloakForwardedClient,
+  request: FastifyRequest,
+): Promise<SessionResolution> {
+  const service = await resolveServiceAccountForClient(forwarded.service_client_id, request.log);
+  if (!service.ok) {
+    return { ok: false, failure: SERVICE_FAILURES[service.code] };
+  }
+  const azp = forwarded.user_client_id;
+  request.user = {
+    id: service.user.id,
+    email: service.user.email,
+    name: service.user.name,
+    role: service.user.role,
+  };
+  // The paired service id, so audit, export and auth/me treat the call as
+  // today's service token does; service_principal and geo/resolve refuse it.
+  request.service_client_id = service.client_id;
+  request.forwarded_user = {
+    sub: claims.sub,
+    user_id: typeof claims.user_id === 'string' ? claims.user_id : undefined,
+    azp,
+  };
+  request.log = request.log.child({
+    service_client_id: service.client_id,
+    forwarded_sub: claims.sub,
+    forwarded_azp: azp,
+  });
   request.acting_org_grant = actingOrgGrant(claims);
   return { ok: true };
 }
