@@ -105,7 +105,7 @@ async function buildBulkGuardianGate(
     if (!actor.ok) continue;
     gateItems.push({
       index,
-      wardUserId: actor.effective_user_id,
+      ownerUserId: actor.effective_user_id,
       network: body.source_item.item_network,
       sourceDomain: body.source_item.item_domain,
       actionType: body.action_type,
@@ -201,7 +201,7 @@ async function runPerformActions(
       const guardianGate =
         batchGate?.get(index) ??
         (await guardianActionGate({
-          wardUserId: actor.effective_user_id,
+          ownerUserId: actor.effective_user_id,
           network: body.source_item.item_network,
           sourceDomain: body.source_item.item_domain,
           actionType: body.action_type,

@@ -19,9 +19,8 @@
  * a distinct `apply` action from the same adult seeker.
  *
  * Flow under test:
- *   1. Seed an adult seeker + a MINOR provider (via direct minor_guardian
- *      repo calls, mirroring production population by the real /u18/dob +
- *      /u18/guardian routes) + an ADULT provider (no minor_guardian row).
+ *   1. Seed an adult seeker + a minor's provider profile owned by an adult
+ *      guardian (`items.subject_birth_year`, #1095) + an ADULT provider.
  *   2. Create two `apply` actions (seeker -> minor provider, seeker -> adult
  *      provider) via the real /action/perform endpoint (status: created).
  *   3. Minor provider calls /action/update-status to "accepted" with NO
@@ -62,10 +61,15 @@ import {
 import { and, eq, inArray } from 'drizzle-orm';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 
-// Guardian OTP send -> no-op (no real notifier). Mocked before app import.
+// Guardian OTP send -> recorded, no real notifier. Only the code's hash is in
+// Redis, so the test reads the code from the recorded send. Mocked before app import.
+const { sentOtps } = vi.hoisted(() => ({ sentOtps: [] as string[] }));
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => ({
-    send: async () => ({ ok: true, status: 202, body: { notification_event_id: 'ne', correlation_id: 'c' } }),
+    send: async (event: { variables?: { message?: string } }) => {
+      if (event.variables?.message) sentOtps.push(event.variables.message);
+      return { ok: true, status: 202, body: { notification_event_id: 'ne', correlation_id: 'c' } };
+    },
   }),
 }));
 
@@ -94,10 +98,8 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   let itemsTable: typeof import('@dpg/database').items;
   let itemActionsTable: typeof import('@dpg/database').item_actions;
   let consentRecordTable: typeof import('@api/db/postgres/schema').consent_record;
-  let minorGuardianTable: typeof import('@api/db/postgres/schema').minor_guardian;
   let redis: typeof import('@api/db/secondary/redis').redis;
-  let setWardAge: typeof import('@/services/minor_guardian_repo').setWardAge;
-  let upsertGuardianDetails: typeof import('@/services/minor_guardian_repo').upsertGuardianDetails;
+  let setAccountAge: typeof import('@/services/account_age').setAccountAge;
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const base_url = `http://localhost:${listen_port}`;
@@ -109,14 +111,14 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   const seeker_email = `u18-accept-seeker-${Date.now()}@signals.local`;
   const seeker_item_id = randomUUID();
 
-  // Provider (minor) — the accepting ward, has guardian details on file.
+  // Guardian (adult) owning the minor's provider profile — the accepting party.
   const minor_provider_user_id = randomUUID();
   const minor_provider_apikey_id = `key_${randomUUID()}`;
   const minor_provider_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const minor_provider_email = `u18-accept-minor-${Date.now()}@signals.local`;
   const minor_provider_item_id = randomUUID();
 
-  // Provider (adult) — no minor_guardian row at all.
+  // Provider (adult) on their own profile.
   const adult_provider_user_id = randomUUID();
   const adult_provider_apikey_id = `key_${randomUUID()}`;
   const adult_provider_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
@@ -128,13 +130,13 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   let minor_action_id: string;
   let adult_action_id: string;
 
-  const guardianScope = (wardUserId: string, sourceItemId: string, targetItemId: string) =>
-    `guardian_action:${wardUserId}:${ACTION_TYPE}:${sourceItemId}:${targetItemId}`;
+  const guardianScope = (ownerUserId: string, sourceItemId: string, targetItemId: string) =>
+    `guardian_action:${ownerUserId}:${ACTION_TYPE}:${sourceItemId}:${targetItemId}`;
 
   const performApply = async (apikey: string, sourceItemId: string, targetItemId: string) => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform',
+      url: '/api/v1/action/perform/bulk',
       headers: { 'x-api-key': apikey, 'content-type': 'application/json' },
       payload: [
         {
@@ -172,23 +174,28 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     },
   ];
 
+  // The accept-side gate needs the accepting (provider) domain to be
+  // guardian-gated; blue_dot's example network gates only `seeker`.
+  let providerGated = false;
+
   beforeAll(async () => {
+    const { getNetworkConfigById } = await import('@/network_configs');
+    const { guardianConsentRequired } = await import('@/services/minor');
+    providerGated = guardianConsentRequired(await getNetworkConfigById(NETWORK), PROVIDER_DOMAIN);
     const drizzle_mod = await import('@api/db/postgres/drizzle_config');
     const auth_mod = await import('../../../../../db/postgres/schema/auth.js');
     const database_pkg = await import('@dpg/database');
     const api_schema_mod = await import('@api/db/postgres/schema');
     const redis_mod = await import('@api/db/secondary/redis');
-    const minor_guardian_repo_mod = await import('@/services/minor_guardian_repo');
+    const account_age_mod = await import('@/services/account_age');
 
     db = drizzle_mod.db;
     authSchema = auth_mod;
     itemsTable = database_pkg.items;
     itemActionsTable = database_pkg.item_actions;
     consentRecordTable = api_schema_mod.consent_record;
-    minorGuardianTable = api_schema_mod.minor_guardian;
     redis = redis_mod.redis;
-    setWardAge = minor_guardian_repo_mod.setWardAge;
-    upsertGuardianDetails = minor_guardian_repo_mod.upsertGuardianDetails;
+    setAccountAge = account_age_mod.setAccountAge;
 
     const action_routes_mod = await import('../action_routes.js');
     const network_routes_mod = await import('../../network/network_routes.js');
@@ -269,8 +276,10 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       domain: string,
       itemType: string,
       createdBy: string,
+      subjectBirthYear: number | null = null,
     ) => {
       await db.insert(itemsTable).values({
+        subject_birth_year: subjectBirthYear,
         item_network: NETWORK,
         item_domain: domain,
         item_type: itemType,
@@ -290,6 +299,7 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       PROVIDER_DOMAIN,
       PROVIDER_ITEM_TYPE,
       minor_provider_user_id,
+      new Date().getUTCFullYear() - 11,
     );
     await insertLiveItem(
       adult_provider_item_id,
@@ -298,15 +308,8 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       adult_provider_user_id,
     );
 
-    // Minor provider: clear minor (born 2015) + guardian contact on file so
-    // getGuardianContactPlaintext resolves and the OTP can be sent.
-    await setWardAge(minor_provider_user_id, 11);
-    await upsertGuardianDetails(minor_provider_user_id, {
-      guardianName: 'Test Guardian',
-      guardianEmail: 'guardian-accept@example.com',
-    });
-
-    // Adult provider: deliberately NO minor_guardian row at all.
+    // The guardian is an adult; the OTP goes to their own verified email.
+    await setAccountAge(minor_provider_user_id, 40);
 
     // Seed one `apply` action per provider (seeker -> provider), status "created".
     minor_action_id = await performApply(seeker_raw_key, seeker_item_id, minor_provider_item_id);
@@ -341,9 +344,6 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
           ),
         );
       await db
-        .delete(minorGuardianTable)
-        .where(eq(minorGuardianTable.userId, minor_provider_user_id));
-      await db
         .delete(apikey)
         .where(
           inArray(apikey.id, [
@@ -371,6 +371,11 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   });
 
   it('minor provider accepting without guardian_otp -> per-item GUARDIAN_OTP_REQUIRED (not an HTTP 428), OTP nonce present in Redis', async () => {
+    if (!providerGated) {
+      // eslint-disable-next-line no-console
+      console.warn(`u18_update_action_status: ${NETWORK}/${PROVIDER_DOMAIN} is not guardian-gated; skipped.`);
+      return;
+    }
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/action/update-status',
@@ -392,8 +397,8 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     });
 
     const scope = guardianScope(minor_provider_user_id, minor_provider_item_id, seeker_item_id);
-    const otp = await redis.get(`guardian_otp:code:${scope}`);
-    expect(otp).toMatch(/^\d{6}$/);
+    expect(await redis.get(`guardian_otp:code:${scope}`)).not.toBeNull();
+    expect(sentOtps.at(-1)).toMatch(/^\d{6}$/);
 
     // The action must not have advanced.
     const [row] = await db
@@ -405,8 +410,13 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   });
 
   it('minor provider re-calling with the issued guardian_otp -> 200, guardian accept consent row written, status advanced', async () => {
+    if (!providerGated) {
+      // eslint-disable-next-line no-console
+      console.warn(`u18_update_action_status: ${NETWORK}/${PROVIDER_DOMAIN} is not guardian-gated; skipped.`);
+      return;
+    }
     const scope = guardianScope(minor_provider_user_id, minor_provider_item_id, seeker_item_id);
-    const otp = await redis.get(`guardian_otp:code:${scope}`);
+    const otp = sentOtps.at(-1);
     expect(otp).toMatch(/^\d{6}$/);
 
     const res = await app.inject({
@@ -463,7 +473,7 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     expect(remaining).toBeNull();
   });
 
-  it('adult provider (no minor_guardian row) accepting -> 200 directly, no guardian challenge (no adult regression)', async () => {
+  it('adult provider on their own profile accepting -> 200 directly, no guardian challenge (no adult regression)', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/action/update-status',
@@ -494,6 +504,11 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   });
 
   it('mixed batch [guardian-blocked accept, non-gated reject] in ONE call -> each item reported per-item; the trailing item still commits and is not swallowed by a batch-wide HTTP status', async () => {
+    if (!providerGated) {
+      // eslint-disable-next-line no-console
+      console.warn(`u18_update_action_status: ${NETWORK}/${PROVIDER_DOMAIN} is not guardian-gated; skipped.`);
+      return;
+    }
     // /action/update-status is self-acted only: one HTTP call has exactly
     // one caller identity (the apikey), so a literal mix of a minor's own
     // item and a DIFFERENT adult's own item cannot be constructed in one

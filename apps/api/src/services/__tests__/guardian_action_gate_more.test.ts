@@ -12,16 +12,28 @@ vi.mock('@/network_configs', () => ({
   getNetworkConfigById: (...args: unknown[]) => getNetworkConfigById(...args),
 }));
 
-const getMinorGuardian = vi.fn();
 const getWardAge = vi.fn();
 const getGuardianContactPlaintext = vi.fn();
 const getGuardianNamePlaintext = vi.fn();
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getMinorGuardian: (...args: unknown[]) => getMinorGuardian(...args),
-  getWardAge: (...args: unknown[]) => getWardAge(...args),
-  getGuardianContactPlaintext: (...args: unknown[]) => getGuardianContactPlaintext(...args),
-  getGuardianNamePlaintext: (...args: unknown[]) => getGuardianNamePlaintext(...args),
+const readSubjectBirthYear = vi.fn();
+// The owner's age, OTP contact and the source profile's subject (#1095).
+vi.mock('@/services/account_age', () => ({
+  getAccountAge: (...args: unknown[]) => getWardAge(...args),
 }));
+vi.mock('@/services/owner_contact', () => ({
+  getOwnerOtpContact: async (owner: string) => {
+    const contact = await getGuardianContactPlaintext(owner);
+    if (!contact) return null;
+    return { ...contact, name: (await getGuardianNamePlaintext(owner)) ?? null };
+  },
+}));
+vi.mock('@/services/minor_profile', async () => {
+  const actual = await vi.importActual<typeof import('@/services/minor_profile')>('@/services/minor_profile');
+  return {
+    isMinorProfile: actual.isMinorProfile,
+    readSubjectBirthYear: (...args: unknown[]) => readSubjectBirthYear(...args),
+  };
+});
 
 const resolveProviderServiceName = vi.fn();
 vi.mock('@/notifications/resolve_owner', () => ({
@@ -102,7 +114,7 @@ const gatedCfgFor = (id: string) =>
   }) as unknown as NetworkConfigDocument;
 
 const baseInput = {
-  wardUserId: 'ward-1',
+  ownerUserId: 'ward-1',
   network: 'blue_dot',
   sourceDomain: 'seeker',
   actionType: 'apply',
@@ -112,7 +124,7 @@ const baseInput = {
 };
 
 const bulkItem = (over: Partial<BulkGateItem> & { index: number }): BulkGateItem => ({
-  wardUserId: 'ward-1',
+  ownerUserId: 'ward-1',
   network: 'blue_dot',
   sourceDomain: 'seeker',
   actionType: 'apply',
@@ -134,6 +146,7 @@ const expectedBulkScope = (ward: string, network: string, tuples: string[]) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readSubjectBirthYear.mockResolvedValue(null);
   redisStore.clear();
   getNetworkConfigById.mockImplementation((id: string) => Promise.resolve(gatedCfgFor(id)));
   getGuardianNamePlaintext.mockResolvedValue('Parent P');
@@ -287,12 +300,12 @@ describe('guardianBulkActionGate — grouping, caching and gating decisions', ()
 
     const map = await guardianBulkActionGate({
       items: [
-        bulkItem({ index: 0, wardUserId: 'ward-1', targetItemId: 'tgt-a' }),
-        bulkItem({ index: 1, wardUserId: 'ward-2', targetItemId: 'tgt-b' }),
-        bulkItem({ index: 2, wardUserId: 'ward-1', network: 'yellow_dot', targetItemId: 'tgt-c' }),
-        bulkItem({ index: 3, wardUserId: 'ward-1', targetItemId: 'tgt-d' }),
-        bulkItem({ index: 4, wardUserId: 'ward-2', targetItemId: 'tgt-e' }),
-        bulkItem({ index: 5, wardUserId: 'ward-1', network: 'yellow_dot', targetItemId: 'tgt-f' }),
+        bulkItem({ index: 0, ownerUserId: 'ward-1', targetItemId: 'tgt-a' }),
+        bulkItem({ index: 1, ownerUserId: 'ward-2', targetItemId: 'tgt-b' }),
+        bulkItem({ index: 2, ownerUserId: 'ward-1', network: 'yellow_dot', targetItemId: 'tgt-c' }),
+        bulkItem({ index: 3, ownerUserId: 'ward-1', targetItemId: 'tgt-d' }),
+        bulkItem({ index: 4, ownerUserId: 'ward-2', targetItemId: 'tgt-e' }),
+        bulkItem({ index: 5, ownerUserId: 'ward-1', network: 'yellow_dot', targetItemId: 'tgt-f' }),
       ],
     });
 
@@ -340,10 +353,10 @@ describe('guardianBulkActionGate — grouping, caching and gating decisions', ()
 
     const map = await guardianBulkActionGate({
       items: [
-        bulkItem({ index: 0, wardUserId: 'minor' }),
-        bulkItem({ index: 1, wardUserId: 'adult' }),
-        bulkItem({ index: 2, wardUserId: 'unknown' }),
-        bulkItem({ index: 3, wardUserId: 'minor', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 0, ownerUserId: 'minor' }),
+        bulkItem({ index: 1, ownerUserId: 'adult' }),
+        bulkItem({ index: 2, ownerUserId: 'unknown' }),
+        bulkItem({ index: 3, ownerUserId: 'minor', targetItemId: 'tgt-2' }),
       ],
     });
 
@@ -419,10 +432,10 @@ describe('guardianBulkActionGate — per-bucket failure isolation', () => {
 
     const map = await guardianBulkActionGate({
       items: [
-        bulkItem({ index: 0, wardUserId: 'ward-1' }),
-        bulkItem({ index: 1, wardUserId: 'ward-2' }),
-        bulkItem({ index: 2, wardUserId: 'ward-1', targetItemId: 'tgt-2' }),
-        bulkItem({ index: 3, wardUserId: 'ward-2', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 0, ownerUserId: 'ward-1' }),
+        bulkItem({ index: 1, ownerUserId: 'ward-2' }),
+        bulkItem({ index: 2, ownerUserId: 'ward-1', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 3, ownerUserId: 'ward-2', targetItemId: 'tgt-2' }),
       ],
     });
 
@@ -440,10 +453,10 @@ describe('guardianBulkActionGate — per-bucket failure isolation', () => {
 
     const map = await guardianBulkActionGate({
       items: [
-        bulkItem({ index: 0, wardUserId: 'ward-1' }),
-        bulkItem({ index: 1, wardUserId: 'ward-2' }),
-        bulkItem({ index: 2, wardUserId: 'ward-1', targetItemId: 'tgt-2' }),
-        bulkItem({ index: 3, wardUserId: 'ward-2', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 0, ownerUserId: 'ward-1' }),
+        bulkItem({ index: 1, ownerUserId: 'ward-2' }),
+        bulkItem({ index: 2, ownerUserId: 'ward-1', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 3, ownerUserId: 'ward-2', targetItemId: 'tgt-2' }),
       ],
     });
 
@@ -472,10 +485,10 @@ describe('guardianBulkActionGate — per-bucket failure isolation', () => {
 
     const map = await guardianBulkActionGate({
       items: [
-        bulkItem({ index: 0, wardUserId: 'ward-1' }),
-        bulkItem({ index: 1, wardUserId: 'ward-2' }),
-        bulkItem({ index: 2, wardUserId: 'ward-1', targetItemId: 'tgt-2' }),
-        bulkItem({ index: 3, wardUserId: 'ward-2', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 0, ownerUserId: 'ward-1' }),
+        bulkItem({ index: 1, ownerUserId: 'ward-2' }),
+        bulkItem({ index: 2, ownerUserId: 'ward-1', targetItemId: 'tgt-2' }),
+        bulkItem({ index: 3, ownerUserId: 'ward-2', targetItemId: 'tgt-2' }),
       ],
       otp: '123456',
     });

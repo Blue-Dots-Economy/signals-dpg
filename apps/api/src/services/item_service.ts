@@ -34,10 +34,10 @@ import { consent_record } from '@api/db/postgres/schema';
 import { findAccountById } from '@/services/accounts/account_store';
 import { db } from '@api/db/postgres/drizzle_config';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
-import { guardianProfileConsentRow } from './guardian_consent_rows';
+import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_consent_rows';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
-import { isMinorProfile } from '@/services/minor_profile';
+import { countWardProfiles, isMinorProfile } from '@/services/minor_profile';
 import { geocodeLocationsFromState } from '@/services/geocoding/resolve_locations_for_create';
 import { findLocationOutsideCountry } from '@/services/geocoding/country_boundary';
 import { jitterCoordinate } from '@/services/geocoding/jitter';
@@ -416,6 +416,21 @@ async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<v
 }
 
 /**
+ * `MAX_WARDS_PER_GUARDIAN`: the owner's live and draft minor profiles,
+ * counted under the same per-owner lock as the profile cap (#1095).
+ */
+async function assertWardLimit(exec: DbOrTx, ownerId: string): Promise<void> {
+  await lockProfileOwner(exec, ownerId);
+  if ((await countWardProfiles(exec, ownerId)) >= apiConfig.max_wards_per_guardian) {
+    throw new ItemServiceError(
+      409,
+      'GUARDIAN_WARD_LIMIT',
+      `A guardian can hold at most ${apiConfig.max_wards_per_guardian} minors' profiles.`,
+    );
+  }
+}
+
+/**
  * The `live_limit` gate context: whether the owner has a free live slot in this
  * scope. Takes the scope lock first so two writes can't both take the last
  * slot. Returns undefined when the gate is not configured.
@@ -525,6 +540,9 @@ export async function createItemInternal(
   // aggregator bulk + reg-links) inherits the cap atomically.
   if (!params.skip_profile_limit) {
     await assertProfileLimit(exec, params);
+  }
+  if (params.subject_birth_year !== undefined) {
+    await assertWardLimit(exec, params.created_by);
   }
   await recordUserDomain(exec, params.created_by, params.item_domain, params.actor);
 
@@ -885,26 +903,48 @@ export async function liveSlotForTransition(
   return { stale: false, liveSlotFree };
 }
 
+export interface GuardianConsentVersions {
+  profile_creation: number;
+  terms: number;
+  privacy: number;
+  guardian_declaration: number;
+}
+
 /**
- * Record a minor's guardian `profile_creation` consent for an item and promote
- * it live in one step. Shared by the U18 profile-consent verify and finalize
- * handlers. Returns whether the item was promoted to live.
+ * Record the guardian's consent on a minor's profile (#1095) and promote it
+ * live in one step: `profile_creation` plus item-level U18 `terms`, `privacy`
+ * and `guardian_declaration`, all `source='guardian'`, keyed on the owner (the
+ * guardian). Shared by the profile-consent verify and finalize handlers.
  */
-export async function upsertGuardianProfileConsentAndPromote(
+export async function recordGuardianProfileConsentAndPromote(
   tx: DbOrTx,
-  args: { userId: string; itemId: string; network: string; brand?: string | null; documentVersion: number; actor: string },
+  args: {
+    userId: string;
+    itemId: string;
+    network: string;
+    brand?: string | null;
+    versions: GuardianConsentVersions;
+    actor: string;
+  },
 ): Promise<PromotionResult> {
+  const acceptedAt = new Date();
+  await tx.insert(consent_record).values(
+    (['terms', 'privacy', 'guardian_declaration'] as const).map((category) =>
+      guardianItemDocumentRow({ ...args, category, documentVersion: args.versions[category], acceptedAt }),
+    ),
+  );
+  const documentVersion = args.versions.profile_creation;
   await tx
     .insert(consent_record)
-    .values(guardianProfileConsentRow(args))
+    .values(guardianProfileConsentRow({ ...args, documentVersion, acceptedAt }))
     // Adds a source='guardian' row beside the ward's own source='profile' row.
     // A repeat guardian acceptance for the same item updates in place.
     .onConflictDoUpdate({
       target: [consent_record.userId, consent_record.itemId, consent_record.source],
       targetWhere: sql`level = 'item' AND consent_category = 'profile_creation'`,
       set: {
-        documentVersion: args.documentVersion,
-        acceptedAt: new Date(),
+        documentVersion,
+        acceptedAt,
         metadata: { variant: 'u18' } as Record<string, unknown>,
       },
     });

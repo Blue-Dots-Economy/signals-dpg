@@ -3,8 +3,9 @@
  * its subject, recorded as `items.subject_birth_year`. Null means the owner is
  * the subject.
  */
-import { and, count, eq, gte, isNotNull, ne } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, isNotNull } from 'drizzle-orm';
 import { items } from '@dpg/database';
+import { db } from '@api/db/postgres/drizzle_config';
 import type { DbOrTx } from '@/services/db_types';
 import { isMinor } from '@/services/minor';
 
@@ -25,7 +26,7 @@ export function isMinorProfile(item: { subject_birth_year: number | null }, now:
   return typeof item.subject_birth_year === 'number' && isMinorBirthYear(item.subject_birth_year, now);
 }
 
-/** The owner's minor profiles that are not retired: the wards counted against `MAX_WARDS_PER_GUARDIAN`. */
+/** The owner's live and draft minor profiles: the wards counted against `MAX_WARDS_PER_GUARDIAN`. */
 export async function countWardProfiles(exec: DbOrTx, ownerAccountId: string, now: Date = new Date()): Promise<number> {
   const [row] = await exec
     .select({ n: count() })
@@ -33,10 +34,50 @@ export async function countWardProfiles(exec: DbOrTx, ownerAccountId: string, no
     .where(
       and(
         eq(items.created_by, ownerAccountId),
-        ne(items.lifecycle_status, 'retired'),
+        inArray(items.lifecycle_status, ['live', 'draft']),
         isNotNull(items.subject_birth_year),
         gte(items.subject_birth_year, minorBirthYearFloor(now)),
       ),
     );
   return row?.n ?? 0;
+}
+
+export interface ProfileRef {
+  network: string;
+  item_domain: string;
+  item_id: string;
+}
+
+/** The profile's subject birth year (null when the owner is the subject, or no such profile). */
+export async function readSubjectBirthYear(ref: ProfileRef, exec: DbOrTx = db): Promise<number | null> {
+  const [row] = await exec
+    .select({ subject_birth_year: items.subject_birth_year })
+    .from(items)
+    .where(
+      and(eq(items.item_network, ref.network), eq(items.item_domain, ref.item_domain), eq(items.item_id, ref.item_id)),
+    )
+    .limit(1);
+  return row?.subject_birth_year ?? null;
+}
+
+/** The caller's own profile with its subject birth year, or null when the caller does not own it. */
+export async function readOwnedProfileSubject(
+  ownerUserId: string,
+  ref: ProfileRef & { item_type: string },
+  exec: DbOrTx = db,
+): Promise<{ subject_birth_year: number | null } | null> {
+  const [row] = await exec
+    .select({ subject_birth_year: items.subject_birth_year })
+    .from(items)
+    .where(
+      and(
+        eq(items.item_network, ref.network),
+        eq(items.item_domain, ref.item_domain),
+        eq(items.item_type, ref.item_type),
+        eq(items.item_id, ref.item_id),
+        eq(items.created_by, ownerUserId),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
 }

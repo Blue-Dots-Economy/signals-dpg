@@ -685,7 +685,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
       expect(fetchCalls).toHaveLength(0);
       expect(vi.mocked(guardianActionGate)).toHaveBeenCalledWith(
-        expect.objectContaining({ channel: 'external', wardUserId: 'usr_agg_owned' }),
+        expect.objectContaining({ channel: 'external', ownerUserId: 'usr_agg_owned' }),
       );
     });
 
@@ -769,7 +769,7 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       // per-action gate does the blocking, with channel 'external'.
       expect(vi.mocked(guardianBulkActionGate)).not.toHaveBeenCalled();
       expect(vi.mocked(guardianActionGate)).toHaveBeenCalledWith(
-        expect.objectContaining({ channel: 'external', wardUserId: 'usr_agg_owned' }),
+        expect.objectContaining({ channel: 'external', ownerUserId: 'usr_agg_owned' }),
       );
       expect(fetchCalls).toHaveLength(0);
     });

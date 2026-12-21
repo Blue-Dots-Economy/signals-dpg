@@ -233,12 +233,20 @@ describe('U18 item-scoped consent bodies', () => {
     const result = U18ProfilePrecreateVerifyBodySchema.safeParse({
       network: 'yellow_dot',
       item_domain: 'student',
+      subject_birth_year: 2014,
       otp: '123456',
     });
     expect(result.success).toBe(true);
     if (result.success) {
       expect('item_id' in result.data).toBe(false);
     }
+  });
+
+  it("pre-create needs the subject's birth year (the caller is the guardian)", () => {
+    expect(
+      U18ProfilePrecreateVerifyBodySchema.safeParse({ network: 'yellow_dot', item_domain: 'student', otp: '123456' })
+        .success,
+    ).toBe(false);
   });
 });
 

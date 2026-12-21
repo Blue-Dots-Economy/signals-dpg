@@ -62,7 +62,7 @@ const {
   findLocationOutsideCountry: vi.fn(),
   guardianConsentRequired: vi.fn(),
   guardianProfileConsentRow: vi.fn(),
-  apiConfig: { allow_extra_schema_data: false, max_profiles_per_user: 3 },
+  apiConfig: { allow_extra_schema_data: false, max_profiles_per_user: 3, max_wards_per_guardian: 2 },
   geocodingConfig: { jitter_min_meters: 100, jitter_max_meters: 250, country: 'IN' },
 }));
 
@@ -76,6 +76,9 @@ vi.mock('drizzle-orm', () => ({
   and: (...conds: any[]) => ({ op: 'and', conds }),
   eq: (col: any, val: any) => ({ op: 'eq', col, val }),
   ne: (col: any, val: any) => ({ op: 'ne', col, val }),
+  inArray: (col: any, vals: any) => ({ op: 'inArray', col, vals }),
+  isNotNull: (col: any) => ({ op: 'isNotNull', col }),
+  gte: (col: any, val: any) => ({ op: 'gte', col, val }),
   count: () => ({ op: 'count' }),
   sql: (strings: TemplateStringsArray, ...values: any[]) => ({
     op: 'sql',
@@ -174,9 +177,13 @@ vi.mock('@/utils/served_domain_guard', () => ({
   isServedDomainBinding: (...a: any[]) => isServedDomainBinding(...a),
 }));
 
-vi.mock('../guardian_consent_rows', () => ({
-  guardianProfileConsentRow: (...a: any[]) => guardianProfileConsentRow(...a),
-}));
+vi.mock('../guardian_consent_rows', async () => {
+  const actual = await vi.importActual<typeof import('../guardian_consent_rows')>('../guardian_consent_rows');
+  return {
+    guardianItemDocumentRow: actual.guardianItemDocumentRow,
+    guardianProfileConsentRow: (...a: any[]) => guardianProfileConsentRow(...a),
+  };
+});
 
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: (...a: any[]) => getNetworkConfigById(...a),
@@ -218,7 +225,7 @@ import {
   promoteItemOnProfileConsent,
   sameLocations,
   updateItemInternal,
-  upsertGuardianProfileConsentAndPromote,
+  recordGuardianProfileConsentAndPromote,
   type DbOrTx,
   type ItemLocation,
 } from '../item_service';
@@ -655,18 +662,31 @@ describe("createItemInternal — a minor's profile (#1095)", () => {
   it('stores the subject birth year and links the subject contact', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
+    queue.push([{ n: 1 }]);
     queue.push([ROW]);
 
     await createItemInternal(
       exec,
       createParams({ subject_birth_year: 2014, subject_contact: { phone: '+919812345678' } }),
     );
+    // profile cap, then the ward count; neither is full
 
     expect(rec.inserts[0].values.subject_birth_year).toBe(2014);
     expect(addSubjectContact).toHaveBeenCalledWith(
       exec,
       expect.objectContaining({ value: { phone: '+919812345678' }, actor: expect.any(String) }),
     );
+  });
+
+  it('409 GUARDIAN_WARD_LIMIT when the owner already holds the maximum of minor profiles', async () => {
+    const { exec, queue, rec } = makeExec();
+    queue.push([{ n: 0 }]); // profile cap
+    queue.push([{ n: 2 }]); // ward count
+
+    await expect(
+      createItemInternal(exec, createParams({ subject_birth_year: new Date().getUTCFullYear() - 10 })),
+    ).rejects.toMatchObject({ statusCode: 409, errorCode: 'GUARDIAN_WARD_LIMIT' });
+    expect(rec.inserts).toHaveLength(0);
   });
 
   it('stores null and links nothing when the owner is the subject', async () => {
@@ -1162,41 +1182,50 @@ describe('promoteItemOnProfileConsent — live limit', () => {
   });
 });
 
-describe('upsertGuardianProfileConsentAndPromote', () => {
-  it('upserts a source=guardian row then promotes the item', async () => {
+describe('recordGuardianProfileConsentAndPromote', () => {
+  const versions = { profile_creation: 2, terms: 3, privacy: 4, guardian_declaration: 5 };
+
+  it('writes the item-level u18 documents and the guardian profile_creation row, then promotes', async () => {
     classify_item.mockReturnValue({ lifecycle_status: 'live' });
     const { exec, queue, rec } = makeExec();
     queue.push([draftItem]);
     queue.push([{ item_id: 'i1' }]); // the draft-only UPDATE flipped it
 
-    const promoted = await upsertGuardianProfileConsentAndPromote(exec, {
+    const promoted = await recordGuardianProfileConsentAndPromote(exec, {
       actor: 'account:test',
       userId: 'u1',
       itemId: 'i1',
       network: 'blue_dot',
-      documentVersion: 2,
+      versions,
     });
 
     expect(promoted).toEqual({ promoted: true, blockedByLiveLimit: false });
-    expect(rec.inserts[0].values).toEqual({ userId: 'u1', itemId: 'i1', source: 'guardian' });
+    const documents = rec.inserts[0].values as unknown as Array<Record<string, unknown>>;
+    expect(documents.map((r) => [r.consentCategory, r.level, r.itemId, r.source, r.documentVersion])).toEqual([
+      ['terms', 'item', 'i1', 'guardian', 3],
+      ['privacy', 'item', 'i1', 'guardian', 4],
+      ['guardian_declaration', 'item', 'i1', 'guardian', 5],
+    ]);
+    expect(documents.every((r) => JSON.stringify(r.metadata) === '{"variant":"u18"}')).toBe(true);
+    expect(rec.inserts[1].values).toEqual({ userId: 'u1', itemId: 'i1', source: 'guardian' });
     // Idempotent on a repeat guardian acceptance for the same item.
     expect(JSON.stringify(rec.conflicts[0])).toContain('cr.source');
     expect(rec.updates[0].set).toMatchObject({ lifecycle_status: 'live' });
   });
 
-  it('returns false when the item cannot be promoted, without failing the upsert', async () => {
+  it('returns false when the item cannot be promoted, without failing the writes', async () => {
     const { exec, rec } = makeExec();
 
     await expect(
-      upsertGuardianProfileConsentAndPromote(exec, {
+      recordGuardianProfileConsentAndPromote(exec, {
         actor: 'account:test',
         userId: 'u1',
         itemId: 'gone',
         network: 'blue_dot',
-        documentVersion: 1,
+        versions,
       }),
     ).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
-    expect(rec.inserts).toHaveLength(1);
+    expect(rec.inserts).toHaveLength(2);
   });
 });
 

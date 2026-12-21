@@ -2,16 +2,14 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 const {
-  isItemOwnedBy, requireMinorWard, getGuardianContactPlaintext, getGuardianNamePlaintext,
+  readOwnedProfileSubject, getOwnerOtpContact,
   getNetworkConfigById, guardianConsentRequired, resolveConsentVersion,
   issueGuardianOtp, verifyGuardianOtp, assertVerifyAttemptAllowed, guardianOtpErrorReply,
-  upsertGuardianProfileConsentAndPromote, publishItemEvent, invalidateItemFetchCache,
+  recordGuardianProfileConsentAndPromote, publishItemEvent, invalidateItemFetchCache,
   redisMock, dbState,
 } = vi.hoisted(() => ({
-  isItemOwnedBy: vi.fn(),
-  requireMinorWard: vi.fn(),
-  getGuardianContactPlaintext: vi.fn(),
-  getGuardianNamePlaintext: vi.fn(),
+  readOwnedProfileSubject: vi.fn(),
+  getOwnerOtpContact: vi.fn(),
   getNetworkConfigById: vi.fn(),
   guardianConsentRequired: vi.fn(),
   resolveConsentVersion: vi.fn(),
@@ -19,7 +17,7 @@ const {
   verifyGuardianOtp: vi.fn(),
   assertVerifyAttemptAllowed: vi.fn(),
   guardianOtpErrorReply: vi.fn(),
-  upsertGuardianProfileConsentAndPromote: vi.fn(),
+  recordGuardianProfileConsentAndPromote: vi.fn(),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   publishItemEvent: vi.fn(async (..._a: any[]) => {}),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,17 +51,24 @@ vi.mock('@api/db/secondary/redis', () => ({ redis: redisMock }));
 vi.mock('@/services/item_service', () => ({
   liveLimitMessage: (r: { blockedByLiveLimit?: boolean }) =>
     r.blockedByLiveLimit ? { message: 'LIVE_LIMIT_DRAFT' } : {},
-  isItemOwnedBy: (...a: any[]) => isItemOwnedBy(...a),
-  upsertGuardianProfileConsentAndPromote: (...a: any[]) => upsertGuardianProfileConsentAndPromote(...a),
+  recordGuardianProfileConsentAndPromote: (...a: any[]) => recordGuardianProfileConsentAndPromote(...a),
 }));
 
-vi.mock('@/services/minor_guardian_repo', () => ({
-  requireMinorWard: (...a: any[]) => requireMinorWard(...a),
-  getGuardianContactPlaintext: (...a: any[]) => getGuardianContactPlaintext(...a),
-  getGuardianNamePlaintext: (...a: any[]) => getGuardianNamePlaintext(...a),
+vi.mock('@/services/minor_profile', async () => {
+  const actual = await vi.importActual<typeof import('@/services/minor_profile')>('@/services/minor_profile');
+  return {
+    isMinorBirthYear: actual.isMinorBirthYear,
+    isMinorProfile: actual.isMinorProfile,
+    readOwnedProfileSubject: (...a: any[]) => readOwnedProfileSubject(...a),
+  };
+});
+
+vi.mock('@/services/owner_contact', () => ({
+  getOwnerOtpContact: (...a: any[]) => getOwnerOtpContact(...a),
 }));
 
 vi.mock('@/services/minor', () => ({
+  isMinor: (age: number) => age <= 18,
   guardianConsentRequired: (...a: any[]) => guardianConsentRequired(...a),
 }));
 
@@ -144,22 +149,22 @@ const ITEM = {
   item_type: 'profile_1.0',
   item_id: '11111111-1111-1111-1111-111111111111',
 };
-const PRECREATE = { network: 'blue_dot', brand: 'bd', item_domain: 'seeker' };
+const CHILD_YEAR = new Date().getUTCFullYear() - 12;
+const PRECREATE = { network: 'blue_dot', brand: 'bd', item_domain: 'seeker', subject_birth_year: CHILD_YEAR };
+const VERSIONS = { profile_creation: 3, terms: 4, privacy: 5, guardian_declaration: 6 };
 const TOKEN_KEY = 'u18:precreate:u1:blue_dot:seeker';
 
 /** Happy-path defaults: minor ward, gated domain, guardian contact on file. */
 function primeMinor() {
-  isItemOwnedBy.mockResolvedValue(true);
-  requireMinorWard.mockResolvedValue({ ok: true, age: 15 });
+  readOwnedProfileSubject.mockResolvedValue({ subject_birth_year: CHILD_YEAR });
   getNetworkConfigById.mockResolvedValue({ id: 'blue_dot' });
   guardianConsentRequired.mockReturnValue(true);
-  getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@example.com', contactType: 'email' });
-  getGuardianNamePlaintext.mockResolvedValue('Parent P');
-  resolveConsentVersion.mockResolvedValue(3);
+  getOwnerOtpContact.mockResolvedValue({ contact: 'g@example.com', contactType: 'email', name: 'Parent P' });
+  resolveConsentVersion.mockImplementation(async ({ category }: { category: keyof typeof VERSIONS }) => VERSIONS[category]);
   verifyGuardianOtp.mockResolvedValue(true);
   assertVerifyAttemptAllowed.mockResolvedValue(undefined);
   issueGuardianOtp.mockResolvedValue({ sentTo: '******7347' });
-  upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
+  recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
   guardianOtpErrorReply.mockReturnValue(null);
   redisMock.getdel.mockResolvedValue('1');
   redisMock.set.mockResolvedValue('OK');
@@ -208,31 +213,36 @@ describe('shared guards', () => {
   });
 
   it.each(itemRoutes)('%s → 403 NOT_ITEM_OWNER when the caller does not own the item', async (url) => {
-    isItemOwnedBy.mockResolvedValue(false);
+    readOwnedProfileSubject.mockResolvedValue(null);
     const reply = await call(url, { ...ITEM, otp: '000000' });
     expect(reply.statusCode).toBe(403);
     expect(err(reply)).toBe('NOT_ITEM_OWNER');
-    // The ward check is short-circuited by the ownership failure.
-    expect(requireMinorWard).not.toHaveBeenCalled();
+    const { brand: _brand, ...ref } = ITEM;
+    expect(readOwnedProfileSubject).toHaveBeenCalledWith('u1', ref);
   });
 
-  it.each(itemRoutes)('%s → 409 DOB_REQUIRED when no age is on file', async (url) => {
-    requireMinorWard.mockResolvedValue({ ok: false, code: 'DOB_REQUIRED' });
-    const reply = await call(url, { ...ITEM, otp: '000000' });
-    expect(reply.statusCode).toBe(409);
-    expect(err(reply)).toBe('DOB_REQUIRED');
-  });
-
-  it.each(itemRoutes)('%s → 409 NOT_A_MINOR for an adult owner', async (url) => {
-    requireMinorWard.mockResolvedValue({ ok: false, code: 'NOT_A_MINOR' });
+  it.each(itemRoutes)("%s → 409 NOT_A_MINOR for the owner's own profile (no subject)", async (url) => {
+    readOwnedProfileSubject.mockResolvedValue({ subject_birth_year: null });
     const reply = await call(url, { ...ITEM, otp: '000000' });
     expect(reply.statusCode).toBe(409);
     expect(err(reply)).toBe('NOT_A_MINOR');
   });
 
-  it.each(precreateRoutes)('%s → 409 NOT_A_MINOR for an adult', async (url) => {
-    requireMinorWard.mockResolvedValue({ ok: false, code: 'NOT_A_MINOR' });
-    const reply = await call(url, { ...PRECREATE, otp: '000000' });
+  it.each(itemRoutes)('%s → 409 NOT_A_MINOR when the subject is now an adult', async (url) => {
+    readOwnedProfileSubject.mockResolvedValue({ subject_birth_year: CHILD_YEAR - 20 });
+    const reply = await call(url, { ...ITEM, otp: '000000' });
+    expect(reply.statusCode).toBe(409);
+    expect(err(reply)).toBe('NOT_A_MINOR');
+  });
+
+  it.each(precreateRoutes)('%s → 409 NOT_A_MINOR when the subject is not a minor', async (url) => {
+    const reply = await call(url, { ...PRECREATE, subject_birth_year: CHILD_YEAR - 20, otp: '000000' });
+    expect(reply.statusCode).toBe(409);
+    expect(err(reply)).toBe('NOT_A_MINOR');
+  });
+
+  it.each(precreateRoutes)('%s → 409 NOT_A_MINOR for a birth year in the future', async (url) => {
+    const reply = await call(url, { ...PRECREATE, subject_birth_year: new Date().getUTCFullYear() + 1, otp: '000000' });
     expect(reply.statusCode).toBe(409);
     expect(err(reply)).toBe('NOT_A_MINOR');
   });
@@ -272,18 +282,18 @@ describe('precreate/issue', () => {
     });
   });
 
-  it('omits parentName from the template variables when no guardian name is stored', async () => {
-    getGuardianNamePlaintext.mockResolvedValue(null);
+  it('sends to the owner (the guardian) and omits parentName when the owner has no name', async () => {
+    getOwnerOtpContact.mockResolvedValue({ contact: '+919812345678', contactType: 'phone', name: null });
     await call(url, PRECREATE);
     expect(issueGuardianOtp.mock.calls[0][0]).toMatchObject({ variables: { domain: 'seeker' } });
     expect(issueGuardianOtp.mock.calls[0][0].variables).not.toHaveProperty('parentName');
   });
 
-  it('409 GUARDIAN_REQUIRED when no guardian contact is on file', async () => {
-    getGuardianContactPlaintext.mockResolvedValue(null);
+  it('409 OWNER_CONTACT_UNVERIFIED when the owner has no verified phone or email', async () => {
+    getOwnerOtpContact.mockResolvedValue(null);
     const reply = await call(url, PRECREATE);
     expect(reply.statusCode).toBe(409);
-    expect(err(reply)).toBe('GUARDIAN_REQUIRED');
+    expect(err(reply)).toBe('OWNER_CONTACT_UNVERIFIED');
     expect(issueGuardianOtp).not.toHaveBeenCalled();
   });
 
@@ -354,17 +364,17 @@ describe('finalize', () => {
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ promoted: true });
     expect(redisMock.getdel).toHaveBeenCalledWith(TOKEN_KEY);
-    expect(resolveConsentVersion).toHaveBeenCalledWith({
-      network: 'blue_dot', brand: 'bd', category: 'profile_creation', variant: 'u18',
-    });
-    expect(upsertGuardianProfileConsentAndPromote).toHaveBeenCalledWith(
+    for (const category of Object.keys(VERSIONS)) {
+      expect(resolveConsentVersion).toHaveBeenCalledWith({ network: 'blue_dot', brand: 'bd', category, variant: 'u18' });
+    }
+    expect(recordGuardianProfileConsentAndPromote).toHaveBeenCalledWith(
       { tx: true },
       {
         userId: 'u1',
         itemId: ITEM.item_id,
         network: 'blue_dot',
         brand: 'bd',
-        documentVersion: 3,
+        versions: VERSIONS,
         actor: 'account:u1',
       },
     );
@@ -372,14 +382,14 @@ describe('finalize', () => {
   });
 
   it('reports promoted:false when the item was not flipped to live', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: false });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: false });
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ promoted: false });
   });
 
   it('carries the live-limit message when the limit kept the profile in draft', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: true });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: true });
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ promoted: false, message: 'LIVE_LIMIT_DRAFT' });
@@ -392,16 +402,18 @@ describe('finalize', () => {
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(409);
     expect(err(reply)).toBe('GUARDIAN_PRECREATE_REQUIRED');
-    expect(upsertGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
+    expect(recordGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
   });
 
   it('400 CONSENT_VERSION_UNCONFIGURED and restores the token so a retry can finalize', async () => {
-    resolveConsentVersion.mockResolvedValue(null);
+    resolveConsentVersion.mockImplementation(async ({ category }: { category: string }) =>
+      category === 'guardian_declaration' ? null : 1,
+    );
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(400);
     expect(err(reply)).toBe('CONSENT_VERSION_UNCONFIGURED');
     expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, '1', 'EX', 900);
-    expect(upsertGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
+    expect(recordGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
   });
 
   it('500 CONSENT_WRITE_FAILED and restores the token when the transaction throws', async () => {
@@ -414,7 +426,7 @@ describe('finalize', () => {
   });
 
   it('500 CONSENT_WRITE_FAILED when the consent upsert itself throws', async () => {
-    upsertGuardianProfileConsentAndPromote.mockRejectedValue(new Error('constraint'));
+    recordGuardianProfileConsentAndPromote.mockRejectedValue(new Error('constraint'));
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(500);
     expect(err(reply)).toBe('CONSENT_WRITE_FAILED');
@@ -438,14 +450,14 @@ describe('profile-consent/issue', () => {
       variables: { parentName: 'Parent P', domain: 'seeker' },
       log,
     });
-    expect(isItemOwnedBy).toHaveBeenCalledWith('u1', ITEM);
+    expect(getOwnerOtpContact).toHaveBeenCalledWith('u1');
   });
 
-  it('409 GUARDIAN_REQUIRED when no guardian contact is stored', async () => {
-    getGuardianContactPlaintext.mockResolvedValue(null);
+  it('409 OWNER_CONTACT_UNVERIFIED when the owner has no verified phone or email', async () => {
+    getOwnerOtpContact.mockResolvedValue(null);
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(409);
-    expect(err(reply)).toBe('GUARDIAN_REQUIRED');
+    expect(err(reply)).toBe('OWNER_CONTACT_UNVERIFIED');
   });
 
   it('503 OTP_PROVIDER_UNAVAILABLE when no OTP channel is configured', async () => {
@@ -477,21 +489,21 @@ describe('profile-consent/verify', () => {
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ verified: true, promoted: true });
     expect(verifyGuardianOtp).toHaveBeenCalledWith({ scope: `u1:profile:${ITEM.item_id}`, otp: '123456' });
-    expect(upsertGuardianProfileConsentAndPromote).toHaveBeenCalledWith(
+    expect(recordGuardianProfileConsentAndPromote).toHaveBeenCalledWith(
       { tx: true },
       {
         userId: 'u1',
         itemId: ITEM.item_id,
         network: 'blue_dot',
         brand: 'bd',
-        documentVersion: 3,
+        versions: VERSIONS,
         actor: 'account:u1',
       },
     );
   });
 
   it('carries the live-limit message when the limit kept the profile in draft', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: true });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: true });
     const reply = await call(url, { ...ITEM, otp: '123456' });
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ verified: true, promoted: false, message: 'LIVE_LIMIT_DRAFT' });
@@ -511,7 +523,7 @@ describe('profile-consent/verify', () => {
     const reply = await call(url, { ...ITEM, otp: '000000' });
     expect(reply.statusCode).toBe(400);
     expect(err(reply)).toBe('INVALID_OTP');
-    expect(upsertGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
+    expect(recordGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
   });
 
   it('429 OTP_VERIFY_THROTTLED when the attempt limiter rejects', async () => {
@@ -547,6 +559,9 @@ describe('profile-consent/verify', () => {
     expect(resolveConsentVersion).toHaveBeenCalledWith({
       network: 'blue_dot', brand: null, category: 'profile_creation', variant: 'u18',
     });
+    expect(resolveConsentVersion).toHaveBeenCalledWith({
+      network: 'blue_dot', brand: null, category: 'guardian_declaration', variant: 'u18',
+    });
   });
 });
 
@@ -560,7 +575,7 @@ describe.each([
   ['/u18/profile-consent/finalize', ITEM],
 ])('%s — after a promotion', (url, body) => {
   it('publishes an upsert item event so search re-indexes the now-live profile', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
 
     const reply = await call(url, body);
 
@@ -578,7 +593,7 @@ describe.each([
   });
 
   it('sweeps the item-fetch caches, as the self-consent route already does', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
 
     await call(url, body);
 
@@ -586,7 +601,7 @@ describe.each([
   });
 
   it('does nothing when the guardian consent did not promote the item', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: false });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: false, blockedByLiveLimit: false });
 
     await call(url, body);
 
@@ -595,7 +610,7 @@ describe.each([
   });
 
   it('still returns 200 when the publish fails — consent is already committed', async () => {
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
     publishItemEvent.mockRejectedValue(new Error('redis down'));
 
     const reply = await call(url, body);
@@ -606,7 +621,7 @@ describe.each([
   it('still publishes and returns 200 when the cache sweep fails', async () => {
     // The consent row and the lifecycle flip are already committed, so a cache
     // miss must neither fail the request nor skip the search re-index behind it.
-    upsertGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
+    recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
     invalidateItemFetchCache.mockRejectedValue(new Error('redis down'));
 
     const reply = await call(url, body);

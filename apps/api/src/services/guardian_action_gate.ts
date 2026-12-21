@@ -2,12 +2,9 @@ import { createHash } from 'node:crypto';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
-import {
-  getMinorGuardian,
-  getWardAge,
-  getGuardianContactPlaintext,
-  getGuardianNamePlaintext,
-} from '@/services/minor_guardian_repo';
+import { getAccountAge } from '@/services/account_age';
+import { getOwnerOtpContact } from '@/services/owner_contact';
+import { isMinorProfile, readSubjectBirthYear } from '@/services/minor_profile';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
 import { resolveProviderServiceName } from '@/notifications/resolve_owner';
 import {
@@ -19,7 +16,7 @@ import {
 } from '@/services/guardian_otp';
 
 export type GateInput = {
-  wardUserId: string; // source item creator
+  ownerUserId: string; // source item owner (the guardian on a minor's profile)
   network: string;
   sourceDomain: string;
   actionType: string;
@@ -43,10 +40,29 @@ export type GateResult =
   | { status: 'minor_bulk_blocked' }; // MINOR_BULK_ACTIONS_ENABLED=false and >1 gated row
 
 /**
- * U18 guardian-consent gate for actions. Detects whether the ward is a minor on
- * a guardian-gated domain, issues or verifies an OTP scoped to the specific
- * action, and reports the outcome. It never writes a consent row; the caller
- * does that on `verified`.
+ * Whether an action from this source profile needs the guardian: the profile
+ * is a minor's (#1095), or its owner is a minor by stored age. `ownerAge` is
+ * returned so the external-channel rule can tell an unknown age apart.
+ */
+async function sourceMinorStatus(
+  ownerUserId: string,
+  network: string,
+  sourceDomain: string,
+  sourceItemId: string,
+): Promise<{ minor: boolean; ownerAge: number | null }> {
+  const [subjectBirthYear, ownerAge] = await Promise.all([
+    readSubjectBirthYear({ network, item_domain: sourceDomain, item_id: sourceItemId }),
+    getAccountAge(ownerUserId),
+  ]);
+  const minor = isMinorProfile({ subject_birth_year: subjectBirthYear }) || (ownerAge !== null && isMinor(ownerAge));
+  return { minor, ownerAge };
+}
+
+/**
+ * U18 guardian-consent gate for actions. Detects whether the source profile is
+ * a minor's on a guardian-gated domain, issues or verifies an OTP (to the
+ * owner's own verified contact) scoped to the specific action, and reports the
+ * outcome. It never writes a consent row; the caller does that on `verified`.
  */
 export async function guardianActionGate(input: GateInput): Promise<GateResult> {
   const cfg = await getNetworkConfigById(input.network);
@@ -54,38 +70,40 @@ export async function guardianActionGate(input: GateInput): Promise<GateResult> 
     return { status: 'not_required' };
   }
 
-  const age = await getWardAge(input.wardUserId);
+  const { minor, ownerAge } = await sourceMinorStatus(
+    input.ownerUserId,
+    input.network,
+    input.sourceDomain,
+    input.sourceItemId,
+  );
 
   // On-behalf channels (voice/aggregator) have no guardian-OTP path, so a
-  // minor or an age-unknown ward is blocked and must act in the app. `reason`
-  // is for support triage; guardianGateFailure does not expose it.
+  // minor's profile, or an owner of unknown age, is blocked and must act in the
+  // app. `reason` is for support triage; guardianGateFailure does not expose it.
   if (input.channel === 'external') {
-    if (age !== null && !isMinor(age)) {
-      return { status: 'not_required' };
-    }
-    return { status: 'external_minor_blocked', reason: age === null ? 'age_unknown' : 'minor' };
+    if (minor) return { status: 'external_minor_blocked', reason: 'minor' };
+    if (ownerAge === null) return { status: 'external_minor_blocked', reason: 'age_unknown' };
+    return { status: 'not_required' };
   }
 
-  // Self channel: an age-unknown ward is not gated here.
-  if (age === null || !isMinor(age)) {
+  // Self channel: an owner of unknown age on their own profile is not gated here.
+  if (!minor) {
     return { status: 'not_required' };
   }
 
   const scope =
     'guardian_action:' +
-    [input.wardUserId, input.actionType, input.sourceItemId, input.targetItemId].join(':');
+    [input.ownerUserId, input.actionType, input.sourceItemId, input.targetItemId].join(':');
 
   if (!input.otp) {
     try {
-      const contact = await getGuardianContactPlaintext(input.wardUserId);
+      const contact = await getOwnerOtpContact(input.ownerUserId);
       if (!contact) {
         throw new GuardianOtpError('NO_OTP_PROVIDER');
       }
       // Best-effort template vars; the OTP is sent even if either is null.
-      const [parentName, providerOrgName] = await Promise.all([
-        getGuardianNamePlaintext(input.wardUserId),
-        resolveProviderServiceName(input.targetItemId, input.network),
-      ]);
+      const parentName = contact.name;
+      const providerOrgName = await resolveProviderServiceName(input.targetItemId, input.network);
       const { sentTo } = await issueGuardianOtp({
         scope,
         contact: contact.contact,
@@ -124,7 +142,7 @@ export async function guardianActionGate(input: GateInput): Promise<GateResult> 
  * the caller can map results straight back onto the bulk submit. */
 export type BulkGateItem = {
   index: number;
-  wardUserId: string;
+  ownerUserId: string;
   network: string;
   sourceDomain: string;
   actionType: string;
@@ -133,8 +151,8 @@ export type BulkGateItem = {
 };
 
 // Hashing the sorted (actionType, sourceItem, targetItem) set means the OTP
-// matches only when the ward resubmits the same batch, with no stored batch id.
-function bulkScope(wardUserId: string, network: string, items: BulkGateItem[]): string {
+// matches only when the owner resubmits the same batch, with no stored batch id.
+function bulkScope(ownerUserId: string, network: string, items: BulkGateItem[]): string {
   const tuples = items
     .map((i) => `${i.actionType}|${i.sourceItemId}|${i.targetItemId}`)
     // Code-point ordering, not localeCompare: the hashed key must match
@@ -145,39 +163,39 @@ function bulkScope(wardUserId: string, network: string, items: BulkGateItem[]): 
     })
     .join(',');
   const hash = createHash('sha256').update(tuples).digest('hex');
-  return `guardian_action_bulk:${wardUserId}:${network}:${hash}`;
+  return `guardian_action_bulk:${ownerUserId}:${network}:${hash}`;
 }
 
 /**
- * Wards whose multi-row batch must be refused: bulk is turned off for
- * minors and their guardian gets OTPs by SMS. Looked up in parallel, and only
- * when the setting is off.
+ * Owners whose multi-row batch must be refused: bulk is turned off for
+ * minors' profiles and the owner (the guardian) gets OTPs by SMS. Looked up in
+ * parallel, and only when the setting is off.
  */
-async function wardsWithSmsGuardian(groups: Map<string, BulkGateItem[]>): Promise<Set<string>> {
+async function ownersWithSmsOtp(groups: Map<string, BulkGateItem[]>): Promise<Set<string>> {
   if (apiConfig.minor_bulk_actions_enabled) return new Set();
-  const wards = [
-    ...new Set([...groups.values()].filter((b) => b.length > 1).map((b) => b[0].wardUserId)),
+  const owners = [
+    ...new Set([...groups.values()].filter((b) => b.length > 1).map((b) => b[0].ownerUserId)),
   ];
   // A failed lookup counts as SMS: otherwise the route's fallback sends one OTP per row.
-  const types = await Promise.all(
-    wards.map((w) => getMinorGuardian(w).catch(() => 'lookup_failed' as const))
+  const contacts = await Promise.all(
+    owners.map((o) => getOwnerOtpContact(o).catch(() => 'lookup_failed' as const))
   );
   return new Set(
-    wards.filter((_, i) => {
-      const t = types[i];
-      return t === 'lookup_failed' || t?.guardianContactType === 'phone';
+    owners.filter((_, i) => {
+      const c = contacts[i];
+      return c === 'lookup_failed' || c?.contactType === 'phone';
     })
   );
 }
 
 /**
  * Bulk counterpart of {@link guardianActionGate}: one OTP (and one email
- * listing every provider org) per ward and network for the gated items of a
+ * listing every provider org) per owner and network for the gated items of a
  * bulk submit, verified once for the whole group. Returns a `GateResult` per
  * item index, in the single gate's shape.
  *
  * Only items of a known minor on a gated domain appear in the map; the caller
- * runs the per-item gate for the rest (including age-unknown wards). A missing
+ * runs the per-item gate for the rest (including age-unknown owners). A missing
  * guardian contact yields `no_provider`.
  */
 export async function guardianBulkActionGate(args: {
@@ -190,7 +208,7 @@ export async function guardianBulkActionGate(args: {
   const results = new Map<number, GateResult>();
 
   const configCache = new Map<string, Awaited<ReturnType<typeof getNetworkConfigById>>>();
-  const ageCache = new Map<string, number | null>();
+  const minorCache = new Map<string, boolean>();
   const getCfg = async (network: string) => {
     const hit = configCache.get(network);
     if (hit) return hit;
@@ -198,49 +216,50 @@ export async function guardianBulkActionGate(args: {
     configCache.set(network, cfg);
     return cfg;
   };
-  const getAge = async (ward: string) => {
-    if (ageCache.has(ward)) return ageCache.get(ward) ?? null;
-    const age = await getWardAge(ward);
-    ageCache.set(ward, age);
-    return age;
+  const isMinorSource = async (item: BulkGateItem) => {
+    const key = `${item.ownerUserId}|${item.network}|${item.sourceDomain}|${item.sourceItemId}`;
+    const hit = minorCache.get(key);
+    if (hit !== undefined) return hit;
+    const { minor } = await sourceMinorStatus(item.ownerUserId, item.network, item.sourceDomain, item.sourceItemId);
+    minorCache.set(key, minor);
+    return minor;
   };
 
-  // Grouped by ward and network: the scope and provider-name lookups are
+  // Grouped by owner and network: the scope and provider-name lookups are
   // network-scoped.
   const groups = new Map<string, BulkGateItem[]>();
   for (const item of args.items) {
     const cfg = await getCfg(item.network);
     if (!guardianConsentRequired(cfg, item.sourceDomain)) continue;
-    const age = await getAge(item.wardUserId);
-    if (age === null || !isMinor(age)) continue;
-    const key = `${item.wardUserId}::${item.network}`;
+    if (!(await isMinorSource(item))) continue;
+    const key = `${item.ownerUserId}::${item.network}`;
     const bucket = groups.get(key);
     if (bucket) bucket.push(item);
     else groups.set(key, [item]);
   }
 
   // Only an SMS guardian lacks a batch OTP template; email lists every org.
-  const smsGuardianWards = await wardsWithSmsGuardian(groups);
+  const smsOwners = await ownersWithSmsOtp(groups);
 
   for (const bucket of groups.values()) {
     // One gated row: leave it to the per-action gate, which sends that action's own template.
     if (bucket.length === 1) continue;
-    const { wardUserId, network } = bucket[0];
-    const scope = bulkScope(wardUserId, network, bucket);
+    const { ownerUserId, network } = bucket[0];
+    const scope = bulkScope(ownerUserId, network, bucket);
     const assign = (r: GateResult) => {
       for (const item of bucket) results.set(item.index, r);
     };
 
-    if (bucket.length > 1 && smsGuardianWards.has(wardUserId)) {
+    if (bucket.length > 1 && smsOwners.has(ownerUserId)) {
       assign({ status: 'minor_bulk_blocked' });
       continue;
     }
 
     if (!args.otp) {
       try {
-        const contact = await getGuardianContactPlaintext(wardUserId);
+        const contact = await getOwnerOtpContact(ownerUserId);
         if (!contact) throw new GuardianOtpError('NO_OTP_PROVIDER');
-        const parentName = await getGuardianNamePlaintext(wardUserId);
+        const parentName = contact.name;
         // Provider org names in submit order, de-duplicated, nulls dropped.
         const resolved = await Promise.all(
           bucket.map((item) => resolveProviderServiceName(item.targetItemId, network)),

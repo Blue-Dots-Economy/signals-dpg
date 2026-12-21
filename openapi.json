@@ -9333,11 +9333,17 @@
                   "item_domain": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "subject_birth_year": {
+                    "type": "integer",
+                    "minimum": 1900,
+                    "maximum": 2100
                   }
                 },
                 "required": [
                   "network",
-                  "item_domain"
+                  "item_domain",
+                  "subject_birth_year"
                 ]
               }
             }
@@ -9394,6 +9400,11 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "subject_birth_year": {
+                    "type": "integer",
+                    "minimum": 1900,
+                    "maximum": 2100
+                  },
                   "otp": {
                     "type": "string",
                     "minLength": 6,
@@ -9403,6 +9414,7 @@
                 "required": [
                   "network",
                   "item_domain",
+                  "subject_birth_year",
                   "otp"
                 ]
               }

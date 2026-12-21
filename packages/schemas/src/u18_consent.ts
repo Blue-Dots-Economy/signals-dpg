@@ -95,13 +95,15 @@ export const U18ProfileConsentVerifyResponseSchema = z.object({
 export type U18ProfileConsentBody = z.infer<typeof U18ProfileConsentBodySchema>;
 export type U18ProfileConsentVerifyBody = z.infer<typeof U18ProfileConsentVerifyBodySchema>;
 
-// Pre-create guardian consent: the OTP is verified before the item exists, so
-// the ward's profile is not written until the guardian has verified. Verify
-// sets a short-lived server token that `finalize` consumes after creation.
+// Pre-create guardian consent: the guardian (an adult owner) verifies an OTP
+// before the minor's profile exists. Verify sets a short-lived server token
+// that `finalize` consumes after creation. `subject_birth_year` is the minor's,
+// the same value later sent to `POST /items`.
 export const U18ProfilePrecreateBodySchema = z.object({
   network: z.string().min(1),
   brand: z.string().min(1).nullish(),
   item_domain: z.string().min(1),
+  subject_birth_year: z.number().int().min(1900).max(2100),
 });
 export const U18ProfilePrecreateResponseSchema = z.object({ otpSent: z.boolean(), sent_to: z.string().optional() });
 
