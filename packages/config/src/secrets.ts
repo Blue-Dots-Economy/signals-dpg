@@ -119,7 +119,7 @@ export const KeycloakSecretsSchema = z.object({
   // OPA sidecar asked whether a forwarded coordinator's roles hold a route's
   // capability (#1052); it polls the policy bundle aggregator-dpg serves.
   // Required when KEYCLOAK_FORWARDED_CLIENTS is set (assertOpaConfiguredForForwarding).
-  OPA_URL: z.union([z.literal(''), z.string().url()]).default(''),
+  OPA_URL: z.union([z.literal(''), z.url()]).default(''),
   OPA_TIMEOUT_MS: z.coerce.number().int().positive().default(500),
   // jose refetches on an unknown `kid` anyway, so this only bounds how long a
   // rotated-out key stays cached.
