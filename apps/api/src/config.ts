@@ -2,6 +2,7 @@ import {
   assertCreateTestOtpSafe,
   assertKeycloakConfigured,
   parseKeycloakAcceptedClientIds,
+  parseKeycloakForwardedClients,
   parseServedDomains,
   parseLoginChannels,
   parseUiHostBindings,
@@ -157,6 +158,15 @@ export const keycloakConfig = {
   required_realm_roles: parseKeycloakAcceptedClientIds(
     keycloak.KEYCLOAK_REQUIRED_REALM_ROLES
   ),
+  /**
+   * User clients whose tokens a DPG may forward, each paired with the service
+   * client it runs as (#1054). In neither list above; `verifyKeycloakToken`
+   * admits these only with `aud` naming `api_client_id`.
+   */
+  forwarded_clients: parseKeycloakForwardedClients(keycloak.KEYCLOAK_FORWARDED_CLIENTS, {
+    session: parseKeycloakAcceptedClientIds(keycloak.KEYCLOAK_ACCEPTED_CLIENT_IDS),
+    service: parseKeycloakAcceptedClientIds(keycloak.KEYCLOAK_SERVICE_CLIENT_IDS),
+  }),
   jwks_cache_max_age_ms: keycloak.KEYCLOAK_JWKS_CACHE_MAX_AGE_MS,
   clock_tolerance_seconds: keycloak.KEYCLOAK_CLOCK_TOLERANCE_SECONDS,
 };

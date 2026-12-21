@@ -4,6 +4,7 @@ import { findAccountById, readContact } from '../../src/services/accounts/accoun
 import { resolveKeycloakSession, sendAuthFailure } from './resolve_session';
 import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
+import { RouteAccessSchema } from '../../src/plugins/route_access';
 
 /**
  * Populates `request.user` from whichever credential the caller presented,
@@ -14,7 +15,8 @@ import { verifyApiKey } from './verify_api_key';
  *   2. the `sid` cookie: a human who logged in through the BFF. This is the
  *      only channel a browser has; the tokens behind it live in Redis.
  *   3. `Authorization: Bearer <keycloak jwt>`: an integrating DPG's
- *      client-credentials token, and only that. A human token here is refused
+ *      client-credentials token, or a coordinator token it forwards (#1054,
+ *      capability routes only). Any other human token is refused
  *      (AUTH-VULN-03/04); see `resolve_session.ts`.
  *
  * A request that resolves none of these is unauthenticated.
@@ -70,7 +72,16 @@ export async function auth_middleware(
   // Service bearer, the last channel. Anything it neither resolves nor fails
   // explicitly is unauthenticated.
   const keycloak = await resolveKeycloakSession(request);
-  if (keycloak.ok) return;
+  if (keycloak.ok) {
+    if (request.forwarded_user && !isCapabilityRoute(request)) {
+      return reply.status(403).send({
+        code: 'FORWARDED_ROUTE_NOT_ALLOWED',
+        error: 'Forbidden',
+        message: 'A forwarded user token may only call routes that act for an org',
+      });
+    }
+    return;
+  }
   if ('failure' in keycloak) return sendAuthFailure(reply, keycloak.failure);
 
   return reply.status(401).send({
@@ -78,6 +89,16 @@ export async function auth_middleware(
     error: 'Unauthorized',
     message: 'Missing or invalid authentication',
   });
+}
+
+/**
+ * True when the route declares a capability (`config.rbac`), i.e. it acts for
+ * an org and runs acting_org. A forwarded coordinator token (#1054) is allowed
+ * only there; every other rule, or none, is refused.
+ */
+function isCapabilityRoute(request: FastifyRequest): boolean {
+  const parsed = RouteAccessSchema.safeParse(request.routeOptions?.config?.rbac);
+  return parsed.success && 'capability' in parsed.data;
 }
 
 export async function auth_middleware_if_enabled(

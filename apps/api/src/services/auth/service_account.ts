@@ -82,8 +82,18 @@ export async function resolveServiceAccount(
   claims: KeycloakClaims,
   log: FastifyBaseLogger
 ): Promise<ServiceAccountResult> {
-  const clientId = serviceClientId(claims);
+  return resolveServiceAccountForClient(serviceClientId(claims), log);
+}
 
+/**
+ * The service account for a known client id. Used directly for a forwarded
+ * user token (#1054), whose own `azp` is the user client and whose service
+ * client comes from `KEYCLOAK_FORWARDED_CLIENTS`.
+ */
+export async function resolveServiceAccountForClient(
+  clientId: string | null,
+  log: FastifyBaseLogger
+): Promise<ServiceAccountResult> {
   if (!clientId) {
     return {
       ok: false,

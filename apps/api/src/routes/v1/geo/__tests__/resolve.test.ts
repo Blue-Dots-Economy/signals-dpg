@@ -9,7 +9,7 @@ import {
 /** POST /api/v1/geo/resolve: service-only, client-credentials callers. */
 
 let behaviour: 'authenticated' | 'rejects' = 'authenticated';
-let via: 'browser' | 'apikey' | 'client_credentials' = 'client_credentials';
+let via: 'browser' | 'apikey' | 'client_credentials' | 'forwarded' = 'client_credentials';
 let clientId = 'signals-search-client';
 const disabledVariant = vi.fn();
 
@@ -25,6 +25,11 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
     request.user = { id: 'u1', email: 'a@b.c', name: 'A', role: 'admin' };
     if (via === 'apikey') request.headers['x-api-key'] = 'k';
     if (via === 'client_credentials') request.service_client_id = clientId;
+    if (via === 'forwarded') {
+      // A forwarded coordinator token runs as its paired service (#1054).
+      request.service_client_id = clientId;
+      request.forwarded_user = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal' };
+    }
   },
   auth_middleware_if_enabled: (...args: unknown[]) => disabledVariant(...args),
 }));
@@ -76,6 +81,14 @@ describe('POST /api/v1/geo/resolve', () => {
 
   it('403s a client-credentials client that is not allow-listed', async () => {
     clientId = 'voice-dpg';
+    const res = await post({ address: 'Dharwad' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('GEO_RESOLVE_NOT_ALLOWED');
+    expect(resolvePlace).not.toHaveBeenCalled();
+  });
+
+  it('403s a forwarded user token, even when its paired service is allow-listed (#1054)', async () => {
+    via = 'forwarded';
     const res = await post({ address: 'Dharwad' });
     expect(res.statusCode).toBe(403);
     expect(res.json().error).toBe('GEO_RESOLVE_NOT_ALLOWED');

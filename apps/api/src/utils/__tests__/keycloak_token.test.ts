@@ -23,6 +23,7 @@ const mockKeycloakConfig = {
   // Empty by default, exactly as the real config is, so the `azp` branch of
   // isServiceAccountToken only fires for a client an operator has listed.
   service_client_ids: [] as string[],
+  forwarded_clients: [] as { user_client_id: string; service_client_id: string }[],
   jwks_cache_max_age_ms: 600_000,
   clock_tolerance_seconds: 30,
 };
@@ -40,6 +41,7 @@ const {
   realmRoles,
   actingOrgGrant,
   grantIsWildcard,
+  forwardedClient,
 } = await import('../keycloak_token.js');
 
 const KID = 'test-signing-key';
@@ -101,6 +103,7 @@ beforeEach(() => {
   // Reset between tests: two cases below set it, and a leaked value would make
   // an unrelated token look like a service account.
   mockKeycloakConfig.service_client_ids = [];
+  mockKeycloakConfig.forwarded_clients = [];
   jwksRequests = 0;
   jwksServerFails = false;
   mockKeycloakConfig.issuer = issuer;
@@ -524,5 +527,57 @@ describe('actingOrgGrant', () => {
     if (!result.ok) return;
     expect(actingOrgGrant(result.claims)).toEqual(['org_a', '*']);
     expect(grantIsWildcard(actingOrgGrant(result.claims))).toBe(true);
+  });
+});
+
+describe('forwarded user tokens (#1054)', () => {
+  const PORTAL = 'aggregator-portal';
+  // The shape the spike saw from a coordinator's aggregator-portal login.
+  const spikeAud = ['aggregator-api', 'signals-ui', 'account'];
+
+  beforeEach(() => {
+    mockKeycloakConfig.service_client_ids = ['aggregator-dpg'];
+    mockKeycloakConfig.forwarded_clients = [
+      { user_client_id: PORTAL, service_client_id: 'aggregator-dpg' },
+    ];
+  });
+
+  it('accepts a forwarded-client token whose aud names the Signals API client', async () => {
+    const result = await verifyKeycloakToken(
+      await mintToken({ azp: PORTAL, aud: [...spikeAud, 'signals-api'] })
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(forwardedClient(result.claims)).toEqual({
+      user_client_id: PORTAL,
+      service_client_id: 'aggregator-dpg',
+    });
+    expect(isServiceAccountToken(result.claims)).toBe(false);
+  });
+
+  it('refuses a forwarded-client token without the Signals API audience, even though signals-ui is in aud', async () => {
+    const result = await verifyKeycloakToken(await mintToken({ azp: PORTAL, aud: spikeAud }));
+    expect(result).toMatchObject({ ok: false, code: 'FORWARDED_TOKEN_REJECTED' });
+  });
+
+  it('does not admit the forwarded client by its own name in aud', async () => {
+    const result = await verifyKeycloakToken(
+      await mintToken({ azp: 'someone-else', aud: [PORTAL] })
+    );
+    expect(result).toMatchObject({ ok: false, code: 'TOKEN_CLIENT_REJECTED' });
+  });
+
+  it('names no forwarded service for any other client', () => {
+    expect(forwardedClient({ azp: 'signals-ui' } as never)).toBeUndefined();
+    expect(forwardedClient({ azp: 'aggregator-dpg' } as never)).toBeUndefined();
+    expect(forwardedClient({} as never)).toBeUndefined();
+  });
+
+  it('with no forwarded clients configured, a portal token is judged by the old rules', async () => {
+    mockKeycloakConfig.forwarded_clients = [];
+    const result = await verifyKeycloakToken(await mintToken({ azp: PORTAL, aud: spikeAud }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(forwardedClient(result.claims)).toBeUndefined();
   });
 });

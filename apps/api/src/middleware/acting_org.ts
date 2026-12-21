@@ -20,7 +20,8 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
  *
  * Reads `x-acting-org-id` (or, under claim enforcement, a single-org grant) and
  * the authenticated `request.user`. Checks the org is inside the token grant
- * when `ACTING_ORG_SOURCE` enforces it, exists, has an assertable type
+ * when `ACTING_ORG_SOURCE` enforces it or the caller is a forwarded user
+ * token (`request.forwarded_user`, #1054), exists, has an assertable type
  * (`aggregator` | `network_service`), and that the user is a member of some
  * org. On success attaches `request.acting_org`; otherwise sends an error
  * reply. It does not check which users the org may reach; routes do that.
@@ -41,6 +42,18 @@ export const acting_org_preHandler = async (
    */
   const grant = request.acting_org_grant;
   const grant_is_wildcard = grant?.includes(ACTING_ORG_WILDCARD) === true;
+  // A forwarded coordinator token names its one org, whatever ACTING_ORG_SOURCE
+  // says: the grant is the only thing tying the call to that coordinator's org.
+  const forwarded = request.forwarded_user !== undefined;
+  const claim_enforced = authConfig.acting_org_claim_enforced || forwarded;
+
+  if (forwarded && (grant?.length !== 1 || grant_is_wildcard)) {
+    reply.code(403).send({
+      error: 'ACTING_ORG_CLAIM_MISSING',
+      message: 'a forwarded user token must grant exactly one acting org',
+    });
+    return;
+  }
 
   if (authConfig.acting_org_claim_required && grant === undefined) {
     reply.code(403).send({
@@ -56,7 +69,7 @@ export const acting_org_preHandler = async (
   );
 
   // A grant naming exactly one org is unambiguous, so the header is optional.
-  if (!acting_org_id && authConfig.acting_org_claim_enforced && grant?.length === 1 && !grant_is_wildcard) {
+  if (!acting_org_id && claim_enforced && grant?.length === 1 && !grant_is_wildcard) {
     acting_org_id = grant[0];
   }
 
@@ -70,7 +83,7 @@ export const acting_org_preHandler = async (
 
   // Under claim enforcement, an asserted org outside the grant is refused.
   if (
-    authConfig.acting_org_claim_enforced &&
+    claim_enforced &&
     grant !== undefined &&
     !grant_is_wildcard &&
     !grant.includes(acting_org_id)
@@ -114,7 +127,10 @@ export const acting_org_preHandler = async (
   if (
     org_type_raw === null ||
     org_type_raw === undefined ||
-    !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw)
+    !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw) ||
+    // A forwarded coordinator acts only for an aggregator; network-admin
+    // powers through a forwarded token wait for a decision (#1054).
+    (forwarded && org_type_raw !== 'aggregator')
   ) {
     reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',

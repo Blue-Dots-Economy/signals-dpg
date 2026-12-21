@@ -60,6 +60,22 @@ declare module 'fastify' {
      */
     service_client_id?: string;
     /**
+     * The coordinator behind a forwarded user token (#1054,
+     * `KEYCLOAK_FORWARDED_CLIENTS`). The request runs as the paired service
+     * account (`request.user`, `service_client_id`); this is for audit and
+     * logs only, never for authorization. Its presence makes `acting_org`
+     * take the org from the token grant in every `ACTING_ORG_SOURCE` mode,
+     * and keeps the caller out of service-only allowlists.
+     */
+    forwarded_user?: {
+      /** Keycloak subject of the coordinator. */
+      sub: string;
+      /** The token's `user_id` claim, when present. */
+      user_id: string | undefined;
+      /** The user client the token was issued to, e.g. `aggregator-portal`. */
+      azp: string;
+    };
+    /**
      * The owner account of the `x-api-key` the auth middleware verified. Set
      * only on that path, so its presence means the key was checked, unlike the
      * header itself.

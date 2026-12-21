@@ -58,11 +58,14 @@ const makeReply = () => {
   };
 };
 
-const makeRequest = (opts: { header?: string; grant?: string[] } = {}) =>
+const makeRequest = (opts: { header?: string; grant?: string[]; forwarded?: boolean } = {}) =>
   ({
     headers: opts.header ? { 'x-acting-org-id': opts.header } : {},
     user: { id: 'usr_service_1' },
     acting_org_grant: opts.grant,
+    forwarded_user: opts.forwarded
+      ? { sub: 'kc-sub-1', user_id: 'usr_coordinator_1', azp: 'aggregator-portal' }
+      : undefined,
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
   }) as unknown as FastifyRequest;
 
@@ -258,5 +261,97 @@ describe('ACTING_ORG_SOURCE=claim_required', () => {
     await acting_org_preHandler(req, reply);
 
     expect(errorOf(reply)).toBe('ACTING_ORG_CLAIM_MISSING');
+  });
+});
+
+describe('forwarded coordinator token (#1054) — the org comes from the token in every mode', () => {
+  const modes = ['header', 'claim_preferred', 'claim_required'] as const;
+
+  it.each(modes)('%s: a one-org grant with no header acts for that org', async (mode) => {
+    setMode(mode);
+    queueResolvableOrg();
+    const req = makeRequest({ grant: [ORG], forwarded: true });
+
+    await acting_org_preHandler(req, makeReply());
+
+    expect(req.acting_org?.org_id).toBe(ORG);
+  });
+
+  it.each(modes)('%s: a header naming the same org is fine', async (mode) => {
+    setMode(mode);
+    queueResolvableOrg();
+    const req = makeRequest({ header: ORG, grant: [ORG], forwarded: true });
+
+    await acting_org_preHandler(req, makeReply());
+
+    expect(req.acting_org?.org_id).toBe(ORG);
+  });
+
+  it.each(modes)('%s: a header naming another org is refused', async (mode) => {
+    setMode(mode);
+    const req = makeRequest({ header: OTHER_ORG, grant: [ORG], forwarded: true });
+    const reply = makeReply();
+
+    await acting_org_preHandler(req, reply);
+
+    expect(reply.code).toHaveBeenCalledWith(403);
+    expect(errorOf(reply)).toBe('ACTING_ORG_NOT_GRANTED');
+    expect(req.acting_org).toBeUndefined();
+  });
+
+  it.each(
+    modes.flatMap((mode) => [
+      [mode, 'no grant', undefined],
+      [mode, 'an empty grant', []],
+      [mode, 'a wildcard grant', ['*']],
+      [mode, 'a two-org grant', [ORG, OTHER_ORG]],
+    ] as const)
+  )('%s: %s is refused, even with a header', async (mode, _label, grant) => {
+    setMode(mode);
+    const req = makeRequest({ header: ORG, grant: grant ? [...grant] : undefined, forwarded: true });
+    const reply = makeReply();
+
+    await acting_org_preHandler(req, reply);
+
+    expect(reply.code).toHaveBeenCalledWith(403);
+    expect(errorOf(reply)).toBe('ACTING_ORG_CLAIM_MISSING');
+    expect(req.acting_org).toBeUndefined();
+  });
+
+  it('still runs the org checks: an unknown org is refused', async () => {
+    setMode('header');
+    selectResults.push([]);
+    const req = makeRequest({ grant: [ORG], forwarded: true });
+    const reply = makeReply();
+
+    await acting_org_preHandler(req, reply);
+
+    expect(errorOf(reply)).toBe('ACTING_ORG_NOT_FOUND');
+  });
+
+  it.each(['header', 'claim_required'] as const)(
+    '%s: a network_service org is refused for a forwarded caller',
+    async (mode) => {
+      setMode(mode);
+      queueResolvableOrg('network_service');
+      const req = makeRequest({ grant: [ORG], forwarded: true });
+      const reply = makeReply();
+
+      await acting_org_preHandler(req, reply);
+
+      expect(reply.code).toHaveBeenCalledWith(403);
+      expect(errorOf(reply)).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
+      expect(req.acting_org).toBeUndefined();
+    }
+  );
+
+  it('a network_service org is still fine for a plain service token', async () => {
+    setMode('claim_required');
+    queueResolvableOrg('network_service');
+    const req = makeRequest({ grant: [ORG] });
+
+    await acting_org_preHandler(req, makeReply());
+
+    expect(req.acting_org?.org_type).toBe('network_service');
   });
 });

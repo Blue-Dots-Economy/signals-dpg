@@ -19,6 +19,7 @@ const mockKeycloakConfig = {
   session_client_ids: ['signals-ui'],
   service_client_ids: ['aggregator-dpg', 'voice-dpg'],
   required_realm_roles: ['signals_participant', 'signals_admin'],
+  forwarded_clients: [] as { user_client_id: string; service_client_id: string }[],
 };
 
 vi.mock('../../../src/config', () => ({
@@ -41,6 +42,9 @@ vi.mock('../../../src/utils/keycloak_token', async () => {
     looksLikeKeycloakToken: (token: string) => looksLikeKeycloakToken(token),
     verifyKeycloakToken: (token: string) => verifyKeycloakToken(token),
     isServiceAccountToken: (claims: unknown) => isServiceAccountToken(claims),
+    // Real: reads `forwarded_clients` off the mocked config above.
+    forwardedClient: actual.forwardedClient,
+    grantIsWildcard: actual.grantIsWildcard,
     // §5.1 acting-org grant. Keep the real extraction so the wiring is
     // exercised rather than stubbed away.
     actingOrgGrant: actual.actingOrgGrant,
@@ -58,8 +62,10 @@ vi.mock('../../../src/services/auth/provisioning', () => ({
 }));
 
 const resolveServiceAccount = vi.fn();
+const resolveServiceAccountForClient = vi.fn();
 vi.mock('../../../src/services/auth/service_account', () => ({
   resolveServiceAccount: (...args: unknown[]) => resolveServiceAccount(...args),
+  resolveServiceAccountForClient: (...args: unknown[]) => resolveServiceAccountForClient(...args),
 }));
 
 const { resolveKeycloakSession, resolveHumanSession, sendAuthFailure } = await import(
@@ -116,6 +122,7 @@ beforeEach(() => {
   mockKeycloakConfig.session_client_ids = ['signals-ui'];
   mockKeycloakConfig.service_client_ids = ['aggregator-dpg', 'voice-dpg'];
   mockKeycloakConfig.required_realm_roles = ['signals_participant', 'signals_admin'];
+  mockKeycloakConfig.forwarded_clients = [];
   looksLikeKeycloakToken.mockReset().mockReturnValue(true);
   verifyKeycloakToken.mockReset().mockResolvedValue({ ok: true, claims: okClaims });
   isServiceAccountToken.mockReset().mockReturnValue(false);
@@ -124,7 +131,7 @@ beforeEach(() => {
     created: false,
     user: { id: 'user-1', email: 'asha@example.org', name: 'Asha', role: 'user' },
   });
-  resolveServiceAccount.mockReset().mockResolvedValue({
+  const aggregatorService = {
     ok: true,
     user: {
       id: 'usr_service_1',
@@ -133,7 +140,9 @@ beforeEach(() => {
       role: null,
     },
     client_id: 'aggregator-dpg',
-  });
+  };
+  resolveServiceAccount.mockReset().mockResolvedValue(aggregatorService);
+  resolveServiceAccountForClient.mockReset().mockResolvedValue(aggregatorService);
 });
 
 describe('AUTH_PROVIDER=betterauth — the Keycloak path is inert', () => {
@@ -622,5 +631,141 @@ describe('acting-org grant plumbing (§5.1)', () => {
     // behind — without this the test would pass for the wrong reason.
     expect(result.ok).toBe(true);
     expect(request.acting_org_grant).toBeUndefined();
+  });
+});
+
+describe('forwarded coordinator token (#1054)', () => {
+  beforeEach(() => {
+    setProvider('keycloak');
+    mockKeycloakConfig.forwarded_clients = [
+      { user_client_id: 'aggregator-portal', service_client_id: 'aggregator-dpg' },
+    ];
+  });
+
+  // The coordinator token the spike saw, plus the signals-api audience.
+  const coordinatorClaims = {
+    sub: 'kc-coordinator-1',
+    azp: 'aggregator-portal',
+    aud: ['aggregator-api', 'signals-ui', 'account', 'signals-api'],
+    user_id: 'usr_coordinator_1',
+    signals_acting_orgs: 'org_bbmp',
+    realm_access: { roles: ['aggregator_coordinator'] },
+  };
+
+  it('runs as the paired service account, records the coordinator, and keeps the grant', async () => {
+    verifyKeycloakToken.mockResolvedValue({ ok: true, claims: coordinatorClaims });
+    const request = makeRequest('Bearer a.b.c');
+    const logger = request.log as unknown as { child: ReturnType<typeof vi.fn> };
+
+    const result = await resolveKeycloakSession(request);
+
+    expect(result.ok).toBe(true);
+    expect(resolveServiceAccountForClient).toHaveBeenCalledWith('aggregator-dpg', request.log);
+    expect(resolveServiceAccount).not.toHaveBeenCalled();
+    expect(provisionUserFromClaims).not.toHaveBeenCalled();
+    expect(request.user.id).toBe('usr_service_1');
+    expect(request.service_client_id).toBe('aggregator-dpg');
+    expect(request.acting_org_grant).toEqual(['org_bbmp']);
+    expect(request.forwarded_user).toEqual({
+      sub: 'kc-coordinator-1',
+      user_id: 'usr_coordinator_1',
+      azp: 'aggregator-portal',
+    });
+    expect(logger.child).toHaveBeenCalledWith({
+      service_client_id: 'aggregator-dpg',
+      forwarded_sub: 'kc-coordinator-1',
+      forwarded_azp: 'aggregator-portal',
+    });
+  });
+
+  it('reads a one-element array grant the same way', async () => {
+    verifyKeycloakToken.mockResolvedValue({
+      ok: true,
+      claims: { ...coordinatorClaims, signals_acting_orgs: ['org_bbmp'] },
+    });
+    const request = makeRequest('Bearer a.b.c');
+
+    await resolveKeycloakSession(request);
+
+    expect(request.acting_org_grant).toEqual(['org_bbmp']);
+  });
+
+  it('records an absent user_id claim as undefined', async () => {
+    const { user_id: _omit, ...claims } = coordinatorClaims;
+    verifyKeycloakToken.mockResolvedValue({ ok: true, claims });
+    const request = makeRequest('Bearer a.b.c');
+
+    await resolveKeycloakSession(request);
+
+    expect(request.forwarded_user?.user_id).toBeUndefined();
+  });
+
+  it('maps a missing paired service account to the service failure', async () => {
+    verifyKeycloakToken.mockResolvedValue({ ok: true, claims: coordinatorClaims });
+    resolveServiceAccountForClient.mockResolvedValue({
+      ok: false,
+      code: 'SERVICE_ACCOUNT_NOT_PROVISIONED',
+      message: 'no service account',
+    });
+    const request = makeRequest('Bearer a.b.c');
+
+    const result = await resolveKeycloakSession(request);
+
+    expect(result).toMatchObject({ ok: false, failure: { code: 'SERVICE_ACCOUNT_NOT_PROVISIONED' } });
+    expect(request.forwarded_user).toBeUndefined();
+  });
+
+  it.each([
+    ['no grant', undefined],
+    ['an empty grant', []],
+    ['a wildcard grant', ['*']],
+    ['a two-org grant', ['org_bbmp', 'org_other']],
+  ])('fails closed on %s before any user is set', async (_label, grant) => {
+    verifyKeycloakToken.mockResolvedValue({
+      ok: true,
+      claims: { ...coordinatorClaims, signals_acting_orgs: grant },
+    });
+    const request = makeRequest('Bearer a.b.c');
+
+    const result = await resolveKeycloakSession(request);
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { status: 403, code: 'ACTING_ORG_CLAIM_MISSING' },
+    });
+    expect(request.user).toBeUndefined();
+    expect(request.forwarded_user).toBeUndefined();
+    expect(resolveServiceAccountForClient).not.toHaveBeenCalled();
+  });
+
+  it('refuses a forwarded-client token on the cookie (human) path', async () => {
+    const { result } = await resolveHuman({ ...okClaims, azp: 'aggregator-portal' });
+
+    expect(result).toMatchObject({ ok: false, failure: { code: 'TOKEN_CLIENT_REJECTED' } });
+    expect(provisionUserFromClaims).not.toHaveBeenCalled();
+  });
+
+  it('maps FORWARDED_TOKEN_REJECTED to a 401', async () => {
+    verifyKeycloakToken.mockResolvedValue({
+      ok: false,
+      code: 'FORWARDED_TOKEN_REJECTED',
+      message: 'not addressed to signals-api',
+    });
+
+    const result = await resolveKeycloakSession(makeRequest('Bearer a.b.c'));
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { status: 401, code: 'FORWARDED_TOKEN_REJECTED' },
+    });
+  });
+
+  it('still refuses a portal token when no forwarded clients are configured', async () => {
+    mockKeycloakConfig.forwarded_clients = [];
+    verifyKeycloakToken.mockResolvedValue({ ok: true, claims: coordinatorClaims });
+
+    const result = await resolveKeycloakSession(makeRequest('Bearer a.b.c'));
+
+    expect(result).toMatchObject({ ok: false, failure: { code: 'BEARER_SESSION_NOT_SUPPORTED' } });
   });
 });

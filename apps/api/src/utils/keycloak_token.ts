@@ -11,6 +11,7 @@
 
 import { createRemoteJWKSet, decodeJwt, errors as joseErrors, jwtVerify } from 'jose';
 import type { JWTPayload } from 'jose';
+import type { KeycloakForwardedClient } from '@dpg/config';
 import { keycloakConfig } from '@/config';
 
 /**
@@ -50,6 +51,8 @@ export type KeycloakTokenErrorCode =
   | 'TOKEN_EXPIRED'
   /** Valid realm token, but issued to a client signals does not serve. */
   | 'TOKEN_CLIENT_REJECTED'
+  /** A forwarded user client's token whose `aud` does not name the Signals API client. */
+  | 'FORWARDED_TOKEN_REJECTED'
   /** JWKS could not be fetched — Keycloak down or unreachable. Retryable. */
   | 'KEYCLOAK_UNAVAILABLE'
   /** No Keycloak issuer/JWKS URI is configured. */
@@ -213,6 +216,23 @@ export async function verifyKeycloakToken(
 
   const audiences = toAudienceList(payload.aud);
   const azp = typeof payload.azp === 'string' ? payload.azp : undefined;
+
+  // A forwarded user client is judged by its own rule only: the shared realm
+  // lets its token carry `signals-ui` in `aud` too, which must not admit it.
+  if (azp !== undefined && forwardedPairFor(azp) !== undefined) {
+    if (!audiences.includes(keycloakConfig.api_client_id)) {
+      return {
+        ok: false,
+        code: 'FORWARDED_TOKEN_REJECTED',
+        message: `Token from forwarded client '${azp}' is not addressed to '${keycloakConfig.api_client_id}'`,
+      };
+    }
+    return {
+      ok: true,
+      claims: { ...payload, sub: payload.sub, aud: audiences } as KeycloakClaims,
+    };
+  }
+
   const accepted = keycloakConfig.accepted_client_ids;
   const clientIsAccepted =
     (azp !== undefined && accepted.includes(azp)) ||
@@ -333,6 +353,19 @@ export function actingOrgGrant(claims: KeycloakClaims): string[] | undefined {
     .filter((v): v is string => typeof v === 'string')
     .map((v) => v.trim())
     .filter((v) => v !== '');
+}
+
+function forwardedPairFor(azp: string) {
+  return keycloakConfig.forwarded_clients.find((pair) => pair.user_client_id === azp);
+}
+
+/**
+ * The `KEYCLOAK_FORWARDED_CLIENTS` pair whose user client issued this token,
+ * or undefined when `azp` is not a forwarded user client. Only meaningful on
+ * claims `verifyKeycloakToken` accepted, which checked the audience.
+ */
+export function forwardedClient(claims: KeycloakClaims): KeycloakForwardedClient | undefined {
+  return typeof claims.azp === 'string' ? forwardedPairFor(claims.azp) : undefined;
 }
 
 /** True when the grant permits acting for any org. */

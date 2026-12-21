@@ -110,6 +110,12 @@ export const KeycloakSecretsSchema = z.object({
   // Each id must equal the `organization.slug` of that DPG's service org; that
   // is how a client resolves to its service user.
   KEYCLOAK_SERVICE_CLIENT_IDS: z.string().default(''),
+  // Comma-separated `<user client>:<service client>` pairs, e.g.
+  // `aggregator-portal:aggregator-dpg`. A user token from the user client,
+  // forwarded by that DPG with `aud` naming KEYCLOAK_API_CLIENT_ID, runs as the
+  // paired service account with its acting org taken from the token (#1054).
+  // Empty turns the path off. Parsed by parseKeycloakForwardedClients().
+  KEYCLOAK_FORWARDED_CLIENTS: z.string().default(''),
   // jose refetches on an unknown `kid` anyway, so this only bounds how long a
   // rotated-out key stays cached.
   KEYCLOAK_JWKS_CACHE_MAX_AGE_MS: z.coerce
@@ -187,6 +193,58 @@ export function assertKeycloakConfigured(
         'empty list would accept none, and removing the check would accept all.'
     );
   }
+}
+
+export interface KeycloakForwardedClient {
+  user_client_id: string;
+  service_client_id: string;
+}
+
+/**
+ * Parse KEYCLOAK_FORWARDED_CLIENTS. Refuses at startup a malformed or repeated
+ * pair, a user client that is also a session or service client (its tokens
+ * would then be taken as a human session or a service account), and a paired
+ * service client that is not a service client.
+ */
+export function parseKeycloakForwardedClients(
+  value: string,
+  lists: { session: string[]; service: string[] }
+): KeycloakForwardedClient[] {
+  const pairs: KeycloakForwardedClient[] = [];
+  for (const entry of parseKeycloakAcceptedClientIds(value)) {
+    const parts = entry.split(':').map((part) => part.trim());
+    const [user_client_id, service_client_id] = parts;
+    if (parts.length !== 2 || !user_client_id || !service_client_id) {
+      throw new ConfigError(
+        `KEYCLOAK_FORWARDED_CLIENTS entry '${entry}' must be '<user client>:<service client>'.`
+      );
+    }
+    if (pairs.some((pair) => pair.user_client_id === user_client_id)) {
+      throw new ConfigError(
+        `KEYCLOAK_FORWARDED_CLIENTS lists the user client '${user_client_id}' more than once.`
+      );
+    }
+    if (lists.session.includes(user_client_id)) {
+      throw new ConfigError(
+        `KEYCLOAK_FORWARDED_CLIENTS user client '${user_client_id}' is also in ` +
+          'KEYCLOAK_ACCEPTED_CLIENT_IDS. A forwarded token must never be a human session.'
+      );
+    }
+    if (lists.service.includes(user_client_id)) {
+      throw new ConfigError(
+        `KEYCLOAK_FORWARDED_CLIENTS user client '${user_client_id}' is also in ` +
+          'KEYCLOAK_SERVICE_CLIENT_IDS. A forwarded token must never be a service token.'
+      );
+    }
+    if (!lists.service.includes(service_client_id)) {
+      throw new ConfigError(
+        `KEYCLOAK_FORWARDED_CLIENTS service client '${service_client_id}' is not in ` +
+          'KEYCLOAK_SERVICE_CLIENT_IDS, so it has no service account to run as.'
+      );
+    }
+    pairs.push({ user_client_id, service_client_id });
+  }
+  return pairs;
 }
 
 /** Split, trim and de-duplicate the comma-separated accepted-client list. */

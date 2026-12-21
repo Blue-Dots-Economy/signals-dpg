@@ -9,12 +9,14 @@ import { member, organization } from '@api/db/postgres/schema';
  * - a Keycloak service token: its client id (`azp`);
  * - a verified `x-api-key`: the slug of the service org its owner is the
  *   `service` member of (Keycloak client id == `organization.slug`).
- * `null` for a person, an unverified header, or a key owner that is not the
- * service member of exactly one org.
+ * `null` for a person, an unverified header, a key owner that is not the
+ * service member of exactly one org, or a forwarded user token (#1054): that
+ * runs as its paired service but must not pass service-only allowlists.
  */
 export async function resolveServicePrincipal(
-  request: Pick<FastifyRequest, 'service_client_id' | 'api_key_user_id'>,
+  request: Pick<FastifyRequest, 'service_client_id' | 'api_key_user_id' | 'forwarded_user'>,
 ): Promise<string | null> {
+  if (request.forwarded_user) return null;
   if (request.service_client_id) return request.service_client_id;
   const keyOwner = request.api_key_user_id;
   if (!keyOwner) return null;
