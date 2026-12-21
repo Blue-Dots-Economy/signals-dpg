@@ -19,7 +19,7 @@
     "items": {
       "class": "entity",
       "owner": "signals-dpg",
-      "note": "Owner, custodian (#1045); standard columns (#1093)"
+      "note": "Owner, custodian (#1045); standard columns (#1093); subject_birth_year (#1095)"
     },
     "item_actions": {
       "class": "entity",

@@ -71,6 +71,11 @@ CREATE INDEX IF NOT EXISTS items_custodian_org_idx
 ALTER TABLE items ADD COLUMN IF NOT EXISTS updated_by TEXT;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
 
+-- Subject's birth year when the subject is not the owner (signals-dpg#1095,
+-- drizzle/0044_items_subject_birth_year.sql).
+ALTER TABLE items ADD COLUMN IF NOT EXISTS subject_birth_year SMALLINT
+  CONSTRAINT items_subject_birth_year_chk CHECK (subject_birth_year BETWEEN 1900 AND 2100);
+
 -- Profile side of the Drizzle-owned profile_contact link (signals-dpg#1047,
 -- drizzle/0036_profile_contact_item_fk.sql): the whole items key, as items is
 -- partitioned. ADD CONSTRAINT has no IF NOT EXISTS, hence the guard.

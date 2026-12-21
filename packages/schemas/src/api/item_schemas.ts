@@ -17,6 +17,7 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   item_private_state: true,
   source_id: true,
   custodian_org_id: true,
+  subject_birth_year: true,
   updated_by: true,
   version: true,
 }).extend({
@@ -51,6 +52,7 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   verification_status: true,
   source_id: true,
   custodian_org_id: true,
+  subject_birth_year: true,
   updated_by: true,
   version: true,
 }).extend({
@@ -217,6 +219,7 @@ export const UpdateItemBodySchema = ItemInsertSchema.omit({
   verification_status: true,
   source_id: true,
   custodian_org_id: true,
+  subject_birth_year: true,
   updated_by: true,
   version: true,
 })
