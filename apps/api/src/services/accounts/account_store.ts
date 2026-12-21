@@ -1,5 +1,6 @@
 /**
- * The only module that queries `contact`, `users` and `user_identities`.
+ * The only module that queries `contact`, `users` and `user_identities`
+ * (and reads `profile_contact` to decide whether a contact is still in use).
  * Phone and email are stored encrypted and found by keyed hash; a value is
  * never written without its hash.
  */
@@ -8,8 +9,8 @@ import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
 import { decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
 import z, { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
-import { contact, user_identities, users } from '@api/db/postgres/schema';
-import type { DbOrTx } from '@/services/db_types';
+import { contact, profile_contact, user_identities, users } from '@api/db/postgres/schema';
+import type { DbOrTx, Tx } from '@/services/db_types';
 import { isAccountId } from '@/utils/account_id';
 
 export type AccountRow = typeof users.$inferSelect;
@@ -47,6 +48,7 @@ type ConflictResult = { ok: false; code: 'IDENTITY_CONFLICT'; message: string };
 
 const IDP_PROVIDER = 'keycloak';
 const PG_UNIQUE_VIOLATION = '23505';
+const PG_FOREIGN_KEY_VIOLATION = '23503';
 const CONFLICT_CONSTRAINTS = new Set([
   'contact_phone_hash_unique',
   'contact_email_hash_unique',
@@ -57,6 +59,14 @@ const CONFLICT_CONSTRAINTS = new Set([
 const pgErrorSchema = z.object({ code: z.string().optional(), constraint: z.string().optional() });
 
 // Drizzle wraps the driver error, so the Postgres fields sit on `cause`.
+function hasPgCode(err: unknown, code: string): boolean {
+  const candidates = [err, err instanceof Error ? err.cause : undefined];
+  return candidates.some((c) => {
+    const parsed = pgErrorSchema.safeParse(c);
+    return parsed.success && parsed.data.code === code;
+  });
+}
+
 function isIdentityConflict(err: unknown): boolean {
   const candidates = [err, err instanceof Error ? err.cause : undefined];
   return candidates.some((c) => {
@@ -375,4 +385,95 @@ export async function updateAccount(
     .update(users)
     .set({ ...patch, updatedAt: sql`now()`, updatedBy: actor, version: sql`${users.version} + 1` })
     .where(eq(users.id, accountId));
+}
+
+const contactIdByHash = async (
+  tx: Tx,
+  column: 'phone' | 'email',
+  hash: string,
+  lock: boolean,
+): Promise<string | null> => {
+  const hashCol = column === 'phone' ? contact.phoneHash : contact.emailHash;
+  const query = tx.select({ id: contact.id }).from(contact).where(eq(hashCol, hash)).limit(1);
+  // KEY SHARE blocks deleteContactIfOrphan's FOR UPDATE until this transaction
+  // has linked the contact, so the contact cannot be deleted under the link.
+  const [row] = await (lock ? query.for('key share') : query);
+  return row?.id ?? null;
+};
+
+/**
+ * The contact for a named phone/email (#1047): found by phone hash when there
+ * is a phone, else by email hash, else created with both. A new contact takes
+ * the email only when no other contact holds it. An existing contact is never
+ * changed. Values are expected already normalised; at least one must be set.
+ */
+export async function findOrCreateContact(
+  tx: Tx,
+  value: { phone?: string; email?: string },
+  actor: string,
+): Promise<string> {
+  const phone = value.phone === undefined ? null : normalizeE164Phone(value.phone);
+  const email = value.email === undefined || value.email.trim() === '' ? null : value.email.trim();
+  const key =
+    phone !== null
+      ? { column: 'phone' as const, hash: phoneLookupHash(phone) }
+      : email !== null
+        ? { column: 'email' as const, hash: emailLookupHash(email) }
+        : null;
+  if (key === null) throw new Error('findOrCreateContact needs a valid phone or email');
+  // A second pass covers a concurrent insert of the same phone or email.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const found = await contactIdByHash(tx, key.column, key.hash, true);
+    if (found !== null) return found;
+    const ownEmail =
+      email !== null && (phone === null || (await contactIdByHash(tx, 'email', emailLookupHash(email), false)) === null)
+        ? email
+        : null;
+    const [created] = await tx
+      .insert(contact)
+      .values({
+        phoneEnc: phone === null ? null : enc(phone),
+        phoneHash: phone === null ? null : phoneLookupHash(phone),
+        emailEnc: ownEmail === null ? null : enc(ownEmail),
+        emailHash: ownEmail === null ? null : emailLookupHash(ownEmail),
+        createdBy: actor,
+        updatedBy: actor,
+      })
+      .onConflictDoNothing()
+      .returning({ id: contact.id });
+    if (created) return created.id;
+  }
+  throw new Error('contact neither found nor created after a concurrent insert');
+}
+
+/**
+ * Deletes a contact no account and no profile link uses; true when deleted.
+ * The row is locked first so a link added concurrently either commits before
+ * the check (and is seen) or waits for the delete. A 23503 still means "in
+ * use": the delete runs in a savepoint so it leaves the caller's transaction
+ * usable.
+ */
+export async function deleteContactIfOrphan(tx: Tx, contactId: string): Promise<boolean> {
+  const [locked] = await tx.select({ id: contact.id }).from(contact).where(eq(contact.id, contactId)).for('update');
+  if (!locked) return false;
+  try {
+    const gone = await tx.transaction((sp) =>
+      sp
+        .delete(contact)
+        .where(
+          and(
+            eq(contact.id, contactId),
+            notExists(sp.select({ id: users.id }).from(users).where(eq(users.contactId, contactId))),
+            notExists(
+              sp.select({ id: profile_contact.id }).from(profile_contact).where(eq(profile_contact.contactId, contactId)),
+            ),
+          ),
+        )
+        .returning({ id: contact.id }),
+    );
+    return gone.length > 0;
+  } catch (err) {
+    if (hasPgCode(err, PG_FOREIGN_KEY_VIOLATION)) return false;
+    throw err;
+  }
 }

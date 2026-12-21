@@ -27,6 +27,8 @@ export {
   findMetricCategoryAsymmetries,
   getActionInteraction,
   getDomainMinimumCacheTtlSeconds,
+  getDomainNamedContacts,
+  type NamedContact,
   getDomainItemTypes,
   getDomainItemSchema,
   getInstanceCustomItemSchemaUrl,
