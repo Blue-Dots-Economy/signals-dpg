@@ -61,7 +61,9 @@ export async function applyVerificationEditCheck(
       .where(eq(item_verification.recordId, active.recordId));
     await tx
       .update(items)
-      .set({ verification_status: 'pending', updated_by: actor, version: sql`${items.version} + 1` })
+      // Same transaction as the profile edit, which already set updated_at,
+      // updated_by and version; a second bump would stale the returned row.
+      .set({ verification_status: 'pending' })
       .where(itemKeyMatch(key));
     return 'invalidated';
   }

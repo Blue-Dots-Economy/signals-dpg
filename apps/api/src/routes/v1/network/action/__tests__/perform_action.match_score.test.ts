@@ -247,24 +247,12 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     await vi.waitFor(() => expect(updateSetSpy).toHaveBeenCalled());
 
     expect(computeActionMatchScoreSpy).toHaveBeenCalledTimes(1);
-    expect(updateSetSpy).toHaveBeenCalledWith({
-      match_score: 6.1,
-      updated_by: 'service:signals-dpg-match-score',
-      version: expect.anything(),
-    });
+    // A derived column: no version bump and no updated_at (see the route).
+    expect(updateSetSpy).toHaveBeenCalledWith({ match_score: 6.1, updated_by: 'service:signals-dpg-match-score' });
     expect(updateWhereSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('stamps created_by/updated_by with the participant from the signed body', async () => {
-    const res = await buildApp().inject({ method: 'POST', url: '/action/perform', payload: VALID_BODY });
-    expect(res.statusCode).toBe(201);
-    expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({
-      created_by: `account:${VALID_BODY.source_item_owner}`,
-      updated_by: `account:${VALID_BODY.source_item_owner}`,
-    });
-  });
-
-  it('stamps the acting org service account when an org acted on the participant', async () => {
+  it('stamps created_by/updated_by as the verified peer, not a body claim, even when an org acted', async () => {
     const serviceUser = '5ee6e000-0000-4000-8000-0000000000aa';
     const res = await buildApp().inject({
       method: 'POST',
@@ -273,8 +261,9 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     });
     expect(res.statusCode).toBe(201);
     expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({
-      created_by: `account:${serviceUser}`,
-      updated_by: `account:${serviceUser}`,
+      created_by: 'service:peer',
+      updated_by: 'service:peer',
+      performed_by_service_user_id: serviceUser,
     });
   });
 

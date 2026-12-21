@@ -134,7 +134,7 @@ async function main() {
         if (!args.dryRun) {
           await db
             .update(items)
-            .set({ lifecycle_status: next, updated_by: ACTOR, version: sql`${items.version} + 1` })
+            .set({ lifecycle_status: next, updated_at: sql`now()`, updated_by: ACTOR, version: sql`${items.version} + 1` })
             .where(
               and(
                 eq(items.item_network, row.item_network),

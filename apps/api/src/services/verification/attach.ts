@@ -206,6 +206,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       .returning();
     await tx
       .update(items)
+      // No updated_at: verifying is not a profile edit (participant-verification design).
       .set({ verification_status: 'verified', updated_by: input.actor, version: sql`${items.version} + 1` })
       .where(itemKeyMatch(key));
     const body = successBody(row, active?.recordId ?? null);

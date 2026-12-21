@@ -857,7 +857,7 @@ async function handleUpdateItem(
       if (body.source_id) {
         await tx
           .update(items)
-          .set({ source_id: body.source_id, updated_by: requestActor(request), version: sql`${items.version} + 1` })
+          .set({ source_id: body.source_id, updated_at: sql`now()`, updated_by: requestActor(request), version: sql`${items.version} + 1` })
           .where(
             and(
               eq(items.item_network, namedItem.item_network),

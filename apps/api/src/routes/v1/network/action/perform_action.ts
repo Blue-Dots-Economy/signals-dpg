@@ -123,6 +123,14 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
   });
 };
 
+/**
+ * `created_by`/`updated_by` of an action stored for a peer. The instance token
+ * is HMAC over one network-wide secret, so it proves "a network peer" and no
+ * more; the body's owner and performer ids are claims, kept in their own
+ * columns, not the writer.
+ */
+const PEER_ACTOR = 'service:peer';
+
 /** `updated_by` of the background write that stores the match score; no person makes it. */
 const MATCH_SCORE_ACTOR = 'service:signals-dpg-match-score';
 
@@ -139,9 +147,6 @@ export const perform_network_action_handler = async (
       message: 'source_item_owner and performed_by_service_user_id must be account ids (uuid)',
     });
   }
-  // The peer-signed body is the verified identity here: the acting org's
-  // service account when an org acted, else the participant.
-  const actor = `account:${body.performed_by_service_user_id ?? body.source_item_owner}`;
 
   if (
     !isServedDomainBinding(
@@ -337,8 +342,8 @@ export const perform_network_action_handler = async (
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
-          created_by: actor,
-          updated_by: actor,
+          created_by: PEER_ACTOR,
+          updated_by: PEER_ACTOR,
         })
         .returning({
           action_id: item_actions.action_id,
@@ -476,9 +481,12 @@ export const perform_network_action_handler = async (
   )
     .then(async (score) => {
       if (score === null) return;
+      // A derived column, not an edit: no version bump (it would break a
+      // client's If-Match once version is the ETag, #1060) and no updated_at
+      // (My Actions sorts by updated_at, so a late score would reorder rows).
       await db
         .update(item_actions)
-        .set({ match_score: score, updated_by: MATCH_SCORE_ACTOR, version: sql`${item_actions.version} + 1` })
+        .set({ match_score: score, updated_by: MATCH_SCORE_ACTOR })
         .where(
           and(
             eq(item_actions.partition_network, body.target_item.item_network),

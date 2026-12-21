@@ -74,7 +74,7 @@ describe('applyVerificationEditCheck', () => {
       const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Gangamma', email: 'ganga@example.com' }, 'account:test');
       expect(result).toBe('invalidated');
       expect(updates[0]).toMatchObject({ recordStatus: 'invalid', changedFields: ['name'], updatedBy: 'account:test', version: expect.anything() });
-      expect(updates[1]).toEqual({ verification_status: 'pending', updated_by: 'account:test', version: expect.anything() });
+      expect(updates[1]).toEqual({ verification_status: 'pending' });
     });
 
     it('still asks for a check when a signed optional field changes', async () => {
@@ -95,7 +95,7 @@ describe('applyVerificationEditCheck', () => {
     const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Gangamma', email: 'ganga@example.com' }, 'account:test');
     expect(result).toBe('invalidated');
     expect(updates[0]).toMatchObject({ recordStatus: 'invalid', changedFields: ['name'], updatedBy: 'account:test', version: expect.anything() });
-    expect(updates[1]).toEqual({ verification_status: 'pending', updated_by: 'account:test', version: expect.anything() });
+    expect(updates[1]).toEqual({ verification_status: 'pending' });
   });
 
   it('keeps the record when a signed required field becomes hidden', async () => {
