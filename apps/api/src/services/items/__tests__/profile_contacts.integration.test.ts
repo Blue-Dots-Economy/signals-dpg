@@ -4,19 +4,27 @@
  *   pnpm --filter api test:integration src/services/items/__tests__/profile_contacts.integration.test.ts
  */
 import { randomUUID } from 'node:crypto';
+import type { FastifyBaseLogger } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { contact, profile_contact } from '@api/db/postgres/schema';
+import { contact, profile_contact, users } from '@api/db/postgres/schema';
 import { emailLookupHash, phoneLookupHash } from '@dpg/auth';
 import { ensureItemPartition } from '@dpg/database';
 import { parseNetworkConfigDocument } from '@dpg/schemas';
-import { createAccount, deleteAccount } from '@/services/accounts/account_store';
+import * as auth from '@dpg/auth';
+import { createAccount, deleteAccount, findAccountById, updateContact } from '@/services/accounts/account_store';
+import { insertLocalUser } from '@/services/auth/user_writer';
 import { removeProfileContacts, syncProfileContacts } from '../profile_contacts';
 
 const NETWORK = 'pc_test_net';
 const DOMAIN = 'provider';
 const ITEM_TYPE = 'job_1.0';
+
+vi.mock('@dpg/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@dpg/auth')>();
+  return { ...actual, decryptPiiBlob: vi.fn(actual.decryptPiiBlob) };
+});
 
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: async (id: string) => {
@@ -119,6 +127,11 @@ const contactByEmail = async (email: string) => {
   return row ?? null;
 };
 
+const must = <T>(value: T | null | undefined): T => {
+  if (value === null || value === undefined) throw new Error('expected a row');
+  return value;
+};
+
 const track = (phone?: string, email?: string) => {
   if (phone) contactHashes.push(phoneLookupHash(phone));
   if (email) contactHashes.push(emailLookupHash(email));
@@ -152,8 +165,7 @@ describeIf('profile contacts (integration)', () => {
     expect(await sync(itemId, owner, { title: 'Cook', hmPhone: phone, hmEmail: email })).toEqual({
       added: 1,
       removed: 0,
-      orphansDeleted: 0,
-    });
+      orphansDeleted: 0, skipped: 0 });
     const created = await contactByPhone(phone);
     expect(created).not.toBeNull();
     expect(created?.emailHash).toBe(emailLookupHash(email));
@@ -163,8 +175,7 @@ describeIf('profile contacts (integration)', () => {
     expect(await sync(itemId, owner, { title: 'Cook', hmPhone: phone, hmEmail: email })).toEqual({
       added: 0,
       removed: 0,
-      orphansDeleted: 0,
-    });
+      orphansDeleted: 0, skipped: 0 });
   });
 
   it('a changed phone removes the old link, deletes the orphan contact and adds the new one', async () => {
@@ -179,7 +190,7 @@ describeIf('profile contacts (integration)', () => {
     const oldContact = await contactByPhone(oldPhone);
     expect(oldContact).not.toBeNull();
 
-    expect(await sync(itemId, owner, { hmPhone: newPhone })).toEqual({ added: 1, removed: 1, orphansDeleted: 1 });
+    expect(await sync(itemId, owner, { hmPhone: newPhone })).toEqual({ added: 1, removed: 1, orphansDeleted: 1, skipped: 0 });
     expect(await contactByPhone(oldPhone)).toBeNull();
     const newContact = await contactByPhone(newPhone);
     expect(await linksOf(itemId)).toEqual([{ contactId: newContact?.id, role: 'hiring_manager' }]);
@@ -192,7 +203,7 @@ describeIf('profile contacts (integration)', () => {
     track(phone);
 
     await sync(itemId, owner, { hmPhone: phone });
-    expect(await sync(itemId, owner, { hmPhone: '' })).toEqual({ added: 0, removed: 1, orphansDeleted: 1 });
+    expect(await sync(itemId, owner, { hmPhone: '' })).toEqual({ added: 0, removed: 1, orphansDeleted: 1, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([]);
     expect(await contactByPhone(phone)).toBeNull();
   });
@@ -205,10 +216,10 @@ describeIf('profile contacts (integration)', () => {
 
     const owner = await seedOwner();
     const itemId = await insertItem(owner);
-    expect(await sync(itemId, owner, { hmPhone: accountPhone })).toEqual({ added: 1, removed: 0, orphansDeleted: 0 });
+    expect(await sync(itemId, owner, { hmPhone: accountPhone })).toEqual({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([{ contactId: accountContact?.id, role: 'hiring_manager' }]);
 
-    expect(await sync(itemId, owner, {})).toEqual({ added: 0, removed: 1, orphansDeleted: 0 });
+    expect(await sync(itemId, owner, {})).toEqual({ added: 0, removed: 1, orphansDeleted: 0, skipped: 0 });
     expect((await contactByPhone(accountPhone))?.id).toBe(accountContact?.id);
   });
 
@@ -218,7 +229,7 @@ describeIf('profile contacts (integration)', () => {
     const owner = await seedOwner(ownerPhone);
     const itemId = await insertItem(owner);
 
-    expect(await sync(itemId, owner, { hmPhone: ownerPhone })).toEqual({ added: 0, removed: 0, orphansDeleted: 0 });
+    expect(await sync(itemId, owner, { hmPhone: ownerPhone })).toEqual({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([]);
     const [{ count } = { count: -1 }] = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -281,7 +292,7 @@ describeIf('profile contacts (integration)', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     release();
 
-    expect(await linker).toEqual({ added: 1, removed: 0, orphansDeleted: 0 });
+    expect(await linker).toEqual({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await remover).toEqual({ removed: 1, orphansDeleted: 0 });
     expect(await contactByPhone(phone)).not.toBeNull();
     expect(await linksOf(second)).toHaveLength(1);
@@ -307,8 +318,7 @@ describeIf('profile contacts (integration)', () => {
     expect(await sync(itemId, owner, { hmPhone: phone, hmEmail: heldEmail })).toEqual({
       added: 1,
       removed: 0,
-      orphansDeleted: 0,
-    });
+      orphansDeleted: 0, skipped: 0 });
     const created = await contactByPhone(phone);
     expect(created?.id).not.toBe(holder?.id);
     expect(created?.emailHash).toBeNull();
@@ -326,8 +336,7 @@ describeIf('profile contacts (integration)', () => {
     expect(await sync(itemId, owner, { hmEmail: heldEmail.toUpperCase() })).toEqual({
       added: 1,
       removed: 0,
-      orphansDeleted: 0,
-    });
+      orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([{ contactId: holder?.id, role: 'hiring_manager' }]);
   });
 
@@ -340,6 +349,241 @@ describeIf('profile contacts (integration)', () => {
 
     await db.execute(sql`DELETE FROM items WHERE item_network = ${NETWORK} AND item_domain = ${DOMAIN} AND item_id = ${itemId}`);
     expect(await linksOf(itemId)).toEqual([]);
+  });
+
+  it('counts named values that do not normalise as skipped', async () => {
+    const owner = await seedOwner();
+    const itemId = await insertItem(owner);
+    expect(await sync(itemId, owner, { hmPhone: '12345', hmEmail: 'not-an-email' })).toEqual({
+      added: 0,
+      removed: 0,
+      orphansDeleted: 0,
+      skipped: 2,
+    });
+    expect(await linksOf(itemId)).toEqual([]);
+  });
+
+  it("does not link the owner's own email, whatever its case, and does not count it as skipped", async () => {
+    const ownerEmail = `owner-case-${run}@example.com`;
+    track(undefined, ownerEmail);
+    const owner = await seedOwner(null, ownerEmail);
+    const itemId = await insertItem(owner);
+    expect(await sync(itemId, owner, { hmEmail: ownerEmail.toUpperCase(), hmPhone: freshPhone() })).toEqual({
+      added: 0,
+      removed: 0,
+      orphansDeleted: 0,
+      skipped: 0,
+    });
+    expect(await linksOf(itemId)).toEqual([]);
+  });
+
+  it('compares the owner without decrypting anything', async () => {
+    const ownerPhone = freshPhone();
+    track(ownerPhone);
+    const owner = await seedOwner(ownerPhone);
+    const itemId = await insertItem(owner);
+    const named = freshPhone();
+    track(named);
+    const decrypt = vi.mocked(auth.decryptPiiBlob);
+    decrypt.mockClear();
+    await sync(itemId, owner, { hmPhone: ownerPhone });
+    await sync(itemId, owner, { hmPhone: named });
+    await sync(itemId, owner, {});
+    expect(decrypt).not.toHaveBeenCalled();
+  });
+
+  it('deleteAccount keeps a contact that a profile still names, and the link with it', async () => {
+    const phone = freshPhone();
+    track(phone);
+    const named = await seedOwner(phone);
+    const namedContact = await contactByPhone(phone);
+    const owner = await seedOwner();
+    const itemId = await insertItem(owner);
+    await sync(itemId, owner, { hmPhone: phone });
+
+    await deleteAccount(named);
+    expect(await findAccountById(named)).toBeNull();
+    expect((await contactByPhone(phone))?.id).toBe(namedContact?.id);
+    expect(await linksOf(itemId)).toEqual([{ contactId: namedContact?.id, role: 'hiring_manager' }]);
+
+    expect(await db.transaction((tx) => removeProfileContacts(tx, itemId))).toEqual({ removed: 1, orphansDeleted: 1 });
+    expect(await contactByPhone(phone)).toBeNull();
+  });
+
+  describe('accounts for a person already named on a profile', () => {
+    const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
+
+    const accountContactId = async (id: string): Promise<string | null> => {
+      const [row] = await db.select({ contactId: users.contactId }).from(users).where(eq(users.id, id));
+      return row?.contactId ?? null;
+    };
+
+    const nameOnProfile = async (state: Record<string, unknown>) => {
+      const owner = await seedOwner();
+      const itemId = await insertItem(owner);
+      await sync(itemId, owner, state);
+      return itemId;
+    };
+
+    it('admin onboarding creates the account on the named contact and keeps its links', async () => {
+      const phone = freshPhone();
+      const namedEmail = `named-${run}-a@example.com`;
+      const ownEmail = `own-${run}-a@example.com`;
+      track(phone, namedEmail);
+      track(undefined, ownEmail);
+      const itemId = await nameOnProfile({ hmPhone: phone, hmEmail: namedEmail });
+      const named = await contactByPhone(phone);
+
+      const id = randomUUID();
+      const result = await insertLocalUser(
+        {
+          id,
+          name: 'Hiring Manager',
+          email: ownEmail,
+          emailVerified: false,
+          phoneNumber: phone,
+          phoneNumberVerified: false,
+          actor: 'service:aggregator-dpg',
+        },
+        log,
+      );
+      expect(result).toEqual({ ok: true, created: true, id });
+      accountIds.push(id);
+      expect(await accountContactId(id)).toBe(named?.id);
+      expect(await linksOf(itemId)).toEqual([{ contactId: named?.id, role: 'hiring_manager' }]);
+      // The account's own email replaces the one the profile named.
+      expect((await contactByEmail(ownEmail))?.id).toBe(named?.id);
+      expect(await contactByEmail(namedEmail)).toBeNull();
+    });
+
+    it('self sign-up by email creates the account on the contact named by that email', async () => {
+      const email = `named-${run}-b@example.com`;
+      track(undefined, email);
+      const itemId = await nameOnProfile({ hmEmail: email });
+      const named = await contactByEmail(email);
+
+      const id = randomUUID();
+      const result = await insertLocalUser(
+        {
+          id,
+          name: 'Self',
+          email: email.toUpperCase(),
+          emailVerified: true,
+          phoneNumber: null,
+          phoneNumberVerified: false,
+          actor: `account:${id}`,
+        },
+        log,
+      );
+      expect(result).toEqual({ ok: true, created: true, id });
+      accountIds.push(id);
+      expect(await accountContactId(id)).toBe(named?.id);
+      expect((await contactByEmail(email))?.emailVerifiedAt).not.toBeNull();
+      expect(await linksOf(itemId)).toEqual([{ contactId: named?.id, role: 'hiring_manager' }]);
+    });
+
+    it('a phone on one named contact and an email on another merge into one contact', async () => {
+      const phone = freshPhone();
+      const email = `named-${run}-c@example.com`;
+      track(phone, email);
+      const byPhone = await nameOnProfile({ hmPhone: phone });
+      const byEmail = await nameOnProfile({ hmEmail: email });
+      const phoneContact = await contactByPhone(phone);
+
+      const result = await createAccount({
+        id: randomUUID(),
+        accountType: 'participant',
+        subject: `sub-${randomUUID()}`,
+        name: 'merged',
+        email,
+        emailVerified: false,
+        phone,
+        phoneVerified: false,
+        actor: 'service:integration-test',
+      });
+      expect(result.ok).toBe(true);
+      if (result.ok) accountIds.push(result.id);
+      expect((await contactByEmail(email))?.id).toBe(phoneContact?.id);
+      expect(await linksOf(byPhone)).toEqual([{ contactId: phoneContact?.id, role: 'hiring_manager' }]);
+      expect(await linksOf(byEmail)).toEqual([{ contactId: phoneContact?.id, role: 'hiring_manager' }]);
+    });
+
+    it('a phone that already has an account is still a conflict', async () => {
+      const phone = freshPhone();
+      track(phone);
+      await seedOwner(phone);
+      const result = await createAccount({
+        id: randomUUID(),
+        accountType: 'participant',
+        subject: `sub-${randomUUID()}`,
+        name: 'dupe',
+        email: null,
+        emailVerified: false,
+        phone,
+        phoneVerified: false,
+        actor: 'service:integration-test',
+      });
+      expect(result).toMatchObject({ ok: false, code: 'IDENTITY_CONFLICT' });
+    });
+
+    it('a contact change onto a named-only phone merges the links and leaves one contact', async () => {
+      const ownPhone = freshPhone();
+      const namedPhone = freshPhone();
+      track(ownPhone);
+      track(namedPhone);
+      const account = await seedOwner(ownPhone);
+      const ownContact = must(await contactByPhone(ownPhone));
+
+      // One profile names both the account's phone and the named phone under
+      // the same role; after the merge that is a duplicate and is dropped.
+      const owner = await seedOwner();
+      const both = await insertItem(owner);
+      await db.insert(profile_contact).values({
+        itemId: both,
+        itemNetwork: NETWORK,
+        itemDomain: DOMAIN,
+        itemType: ITEM_TYPE,
+        contactId: ownContact.id,
+        role: 'hiring_manager',
+        createdBy: 'service:integration-test',
+      });
+      await sync(both, owner, { hmPhone: ownPhone });
+      const onlyNamed = await nameOnProfile({ hmPhone: namedPhone });
+      const namedContact = must(await contactByPhone(namedPhone));
+      await db.insert(profile_contact).values({
+        itemId: both,
+        itemNetwork: NETWORK,
+        itemDomain: DOMAIN,
+        itemType: ITEM_TYPE,
+        contactId: namedContact.id,
+        role: 'hiring_manager',
+        createdBy: 'service:integration-test',
+      });
+
+      expect(await updateContact(account, { phone: namedPhone }, `account:${account}`)).toEqual({ ok: true });
+      const [{ count } = { count: -1 }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(contact)
+        .where(inArray(contact.id, [ownContact.id, namedContact.id]));
+      expect(count).toBe(1);
+      expect((await contactByPhone(namedPhone))?.id).toBe(ownContact?.id);
+      expect(await contactByPhone(ownPhone)).toBeNull();
+      expect(await linksOf(onlyNamed)).toEqual([{ contactId: ownContact?.id, role: 'hiring_manager' }]);
+      expect(await linksOf(both)).toEqual([{ contactId: ownContact?.id, role: 'hiring_manager' }]);
+    });
+
+    it('a contact change onto a phone another account holds is still a conflict', async () => {
+      const mine = freshPhone();
+      const theirs = freshPhone();
+      track(mine);
+      track(theirs);
+      const account = await seedOwner(mine);
+      await seedOwner(theirs);
+      expect(await updateContact(account, { phone: theirs }, `account:${account}`)).toMatchObject({
+        ok: false,
+        code: 'IDENTITY_CONFLICT',
+      });
+    });
   });
 
   it('a domain without named_contacts writes nothing', async () => {
@@ -355,7 +599,7 @@ describeIf('profile contacts (integration)', () => {
         actor: `account:${owner}`,
       }),
     );
-    expect(result).toEqual({ added: 0, removed: 0, orphansDeleted: 0 });
+    expect(result).toEqual({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([]);
   });
 });

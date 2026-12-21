@@ -1,11 +1,11 @@
 /**
- * The only module that queries `contact`, `users` and `user_identities`
- * (and reads `profile_contact` to decide whether a contact is still in use).
+ * The only module that queries `contact`, `users` and `user_identities`, and
+ * the one that moves `profile_contact` links when two contacts merge.
  * Phone and email are stored encrypted and found by keyed hash; a value is
  * never written without its hash.
  */
 
-import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, notExists, or, sql } from 'drizzle-orm';
 import { decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
 import z, { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -180,39 +180,105 @@ export async function deleteAccount(accountId: string, exec: DbOrTx = db): Promi
     const [gone] = await tx.delete(users).where(eq(users.id, accountId)).returning({ contactId: users.contactId });
     const contactId = gone?.contactId;
     if (!contactId) return;
-    await tx
-      .delete(contact)
-      .where(
-        and(
-          eq(contact.id, contactId),
-          notExists(tx.select({ id: users.id }).from(users).where(eq(users.contactId, contactId))),
-        ),
-      );
+    // A contact a profile still names stays, with its links (#1047).
+    await deleteContactIfOrphan(tx, contactId);
   });
 }
 
-async function insertContact(
-  tx: DbOrTx,
+/** Raised inside a transaction to roll it back as an identity conflict. */
+class ContactInUseError extends Error {}
+
+type HolderRow = { id: string; phoneHash: string | null; emailHash: string | null };
+
+/**
+ * Locks the contacts holding either hash, in id order so two writers locking
+ * the same pair cannot deadlock on each other.
+ */
+async function lockHolders(tx: Tx, phoneHash: string | null, emailHash: string | null): Promise<HolderRow[]> {
+  const conds = [
+    ...(phoneHash === null ? [] : [eq(contact.phoneHash, phoneHash)]),
+    ...(emailHash === null ? [] : [eq(contact.emailHash, emailHash)]),
+  ];
+  if (conds.length === 0) return [];
+  return tx
+    .select({ id: contact.id, phoneHash: contact.phoneHash, emailHash: contact.emailHash })
+    .from(contact)
+    .where(or(...conds))
+    .orderBy(contact.id)
+    .for('update');
+}
+
+async function hasAccount(tx: Tx, contactId: string, accountType?: NewAccount['accountType']): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.contactId, contactId), accountType === undefined ? undefined : eq(users.accountType, accountType)))
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
+ * Folds a contact no account uses into `into`: its profile links move across
+ * (a link `into` already has under the same role is dropped) and it is
+ * deleted. Both rows must already be locked.
+ */
+async function mergeNamedContact(tx: Tx, from: string, into: string): Promise<void> {
+  if (await hasAccount(tx, from)) throw new ContactInUseError();
+  await tx.execute(sql`
+    UPDATE profile_contact p SET contact_id = ${into}
+    WHERE p.contact_id = ${from}
+      AND NOT EXISTS (
+        SELECT 1 FROM profile_contact q
+        WHERE q.item_id = p.item_id AND q.item_network = p.item_network AND q.item_domain = p.item_domain
+          AND q.item_type = p.item_type AND q.contact_id = ${into} AND q.role = p.role
+      )`);
+  await tx.delete(profile_contact).where(eq(profile_contact.contactId, from));
+  if (!(await deleteContactIfOrphan(tx, from))) throw new ContactInUseError();
+}
+
+/**
+ * The contact for a new participant. A contact that holds the phone (else the
+ * email) and has no account of this type is reused, so a person a profile
+ * already names can still get an account (#1047); it takes the account's
+ * phone and email. A second contact holding the other value is merged in.
+ */
+async function claimContact(
+  tx: Tx,
   phone: string | null,
   email: string | null,
   input: NewAccount,
 ): Promise<string> {
   const verifiedAt = (flag: boolean) => (flag ? new Date() : null);
-  const [c] = await tx
-    .insert(contact)
-    .values({
-      phoneEnc: phone === null ? null : enc(phone),
-      phoneHash: phone === null ? null : phoneLookupHash(phone),
-      emailEnc: email === null ? null : enc(email),
-      emailHash: email === null ? null : emailLookupHash(email),
-      phoneVerifiedAt: phone === null ? null : verifiedAt(input.phoneVerified),
-      emailVerifiedAt: email === null ? null : verifiedAt(input.emailVerified),
-      createdBy: input.actor,
-      updatedBy: input.actor,
-    })
-    .returning({ id: contact.id });
-  if (!c) throw new Error('contact insert returned no row');
-  return c.id;
+  const phoneHash = phone === null ? null : phoneLookupHash(phone);
+  const emailHash = email === null ? null : emailLookupHash(email);
+  const values = {
+    phoneEnc: phone === null ? null : enc(phone),
+    phoneHash,
+    emailEnc: email === null ? null : enc(email),
+    emailHash,
+    phoneVerifiedAt: phone === null ? null : verifiedAt(input.phoneVerified),
+    emailVerifiedAt: email === null ? null : verifiedAt(input.emailVerified),
+    updatedBy: input.actor,
+  };
+  const holders = await lockHolders(tx, phoneHash, emailHash);
+  const target = holders.find((h) => phoneHash !== null && h.phoneHash === phoneHash) ?? holders[0];
+  if (!target) {
+    const [c] = await tx
+      .insert(contact)
+      .values({ ...values, createdBy: input.actor })
+      .returning({ id: contact.id });
+    if (!c) throw new Error('contact insert returned no row');
+    return c.id;
+  }
+  if (await hasAccount(tx, target.id, input.accountType)) throw new ContactInUseError();
+  for (const other of holders) {
+    if (other.id !== target.id) await mergeNamedContact(tx, other.id, target.id);
+  }
+  await tx
+    .update(contact)
+    .set({ ...values, updatedAt: sql`now()`, version: sql`${contact.version} + 1` })
+    .where(eq(contact.id, target.id));
+  return target.id;
 }
 
 export async function createAccount(
@@ -230,7 +296,7 @@ export async function createAccount(
   try {
     // Nested inside a caller's transaction this becomes a savepoint.
     await exec.transaction(async (tx) => {
-      const contactId = isService ? null : await insertContact(tx, phone, email, input);
+      const contactId = isService ? null : await claimContact(tx, phone, email, input);
       await tx.insert(users).values({
         ...input.account,
         id: input.id,
@@ -248,7 +314,7 @@ export async function createAccount(
       });
     });
   } catch (err) {
-    if (isIdentityConflict(err)) {
+    if (err instanceof ContactInUseError || isIdentityConflict(err)) {
       return { ok: false, code: 'IDENTITY_CONFLICT', message: 'That phone, email or sign-in already belongs to an account.' };
     }
     throw err;
@@ -358,13 +424,19 @@ export async function updateContact(
       }
       await writeName();
       if (Object.keys(set).length === 0) return;
+      // A new phone or email held by a contact no account uses (one a profile
+      // names) is merged into this one; one an account holds still conflicts.
+      const holders = await lockHolders(tx, set.phoneHash ?? null, set.emailHash ?? null);
+      for (const other of holders) {
+        if (other.id !== current.id) await mergeNamedContact(tx, other.id, current.id);
+      }
       await tx
         .update(contact)
         .set({ ...set, updatedAt: sql`now()`, updatedBy: actor, version: sql`${contact.version} + 1` })
         .where(eq(contact.id, current.id));
     });
   } catch (err) {
-    if (isIdentityConflict(err)) {
+    if (err instanceof ContactInUseError || isIdentityConflict(err)) {
       return { ok: false, code: 'IDENTITY_CONFLICT', message: 'That phone or email already belongs to another account.' };
     }
     throw err;
@@ -476,4 +548,33 @@ export async function deleteContactIfOrphan(tx: Tx, contactId: string): Promise<
     if (hasPgCode(err, PG_FOREIGN_KEY_VIOLATION)) return false;
     throw err;
   }
+}
+
+export interface ContactKeys {
+  contactId: string | null;
+  phoneHash: string | null;
+  emailHash: string | null;
+}
+
+/** The account's contact id and lookup hashes; nothing is decrypted. */
+export async function readContactKeys(accountId: string, exec: DbOrTx = db): Promise<ContactKeys | null> {
+  if (!isAccountId(accountId)) return null;
+  const [row] = await exec
+    .select({ contactId: users.contactId, phoneHash: contact.phoneHash, emailHash: contact.emailHash })
+    .from(users)
+    .leftJoin(contact, eq(contact.id, users.contactId))
+    .where(eq(users.id, accountId))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Lookup hashes of already-normalised values, for comparing without decrypting. */
+export function contactValueHashes(value: { phone?: string; email?: string }): {
+  phoneHash: string | null;
+  emailHash: string | null;
+} {
+  return {
+    phoneHash: value.phone === undefined ? null : phoneLookupHash(value.phone),
+    emailHash: value.email === undefined ? null : emailLookupHash(value.email),
+  };
 }
