@@ -1,6 +1,7 @@
 import {
   assertCreateTestOtpSafe,
   assertKeycloakConfigured,
+  assertOpaConfiguredForForwarding,
   parseKeycloakAcceptedClientIds,
   parseKeycloakForwardedClients,
   parseServedDomains,
@@ -31,6 +32,7 @@ assertCreateTestOtpSafe(instance.INSTANCE_ENV, auth.CREATE_TEST_OTP);
 
 // Refuses to boot without the required Keycloak settings.
 assertKeycloakConfigured(auth.AUTH_PROVIDER, keycloak);
+assertOpaConfiguredForForwarding(keycloak);
 
 export const apiConfig = {
   domain: api.API_DOMAIN,
@@ -237,6 +239,12 @@ export const matchScoreConfig = {
  * Discover BFF -> signals-search. Both fields are optional: when either is
  * unset the BFF uses the native item fetch, so absence must not crash boot.
  */
+/** OPA sidecar for the forwarded-coordinator permission check (#1052). */
+export const opaConfig = {
+  url: keycloak.OPA_URL.replace(/\/$/, ''),
+  timeout_ms: keycloak.OPA_TIMEOUT_MS,
+};
+
 export const signalsSearchConfig = {
   url: signalsSearch.SIGNALS_SEARCH_URL,
   api_key: signalsSearch.SIGNALS_SEARCH_API_KEY,

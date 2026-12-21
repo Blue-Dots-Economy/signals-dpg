@@ -116,6 +116,11 @@ export const KeycloakSecretsSchema = z.object({
   // paired service account with its acting org taken from the token (#1054).
   // Empty turns the path off. Parsed by parseKeycloakForwardedClients().
   KEYCLOAK_FORWARDED_CLIENTS: z.string().default(''),
+  // OPA sidecar asked whether a forwarded coordinator's roles hold a route's
+  // capability (#1052); it polls the policy bundle aggregator-dpg serves.
+  // Required when KEYCLOAK_FORWARDED_CLIENTS is set (assertOpaConfiguredForForwarding).
+  OPA_URL: z.union([z.literal(''), z.string().url()]).default(''),
+  OPA_TIMEOUT_MS: z.coerce.number().int().positive().default(500),
   // jose refetches on an unknown `kid` anyway, so this only bounds how long a
   // rotated-out key stays cached.
   KEYCLOAK_JWKS_CACHE_MAX_AGE_MS: z.coerce
@@ -191,6 +196,24 @@ export function assertKeycloakConfigured(
         'KEYCLOAK_ACCEPTED_CLIENT_IDS. The realm is shared with aggregator, so ' +
         'signals must reject tokens issued to clients it does not serve — an ' +
         'empty list would accept none, and removing the check would accept all.'
+    );
+  }
+}
+
+/**
+ * Startup guard: a forwarded coordinator token is checked against OPA on every
+ * call (#1052), so forwarding without OPA would refuse every such call with
+ * 503. Fail at boot instead. Called from apps/api/src/config.ts at module load.
+ */
+export function assertOpaConfiguredForForwarding(keycloak: {
+  KEYCLOAK_FORWARDED_CLIENTS: string;
+  OPA_URL: string;
+}): void {
+  if (keycloak.KEYCLOAK_FORWARDED_CLIENTS.trim() !== '' && keycloak.OPA_URL === '') {
+    throw new ConfigError(
+      'KEYCLOAK_FORWARDED_CLIENTS is set but OPA_URL is empty. A forwarded ' +
+        "coordinator's permissions are checked through OPA, so set OPA_URL " +
+        '(e.g. http://localhost:8181) or clear KEYCLOAK_FORWARDED_CLIENTS.'
     );
   }
 }

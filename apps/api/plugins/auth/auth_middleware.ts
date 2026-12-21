@@ -4,7 +4,8 @@ import { findAccountById, readContact } from '../../src/services/accounts/accoun
 import { resolveKeycloakSession, sendAuthFailure } from './resolve_session';
 import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
-import { RouteAccessSchema } from '../../src/plugins/route_access';
+import { RouteAccessSchema, type Capability } from '../../src/plugins/route_access';
+import { checkCapability } from '../../src/services/authz/opa_decision';
 
 /**
  * Populates `request.user` from whichever credential the caller presented,
@@ -73,14 +74,17 @@ export async function auth_middleware(
   // explicitly is unauthenticated.
   const keycloak = await resolveKeycloakSession(request);
   if (keycloak.ok) {
-    if (request.forwarded_user && !isCapabilityRoute(request)) {
+    const forwarded = request.forwarded_user;
+    if (!forwarded) return;
+    const capability = routeCapability(request);
+    if (capability === undefined) {
       return reply.status(403).send({
         code: 'FORWARDED_ROUTE_NOT_ALLOWED',
         error: 'Forbidden',
         message: 'A forwarded user token may only call routes that act for an org',
       });
     }
-    return;
+    return checkForwardedCapability(request, reply, forwarded, capability);
   }
   if ('failure' in keycloak) return sendAuthFailure(reply, keycloak.failure);
 
@@ -92,13 +96,56 @@ export async function auth_middleware(
 }
 
 /**
- * True when the route declares a capability (`config.rbac`), i.e. it acts for
- * an org and runs acting_org. A forwarded coordinator token (#1054) is allowed
- * only there; every other rule, or none, is refused.
+ * The capability the route declares (`config.rbac`), i.e. it acts for an org
+ * and runs acting_org. A forwarded coordinator token (#1054) is allowed only
+ * there; every other rule, or none, gives `undefined` and is refused.
  */
-function isCapabilityRoute(request: FastifyRequest): boolean {
+function routeCapability(request: FastifyRequest): Capability | undefined {
   const parsed = RouteAccessSchema.safeParse(request.routeOptions?.config?.rbac);
-  return parsed.success && 'capability' in parsed.data;
+  return parsed.success && 'capability' in parsed.data ? parsed.data.capability : undefined;
+}
+
+/**
+ * Asks OPA whether the forwarded coordinator's roles hold the route's
+ * capability (#1052). Fails closed when OPA cannot answer, in every mode.
+ * Logs carry the subject and role count only, never contact details.
+ */
+async function checkForwardedCapability(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  forwarded: NonNullable<FastifyRequest['forwarded_user']>,
+  capability: Capability,
+) {
+  const decision = await checkCapability({ roles: forwarded.roles, capability }, request.log);
+  if (decision.kind === 'unavailable') {
+    return reply.status(503).send({
+      code: 'PERMISSIONS_UNAVAILABLE',
+      error: 'Service Unavailable',
+      message: 'Permissions cannot be checked right now; try again shortly',
+    });
+  }
+  if (decision.allow) return;
+  if (decision.mode === 'log') {
+    request.log.warn(
+      {
+        capability,
+        roles_count: forwarded.roles.length,
+        reasons: decision.reasons,
+        forwarded_sub: forwarded.sub,
+      },
+      'capability_check_would_refuse',
+    );
+    return;
+  }
+  request.log.info(
+    { capability, roles_count: forwarded.roles.length, reasons: decision.reasons },
+    'capability_check_refused',
+  );
+  return reply.status(403).send({
+    code: 'CAPABILITY_NOT_HELD',
+    error: 'Forbidden',
+    message: `Your role does not allow ${capability}`,
+  });
 }
 
 export async function auth_middleware_if_enabled(

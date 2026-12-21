@@ -10,7 +10,7 @@ describe('resolveServicePrincipal — forwarded user token (#1054)', () => {
     const principal = await resolveServicePrincipal({
       service_client_id: 'aggregator-dpg',
       api_key_user_id: undefined,
-      forwarded_user: { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal' },
+      forwarded_user: { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: [] },
     });
 
     expect(principal).toBeNull();

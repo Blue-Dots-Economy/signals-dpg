@@ -28,7 +28,7 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
     if (via === 'forwarded') {
       // A forwarded coordinator token runs as its paired service (#1054).
       request.service_client_id = clientId;
-      request.forwarded_user = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal' };
+      request.forwarded_user = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: [] };
     }
   },
   auth_middleware_if_enabled: (...args: unknown[]) => disabledVariant(...args),

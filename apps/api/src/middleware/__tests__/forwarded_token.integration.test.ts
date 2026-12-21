@@ -2,7 +2,8 @@
  * #1054 — a coordinator's token forwarded by aggregator-dpg runs as the paired
  * service account and acts for the one org its grant names. Real Postgres,
  * real token verification against a loopback JWKS, real auth + acting-org
- * preHandlers, and the real /admin and /item route groups.
+ * preHandlers, and the real /admin and /item route groups. #1052 — its roles
+ * are checked against a loopback fake OPA.
  *
  * Run:
  *   docker compose up -d db redis
@@ -35,12 +36,31 @@ const address = jwksServer.address();
 if (address === null || typeof address === 'string') throw new Error('JWKS server has no port');
 const baseUrl = `http://127.0.0.1:${address.port}`;
 
+// Fake OPA sidecar: answers every query with `opaResult` and records the input.
+let opaResult: unknown = { allow: true, reasons: [], mode: 'enforce' };
+let opaInputs: unknown[] = [];
+const opaServer: Server = createServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk: Buffer) => {
+    body += chunk.toString();
+  });
+  req.on('end', () => {
+    opaInputs.push({ path: req.url, body: JSON.parse(body) });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ result: opaResult }));
+  });
+});
+await new Promise<void>((resolve) => opaServer.listen(0, '127.0.0.1', resolve));
+const opaAddress = opaServer.address();
+if (opaAddress === null || typeof opaAddress === 'string') throw new Error('OPA server has no port');
+
 // src/config.ts reads these at import, so they are set before the dynamic imports.
 process.env.KEYCLOAK_BASE_URL = baseUrl;
 process.env.KEYCLOAK_INTERNAL_BASE_URL = baseUrl;
 process.env.KEYCLOAK_SERVICE_CLIENT_IDS = SERVICE_CLIENT;
 process.env.KEYCLOAK_FORWARDED_CLIENTS = `${PORTAL_CLIENT}:${SERVICE_CLIENT}`;
 process.env.ACTING_ORG_SOURCE = 'header';
+process.env.OPA_URL = `http://127.0.0.1:${opaAddress.port}`;
 
 const { db } = await import('@api/db/postgres/drizzle_config');
 const { member, organization } = await import('@api/db/postgres/schema/auth');
@@ -79,7 +99,15 @@ const mint = (claims: Record<string, unknown>, aud: string[]) =>
     .sign(privateKey);
 
 const coordinatorToken = (grant: unknown, aud = ['aggregator-api', 'signals-ui', 'account', 'signals-api']) =>
-  mint({ azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: grant }, aud);
+  mint(
+    {
+      azp: PORTAL_CLIENT,
+      user_id: `usr-coord-${run}`,
+      signals_acting_orgs: grant,
+      roles: ['coordinator', `acting:${run}:org_admin`],
+    },
+    aud
+  );
 
 const call = async (token: string, header?: string) =>
   app.inject({
@@ -130,6 +158,7 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
   afterAll(async () => {
     await app?.close();
     await new Promise<void>((resolve) => jwksServer.close(() => resolve()));
+    if (opaServer.listening) await new Promise<void>((resolve) => opaServer.close(() => resolve()));
     if (orgIds.length > 0) {
       await db.delete(member).where(inArray(member.organizationId, orgIds));
       await db.delete(organization).where(inArray(organization.id, orgIds));
@@ -144,7 +173,12 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     expect(res.json()).toEqual({
       user_id: serviceUserId,
       service_client_id: SERVICE_CLIENT,
-      forwarded_user: { sub: `kc-${run}`, user_id: `usr-coord-${run}`, azp: PORTAL_CLIENT },
+      forwarded_user: {
+        sub: `kc-${run}`,
+        user_id: `usr-coord-${run}`,
+        azp: PORTAL_CLIENT,
+        roles: ['coordinator'],
+      },
       acting_org_id: coordinatorOrg,
       principal: null,
     });
@@ -204,5 +238,40 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     });
     expect(res.statusCode).toBe(403);
     expect(res.json().code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
+  });
+
+  describe('permission check through OPA (#1052)', () => {
+    it('asks OPA with the plain roles and the route capability, and continues on allow', async () => {
+      opaResult = { allow: true, reasons: [], mode: 'enforce' };
+      opaInputs = [];
+      const res = await adminLookup(await coordinatorToken(coordinatorOrg));
+      expect(res.statusCode).toBe(200);
+      expect(opaInputs).toEqual([
+        {
+          path: '/v1/data/signals/decision',
+          body: { input: { roles: ['coordinator'], capability: 'profiles.view' } },
+        },
+      ]);
+    });
+
+    it('refuses an enforced deny with CAPABILITY_NOT_HELD', async () => {
+      opaResult = { allow: false, reasons: ['coordinator lacks profiles.view'], mode: 'enforce' };
+      const res = await adminLookup(await coordinatorToken(coordinatorOrg));
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('CAPABILITY_NOT_HELD');
+    });
+
+    it('lets a deny through in log mode', async () => {
+      opaResult = { allow: false, reasons: [], mode: 'log' };
+      const res = await adminLookup(await coordinatorToken(coordinatorOrg));
+      expect(res.statusCode).toBe(200);
+    });
+
+    it('fails closed with PERMISSIONS_UNAVAILABLE when OPA is down', async () => {
+      await new Promise<void>((resolve) => opaServer.close(() => resolve()));
+      const res = await adminLookup(await coordinatorToken(coordinatorOrg));
+      expect(res.statusCode).toBe(503);
+      expect(res.json().code).toBe('PERMISSIONS_UNAVAILABLE');
+    });
   });
 });

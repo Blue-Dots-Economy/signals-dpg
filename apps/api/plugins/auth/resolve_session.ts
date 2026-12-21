@@ -332,9 +332,23 @@ const FORWARDED_GRANT_INVALID: AuthFailure = {
 };
 
 /**
+ * The coordinator's roles in their own org, from the `roles` claim (#1052).
+ * `acting:<id>:<role>` entries belong to an owner acting as a coordinator, and
+ * an owner never calls Signals, so they are dropped.
+ */
+function forwardedRoles(claim: unknown): string[] {
+  const entries: unknown[] = Array.isArray(claim) ? claim : [claim];
+  const roles = entries.filter(
+    (role): role is string => typeof role === 'string' && role !== '' && !role.includes(':'),
+  );
+  return [...new Set(roles)];
+}
+
+/**
  * A coordinator's token forwarded by an integrating DPG (#1054). Runs as the
  * paired service account, exactly as that DPG's own token would; the
- * coordinator is kept on `request.forwarded_user` for audit only. acting_org
+ * coordinator is kept on `request.forwarded_user` for audit and, through its
+ * roles, the OPA permission check in auth_middleware (#1052). acting_org
  * takes the org from the grant because `forwarded_user` is set.
  */
 async function resolveForwardedSession(
@@ -366,6 +380,7 @@ async function resolveForwardedSession(
     sub: claims.sub,
     user_id: typeof claims.user_id === 'string' ? claims.user_id : undefined,
     azp,
+    roles: forwardedRoles(claims.roles),
   };
   request.log = request.log.child({
     service_client_id: service.client_id,
