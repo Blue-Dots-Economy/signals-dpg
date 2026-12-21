@@ -194,21 +194,59 @@ async function resolveSelfConsentPromotes(
   return !(age === null || isMinor(age));
 }
 
+type SubjectFieldsError = { status: 400 | 422; body: { error: string; message: string } };
+
 /**
  * `subject_birth_year` marks a minor's profile held by their guardian's
- * account (#1095); it is only for a subject who is a minor now.
+ * account (#1095). Only the guardian in their own session may set it, only on
+ * a domain that requires guardian consent, and only for a subject aged 18 or
+ * under this year (the same rule as `isMinor`).
  */
-function subjectFieldsError(body: CreateItemRequest['body']): { error: string; message: string } | null {
+async function subjectFieldsError(
+  request: CreateItemRequest,
+  body: CreateItemRequest['body'],
+  isAdminApiCaller: boolean,
+): Promise<SubjectFieldsError | null> {
   if (body.subject_birth_year == null) {
     return body.subject_contact == null
       ? null
-      : { error: 'SUBJECT_BIRTH_YEAR_REQUIRED', message: 'subject_contact needs subject_birth_year' };
+      : {
+          status: 400,
+          body: { error: 'SUBJECT_BIRTH_YEAR_REQUIRED', message: 'subject_contact needs subject_birth_year' },
+        };
+  }
+  const ownSession =
+    !isAdminApiCaller &&
+    !request.headers['x-api-key'] &&
+    request.service_client_id === undefined &&
+    request.forwarded_user === undefined;
+  if (!ownSession) {
+    return {
+      status: 422,
+      body: {
+        error: 'U18_NOT_ALLOWED',
+        message: "A minor's profile is created by their parent or guardian, signed in to the app.",
+      },
+    };
+  }
+  const networkConfig = await getNetworkConfigById(body.item_network);
+  if (!guardianConsentRequired(networkConfig, body.item_domain)) {
+    return {
+      status: 422,
+      body: {
+        error: 'SUBJECT_NOT_ALLOWED_ON_DOMAIN',
+        message: "This domain does not take a minor's profile.",
+      },
+    };
   }
   const now = new Date();
   if (body.subject_birth_year > now.getUTCFullYear() || !isMinorBirthYear(body.subject_birth_year, now)) {
     return {
-      error: 'INVALID_SUBJECT_BIRTH_YEAR',
-      message: 'subject_birth_year must be the birth year of a subject under 18',
+      status: 422,
+      body: {
+        error: 'INVALID_SUBJECT_BIRTH_YEAR',
+        message: 'subject_birth_year must be the birth year of a subject aged 18 or under this year',
+      },
     };
   }
   return null;
@@ -294,8 +332,8 @@ async function createItem(
   }
   const { userId, isAdminApiCaller } = owner;
 
-  const subjectError = subjectFieldsError(body);
-  if (subjectError) return reply.code(400).send(subjectError);
+  const subjectError = await subjectFieldsError(request, body, isAdminApiCaller);
+  if (subjectError) return reply.code(subjectError.status).send(subjectError.body);
 
   // A self create must carry consent when the domain gates go-live on
   // `consent_required` and a profile_creation statement is configured: the

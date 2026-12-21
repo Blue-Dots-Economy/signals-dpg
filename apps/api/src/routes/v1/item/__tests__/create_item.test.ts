@@ -252,6 +252,8 @@ async function call(req: {
   user?: { id: string; role?: string };
   headers?: Record<string, string>;
   acting_org?: { org_id: string; org_type: string };
+  service_client_id?: string;
+  forwarded_user?: { user_id: string };
   body: Record<string, unknown>;
 }) {
   const reply = makeReply();
@@ -840,6 +842,11 @@ describe('consent capture and U18 gating', () => {
 describe("a guardian creating a minor's profile", () => {
   const childYear = () => new Date().getUTCFullYear() - 10;
 
+  beforeEach(() => {
+    guardianConsentRequired.mockReturnValue(true);
+    getWardAge.mockResolvedValue(40);
+  });
+
   it('stores the subject birth year and contact through the service', async () => {
     const reply = await call({
       user: { id: 'g1' },
@@ -883,25 +890,80 @@ describe("a guardian creating a minor's profile", () => {
     expect(createPayload().consent_accepted).toBe(false);
   });
 
-  it('400 INVALID_SUBJECT_BIRTH_YEAR for a subject who is not a minor', async () => {
+  it('422 INVALID_SUBJECT_BIRTH_YEAR for a subject who is not a minor', async () => {
     const reply = await call({
       user: { id: 'g1' },
       body: baseBody({ subject_birth_year: new Date().getUTCFullYear() - 30 }),
     });
 
-    expect(reply.statusCode).toBe(400);
+    expect(reply.statusCode).toBe(422);
     expect(bodyOf(reply).error).toBe('INVALID_SUBJECT_BIRTH_YEAR');
     expect(createItemInternal).not.toHaveBeenCalled();
   });
 
-  it('400 INVALID_SUBJECT_BIRTH_YEAR for a year in the future', async () => {
+  it('422 INVALID_SUBJECT_BIRTH_YEAR for a year in the future', async () => {
     const reply = await call({
       user: { id: 'g1' },
       body: baseBody({ subject_birth_year: new Date().getUTCFullYear() + 1 }),
     });
 
-    expect(reply.statusCode).toBe(400);
+    expect(reply.statusCode).toBe(422);
     expect(bodyOf(reply).error).toBe('INVALID_SUBJECT_BIRTH_YEAR');
+  });
+
+  it('accepts a subject aged 18 this year (the same 18-and-under rule as the gate)', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: new Date().getUTCFullYear() - 18,
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+  });
+
+  it('422 U18_NOT_ALLOWED from an admin api-key caller creating on behalf of an account', async () => {
+    const reply = await call({
+      user: { id: 'admin1', role: 'admin' },
+      headers: { 'x-api-key': 'k' },
+      body: baseBody({ created_by: '00000000-0000-4000-8000-000000000002', subject_birth_year: childYear() }),
+    });
+
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('U18_NOT_ALLOWED');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
+
+  it('422 U18_NOT_ALLOWED from a service caller or a forwarded coordinator', async () => {
+    for (const extra of [{ service_client_id: 'aggregator-dpg' }, { forwarded_user: { user_id: 'c1' } }]) {
+      createItemInternal.mockClear();
+      const reply = await call({
+        user: { id: 'svc1' },
+        ...extra,
+        body: baseBody({ subject_contact: { email: 'kid@example.com' }, subject_birth_year: childYear() }),
+      });
+
+      expect(reply.statusCode).toBe(422);
+      expect(bodyOf(reply).error).toBe('U18_NOT_ALLOWED');
+      expect(createItemInternal).not.toHaveBeenCalled();
+    }
+  });
+
+  it('422 SUBJECT_NOT_ALLOWED_ON_DOMAIN on a domain without guardian consent', async () => {
+    guardianConsentRequired.mockReturnValue(false);
+
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: childYear(),
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('SUBJECT_NOT_ALLOWED_ON_DOMAIN');
+    expect(createItemInternal).not.toHaveBeenCalled();
   });
 
   it('400 SUBJECT_BIRTH_YEAR_REQUIRED for a subject contact without a birth year', async () => {
