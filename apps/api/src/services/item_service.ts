@@ -17,7 +17,7 @@ import {
 } from '@dpg/schemas';
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
-import { syncProfileContacts } from './items/profile_contacts.js';
+import { addSubjectContact, syncProfileContacts } from './items/profile_contacts.js';
 import {
   bindingKey,
   defaultAggregatorQuery,
@@ -37,6 +37,7 @@ import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { guardianProfileConsentRow } from './guardian_consent_rows';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
+import { isMinorProfile } from '@/services/minor_profile';
 import { geocodeLocationsFromState } from '@/services/geocoding/resolve_locations_for_create';
 import { findLocationOutsideCountry } from '@/services/geocoding/country_boundary';
 import { jitterCoordinate } from '@/services/geocoding/jitter';
@@ -213,6 +214,10 @@ export interface CreateItemServiceParams {
   acting_aggregator_org_id?: string;
   /** Request logger for a named-contact value that could not be used. */
   log?: ContactSyncLog;
+  /** Birth year of a minor subject whose guardian owns the profile (#1095). */
+  subject_birth_year?: number;
+  /** The minor's own phone or email, linked under the reserved `subject` role. */
+  subject_contact?: { phone?: string; email?: string };
 }
 
 export interface UpdateItemServiceBody {
@@ -575,6 +580,7 @@ export async function createItemInternal(
       custodian_org_id: params.acting_aggregator_org_id ?? inheritedCustodian(params),
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
+      subject_birth_year: params.subject_birth_year ?? null,
       updated_by: params.actor,
     })
     .onConflictDoNothing({
@@ -613,6 +619,19 @@ export async function createItemInternal(
     },
     params.log,
   );
+  const subjectContact = params.subject_contact;
+  if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
+    await exec.transaction((tx) =>
+      addSubjectContact(tx, {
+        itemId: result[0].itemId,
+        itemNetwork: params.item_network,
+        itemDomain: params.item_domain,
+        itemType: params.item_type,
+        value: subjectContact,
+        actor: params.actor,
+      }),
+    );
+  }
   return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification) };
 }
 
@@ -694,31 +713,40 @@ export async function resolveGoLiveGates(
  * /consent/profile-accept promotion and item update; the create path applies
  * the same rule in create_item's `resolveSelfConsentPromotes`. Fails closed:
  *
- *  - Null age on a gated domain blocks: age capture is client-side
- *    (u18_precheck is a hint, not a control), so a missing age is never "adult".
- *  - A minor with no `source='guardian'` profile_creation row blocks: the
- *    ward's own self-consent row cannot promote.
+ *  - A minor's profile (`isMinorProfile`) needs a `source='guardian'`
+ *    profile_creation row on the item.
+ *  - Otherwise the owner's age decides: null on a gated domain blocks (age
+ *    capture is client-side, u18_precheck is a hint, not a control), and a
+ *    minor owner needs the same guardian row.
  *
- * A proven adult, and any user on a non-gated domain, is never blocked.
+ * A proven adult's own profile, and any profile on a non-gated domain, is never blocked.
  */
 export async function guardianGateBlocksGoLive(
   exec: DbOrTx,
-  item: { item_network: string; item_domain: string; item_id: string; created_by: string },
+  item: {
+    item_network: string;
+    item_domain: string;
+    item_id: string;
+    created_by: string;
+    subject_birth_year: number | null;
+  },
 ): Promise<boolean> {
   const networkConfig = await getNetworkConfigById(item.item_network);
   if (!guardianConsentRequired(networkConfig, item.item_domain)) return false;
 
-  const ward = await findAccountById(item.created_by, exec);
+  if (!isMinorProfile(item)) {
+    const owner = await findAccountById(item.created_by, exec);
+    if (owner?.age == null) return true;
+    if (!isMinor(owner.age)) return false;
+  }
 
-  if (ward?.age == null) return true;
-  if (!isMinor(ward.age)) return false;
-
+  // By item, not by user: rows written before the guardian owned the profile
+  // carry the ward's user id.
   const [guardianRow] = await exec
     .select({ id: consent_record.id })
     .from(consent_record)
     .where(
       and(
-        eq(consent_record.userId, item.created_by),
         eq(consent_record.level, 'item'),
         eq(consent_record.consentCategory, 'profile_creation'),
         eq(consent_record.itemId, item.item_id),
@@ -763,6 +791,7 @@ export async function promoteItemOnProfileConsent(
       item_private_state: items.item_private_state,
       lifecycle_status: items.lifecycle_status,
       created_by: items.created_by,
+      subject_birth_year: items.subject_birth_year,
     })
     .from(items)
     .where(eq(items.item_id, itemId))
@@ -893,6 +922,7 @@ interface ExistingItemForUpdate {
   item_private_state: string;
   lifecycle_status: string;
   created_by: string;
+  subject_birth_year: number | null;
   item_locations: unknown;
 }
 
@@ -1116,6 +1146,7 @@ export async function updateItemInternal(
         item_private_state: items.item_private_state,
         lifecycle_status: items.lifecycle_status,
         created_by: items.created_by,
+        subject_birth_year: items.subject_birth_year,
         item_locations: items.item_locations,
       })
       .from(items)

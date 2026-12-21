@@ -45,6 +45,7 @@ import { apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { guardianConsentRequired } from '@/services/minor';
+import { countWardProfiles } from '@/services/minor_profile';
 import {
   generateMinimalItemState,
   resolveBindings,
@@ -67,6 +68,8 @@ describeIf(
     const listen_port = Number(process.env.API_PORT ?? 2742);
 
     const minor_user_id = randomUUID();
+    const guardian_user_id = randomUUID();
+    let guardian_item: { network: string; domain: string; item_type: string; item_id: string } | undefined;
 
     let served_network: string;
     let served_domain: string;
@@ -112,6 +115,20 @@ describeIf(
             );
         }
         await deleteAccount(minor_user_id);
+        await db.delete(consent_record).where(eq(consent_record.userId, guardian_user_id));
+        if (guardian_item) {
+          await db
+            .delete(items)
+            .where(
+              and(
+                eq(items.item_network, guardian_item.network),
+                eq(items.item_domain, guardian_item.domain),
+                eq(items.item_type, guardian_item.item_type),
+                eq(items.item_id, guardian_item.item_id),
+              ),
+            );
+        }
+        await deleteAccount(guardian_user_id);
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('promote_minor_gate integration test cleanup failed:', err);
@@ -182,7 +199,7 @@ describeIf(
       // 1. Required fields are complete but no guardian profile_creation row
       //    exists yet → the gate fails closed and the item stays draft.
       const firstAttempt = await promoteItemOnProfileConsent(db, item_id, 'account:test');
-      expect(firstAttempt).toBe(false);
+      expect(firstAttempt.promoted).toBe(false);
 
       const [afterFirst] = await db
         .select({ lifecycle_status: items.lifecycle_status })
@@ -212,13 +229,68 @@ describeIf(
 
       // 3. Now the guardian consent satisfies the gate → promotes to live.
       const secondAttempt = await promoteItemOnProfileConsent(db, item_id, 'account:test');
-      expect(secondAttempt).toBe(true);
+      expect(secondAttempt.promoted).toBe(true);
 
       const [afterSecond] = await db
         .select({ lifecycle_status: items.lifecycle_status })
         .from(items)
         .where(eq(items.item_id, item_id));
       expect(afterSecond.lifecycle_status).toBe('live');
+    });
+
+    it("a minor's profile owned by an adult guardian needs the guardian row on the item (#1095)", async () => {
+      const bindings = await resolveBindings();
+      const networkConfig = await getNetworkConfigById(bindings.primary.network);
+      if (!guardianConsentRequired(networkConfig, bindings.primary.domain)) {
+        // eslint-disable-next-line no-console
+        console.warn('promote_minor_gate: served domain is not guardian_consent_required; skipped.');
+        return;
+      }
+      await ensureItemPartition(db, bindings.primary.network, bindings.primary.domain);
+
+      await seedAccount(guardian_user_id, {
+        accountType: 'participant',
+        email: `promote-minor-gate-guardian-${randomUUID()}@signals.local`,
+        name: 'promote-minor-gate-guardian',
+      });
+      await updateAccount(guardian_user_id, { age: 40 }, 'service:integration-test');
+
+      const created = await createItemInternal(db, {
+        item_network: bindings.primary.network,
+        item_domain: bindings.primary.domain,
+        item_type: bindings.primary.item_type,
+        item_state: generateMinimalItemState(bindings.primary.schema),
+        created_by: guardian_user_id,
+        subject_birth_year: new Date().getUTCFullYear() - 12,
+        actor: `account:${guardian_user_id}`,
+      });
+      guardian_item = { ...bindings.primary, item_id: created.itemId };
+      expect(await countWardProfiles(db, guardian_user_id)).toBe(1);
+
+      const version = await resolveConsentVersion({
+        network: bindings.primary.network,
+        category: 'profile_creation',
+        variant: 'u18',
+      });
+      expect(version).not.toBeNull();
+      const consentRow = {
+        level: 'item' as const,
+        consentCategory: 'profile_creation',
+        userId: guardian_user_id,
+        itemId: created.itemId,
+        network: bindings.primary.network,
+        documentVersion: version as number,
+        acceptedAt: new Date(),
+      };
+
+      // The adult owner's own self-consent does not satisfy a minor's profile.
+      await db.insert(consent_record).values({ ...consentRow, source: 'profile' });
+      const first = await promoteItemOnProfileConsent(db, created.itemId, 'account:test');
+      expect(first.promoted).toBe(false);
+
+      await db.insert(consent_record).values({ ...consentRow, source: 'guardian' });
+      const second = await promoteItemOnProfileConsent(db, created.itemId, 'account:test');
+      expect(second.promoted).toBe(true);
     });
   },
 );

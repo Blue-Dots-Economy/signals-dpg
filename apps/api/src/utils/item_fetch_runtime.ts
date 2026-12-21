@@ -4,6 +4,7 @@ import { items } from '@dpg/database';
 import { decryptItemPrivate } from './item_decrypt';
 import { getNetworkConfigById } from '@/network_configs';
 import { splitLngRange } from '@/utils/lng_chunks';
+import { isMinorProfile } from '@/services/minor_profile';
 
 /** Minimal pino-compatible surface (`request.log`) for debug-level diagnostics. */
 export interface ItemFetchLog {
@@ -53,6 +54,11 @@ export type ItemFetchFilters = {
    */
   includePrivateState?: boolean;
   /**
+   * The owner's own read: each item carries `subject_is_minor` (#1095). The
+   * subject's birth year itself is never returned.
+   */
+  owner_view?: boolean;
+  /**
    * When 'live_only', restricts results to items with lifecycle_status = 'live'.
    * Defaults to returning all lifecycle states when undefined.
    */
@@ -82,6 +88,7 @@ const itemResponseColumns = {
   updated_at: items.updated_at,
   lifecycle_status: items.lifecycle_status,
   verification_status: items.verification_status,
+  subject_birth_year: items.subject_birth_year,
 };
 
 /**
@@ -422,7 +429,10 @@ export async function fetchLocalItems(filters: ItemFetchFilters, log?: ItemFetch
       offset: filters.offset,
     },
     items: result.map((item) => {
-      const { item_private_state, ...responseItem } = item;
+      const { item_private_state, subject_birth_year, ...rest } = item;
+      const responseItem = filters.owner_view
+        ? { ...rest, subject_is_minor: isMinorProfile({ subject_birth_year }) }
+        : rest;
       if (!filters.includePrivateState) {
         return responseItem;
       }

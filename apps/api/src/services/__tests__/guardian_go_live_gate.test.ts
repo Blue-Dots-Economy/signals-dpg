@@ -44,6 +44,7 @@ const item = {
   item_domain: 'seeker',
   item_id: 'item-1',
   created_by: '2f1c5a3e-7b1d-4c2a-9a55-0d4e6f7a8b9c',
+  subject_birth_year: null,
 };
 
 beforeEach(() => {

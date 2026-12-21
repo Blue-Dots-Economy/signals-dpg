@@ -23,6 +23,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     select: () => ({
       from: () => ({
+        innerJoin: () => ({ where: () => nextRows() }),
         where: () => {
           // A thenable, because some handlers await `.where(...)` directly
           // while others chain `.limit()`. BOTH callbacks must be forwarded —
@@ -73,7 +74,11 @@ vi.mock('@/services/minor_guardian_repo', () => ({
   getWardAge: (...a: unknown[]) => getWardAge(...a),
 }));
 
-vi.mock('@/services/minor', () => ({ isMinor: (age: number) => age < 18 }));
+vi.mock('@/services/minor', () => ({ isMinor: (age: number) => age <= 18 }));
+
+vi.mock('@dpg/database', () => ({
+  items: { item_id: 'i.item_id', subject_birth_year: 'i.subject_birth_year', created_by: 'i.created_by', item_network: 'i.item_network' },
+}));
 
 // Per-IP rate limit on the by-identifier enumeration endpoint. Default under
 // the cap; a test overrides `rlState.count` to exercise the 429.
@@ -242,9 +247,13 @@ describe('get_profile_consent_status_handler', () => {
     expect(reply.statusCode).toBe(401);
   });
 
-  it('returns the distinct consented item ids for an adult', async () => {
+  it('returns the distinct consented item ids for an adult owner', async () => {
     getWardAge.mockResolvedValue(25);
-    rowQueue.push([{ itemId: 'i1' }, { itemId: 'i2' }, { itemId: 'i1' }]);
+    rowQueue.push([
+      { itemId: 'i1', subjectBirthYear: null, source: 'profile' },
+      { itemId: 'i2', subjectBirthYear: null, source: 'profile' },
+      { itemId: 'i1', subjectBirthYear: null, source: 'profile' },
+    ]);
 
     const reply = await call(get_profile_consent_status_handler, {
       user: { id: 'u1' },
@@ -255,9 +264,9 @@ describe('get_profile_consent_status_handler', () => {
     expect(reply.body).toEqual({ consented_item_ids: ['i1', 'i2'] });
   });
 
-  it('treats a user with no stored age as an adult', async () => {
+  it('treats an owner with no stored age as an adult', async () => {
     getWardAge.mockResolvedValue(null);
-    rowQueue.push([{ itemId: 'i1' }]);
+    rowQueue.push([{ itemId: 'i1', subjectBirthYear: null, source: 'profile' }]);
 
     const reply = await call(get_profile_consent_status_handler, {
       user: { id: 'u1' },
@@ -267,12 +276,43 @@ describe('get_profile_consent_status_handler', () => {
     expect(reply.body).toEqual({ consented_item_ids: ['i1'] });
   });
 
-  it('for a MINOR, only guardian-sourced consent counts (D13)', async () => {
-    // The self row create_item writes at create time must NOT satisfy the
-    // gate; the handler adds a source='guardian' condition for minors, so the
-    // filtered query is what we assert against.
+  it("an adult owner's minor profile counts only with guardian consent; their own profile with any", async () => {
+    getWardAge.mockResolvedValue(40);
+    const childYear = new Date().getUTCFullYear() - 10;
+    rowQueue.push([
+      { itemId: 'own', subjectBirthYear: null, source: 'profile' },
+      { itemId: 'child-self', subjectBirthYear: childYear, source: 'profile' },
+      { itemId: 'child-guardian', subjectBirthYear: childYear, source: 'guardian' },
+    ]);
+
+    const reply = await call(get_profile_consent_status_handler, {
+      user: { id: 'u1' },
+      query: { network: 'blue_dot' },
+    });
+
+    expect(reply.body).toEqual({ consented_item_ids: ['own', 'child-guardian'] });
+  });
+
+  it('a profile whose subject is now an adult counts with any consent', async () => {
+    getWardAge.mockResolvedValue(40);
+    rowQueue.push([
+      { itemId: 'grown', subjectBirthYear: new Date().getUTCFullYear() - 30, source: 'profile' },
+    ]);
+
+    const reply = await call(get_profile_consent_status_handler, {
+      user: { id: 'u1' },
+      query: { network: 'blue_dot' },
+    });
+
+    expect(reply.body).toEqual({ consented_item_ids: ['grown'] });
+  });
+
+  it('for a minor owner (not yet moved), only guardian-sourced consent counts', async () => {
     getWardAge.mockResolvedValue(15);
-    rowQueue.push([{ itemId: 'guardian-confirmed' }]);
+    rowQueue.push([
+      { itemId: 'self-only', subjectBirthYear: null, source: 'profile' },
+      { itemId: 'guardian-confirmed', subjectBirthYear: null, source: 'guardian' },
+    ]);
 
     const reply = await call(get_profile_consent_status_handler, {
       user: { id: 'u1' },
@@ -280,26 +320,15 @@ describe('get_profile_consent_status_handler', () => {
     });
 
     expect(getWardAge).toHaveBeenCalledWith('u1');
-    expect(reply.body).toEqual({
-      consented_item_ids: ['guardian-confirmed'],
-    });
-  });
-
-  it('a minor with no guardian-sourced row yet gets an empty list', async () => {
-    getWardAge.mockResolvedValue(15);
-    rowQueue.push([]);
-
-    const reply = await call(get_profile_consent_status_handler, {
-      user: { id: 'u1' },
-      query: { network: 'blue_dot' },
-    });
-
-    expect(reply.body).toEqual({ consented_item_ids: [] });
+    expect(reply.body).toEqual({ consented_item_ids: ['guardian-confirmed'] });
   });
 
   it('skips rows with a null itemId', async () => {
     getWardAge.mockResolvedValue(30);
-    rowQueue.push([{ itemId: null }, { itemId: 'i1' }]);
+    rowQueue.push([
+      { itemId: null, subjectBirthYear: null, source: 'profile' },
+      { itemId: 'i1', subjectBirthYear: null, source: 'profile' },
+    ]);
 
     const reply = await call(get_profile_consent_status_handler, {
       user: { id: 'u1' },

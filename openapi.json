@@ -230,6 +230,25 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "subject_birth_year": {
+                    "type": "integer",
+                    "minimum": 1900,
+                    "maximum": 2100
+                  },
+                  "subject_contact": {
+                    "type": "object",
+                    "properties": {
+                      "phone": {
+                        "type": "string",
+                        "pattern": "^\\+[1-9]\\d{9,14}$"
+                      },
+                      "email": {
+                        "type": "string",
+                        "format": "email",
+                        "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                      }
+                    }
+                  },
                   "consent": {
                     "type": "object",
                     "properties": {
@@ -647,6 +666,9 @@
                               "verified"
                             ]
                           },
+                          "subject_is_minor": {
+                            "type": "boolean"
+                          },
                           "verification": {
                             "type": "object",
                             "properties": {
@@ -683,7 +705,8 @@
                           "item_locations",
                           "created_by",
                           "created_at",
-                          "updated_at"
+                          "updated_at",
+                          "subject_is_minor"
                         ],
                         "additionalProperties": false
                       }

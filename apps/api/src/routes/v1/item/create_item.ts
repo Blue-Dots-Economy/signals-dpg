@@ -30,6 +30,7 @@ import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggr
 import { isAccountId } from '@/utils/account_id';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getWardAge } from '@/services/minor_guardian_repo';
+import { isMinorBirthYear } from '@/services/minor_profile';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
 
@@ -187,8 +188,30 @@ async function resolveSelfConsentPromotes(
   if (body.consent == null) return false;
   const networkConfig = await getNetworkConfigById(body.item_network);
   if (!guardianConsentRequired(networkConfig, body.item_domain)) return true;
+  // A minor's profile needs the guardian's consent row (profile-consent finalize).
+  if (body.subject_birth_year != null) return false;
   const age = await getWardAge(userId);
   return !(age === null || isMinor(age));
+}
+
+/**
+ * `subject_birth_year` marks a minor's profile held by their guardian's
+ * account (#1095); it is only for a subject who is a minor now.
+ */
+function subjectFieldsError(body: CreateItemRequest['body']): { error: string; message: string } | null {
+  if (body.subject_birth_year == null) {
+    return body.subject_contact == null
+      ? null
+      : { error: 'SUBJECT_BIRTH_YEAR_REQUIRED', message: 'subject_contact needs subject_birth_year' };
+  }
+  const now = new Date();
+  if (body.subject_birth_year > now.getUTCFullYear() || !isMinorBirthYear(body.subject_birth_year, now)) {
+    return {
+      error: 'INVALID_SUBJECT_BIRTH_YEAR',
+      message: 'subject_birth_year must be the birth year of a subject under 18',
+    };
+  }
+  return null;
 }
 
 // Who owns the new item: the caller, or `created_by` for an admin api-key caller.
@@ -270,6 +293,9 @@ async function createItem(
     return reply.code(owner.status).send(owner.body);
   }
   const { userId, isAdminApiCaller } = owner;
+
+  const subjectError = subjectFieldsError(body);
+  if (subjectError) return reply.code(400).send(subjectError);
 
   // A self create must carry consent when the domain gates go-live on
   // `consent_required` and a profile_creation statement is configured: the
@@ -366,6 +392,9 @@ async function createItem(
         // callers omit it and stay draft until /consent/profile-accept; a
         // gated minor is forced draft.
         consent_accepted: selfConsentPromotes,
+        ...(body.subject_birth_year == null
+          ? {}
+          : { subject_birth_year: body.subject_birth_year, subject_contact: body.subject_contact }),
         actor,
         log: request.log,
       });

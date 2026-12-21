@@ -84,7 +84,9 @@ vi.mock('drizzle-orm', () => ({
   }),
 }));
 
+const { addSubjectContact } = vi.hoisted(() => ({ addSubjectContact: vi.fn() }));
 vi.mock('../items/profile_contacts.js', () => ({
+  addSubjectContact: (...a: unknown[]) => addSubjectContact(...a),
   syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
   removeProfileContacts: async () => ({ removed: 0, orphansDeleted: 0 }),
 }));
@@ -649,6 +651,36 @@ describe('createItemInternal — custodian', () => {
   });
 });
 
+describe("createItemInternal — a minor's profile (#1095)", () => {
+  it('stores the subject birth year and links the subject contact', async () => {
+    const { exec, queue, rec } = makeExec();
+    queue.push([{ n: 0 }]);
+    queue.push([ROW]);
+
+    await createItemInternal(
+      exec,
+      createParams({ subject_birth_year: 2014, subject_contact: { phone: '+919812345678' } }),
+    );
+
+    expect(rec.inserts[0].values.subject_birth_year).toBe(2014);
+    expect(addSubjectContact).toHaveBeenCalledWith(
+      exec,
+      expect.objectContaining({ value: { phone: '+919812345678' }, actor: expect.any(String) }),
+    );
+  });
+
+  it('stores null and links nothing when the owner is the subject', async () => {
+    const { exec, queue, rec } = makeExec();
+    queue.push([{ n: 0 }]);
+    queue.push([ROW]);
+
+    await createItemInternal(exec, createParams());
+
+    expect(rec.inserts[0].values.subject_birth_year).toBeNull();
+    expect(addSubjectContact).not.toHaveBeenCalled();
+  });
+});
+
 describe('createItemInternal — profile cap', () => {
   it('takes a transaction advisory lock on the profile owner before counting', async () => {
     const { exec, queue, rec } = makeExec();
@@ -889,7 +921,10 @@ describe('guardianGateBlocksGoLive', () => {
     item_domain: 'student',
     item_id: 'i1',
     created_by: 'u1',
+    subject_birth_year: null,
   };
+  const thisYear = new Date().getUTCFullYear();
+  const minorProfile = { ...item, subject_birth_year: thisYear - 10 };
 
   it('never blocks on a non-gated domain (no age query at all)', async () => {
     const { exec, rec } = makeExec();
@@ -939,6 +974,39 @@ describe('guardianGateBlocksGoLive', () => {
     queue.push([{ id: 'c1' }]);
 
     await expect(guardianGateBlocksGoLive(exec, item)).resolves.toBe(false);
+  });
+
+  it("blocks a minor's profile under an adult owner without reading the owner's age", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    const { exec, queue, rec } = makeExec();
+    queue.push([]);
+
+    await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
+    expect(rec.selectWheres).toHaveLength(1);
+    const where = JSON.stringify(rec.selectWheres[0]);
+    expect(where).toContain('guardian');
+    expect(where).toContain('i1');
+    // Looked up by item, not by user: older guardian rows carry the ward's id.
+    expect(where).not.toContain('user_id');
+  });
+
+  it("allows a minor's profile once a guardian row exists on the item", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    const { exec, queue } = makeExec();
+    queue.push([{ id: 'c1' }]);
+
+    await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
+  });
+
+  it('a profile whose subject is now an adult falls back to the owner age', async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    const { exec, queue, rec } = makeExec();
+    queue.push([{ age: 40 }]);
+
+    await expect(
+      guardianGateBlocksGoLive(exec, { ...item, subject_birth_year: thisYear - 30 }),
+    ).resolves.toBe(false);
+    expect(rec.selectWheres).toHaveLength(1);
   });
 });
 

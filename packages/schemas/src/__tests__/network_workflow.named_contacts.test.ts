@@ -45,6 +45,12 @@ describe('network config named_contacts', () => {
     ).toThrow();
   });
 
+  it('rejects a reserved role (subject, set by the server for a minor\'s profile)', () => {
+    expect(() =>
+      parseNetworkConfigDocument(config([{ role: 'subject', phone: 'hiringManagerPhoneNumber' }])),
+    ).toThrow(/reserved/);
+  });
+
   it('rejects duplicate roles within a domain', () => {
     expect(() =>
       parseNetworkConfigDocument(

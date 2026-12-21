@@ -184,7 +184,7 @@ vi.mock('@/services/minor_guardian_repo', () => ({
 }));
 
 vi.mock('@/services/minor', () => ({
-  isMinor: (age: number) => age < 18,
+  isMinor: (age: number) => age <= 18,
   guardianConsentRequired: (...a: unknown[]) => guardianConsentRequired(...a),
 }));
 
@@ -832,6 +832,87 @@ describe('consent capture and U18 gating', () => {
     // Nothing is published/invalidated when the transaction rolls back.
     expect(publishItemEvent).not.toHaveBeenCalled();
     expect(invalidateItemFetchCache).not.toHaveBeenCalled();
+  });
+});
+
+// --- minor's profile owned by the guardian (#1095) --------------------------
+
+describe("a guardian creating a minor's profile", () => {
+  const childYear = () => new Date().getUTCFullYear() - 10;
+
+  it('stores the subject birth year and contact through the service', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: childYear(),
+        subject_contact: { phone: '+919812345678' },
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+    expect(createPayload()).toEqual(
+      expect.objectContaining({
+        created_by: 'g1',
+        subject_birth_year: childYear(),
+        subject_contact: { phone: '+919812345678' },
+      }),
+    );
+  });
+
+  it('omits both when the owner is the subject', async () => {
+    await call({ user: { id: 'u1' }, body: baseBody({ consent: { category: 'profile_creation', version: 1 } }) });
+
+    expect(createPayload()).not.toHaveProperty('subject_birth_year');
+    expect(createPayload()).not.toHaveProperty('subject_contact');
+  });
+
+  it("a gated adult owner's self-consent does not promote a minor's profile", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    getWardAge.mockResolvedValue(40);
+
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: childYear(),
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+    expect(createPayload().consent_accepted).toBe(false);
+  });
+
+  it('400 INVALID_SUBJECT_BIRTH_YEAR for a subject who is not a minor', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({ subject_birth_year: new Date().getUTCFullYear() - 30 }),
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('INVALID_SUBJECT_BIRTH_YEAR');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
+
+  it('400 INVALID_SUBJECT_BIRTH_YEAR for a year in the future', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({ subject_birth_year: new Date().getUTCFullYear() + 1 }),
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('INVALID_SUBJECT_BIRTH_YEAR');
+  });
+
+  it('400 SUBJECT_BIRTH_YEAR_REQUIRED for a subject contact without a birth year', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({ subject_contact: { email: 'kid@example.com' } }),
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('SUBJECT_BIRTH_YEAR_REQUIRED');
+    expect(createItemInternal).not.toHaveBeenCalled();
   });
 });
 
