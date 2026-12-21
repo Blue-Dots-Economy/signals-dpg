@@ -127,7 +127,10 @@ export const acting_org_preHandler = async (
   if (
     org_type_raw === null ||
     org_type_raw === undefined ||
-    !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw)
+    !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw) ||
+    // A forwarded coordinator acts only for an aggregator; network-admin
+    // powers through a forwarded token wait for a decision (#1054).
+    (forwarded && org_type_raw !== 'aggregator')
   ) {
     reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',

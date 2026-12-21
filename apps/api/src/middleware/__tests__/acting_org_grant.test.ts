@@ -328,4 +328,30 @@ describe('forwarded coordinator token (#1054) — the org comes from the token i
 
     expect(errorOf(reply)).toBe('ACTING_ORG_NOT_FOUND');
   });
+
+  it.each(['header', 'claim_required'] as const)(
+    '%s: a network_service org is refused for a forwarded caller',
+    async (mode) => {
+      setMode(mode);
+      queueResolvableOrg('network_service');
+      const req = makeRequest({ grant: [ORG], forwarded: true });
+      const reply = makeReply();
+
+      await acting_org_preHandler(req, reply);
+
+      expect(reply.code).toHaveBeenCalledWith(403);
+      expect(errorOf(reply)).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
+      expect(req.acting_org).toBeUndefined();
+    }
+  );
+
+  it('a network_service org is still fine for a plain service token', async () => {
+    setMode('claim_required');
+    queueResolvableOrg('network_service');
+    const req = makeRequest({ grant: [ORG] });
+
+    await acting_org_preHandler(req, makeReply());
+
+    expect(req.acting_org?.org_type).toBe('network_service');
+  });
 });

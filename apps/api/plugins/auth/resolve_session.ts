@@ -20,6 +20,7 @@ import {
   hasRealmRole,
   isServiceAccountToken,
   forwardedClient,
+  grantIsWildcard,
   looksLikeKeycloakToken,
   realmRoles,
   verifyKeycloakToken,
@@ -322,6 +323,14 @@ async function resolveServiceSession(
   return { ok: true };
 }
 
+/** A forwarded user token must name exactly one acting org, and not `*` (#1054). */
+const FORWARDED_GRANT_INVALID: AuthFailure = {
+  status: 403,
+  code: 'ACTING_ORG_CLAIM_MISSING',
+  error: 'Forbidden',
+  message: 'A forwarded user token must grant exactly one acting org',
+};
+
 /**
  * A coordinator's token forwarded by an integrating DPG (#1054). Runs as the
  * paired service account, exactly as that DPG's own token would; the
@@ -333,6 +342,12 @@ async function resolveForwardedSession(
   forwarded: KeycloakForwardedClient,
   request: FastifyRequest,
 ): Promise<SessionResolution> {
+  // Fail closed here, not only in acting_org: a route without that preHandler
+  // must never see a forwarded caller whose org is unbounded.
+  const grant = actingOrgGrant(claims);
+  if (grant?.length !== 1 || grantIsWildcard(grant)) {
+    return { ok: false, failure: FORWARDED_GRANT_INVALID };
+  }
   const service = await resolveServiceAccountForClient(forwarded.service_client_id, request.log);
   if (!service.ok) {
     return { ok: false, failure: SERVICE_FAILURES[service.code] };
@@ -357,7 +372,7 @@ async function resolveForwardedSession(
     forwarded_sub: claims.sub,
     forwarded_azp: azp,
   });
-  request.acting_org_grant = actingOrgGrant(claims);
+  request.acting_org_grant = grant;
   return { ok: true };
 }
 

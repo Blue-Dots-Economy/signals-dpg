@@ -44,6 +44,7 @@ vi.mock('../../../src/utils/keycloak_token', async () => {
     isServiceAccountToken: (claims: unknown) => isServiceAccountToken(claims),
     // Real: reads `forwarded_clients` off the mocked config above.
     forwardedClient: actual.forwardedClient,
+    grantIsWildcard: actual.grantIsWildcard,
     // §5.1 acting-org grant. Keep the real extraction so the wiring is
     // exercised rather than stubbed away.
     actingOrgGrant: actual.actingOrgGrant,
@@ -712,6 +713,36 @@ describe('forwarded coordinator token (#1054)', () => {
 
     expect(result).toMatchObject({ ok: false, failure: { code: 'SERVICE_ACCOUNT_NOT_PROVISIONED' } });
     expect(request.forwarded_user).toBeUndefined();
+  });
+
+  it.each([
+    ['no grant', undefined],
+    ['an empty grant', []],
+    ['a wildcard grant', ['*']],
+    ['a two-org grant', ['org_bbmp', 'org_other']],
+  ])('fails closed on %s before any user is set', async (_label, grant) => {
+    verifyKeycloakToken.mockResolvedValue({
+      ok: true,
+      claims: { ...coordinatorClaims, signals_acting_orgs: grant },
+    });
+    const request = makeRequest('Bearer a.b.c');
+
+    const result = await resolveKeycloakSession(request);
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { status: 403, code: 'ACTING_ORG_CLAIM_MISSING' },
+    });
+    expect(request.user).toBeUndefined();
+    expect(request.forwarded_user).toBeUndefined();
+    expect(resolveServiceAccountForClient).not.toHaveBeenCalled();
+  });
+
+  it('refuses a forwarded-client token on the cookie (human) path', async () => {
+    const { result } = await resolveHuman({ ...okClaims, azp: 'aggregator-portal' });
+
+    expect(result).toMatchObject({ ok: false, failure: { code: 'TOKEN_CLIENT_REJECTED' } });
+    expect(provisionUserFromClaims).not.toHaveBeenCalled();
   });
 
   it('maps FORWARDED_TOKEN_REJECTED to a 401', async () => {

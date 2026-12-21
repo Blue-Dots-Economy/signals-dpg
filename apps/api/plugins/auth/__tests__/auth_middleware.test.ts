@@ -518,3 +518,48 @@ describe('auth_middleware_if_enabled', () => {
     expect(bodyOf(reply).code).toBe('UNAUTHORIZED');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Forwarded coordinator token (#1054): capability routes only
+// ---------------------------------------------------------------------------
+
+describe('forwarded coordinator token — route allowlist', () => {
+  const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal' };
+
+  function forwardedOn(rbac: unknown) {
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, { user: { id: 'usr_service_1' }, forwarded_user: FORWARDED });
+      return { ok: true };
+    });
+    return { headers: {}, routeOptions: { config: { rbac } } } as unknown as FakeRequest;
+  }
+
+  it.each([
+    ['a signed_in rule', { access: 'signed_in' }],
+    ['a service rule', { access: 'service' }],
+    ['a public rule', { access: 'public' }],
+    ['no declaration', undefined],
+    ['a malformed declaration', { capability: 'not.a.capability' }],
+  ])('refuses a forwarded caller on a route with %s', async (_label, rbac) => {
+    const reply = await run(auth_middleware, forwardedOn(rbac));
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
+  });
+
+  it('lets a forwarded caller through to acting_org on a capability route', async () => {
+    const request = forwardedOn({ capability: 'profiles.onboard' });
+    const reply = await run(auth_middleware, request);
+    expect(reply.sendCount).toBe(0);
+    expect(reply.statusCode).toBe(0);
+  });
+
+  it('leaves an ordinary service bearer alone on a service route', async () => {
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, { user: { id: 'usr_service_1' } });
+      return { ok: true };
+    });
+    const request = { headers: {}, routeOptions: { config: { rbac: { access: 'service' } } } };
+    const reply = await run(auth_middleware, request as unknown as FakeRequest);
+    expect(reply.sendCount).toBe(0);
+  });
+});

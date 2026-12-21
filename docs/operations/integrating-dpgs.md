@@ -126,6 +126,7 @@ and stops an integrating DPG's token being provisioned as a human user.
 | 403 | `TOKEN_CLIENT_REJECTED` | Valid realm token, but the client is not one signals serves. |
 | 403 | `SERVICE_CLIENT_NOT_ALLOWED` | Client is not in `KEYCLOAK_SERVICE_CLIENT_IDS`. |
 | 403 | `SERVICE_ACCOUNT_NOT_PROVISIONED` | No service org/user matches the client id (see the slug convention above). |
+| 403 | `FORWARDED_ROUTE_NOT_ALLOWED` | A forwarded user token on a route that does not act for an org. Use the service token for that call. |
 | 401 | `FORWARDED_TOKEN_REJECTED` | A forwarded user client's token whose `aud` does not include `signals-api` (`KEYCLOAK_API_CLIENT_ID`). Add the audience mapper to the user client. |
 | 503 | `IDENTITY_PROVIDER_UNAVAILABLE` | Signals could not reach Keycloak to verify. **Retryable** — this is not an auth failure. |
 
@@ -211,8 +212,15 @@ its service token. Signals then:
 - runs the call as the paired service account, as the DPG's own token would;
   the coordinator (`sub`, `user_id`, `azp`) is logged for audit, never used to
   authorise;
+- allows it only on routes that act for an org (they declare a capability,
+  for example `/api/v1/admin/participant`); any other route returns
+  `403 FORWARDED_ROUTE_NOT_ALLOWED`;
+- allows only an `aggregator` acting org; a `network_service` org returns
+  `403 ACTING_ORG_TYPE_NOT_ALLOWED`, so network-admin calls keep the service
+  token;
 - takes the acting org from the token whatever `ACTING_ORG_SOURCE` says. The
-  grant must name exactly one org:
+  grant must name exactly one org (a repeated org such as `["org_a","org_a"]`
+  is refused, not merged):
 
 | Coordinator token's grant | `x-acting-org-id` | Result |
 |---|---|---|
@@ -221,7 +229,8 @@ its service token. Signals then:
 | none, `[]`, `["*"]` or two orgs | any | `403 ACTING_ORG_CLAIM_MISSING` |
 
 Service-only allowlists (`CUSTODIAN_MOVE_CLIENT_IDS`, `GEO_RESOLVE_CLIENT_IDS`)
-do not admit a forwarded token; use the service token for those calls.
+do not admit a forwarded token: a custodian move (`POST /api/v1/item/custodian`)
+and `geo/resolve` must keep using the service token.
 
 ### New failure codes
 

@@ -2,7 +2,7 @@
  * #1054 — a coordinator's token forwarded by aggregator-dpg runs as the paired
  * service account and acts for the one org its grant names. Real Postgres,
  * real token verification against a loopback JWKS, real auth + acting-org
- * preHandlers.
+ * preHandlers, and the real /admin and /item route groups.
  *
  * Run:
  *   docker compose up -d db redis
@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inArray } from 'drizzle-orm';
@@ -49,12 +50,15 @@ const { auth_middleware } = await import('@api/plugins/auth/auth_middleware');
 const { acting_org_preHandler } = await import('../acting_org');
 const { resolveServicePrincipal } = await import('@/utils/service_principal');
 const { keycloakConfig } = await import('@/config');
+const { admin_routes } = await import('@/routes/v1/admin/admin_routes');
+const { default: item_routes } = await import('@/routes/v1/item/item_routes');
 
 const orgIds: string[] = [];
 const accountIds: string[] = [];
 let serviceUserId = '';
 let coordinatorOrg = '';
 let otherOrg = '';
+let networkOrg = '';
 let app: FastifyInstance;
 
 const seedOrg = async (slug: string, type: string) => {
@@ -99,15 +103,27 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     });
     coordinatorOrg = await seedOrg(`bbmp-${run}`, 'aggregator');
     otherOrg = await seedOrg(`other-${run}`, 'aggregator');
+    networkOrg = await seedOrg(`ns-${run}`, 'network_service');
 
-    app = Fastify();
-    app.get('/probe', { preHandler: [auth_middleware, acting_org_preHandler] }, async (request) => ({
+    app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    await app.register(admin_routes, { prefix: '/api/v1/admin' });
+    await app.register(item_routes, { prefix: '/api/v1/item' });
+    app.get(
+      '/probe',
+      {
+        config: { rbac: { capability: 'profiles.view' } },
+        preHandler: [auth_middleware, acting_org_preHandler],
+      },
+      async (request) => ({
       user_id: request.user?.id,
       service_client_id: request.service_client_id,
       forwarded_user: request.forwarded_user,
       acting_org_id: request.acting_org?.org_id,
       principal: await resolveServicePrincipal(request),
-    }));
+      })
+    );
     await app.ready();
   });
 
@@ -145,11 +161,11 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     expect(res.json().error).toBe('ACTING_ORG_NOT_GRANTED');
   });
 
-  it('refuses a wildcard or two-org grant', async () => {
+  it('refuses a wildcard or two-org grant in the auth layer', async () => {
     for (const grant of [['*'], [coordinatorOrg, otherOrg]]) {
       const res = await call(await coordinatorToken(grant), coordinatorOrg);
       expect(res.statusCode).toBe(403);
-      expect(res.json().error).toBe('ACTING_ORG_CLAIM_MISSING');
+      expect(res.json().code).toBe('ACTING_ORG_CLAIM_MISSING');
     }
   });
 
@@ -159,5 +175,34 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     );
     expect(res.statusCode).toBe(401);
     expect(res.json().code).toBe('FORWARDED_TOKEN_REJECTED');
+  });
+
+  const adminLookup = async (token: string) =>
+    app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?email=${encodeURIComponent(`nobody-${run}@example.org`)}`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+
+  it('reaches a real /admin route, acting for the token org', async () => {
+    const res = await adminLookup(await coordinatorToken(coordinatorOrg));
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user_id).toBeNull();
+  });
+
+  it('refuses a network_service org on a real /admin route', async () => {
+    const res = await adminLookup(await coordinatorToken(networkOrg));
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
+  });
+
+  it('refuses a real signed_in item route', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/item/fetch?item_network=blue_dot&item_domain=seeker',
+      headers: { authorization: `Bearer ${await coordinatorToken(coordinatorOrg)}` },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
   });
 });
