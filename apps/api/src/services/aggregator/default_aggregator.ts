@@ -78,8 +78,10 @@ export async function tagUserWithDefaultAggregator(
   // For an already-owned user the WHERE fails before the subqueries run, so
   // this is cheap enough for every profile create. The EXISTS avoids writing
   // NULL over NULL (a wasted row version) when no default is nominated.
-  // The second CTE gives the account's existing profiles with no custodian the
-  // same org, so a profile created before the tag still gets counted under it.
+  // The second CTE gives the account's custodian-less profiles in this
+  // (network, domain) the same org, so a profile created before the tag still
+  // gets counted under it. Profiles in other domains are never touched: this
+  // org is the default of this domain only.
   const updated = await exec.execute<{ id: string }>(sql`
     WITH tagged AS (
     UPDATE users
@@ -106,6 +108,8 @@ export async function tagUserWithDefaultAggregator(
          SET custodian_org_id = t.onboarded_by_org_id
         FROM tagged t
        WHERE i.created_by = t.id
+         AND i.item_network = ${network}
+         AND i.item_domain = ${domain}
          AND i.custodian_org_id IS NULL)
     SELECT id FROM tagged`);
 

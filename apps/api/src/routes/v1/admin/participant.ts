@@ -89,12 +89,11 @@ type OnboardingFields = {
   source_id: string | undefined;
   /**
    * The domain this participant is being onboarded into, when the caller named
-   * one. Recorded on `users.domains` so the single-domain lock has something to
-   * lock against.
+   * one. Recorded on `users.domains`, which the profile form's domain picker
+   * reads.
    *
    * Undefined for an aggregator caller that omits `domain` on the account-only
-   * path; the column then stays empty and the participant's first item create
-   * records it (`claimDomain`).
+   * path; the column then stays empty.
    */
   domain: string | undefined;
   now: Date;
@@ -948,6 +947,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         item_locations: body.item_locations,
         source_id: body.source_id,
         actor: requestActor(request),
+        acting_aggregator_org_id: custodianScopeFor(request.acting_org),
       });
       const { item_id } = created;
       insertedItemId = item_id;
@@ -1044,6 +1044,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         item_locations: body.item_locations,
         source_id: body.source_id,
         actor: requestActor(request),
+        acting_aggregator_org_id: custodianScopeFor(request.acting_org),
       });
       onboarded_item_id = item_id;
 

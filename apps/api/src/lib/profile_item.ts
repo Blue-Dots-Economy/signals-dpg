@@ -1,7 +1,7 @@
 /**
  * Onboarding wrapper around `createItemInternal` for
  * POST /api/v1/admin/participant, so participant profiles get the same
- * validation, locks and URL generation as /item/create. The participant
+ * validation, profile limits and URL generation as /item/create. The participant
  * (`user_id`) owns the created item.
  */
 import {
@@ -35,6 +35,8 @@ export interface CreateProfileItemInput {
   source_id?: string;
   /** `updated_by` identity of the caller that onboards this participant. */
   actor: string;
+  /** The aggregator org acting on the participant's behalf; it becomes the custodian. */
+  acting_aggregator_org_id?: string;
 }
 
 export interface CreateProfileItemResult {
@@ -66,6 +68,7 @@ export const create_profile_item = async (
     created_by: input.user_id,
     source_id: input.source_id,
     actor: input.actor,
+    acting_aggregator_org_id: input.acting_aggregator_org_id,
   });
 
   return { item_id: result.itemId, blockedByLiveLimit: result.blockedByLiveLimit };

@@ -239,19 +239,6 @@ function makeExec() {
   const queue: Row[][] = [];
   const state = {
     failWith: null as Error | null,
-    /** What the domain-claim UPDATE returns. Non-empty `rows` = the user had no
-     * domain and no items, so this create claimed it (the default). Set to
-     * `{ rows: [] }` to simulate an already-locked user or a pre-0015 row,
-     * which sends `assertSingleDomain` on to its SELECT — feed that read via
-     * `queue`. */
-    domainClaim: { rows: [{ id: 'u1' }] } as { rows: Array<{ id: string }> },
-    /** The account `findAccountById` returns for `readLockedDomains`. While null,
-     * the lookup takes the next `queue` entry like any other select (the ward
-     * age read). */
-    heldColumn: null as { rows: Array<{ domains: string[] | null }> } | null,
-    /** `readLockedDomains`' items fallback, reached only when the column read
-     * came back empty — the pre-0015 legacy state. */
-    itemDomains: { rows: [] } as { rows: Array<{ item_domain: string }> },
   };
 
   const next = (): Promise<Row[]> =>
@@ -271,7 +258,6 @@ function makeExec() {
 
   const exec = {
     findAccount: async (_id: string) => {
-      if (state.heldColumn) return state.heldColumn.rows[0] ?? null;
       rec.order.push('select');
       rec.selectWheres.push(undefined);
       const [row] = await thenableRows();
@@ -289,19 +275,8 @@ function makeExec() {
     execute: (q: unknown) => {
       rec.order.push('execute');
       rec.executes.push(q);
-      // Routed by statement, so a test can drive the claim and the item-domain
-      // fallback independently. The advisory-lock execute ignores its result,
-      // so it can share the claim's shape. Returning `{ rows: [...] }` rather
-      // than `[]` matters: without it every create here would consume a
-      // positional `queue` entry for a read the real code skips.
-      const text = sqlTextOf(q);
-      // Discriminate on `SELECT DISTINCT`, not on `FROM items` — the claim's
-      // own `NOT EXISTS (SELECT 1 FROM items WHERE created_by = …)` guard
-      // matches the looser pattern.
-      if (text.includes('SELECT DISTINCT item_domain')) {
-        return Promise.resolve(state.itemDomains);
-      }
-      return Promise.resolve(state.domainClaim);
+      // The advisory-lock execute ignores its result.
+      return Promise.resolve({ rows: [] });
     },
     insert: (table: unknown) => ({
       values: (values: Row) => {
@@ -342,9 +317,6 @@ function makeExec() {
 
 const ROW = { itemNetwork: 'blue_dot', itemDomain: 'student', itemType: 'profile_1.0', itemId: 'i1' };
 
-/** The SQL text of a statement captured off the mocked `sql` tag (`drizzle-orm`
- * mock above joins the template strings with `?` for the interpolations). */
-const sqlTextOf = (q: unknown): string => (q as { text?: string }).text ?? '';
 
 function setDefaults() {
   getCurrentApiBaseUrl.mockReturnValue('https://api.test');
@@ -611,154 +583,52 @@ describe('createItemInternal — backend-generated URLs', () => {
   });
 });
 
-describe('createItemInternal — single-domain lock', () => {
-  // These assert the SQL of the claim, not just that *something* ran.
-  //
-  // A review found the recording half was entirely unpinned: replacing the
-  // UPDATE with `SET domains = ARRAY['WRONG'] WHERE id = 'not-a-real-user'`,
-  // guard deleted, still passed 161/161 tests. `rec.order` cannot tell the
-  // claim apart from `assertProfileLimit`'s advisory lock — both are
-  // `'execute'` — so an order-only assertion is satisfied by a no-op body.
-  it('claims the domain with a guarded, caller-scoped UPDATE', async () => {
+describe('createItemInternal — custodian', () => {
+  type SqlFragment = { text: string; values: unknown[] };
+  const isSqlFragment = (v: unknown): v is SqlFragment =>
+    typeof v === 'object' && v !== null && 'text' in v && 'values' in v;
+
+  it('makes the acting aggregator the custodian', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
     queue.push([ROW]);
 
-    await createItemInternal(exec, createParams());
+    await createItemInternal(exec, createParams({ acting_aggregator_org_id: 'org_agg' }));
 
-    const claim = rec.executes[0] as { sql?: string; queryChunks?: unknown[]; values: unknown[] };
-    const text = sqlTextOf(claim);
-    expect(text).toMatch(/UPDATE users/);
-    expect(text).toMatch(/SET domains = ARRAY/);
-    expect(text).toMatch(/version = version \+ 1/);
-    expect(text).toMatch(/updated_by = /);
-    // Write-once at the database level: a later create can never re-point an
-    // existing lock, so moving someone stays an explicit operation.
-    expect(text).toMatch(/domains IS NULL OR cardinality\(domains\) = 0/);
-    // Correct before migration 0015 has run — see assertSingleDomain's note on
-    // the post-upgrade deploy window.
-    expect(text).toMatch(/NOT EXISTS \(SELECT 1 FROM items WHERE created_by =/);
-    expect(text).toMatch(/RETURNING id/);
-    // The domain being claimed, and the user it is scoped to.
-    expect(claim.values).toContain('student');
-    expect(claim.values).toContain('u1');
+    expect(rec.inserts[0].values.custodian_org_id).toBe('org_agg');
   });
 
-  it('claiming successfully skips the follow-up read entirely', async () => {
+  it("without one, inherits the newest same-domain profile's custodian, else the domain default", async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
     queue.push([ROW]);
 
-    await createItemInternal(exec, createParams());
+    await createItemInternal(exec, createParams({ item_domain: 'mentor' }));
 
-    // The claim returning a row IS the verdict — no SELECT on `user`, and no
-    // read of `items`. The one select here is the profile cap's count.
-    expect(rec.order.filter((o) => o === 'select')).toHaveLength(1);
-    expect(rec.executes).toHaveLength(2); // claim + the cap's advisory lock
+    const custodian = rec.inserts[0].values.custodian_org_id;
+    expect(isSqlFragment(custodian)).toBe(true);
+    if (!isSqlFragment(custodian)) return;
+    expect(custodian.text).toMatch(/SELECT custodian_org_id FROM items/);
+    expect(custodian.text).toMatch(/lifecycle_status <> 'retired'/);
+    expect(custodian.values.slice(0, 3)).toEqual(['blue_dot', 'mentor', 'u1']);
+    const lookup = custodian.values[3];
+    expect(isSqlFragment(lookup) && lookup.text).toMatch(/FROM organization/);
+    expect(isSqlFragment(lookup) && lookup.values).toContain('blue_dot/mentor');
+    // Never the account's onboarding org, which may belong to another domain.
+    expect(custodian.text).not.toMatch(/onboarded_by_org_id/);
   });
 
-  it('falls back to the item domains when the column is empty (pre-0015 rows)', async () => {
-    // `admin/participant` never wrote `users.domains`, so a legacy participant
-    // can hold a seeker profile with an empty column. The claim declines
-    // (NOT EXISTS items fails), and the truth comes off `items`.
-    const { exec, queue, rec, state } = makeExec();
-    state.domainClaim = { rows: [] };
-    state.heldColumn = { rows: [{ domains: [] }] }; // column read: empty
-    state.itemDomains = { rows: [{ item_domain: 'seeker' }] };
-
-    await expect(
-      createItemInternal(exec, createParams({ item_domain: 'provider' })),
-    ).rejects.toMatchObject({
-      statusCode: 403,
-      errorCode: 'DOMAIN_LOCKED',
-      details: { locked_domain: 'seeker', requested_domain: 'provider' },
-    });
-
-    const fallback = sqlTextOf(
-      rec.executes[rec.executes.length - 1] as { queryChunks?: unknown[] },
-    );
-    expect(fallback).toMatch(/SELECT DISTINCT item_domain FROM items/);
-  });
-
-  it('the item-domain fallback allows a create in the held domain', async () => {
-    const { exec, queue, state } = makeExec();
-    state.domainClaim = { rows: [] };
-    state.heldColumn = { rows: [{ domains: [] }] };
-    state.itemDomains = { rows: [{ item_domain: 'student' }] };
+  it('does not refuse a profile in a second domain, and records the domain on the account', async () => {
+    const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
     queue.push([ROW]);
 
     await expect(
-      createItemInternal(exec, createParams()),
-    ).resolves.toMatchObject({ itemId: ROW.itemId });
-  });
-
-  it('allows a create in the domain the user is already locked to', async () => {
-    const { exec, queue, state } = makeExec();
-    state.domainClaim = { rows: [] }; // already locked → claim writes nothing
-    state.heldColumn = { rows: [{ domains: ['student'] }] };
-    queue.push([{ n: 0 }]); // profile-cap count
-    queue.push([ROW]);
-
-    await expect(
-      createItemInternal(exec, createParams()),
-    ).resolves.toMatchObject({ itemId: ROW.itemId });
-  });
-
-  it('403 DOMAIN_LOCKED for a create in a different domain', async () => {
-    const { exec, queue, state } = makeExec();
-    state.domainClaim = { rows: [] };
-    state.heldColumn = { rows: [{ domains: ['employer'] }] }; // createParams defaults to 'student'
-
-    await expect(createItemInternal(exec, createParams())).rejects.toMatchObject({
-      statusCode: 403,
-      errorCode: 'DOMAIN_LOCKED',
-      // The UI reads these off the body — see create_item.ts's error mapper.
-      details: { locked_domain: 'employer', requested_domain: 'student' },
-    });
-  });
-
-  it('rejects the SECOND domain, whichever one it is', async () => {
-    const { exec, queue, state } = makeExec();
-    state.domainClaim = { rows: [] };
-    state.heldColumn = { rows: [{ domains: ['seeker'] }] };
-
-    await expect(
-      createItemInternal(exec, createParams({ item_domain: 'service_provider' })),
-    ).rejects.toMatchObject({
-      statusCode: 403,
-      errorCode: 'DOMAIN_LOCKED',
-      details: { locked_domain: 'seeker', requested_domain: 'service_provider' },
-    });
-  });
-
-  it('allows a multi-domain legacy user in either of their recorded domains', async () => {
-    // Migration 0015 backfills BOTH domains for a user who already held items
-    // in two. The lock must not retroactively break them — it exists to stop
-    // NEW ones. `includes`, not `[0] ===`.
-    const { exec, queue, state } = makeExec();
-    state.domainClaim = { rows: [] };
-    state.heldColumn = { rows: [{ domains: ['seeker', 'provider'] }] };
-    queue.push([{ n: 0 }]);
-    queue.push([ROW]);
-
-    await expect(
-      createItemInternal(exec, createParams({ item_domain: 'provider' })),
-    ).resolves.toMatchObject({ itemId: ROW.itemId });
-  });
-
-  it('lets a missing user row fall through to the items FK, not DOMAIN_LOCKED', async () => {
-    const { exec, queue, state } = makeExec();
-    state.domainClaim = { rows: [] }; // no row matched: user does not exist
-    state.heldColumn = { rows: [] }; // the column read finds nothing either
-    queue.push([{ n: 0 }]);
-    queue.push([ROW]);
-
-    // Reporting "you are registered as undefined" would be worse than letting
-    // the foreign key say what is actually wrong.
-    await expect(
-      createItemInternal(exec, createParams()),
-    ).resolves.toMatchObject({ itemId: ROW.itemId });
+      createItemInternal(exec, createParams({ item_domain: 'mentor' })),
+    ).resolves.toMatchObject({ itemId: expect.anything() });
+    // The cap's advisory lock, then the domain append; no domain claim.
+    expect(rec.executes).toHaveLength(2);
+    expect(rec.executes[1]).toMatchObject({ values: ['mentor', 'account:u1', 'u1', 'mentor'] });
   });
 });
 
@@ -770,12 +640,9 @@ describe('createItemInternal — profile cap', () => {
 
     await createItemInternal(exec, createParams());
 
-    // executes[0] is assertSingleDomain's domain claim, which runs first by
-    // design (see the ordering note at its call site); the cap's advisory lock
-    // is executes[1].
-    expect(rec.order.slice(0, 3)).toEqual(['execute', 'execute', 'select']);
+    expect(rec.order.slice(0, 2)).toEqual(['execute', 'select']);
     // Per owner, not per scope: one lock per user leaves no order to deadlock on.
-    expect(rec.executes[1]).toMatchObject({ values: ['profile-limit:u1'] });
+    expect(rec.executes[0]).toMatchObject({ values: ['profile-limit:u1'] });
   });
 
   it('409 PROFILE_LIMIT_REACHED at the global cap', async () => {
@@ -797,7 +664,6 @@ describe('createItemInternal — profile cap', () => {
     await createItemInternal(exec, createParams());
 
     // selectWheres[0] is the cap's count — the first SELECT a create issues
-    // (the domain claim above it goes through `execute`, not `select`).
     const where = JSON.stringify(rec.selectWheres[0]);
     expect(where).toContain('items.lifecycle_status');
     expect(where).toContain('retired');
@@ -892,8 +758,7 @@ describe('createItemInternal — profile cap', () => {
 
     await createItemInternal(exec, createParams());
 
-    // The one execute is assertSingleDomain's domain claim, which is not part
-    // of the cap and is never skipped. No advisory lock, no count.
+    // No advisory lock, no count: only the domain append.
     expect(rec.executes).toHaveLength(1);
     expect(rec.order).toEqual(['execute', 'insert']);
   });
@@ -904,9 +769,6 @@ describe('createItemInternal — profile cap', () => {
 
     await createItemInternal(exec, createParams({ skip_profile_limit: true }));
 
-    // `skip_profile_limit` skips the cap only. The single-domain lock has no
-    // opt-out — it underwrites per-domain default aggregators, so a trusted
-    // caller must not be able to introduce a second domain either.
     expect(rec.executes).toHaveLength(1);
     expect(rec.order).toEqual(['execute', 'insert']);
   });
