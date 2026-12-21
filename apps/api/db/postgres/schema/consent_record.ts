@@ -39,8 +39,8 @@ export const consent_record = pgTable(
     brand: text('brand'), // which brand variant applied (client-supplied)
     documentVersion: integer('document_version').notNull(),
     source: text('source').notNull(), // signup|login|profile|action
-    acceptedAt: timestamp('accepted_at').notNull(),
-    createdAt: timestamp('created_at').notNull().defaultNow(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     metadata: jsonb('metadata').$type<Record<string, unknown>>(),
   },
   (table) => [

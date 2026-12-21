@@ -23,7 +23,8 @@ export const pii_reveal_audit = pgTable(
       .references(() => users.id),
     revealedActionType: text('revealed_action_type').notNull(),
     revealedActionStatusAtView: text('revealed_action_status_at_view').notNull(),
-    viewedAt: timestamp('viewed_at').notNull().defaultNow(),
+    viewedAt: timestamp('viewed_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('pii_reveal_audit_viewer_idx').on(table.viewerUserId, table.viewedAt),
