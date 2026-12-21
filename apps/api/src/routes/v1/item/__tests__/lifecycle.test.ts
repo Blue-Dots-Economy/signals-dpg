@@ -573,6 +573,7 @@ describe('item_lifecycle_handler — pause / unpause', () => {
     expect(reply.body).toEqual({ item_id: ITEM_ID, lifecycle_status: 'paused' });
     expect(updates).toHaveLength(1);
     expect(updates[0]?.values.lifecycle_status).toBe('paused');
+    expect(updates[0]?.values).toMatchObject({ updated_by: `account:${OWNER}`, version: expect.anything() });
     // Pause is not destructive: state / private blob / locations untouched.
     expect(updates[0]?.values).not.toHaveProperty('item_state');
     expect(updates[0]?.values).not.toHaveProperty('item_private_state');

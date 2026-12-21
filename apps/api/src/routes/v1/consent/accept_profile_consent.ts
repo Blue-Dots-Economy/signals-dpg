@@ -19,6 +19,7 @@ import {
 } from '@/services/item_service';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
+import { requestActor } from '@/utils/audit_actor';
 
 const ProfileConsentAcceptResponseSchema = z.object({
   recorded: z.number().int(),
@@ -162,7 +163,7 @@ export const accept_profile_consent_handler = async (
       });
       // Profile consent can make a complete draft live. Promote in the same
       // transaction so the ledger write and lifecycle flip are atomic.
-      promotion = await promoteItemOnProfileConsent(tx, body.item_id);
+      promotion = await promoteItemOnProfileConsent(tx, body.item_id, requestActor(request));
     });
   } catch (err) {
     // The idempotency check and insert are not atomic, so a concurrent

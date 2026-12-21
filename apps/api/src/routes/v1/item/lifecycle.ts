@@ -26,6 +26,7 @@ import type { RetireCancelledCounterparty } from '@/services/items/retire_connec
 import { dispatchRetireCancelNotifications } from '@/notifications/notify_retire';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import type { DbOrTx } from '@/services/db_types';
+import { requestActor } from '@/utils/audit_actor';
 
 type ItemLifecycleRequest = FastifyRequest<{
   Body: z.infer<typeof ItemLifecycleBody>;
@@ -102,10 +103,11 @@ async function writePauseTransition(
   item_id: string,
   from: 'live' | 'paused',
   to: 'draft' | 'live' | 'paused',
+  actor: string,
 ): Promise<'PAUSE_REQUIRES_LIVE' | 'UNPAUSE_REQUIRES_PAUSED' | null> {
   const written = await tx
     .update(items)
-    .set({ lifecycle_status: to, updated_at: sql`now()` })
+    .set({ lifecycle_status: to, updated_at: sql`now()`, updated_by: actor, version: sql`${items.version} + 1` })
     .where(and(eq(items.item_id, item_id), eq(items.lifecycle_status, from)))
     .returning({ item_id: items.item_id });
   if (written.length > 0) return null;
@@ -147,6 +149,7 @@ const item_lifecycle_handler = async (
       message: 'Authenticated user is required',
     });
   }
+  const actor = requestActor(request);
 
   const isNetworkService = request.acting_org?.org_type === 'network_service';
   const { item_id, action } = request.body;
@@ -242,6 +245,7 @@ const item_lifecycle_handler = async (
             item_type: existing.item_type,
           },
           request.log,
+          actor,
         );
 
         await tx
@@ -257,9 +261,11 @@ const item_lifecycle_handler = async (
             // Retired is terminal, so `updated_at` records the retire moment.
             updated_at: sql`now()`,
             verification_status: 'pending',
+            updated_by: actor,
+            version: sql`${items.version} + 1`,
           })
           .where(eq(items.item_id, item_id));
-        await invalidateActiveVerification(tx, item_id, 'retired');
+        await invalidateActiveVerification(tx, item_id, 'retired', actor);
         await removeProfileContacts(tx, item_id);
 
         return {
@@ -281,7 +287,7 @@ const item_lifecycle_handler = async (
 
       // Checked above: pause needs `live`, unpause needs `paused`.
       const from = current as 'live' | 'paused';
-      const conflict = await writePauseTransition(tx, item_id, from, next_status);
+      const conflict = await writePauseTransition(tx, item_id, from, next_status, actor);
       if (conflict) return { invalidAction: conflict } as const;
 
       return {

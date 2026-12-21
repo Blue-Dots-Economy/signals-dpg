@@ -30,12 +30,14 @@ const pgUrl =
 const pool = new Pool({ connectionString: pgUrl, ssl: false });
 const db = drizzle(pool);
 
+const ACTOR = 'service:backfill_demote_consentless';
+
 async function main() {
   // Demote every live item with no profile_creation consent. NOT-IN over the
   // consent ledger is set-based and covers all partitions in one statement.
   const result = await db.execute(sql`
     UPDATE items
-    SET lifecycle_status = 'draft', updated_at = now()
+    SET lifecycle_status = 'draft', updated_at = now(), updated_by = ${ACTOR}, version = version + 1
     WHERE lifecycle_status = 'live'
       AND item_id NOT IN (
         SELECT item_id FROM consent_record

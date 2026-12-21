@@ -105,7 +105,10 @@ export async function tagUserWithDefaultAggregator(
     RETURNING id, onboarded_by_org_id),
     custodian AS (
       UPDATE items i
-         SET custodian_org_id = t.onboarded_by_org_id
+         SET custodian_org_id = t.onboarded_by_org_id,
+             updated_at = now(),
+             updated_by = ${actor},
+             version = i.version + 1
         FROM tagged t
        WHERE i.created_by = t.id
          AND i.item_network = ${network}

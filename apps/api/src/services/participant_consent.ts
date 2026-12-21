@@ -25,6 +25,8 @@ export interface RecordParticipantConsentArgs {
   brand?: string | null;
   channel: 'bulk' | 'link' | 'voice' | 'self';
   acceptedAt: Date;
+  /** `updated_by` identity for a promotion this consent causes. */
+  actor: string;
 }
 
 /** External compliance keys → user-level ledger categories. */
@@ -59,7 +61,7 @@ export async function recordParticipantConsent(
   tx: DbOrTx,
   args: RecordParticipantConsentArgs,
 ): Promise<{ recorded: number; promoted: boolean; blockedByLiveLimit: boolean }> {
-  const { compliance, userId, itemId, network, channel, acceptedAt } = args;
+  const { compliance, userId, itemId, network, channel, acceptedAt, actor } = args;
   const brand = args.brand ?? null;
 
   if (!compliance || compliance.length === 0) {
@@ -151,7 +153,7 @@ export async function recordParticipantConsent(
         }
       }
       if (profileConsentPresent) {
-        ({ promoted, blockedByLiveLimit } = await promoteItemOnProfileConsent(tx, itemId));
+        ({ promoted, blockedByLiveLimit } = await promoteItemOnProfileConsent(tx, itemId, actor));
       }
     }
   }
@@ -173,6 +175,7 @@ export async function recordParticipantConsent(
 export async function promoteEligibleDraftsForUser(
   tx: DbOrTx,
   userId: string,
+  actor: string,
 ): Promise<{ promoted: PromotedItemKey[]; blockedItemIds: string[] }> {
   // Sweeps drafts across all networks; each promotion still passes the
   // per-item guardian/completeness/consent gate.
@@ -192,7 +195,7 @@ export async function promoteEligibleDraftsForUser(
   // call shares the one transaction connection.
   for (const d of drafts) {
     if (await hasAcceptedProfileConsent(tx, d.item_id)) {
-      const result = await promoteItemOnProfileConsent(tx, d.item_id); // NOSONAR typescript:S9382 — order matters (see above)
+      const result = await promoteItemOnProfileConsent(tx, d.item_id, actor); // NOSONAR typescript:S9382 — order matters (see above)
       if (result.blockedByLiveLimit) blockedItemIds.push(d.item_id);
       if (result.promoted) {
         promoted.push({

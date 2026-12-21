@@ -57,23 +57,23 @@ beforeEach(() => {
 describe('moveCustodian', () => {
   it('refuses a target that is not an aggregator org', async () => {
     selectResults.push([{ type: 'network_service' }]);
-    expect(await moveCustodian(input)).toEqual({ kind: 'unknown_org' });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'unknown_org' });
     expect(updates).toHaveLength(0);
   });
 
   it('refuses a target org that does not exist', async () => {
     selectResults.push([]);
-    expect(await moveCustodian(input)).toEqual({ kind: 'unknown_org' });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'unknown_org' });
   });
 
   it('reports a missing profile', async () => {
     selectResults.push([{ type: 'aggregator' }], []);
-    expect(await moveCustodian(input)).toEqual({ kind: 'not_found' });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'not_found' });
   });
 
   it('refuses a retired profile', async () => {
     selectResults.push([{ type: 'aggregator' }], [{ custodian_org_id: OLD, lifecycle_status: 'retired' }]);
-    expect(await moveCustodian(input)).toEqual({ kind: 'retired' });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'retired' });
     expect(lockCustody).not.toHaveBeenCalled();
   });
 
@@ -82,22 +82,22 @@ describe('moveCustodian', () => {
       [{ type: 'aggregator' }],
       [{ custodian_org_id: input.to_org_id, lifecycle_status: 'live' }],
     );
-    expect(await moveCustodian(input)).toEqual({ kind: 'unchanged', from_org_id: input.to_org_id });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'unchanged', from_org_id: input.to_org_id });
     expect(updates).toHaveLength(0);
   });
 
   it('locks both orgs, moves the profile and its metrics row, and marks the new org stale', async () => {
     selectResults.push([{ type: 'aggregator' }], [{ custodian_org_id: OLD, lifecycle_status: 'live' }]);
-    expect(await moveCustodian(input)).toEqual({ kind: 'moved', from_org_id: OLD, to_org_id: input.to_org_id });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'moved', from_org_id: OLD, to_org_id: input.to_org_id });
     expect(lockCustody).toHaveBeenCalledWith(tx, [OLD, input.to_org_id], 'student');
     expect(updates).toHaveLength(3);
-    expect(updates[0]).toMatchObject({ custodian_org_id: input.to_org_id });
+    expect(updates[0]).toMatchObject({ custodian_org_id: input.to_org_id, updated_by: 'account:test', version: expect.anything() });
     expect(updates[1]).toEqual({ onboardedByOrgId: input.to_org_id });
   });
 
   it('locks only the new org when the profile had no custodian', async () => {
     selectResults.push([{ type: 'aggregator' }], [{ custodian_org_id: null, lifecycle_status: 'draft' }]);
-    expect(await moveCustodian(input)).toEqual({ kind: 'moved', from_org_id: null, to_org_id: input.to_org_id });
+    expect(await moveCustodian(input, 'account:test')).toEqual({ kind: 'moved', from_org_id: null, to_org_id: input.to_org_id });
     expect(lockCustody).toHaveBeenCalledWith(tx, [input.to_org_id], 'student');
   });
 });

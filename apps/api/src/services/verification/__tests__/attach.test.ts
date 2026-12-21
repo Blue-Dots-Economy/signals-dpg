@@ -101,6 +101,7 @@ function itemRow(overrides: Record<string, unknown> = {}) {
 }
 
 const input = (overrides: Record<string, unknown> = {}) => ({
+  actor: 'account:test',
   actingOrgId: 'org-1',
   itemId: ITEM_ID,
   source: 'individual' as const,
@@ -216,10 +217,17 @@ describe('attachVerification', () => {
     const result = await attachVerification(input());
     expect(result).toMatchObject({ ok: true, created: true, body: { record_id: RECORD_ID, status: 'verified', superseded_record_id: 'old' } });
     expect(state.updates).toEqual([
-      expect.objectContaining({ recordStatus: 'superseded' }),
-      { verification_status: 'verified' },
+      expect.objectContaining({ recordStatus: 'superseded', updatedBy: 'account:test', version: expect.anything() }),
+      { verification_status: 'verified', updated_by: 'account:test', version: expect.anything() },
     ]);
-    expect(state.inserted[0]).toMatchObject({ recordId: RECORD_ID, source: 'individual', recordStatus: 'active', issuerOrgId: 'org-1' });
+    expect(state.inserted[0]).toMatchObject({
+      recordId: RECORD_ID,
+      source: 'individual',
+      recordStatus: 'active',
+      issuerOrgId: 'org-1',
+      createdBy: 'account:test',
+      updatedBy: 'account:test',
+    });
   });
 
   it('stores the Idempotency-Key response in the attach transaction, and only on a new record', async () => {

@@ -82,6 +82,7 @@ describe('recordParticipantConsent', () => {
   it('returns zero when compliance is absent', async () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       userId: 'u1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
     expect(res).toEqual({ recorded: 0, promoted: false, blockedByLiveLimit: false });
@@ -92,6 +93,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const acceptedAt = new Date('2026-07-22T00:00:00.000Z');
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -111,6 +113,7 @@ describe('recordParticipantConsent', () => {
   it('skips value:false and unknown keys', async () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [
         { key: 'user_terms', value: false },
         { key: 'something_else', value: true },
@@ -125,6 +128,7 @@ describe('recordParticipantConsent', () => {
     resolveConsentVersion.mockResolvedValue(null);
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [{ key: 'user_terms', value: true }],
       userId: 'u1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -136,6 +140,7 @@ describe('recordParticipantConsent', () => {
     resolveConsentVersion.mockResolvedValue(null);
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [{ key: 'profile_creation', value: true }],
       userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -148,6 +153,7 @@ describe('recordParticipantConsent', () => {
   it('records profile_creation and promotes when prerequisites met and item present', async () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -157,7 +163,7 @@ describe('recordParticipantConsent', () => {
     });
     expect(res.recorded).toBe(3);
     expect(res.promoted).toBe(true);
-    expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'item-1');
+    expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'item-1', 'account:test');
     const profileRow = inserted.find((r) => r.consentCategory === 'profile_creation');
     expect(profileRow).toMatchObject({
       level: 'item', itemId: 'item-1', source: 'profile',
@@ -168,6 +174,7 @@ describe('recordParticipantConsent', () => {
   it('skips profile_creation when no item is present', async () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -185,6 +192,7 @@ describe('recordParticipantConsent', () => {
     hasAcceptedTermsAndPrivacy.mockResolvedValue(false);
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [{ key: 'profile_creation', value: true }],
       userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -198,19 +206,21 @@ describe('recordParticipantConsent', () => {
     hasAcceptedProfileConsent.mockResolvedValue(true);
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [{ key: 'profile_creation', value: true }],
       userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
     expect(res.recorded).toBe(0);
     expect(res.promoted).toBe(true);
     expect(inserted.find((r) => r.consentCategory === 'profile_creation')).toBeUndefined();
-    expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'item-1');
+    expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'item-1', 'account:test');
   });
 
   it('reports promoted:false when the item does not go live (e.g. minor gate)', async () => {
     promoteItemOnProfileConsent.mockResolvedValue({ promoted: false, blockedByLiveLimit: false });
     const { tx } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -238,6 +248,7 @@ describe('recordParticipantConsent', () => {
     };
     const { recordParticipantConsent } = await import('@/services/participant_consent');
     const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -253,9 +264,9 @@ describe('recordParticipantConsent', () => {
     promoteItemOnProfileConsent.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
     const tx = makeSelectTx([{ item_id: 'has-consent' }, { item_id: 'no-consent' }]);
     const { promoteEligibleDraftsForUser } = await import('@/services/participant_consent');
-    const { promoted } = await promoteEligibleDraftsForUser(tx as never, 'u1');
+    const { promoted } = await promoteEligibleDraftsForUser(tx as never, 'u1', 'account:test');
     expect(promoted).toHaveLength(1);
-    expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'has-consent');
+    expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'has-consent', 'account:test');
     expect(promoteItemOnProfileConsent).not.toHaveBeenCalledWith(tx, 'no-consent');
   });
 
@@ -275,7 +286,7 @@ describe('recordParticipantConsent', () => {
     ]);
     const { promoteEligibleDraftsForUser } = await import('@/services/participant_consent');
 
-    const { promoted } = await promoteEligibleDraftsForUser(tx as never, 'u1');
+    const { promoted } = await promoteEligibleDraftsForUser(tx as never, 'u1', 'account:test');
 
     // Only the item that actually flipped to live, with the columns publishItemEvent needs.
     expect(promoted).toEqual([
@@ -300,7 +311,7 @@ describe('recordParticipantConsent', () => {
     ]);
     const { promoteEligibleDraftsForUser } = await import('@/services/participant_consent');
 
-    const res = await promoteEligibleDraftsForUser(tx as never, 'u1');
+    const res = await promoteEligibleDraftsForUser(tx as never, 'u1', 'account:test');
 
     expect(tx.orderBy).toHaveBeenCalledTimes(1);
     expect(tx.orderBy.mock.calls[0]).toHaveLength(2); // created_at DESC, item_id DESC

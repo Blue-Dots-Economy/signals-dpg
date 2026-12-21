@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import z, {
   getActionInteraction,
   UpdateActionStatusBodySchema,
@@ -26,6 +26,7 @@ import {
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
 import { runBulk, BulkItemFailure } from '@/utils/bulk_runner';
+import { requestActor } from '@/utils/audit_actor';
 import { dispatchActionNotifications } from '@/notifications/notify_actions';
 import {
   guardianActionGate,
@@ -146,6 +147,7 @@ export const update_action_status_handler = async (
   reply: FastifyReply,
 ) => {
   const callerId = request.user.id;
+  const actor = requestActor(request);
 
   // Only a genuine batch (>1 row) within the bulk limit uses the one-OTP-per-
   // batch gate; an over-limit batch is left for runBulk to reject. If the
@@ -402,6 +404,8 @@ export const update_action_status_handler = async (
               update_count: nextUpdateCount,
               remarks: body.remarks ?? existingAction.remarks,
               updated_at: new Date(),
+              updated_by: actor,
+              version: sql`${item_actions.version} + 1`,
             })
             .where(
               and(

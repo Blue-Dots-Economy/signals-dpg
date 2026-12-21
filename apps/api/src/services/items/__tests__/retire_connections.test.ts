@@ -77,15 +77,16 @@ describe('cancelItemConnections', () => {
   it('cancels an open (created) action → first cancel status', async () => {
     const { tx, updates } = makeTx([action({ action_status: 'created' })]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(1);
     expect(updates[0].action_status).toBe('cancelled');
+    expect(updates[0]).toMatchObject({ updated_by: 'account:test', version: expect.anything() });
   });
 
   it('cancels an accepted action too (non-terminal)', async () => {
     const { tx, updates } = makeTx([action({ action_status: 'accepted' })]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(1);
     expect(updates[0].action_status).toBe('cancelled');
   });
@@ -96,7 +97,7 @@ describe('cancelItemConnections', () => {
       action({ action_id: 'c', action_status: 'cancelled' }),
     ]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(0);
     expect(updates).toHaveLength(0);
   });
@@ -105,7 +106,7 @@ describe('cancelItemConnections', () => {
     getNetworkConfigById.mockRejectedValue(new Error('no config'));
     const { tx, updates } = makeTx([action({ action_status: 'created' })]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(1);
     expect(updates[0].action_status).toBe('cancelled');
   });
@@ -120,7 +121,7 @@ describe('cancelItemConnections', () => {
     getNetworkConfigById.mockResolvedValue(untracked);
     const { tx, updates } = makeTx([action({ action_status: 'created' })]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(1);
     expect(updates[0].action_status).toBe('cancelled');
   });
@@ -128,7 +129,7 @@ describe('cancelItemConnections', () => {
   it('returns the counterparty (non-retired side) when the retired item is the source', async () => {
     const { tx } = makeTx([action({ action_status: 'created' })]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toEqual([
       {
         actionId: 'a-1',
@@ -152,7 +153,7 @@ describe('cancelItemConnections', () => {
       }),
     ]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(1);
     expect(n[0]).toMatchObject({ ownerUserId: 'owner-cp-9', itemId: 'item-9' });
   });
@@ -162,7 +163,7 @@ describe('cancelItemConnections', () => {
       action({ source_item_id: 'item-1', target_item_id: 'item-1' }),
     ]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     // Still cancelled, but no counterparty emitted.
     expect(updates[0].action_status).toBe('cancelled');
     expect(n).toHaveLength(0);
@@ -174,7 +175,7 @@ describe('cancelItemConnections', () => {
       action({ action_id: 'done', action_status: 'rejected' }),
     ]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' });
+    const n = await cancelItemConnections(tx as any, { item_id: 'item-1', item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' }, undefined, 'account:test');
     expect(n).toHaveLength(1);
     expect(n[0].actionId).toBe('open');
   });

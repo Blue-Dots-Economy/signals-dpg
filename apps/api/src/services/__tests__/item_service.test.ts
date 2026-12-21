@@ -604,6 +604,17 @@ describe('createItemInternal — custodian', () => {
     expect(rec.inserts[0].values.custodian_org_id).toBe('org_agg');
   });
 
+  it('records the acting caller as updated_by on create; version starts at the column default', async () => {
+    const { exec, queue, rec } = makeExec();
+    queue.push([{ n: 0 }]);
+    queue.push([ROW]);
+
+    await createItemInternal(exec, createParams({ actor: 'service:aggregator-dpg' }));
+
+    expect(rec.inserts[0].values.updated_by).toBe('service:aggregator-dpg');
+    expect(rec.inserts[0].values).not.toHaveProperty('version');
+  });
+
   it("without one, inherits the newest same-domain profile's custodian, else the domain default", async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]);
@@ -951,8 +962,8 @@ describe('promoteItemOnProfileConsent', () => {
     queue.push([draftItem]);
     queue.push([{ item_id: 'i1' }]); // the draft-only UPDATE flipped it
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({ promoted: true, blockedByLiveLimit: false });
-    expect(rec.updates[0].set).toMatchObject({ lifecycle_status: 'live' });
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({ promoted: true, blockedByLiveLimit: false });
+    expect(rec.updates[0].set).toMatchObject({ lifecycle_status: 'live', updated_by: 'account:test', version: expect.anything() });
     expect(classify_item).toHaveBeenCalledWith(
       expect.objectContaining({ current_status: 'draft', consent_accepted: true }),
     );
@@ -960,7 +971,7 @@ describe('promoteItemOnProfileConsent', () => {
 
   it('returns false when the item does not exist', async () => {
     const { exec, rec } = makeExec();
-    await expect(promoteItemOnProfileConsent(exec, 'missing')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
+    await expect(promoteItemOnProfileConsent(exec, 'missing', 'account:test')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
     expect(rec.updates).toHaveLength(0);
   });
 
@@ -968,7 +979,7 @@ describe('promoteItemOnProfileConsent', () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ ...draftItem, lifecycle_status: 'paused' }]);
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
     expect(rec.updates).toHaveLength(0);
     expect(classify_item).not.toHaveBeenCalled();
   });
@@ -978,7 +989,7 @@ describe('promoteItemOnProfileConsent', () => {
     const { exec, queue, rec } = makeExec();
     queue.push([draftItem]);
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
     expect(rec.updates).toHaveLength(0);
   });
 
@@ -987,7 +998,7 @@ describe('promoteItemOnProfileConsent', () => {
     const { exec, queue } = makeExec();
     queue.push([{ ...draftItem, item_private_state: 'enc:{"phone":"999"}' }]);
 
-    await promoteItemOnProfileConsent(exec, 'i1');
+    await promoteItemOnProfileConsent(exec, 'i1', 'account:test');
 
     expect(decryptPiiBlob).toHaveBeenCalledWith('enc:{"phone":"999"}', 'pii-key');
     expect(classify_item).toHaveBeenCalledWith(
@@ -1007,7 +1018,7 @@ describe('promoteItemOnProfileConsent', () => {
     queue.push([{ age: 15 }]);
     queue.push([]); // no guardian consent row
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
     expect(rec.updates).toHaveLength(0);
     expect(classify_item).toHaveBeenCalledWith(
       expect.objectContaining({ consent_accepted: false }),
@@ -1025,7 +1036,7 @@ describe('promoteItemOnProfileConsent — live limit', () => {
     queue.push([{ n: 2 }]); // live count now full: the other request took the slot
     queue.push([{ lifecycle_status: 'live' }]); // ...with this very item
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({
       promoted: false,
       blockedByLiveLimit: false,
     });
@@ -1039,7 +1050,7 @@ describe('promoteItemOnProfileConsent — live limit', () => {
     queue.push([draftItem]);
     queue.push([]); // the UPDATE matched nothing: the row is no longer a draft
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({
       promoted: false,
       blockedByLiveLimit: false,
     });
@@ -1054,7 +1065,7 @@ describe('promoteItemOnProfileConsent — live limit', () => {
     const { exec, queue, rec } = makeExec();
     queue.push([draftItem]);
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).rejects.toThrow('config down');
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).rejects.toThrow('config down');
     expect(classify_item).not.toHaveBeenCalled();
     expect(rec.updates).toHaveLength(0);
   });
@@ -1069,7 +1080,7 @@ describe('promoteItemOnProfileConsent — live limit', () => {
     queue.push([{ n: 1 }]); // live count: limit reached
     queue.push([{ lifecycle_status: 'draft' }]); // status re-read under the lock
 
-    await expect(promoteItemOnProfileConsent(exec, 'i1')).resolves.toEqual({
+    await expect(promoteItemOnProfileConsent(exec, 'i1', 'account:test')).resolves.toEqual({
       promoted: false,
       blockedByLiveLimit: true,
     });
@@ -1091,6 +1102,7 @@ describe('upsertGuardianProfileConsentAndPromote', () => {
     queue.push([{ item_id: 'i1' }]); // the draft-only UPDATE flipped it
 
     const promoted = await upsertGuardianProfileConsentAndPromote(exec, {
+      actor: 'account:test',
       userId: 'u1',
       itemId: 'i1',
       network: 'blue_dot',
@@ -1109,6 +1121,7 @@ describe('upsertGuardianProfileConsentAndPromote', () => {
 
     await expect(
       upsertGuardianProfileConsentAndPromote(exec, {
+        actor: 'account:test',
         userId: 'u1',
         itemId: 'gone',
         network: 'blue_dot',
@@ -1140,7 +1153,7 @@ describe('updateItemInternal — ownership scoping', () => {
     const { exec, queue, rec } = makeExec();
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, {});
+    await updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' });
 
     expect(rec.updates[0].where).toEqual({
       op: 'and',
@@ -1155,18 +1168,19 @@ describe('updateItemInternal — ownership scoping', () => {
     const { exec, queue, rec } = makeExec();
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'admin', true, {});
+    await updateItemInternal(exec, 'i1', 'admin', true, {}, { actor: 'account:test' });
 
     expect(rec.updates[0].where).toEqual({ op: 'eq', col: 'items.item_id', val: 'i1' });
   });
 
-  it('only bumps updated_at when neither state nor locations are supplied', async () => {
+  it('only touches the row metadata when neither state nor locations are supplied', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([updatedRow]);
 
-    const res = await updateItemInternal(exec, 'i1', 'u1', false, {});
+    const res = await updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' });
 
-    expect(Object.keys(rec.updates[0].set)).toEqual(['updated_at']);
+    expect(Object.keys(rec.updates[0].set)).toEqual(['updated_at', 'updated_by', 'version']);
+    expect(rec.updates[0].set.updated_by).toBe('account:test');
     expect(rec.selectWheres).toHaveLength(0); // no pre-read needed
     expect(res.row).toEqual(updatedRow);
   });
@@ -1174,7 +1188,7 @@ describe('updateItemInternal — ownership scoping', () => {
   it('404 ITEM_NOT_FOUND_OR_FORBIDDEN when the update returns no row', async () => {
     const { exec } = makeExec();
 
-    await expect(updateItemInternal(exec, 'i1', 'u1', false, {})).rejects.toMatchObject({
+    await expect(updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' })).rejects.toMatchObject({
       statusCode: 404,
       errorCode: 'ITEM_NOT_FOUND_OR_FORBIDDEN',
     });
@@ -1184,7 +1198,7 @@ describe('updateItemInternal — ownership scoping', () => {
     const { exec } = makeExec();
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({ statusCode: 404, errorCode: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
   });
 });
@@ -1201,7 +1215,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ lifecycle_status: 'draft' }]); // status re-read under the lock
     queue.push([updatedRow]);
 
-    const res = await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } });
+    const res = await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }, { actor: 'account:test' });
 
     expect(res.blockedByLiveLimit).toBe(true);
     expect(classify_item).toHaveBeenCalledWith(
@@ -1217,7 +1231,7 @@ describe('updateItemInternal — state edits', () => {
 
     const res = await updateItemInternal(exec, 'i1', 'u1', false, {
       item_state: { ...existingItem.item_state },
-    });
+    }, { actor: 'account:test' });
 
     expect(res.changed).toBe(false);
   });
@@ -1230,7 +1244,7 @@ describe('updateItemInternal — state edits', () => {
 
     const res = await updateItemInternal(exec, 'i1', 'u1', false, {
       item_state: { ...existingItem.item_state },
-    });
+    }, { actor: 'account:test' });
 
     expect(res.changed).toBe(true);
   });
@@ -1241,7 +1255,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    const res = await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Zed' } });
+    const res = await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Zed' } }, { actor: 'account:test' });
 
     expect(res.changed).toBe(true);
   });
@@ -1256,7 +1270,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ lifecycle_status: 'retired' }]); // retired by a concurrent request
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({ statusCode: 409, errorCode: 'ITEM_CHANGED' });
     expect(rec.updates).toHaveLength(0);
   });
@@ -1268,7 +1282,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([]); // the guarded UPDATE matched nothing: paused or retired meanwhile
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({ statusCode: 409, errorCode: 'ITEM_CHANGED' });
     expect(JSON.stringify(rec.updates[0].where)).toContain('items.lifecycle_status');
   });
@@ -1282,7 +1296,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ ...existingItem, lifecycle_status: 'live' }]);
     queue.push([updatedRow]);
 
-    const res = await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } });
+    const res = await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }, { actor: 'account:test' });
 
     expect(res.blockedByLiveLimit).toBe(false);
     expect(rec.executes).toHaveLength(0); // no advisory lock taken
@@ -1296,7 +1310,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ ...existingItem, lifecycle_status: 'retired' }]);
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'B' } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({ statusCode: 409, errorCode: 'ITEM_RETIRED' });
     expect(encryptPiiBlob).not.toHaveBeenCalled();
   });
@@ -1306,7 +1320,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ ...existingItem, item_private_state: 'enc:{"phone":"111"}' }]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } }, { actor: 'account:test' });
 
     expect(decryptPiiBlob).toHaveBeenCalledWith('enc:{"phone":"111"}', 'pii-key');
     expect(validateAgainstJsonSchema).toHaveBeenCalledWith(
@@ -1327,7 +1341,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { ncsJobId: 'x' } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { ncsJobId: 'x' } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({
       statusCode: 400,
       errorCode: 'INVALID_ITEM_STATE',
@@ -1344,7 +1358,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 7 } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 7 } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({
       statusCode: 400,
       errorCode: 'INVALID_ITEM_STATE',
@@ -1357,7 +1371,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ ...existingItem, lifecycle_status: 'live' }]);
 
     await expect(
-      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: '' } }),
+      updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: '' } }, { actor: 'account:test' }),
     ).rejects.toMatchObject({
       statusCode: 409,
       errorCode: 'REQUIRED_FIELD_LOCKED_WHILE_LIVE',
@@ -1369,7 +1383,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: '' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: '' } }, { actor: 'account:test' });
 
     expect(rec.updates).toHaveLength(1);
   });
@@ -1384,7 +1398,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.item_state).toEqual({ name: 'Bee', phone: '***' });
     expect(rec.updates[0].set.item_private_state).toBe('enc:{"phone":"222"}');
@@ -1395,7 +1409,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.item_private_state).toBe('');
   });
@@ -1407,7 +1421,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.lifecycle_status).toBe('live');
     expect(classify_item).toHaveBeenCalledWith(
@@ -1428,7 +1442,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([]); // no guardian row
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.lifecycle_status).toBe('draft');
     expect(classify_item).toHaveBeenCalledWith(
@@ -1448,7 +1462,7 @@ describe('updateItemInternal — state edits', () => {
     queue.push([{ ...existingItem, lifecycle_status: 'live' }]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { name: 'Bee' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.lifecycle_status).toBe('live');
     expect(classify_item).toHaveBeenCalledWith(
@@ -1470,7 +1484,7 @@ describe('updateItemInternal — location precedence', () => {
 
     const err = await updateItemInternal(exec, 'i1', 'u1', false, {
       item_locations: [{ lat: 23.81, lng: 90.41 }],
-    }).catch((e: unknown) => e);
+    }, { actor: 'account:test' }).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(ItemServiceError);
     expect(err).toMatchObject({
@@ -1487,7 +1501,7 @@ describe('updateItemInternal — location precedence', () => {
     queue.push([{ ...existingItem, item_locations: stored }]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_locations: stored });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_locations: stored }, { actor: 'account:test' });
 
     expect(findLocationOutsideCountry).not.toHaveBeenCalled();
   });
@@ -1500,7 +1514,7 @@ describe('updateItemInternal — location precedence', () => {
 
     await updateItemInternal(exec, 'i1', 'u1', false, {
       item_locations: [{ lat: 12.9, lng: 77.6 }],
-    });
+    }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.item_locations).toEqual([{ lat: 12.901, lng: 77.6 }]);
   });
@@ -1514,7 +1528,7 @@ describe('updateItemInternal — location precedence', () => {
 
     await updateItemInternal(exec, 'i1', 'u1', false, {
       item_locations: [{ lat: 12.901, lng: 77.6 }],
-    });
+    }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.item_locations).toBe(stored);
     expect(jitterCoordinate).not.toHaveBeenCalled();
@@ -1525,7 +1539,7 @@ describe('updateItemInternal — location precedence', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_locations: [] });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_locations: [] }, { actor: 'account:test' });
 
     expect(rec.updates[0].set).not.toHaveProperty('item_locations');
   });
@@ -1537,7 +1551,7 @@ describe('updateItemInternal — location precedence', () => {
     queue.push([{ ...existingItem, item_locations: [{ lat: 1, lng: 2 }] }]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { address: '' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { address: '' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.item_locations).toEqual([]);
     expect(geocodeLocationsFromState).not.toHaveBeenCalled();
@@ -1550,7 +1564,7 @@ describe('updateItemInternal — location precedence', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { address: 'MG Road' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { address: 'MG Road' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set.item_locations).toEqual([{ lat: 13, lng: 78, label: 'BLR' }]);
   });
@@ -1562,7 +1576,7 @@ describe('updateItemInternal — location precedence', () => {
     queue.push([{ ...existingItem, item_locations: [{ lat: 1, lng: 2 }] }]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { address: 'MG Road' } });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_state: { address: 'MG Road' } }, { actor: 'account:test' });
 
     expect(rec.updates[0].set).not.toHaveProperty('item_locations');
   });
@@ -1573,7 +1587,7 @@ describe('updateItemInternal — location precedence', () => {
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
-    await updateItemInternal(exec, 'i1', 'u1', false, { item_locations: [] });
+    await updateItemInternal(exec, 'i1', 'u1', false, { item_locations: [] }, { actor: 'account:test' });
 
     expect(geocodeLocationsFromState).not.toHaveBeenCalled();
     expect(primaryAddressChanged).not.toHaveBeenCalled();

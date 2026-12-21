@@ -4,7 +4,7 @@ import type {
   FastifyRequest,
 } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureItemPartition, items } from '@dpg/database';
 import { create_profile_item } from '@/lib/profile_item';
@@ -672,6 +672,7 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
         brand: null,
         channel: body.channel,
         acceptedAt: now,
+        actor: requestActor(request),
       });
       consent_recorded = consent.recorded;
     },
@@ -728,11 +729,12 @@ async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: Exis
             brand: null,
             channel: body.channel,
             acceptedAt: new Date(),
+            actor: requestActor(request),
           });
           consent_recorded = consent.recorded;
         }
         if (body.age != null) {
-          const sweep = await promoteEligibleDraftsForUser(tx, existing.id);
+          const sweep = await promoteEligibleDraftsForUser(tx, existing.id, requestActor(request));
           promotedDrafts = sweep.promoted;
           // No profile named: say so only when this age could have unblocked a
           // draft (none on file, or a minor's), not for drafts the limit was
@@ -855,7 +857,7 @@ async function handleUpdateItem(
       if (body.source_id) {
         await tx
           .update(items)
-          .set({ source_id: body.source_id })
+          .set({ source_id: body.source_id, updated_by: requestActor(request), version: sql`${items.version} + 1` })
           .where(
             and(
               eq(items.item_network, namedItem.item_network),
@@ -873,6 +875,7 @@ async function handleUpdateItem(
         brand: null,
         channel: body.channel,
         acceptedAt: new Date(),
+        actor: requestActor(request),
       });
       consent_recorded = consent.recorded;
       // A consent-only activation sends no fields, and recordParticipantConsent
@@ -882,7 +885,7 @@ async function handleUpdateItem(
       itemPromoted = consent.promoted;
       blockedByLiveLimit ||= consent.blockedByLiveLimit;
       if (body.age != null) {
-        const sweep = await promoteEligibleDraftsForUser(tx, existing.id);
+        const sweep = await promoteEligibleDraftsForUser(tx, existing.id, requestActor(request));
         promotedDrafts = sweep.promoted;
         // The message names this profile, so only its own outcome counts.
         blockedByLiveLimit ||= sweep.blockedItemIds.includes(item_id);
@@ -962,13 +965,14 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         brand: null,
         channel: body.channel,
         acceptedAt: new Date(),
+        actor: requestActor(request),
       });
       consent_recorded = consent.recorded;
       blockedByLiveLimit ||= consent.blockedByLiveLimit;
       // A newly-known age can also unblock the user's other consented drafts
       // (age is user-level) — sweep them, mirroring the update_item branch.
       if (body.age != null) {
-        const sweep = await promoteEligibleDraftsForUser(tx, existing.id);
+        const sweep = await promoteEligibleDraftsForUser(tx, existing.id, requestActor(request));
         promotedDrafts = sweep.promoted;
         // The message names the inserted profile, so only its own outcome counts.
         blockedByLiveLimit ||= sweep.blockedItemIds.includes(item_id);
@@ -1059,6 +1063,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         brand: null,
         channel: body.channel,
         acceptedAt: now,
+        actor: requestActor(request),
       });
       consent_recorded = consent.recorded;
     },

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import z from '@dpg/schemas';
 import { attachVerification } from '@/services/verification/attach';
+import { requestActor } from '@/utils/audit_actor';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
@@ -61,6 +62,7 @@ async function attachHandler(request: AttachRequest, reply: FastifyReply, idemSc
   }
   const body = request.body;
   const outcome = await attachVerification({
+    actor: requestActor(request),
     actingOrgId: acting.org_id,
     itemId: body.item_id,
     source: body.source,

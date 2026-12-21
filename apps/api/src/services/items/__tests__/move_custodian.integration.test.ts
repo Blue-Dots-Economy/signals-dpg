@@ -71,7 +71,7 @@ const keyOf = (item_id: string) => ({
 
 const custodianOf = async (itemId: string) => {
   const [row] = await db
-    .select({ custodian: items.custodian_org_id, updated_at: items.updated_at })
+    .select({ custodian: items.custodian_org_id, updated_at: items.updated_at, updated_by: items.updated_by, version: items.version })
     .from(items)
     .where(eq(items.item_id, itemId));
   return row;
@@ -120,11 +120,12 @@ describeIf('move profile custodian (integration)', () => {
     expect(await metricItemsOf(orgA)).toEqual([kept, moved].sort());
     const before = await custodianOf(moved);
 
-    const outcome = await moveCustodian({ ...keyOf(moved), to_org_id: orgB });
+    const outcome = await moveCustodian({ ...keyOf(moved), to_org_id: orgB }, 'account:test');
 
     expect(outcome).toEqual({ kind: 'moved', from_org_id: orgA, to_org_id: orgB });
     const after = await custodianOf(moved);
     expect(after?.custodian).toBe(orgB);
+    expect(after).toMatchObject({ updated_by: 'account:test', version: (before?.version ?? 0) + 1 });
     expect(after && before && after.updated_at.getTime() >= before.updated_at.getTime()).toBe(true);
     expect((await custodianOf(kept))?.custodian).toBe(orgA);
     // The old org's dashboard/export rows lose the profile at once; the other stays.
@@ -133,7 +134,7 @@ describeIf('move profile custodian (integration)', () => {
   });
 
   it('old org staleness recompute never brings the moved profile back; the new org recomputes and counts it', async () => {
-    await moveCustodian({ ...keyOf(moved), to_org_id: orgB });
+    await moveCustodian({ ...keyOf(moved), to_org_id: orgB }, 'account:test');
 
     await check_and_refresh_if_stale(orgA, primary.domain, true);
     expect(await metricItemsOf(orgA)).toEqual([kept]);
@@ -145,7 +146,7 @@ describeIf('move profile custodian (integration)', () => {
 
   it('the new org counts a moved profile that had no metrics row yet', async () => {
     const fresh = await insertProfile(owner, orgA);
-    await moveCustodian({ ...keyOf(fresh), to_org_id: orgB });
+    await moveCustodian({ ...keyOf(fresh), to_org_id: orgB }, 'account:test');
 
     await check_and_refresh_if_stale(orgB, primary.domain);
     expect(await metricItemsOf(orgB)).toEqual([fresh]);
@@ -153,7 +154,7 @@ describeIf('move profile custodian (integration)', () => {
 
   it('moving to the current custodian is a no-op', async () => {
     const before = await custodianOf(moved);
-    expect(await moveCustodian({ ...keyOf(moved), to_org_id: orgA })).toEqual({ kind: 'unchanged', from_org_id: orgA });
+    expect(await moveCustodian({ ...keyOf(moved), to_org_id: orgA }, 'account:test')).toEqual({ kind: 'unchanged', from_org_id: orgA });
     expect(await custodianOf(moved)).toEqual(before);
   });
 
@@ -161,10 +162,10 @@ describeIf('move profile custodian (integration)', () => {
     const nsOrg = await seedOrg('network_service');
     const retired = await insertProfile(owner, orgA, 'retired');
 
-    expect(await moveCustodian({ ...keyOf(moved), to_org_id: `org_${randomUUID()}` })).toEqual({ kind: 'unknown_org' });
-    expect(await moveCustodian({ ...keyOf(moved), to_org_id: nsOrg })).toEqual({ kind: 'unknown_org' });
-    expect(await moveCustodian({ ...keyOf(retired), to_org_id: orgB })).toEqual({ kind: 'retired' });
-    expect(await moveCustodian({ ...keyOf(randomUUID()), to_org_id: orgB })).toEqual({ kind: 'not_found' });
+    expect(await moveCustodian({ ...keyOf(moved), to_org_id: `org_${randomUUID()}` }, 'account:test')).toEqual({ kind: 'unknown_org' });
+    expect(await moveCustodian({ ...keyOf(moved), to_org_id: nsOrg }, 'account:test')).toEqual({ kind: 'unknown_org' });
+    expect(await moveCustodian({ ...keyOf(retired), to_org_id: orgB }, 'account:test')).toEqual({ kind: 'retired' });
+    expect(await moveCustodian({ ...keyOf(randomUUID()), to_org_id: orgB }, 'account:test')).toEqual({ kind: 'not_found' });
 
     expect((await custodianOf(moved))?.custodian).toBe(orgA);
     expect((await custodianOf(retired))?.custodian).toBe(orgA);
@@ -173,7 +174,7 @@ describeIf('move profile custodian (integration)', () => {
   });
 
   it('acting-on-behalf and participant reads follow the profile, per profile', async () => {
-    await moveCustodian({ ...keyOf(moved), to_org_id: orgB });
+    await moveCustodian({ ...keyOf(moved), to_org_id: orgB }, 'account:test');
 
     expect(await lookup_target_for_acting(owner, keyOf(moved))).toEqual({ custodianOrgId: orgB });
     expect(await lookup_target_for_acting(owner, keyOf(kept))).toEqual({ custodianOrgId: orgA });
@@ -222,7 +223,7 @@ describeIf('move profile custodian (integration)', () => {
     const recomputeA = holdCustodyLock([orgA], async () => {});
     await recomputeA.acquired;
 
-    const move = moveCustodian({ ...keyOf(moved), to_org_id: orgB });
+    const move = moveCustodian({ ...keyOf(moved), to_org_id: orgB }, 'account:test');
     expect(await pendingAfter(move, 300)).toBe(true);
 
     recomputeA.release();
@@ -252,9 +253,9 @@ describeIf('move profile custodian (integration)', () => {
 
   it('concurrent moves and recomputes of both orgs never deadlock and end consistent', async () => {
     await Promise.all([
-      moveCustodian({ ...keyOf(moved), to_org_id: orgB }),
+      moveCustodian({ ...keyOf(moved), to_org_id: orgB }, 'account:test'),
       recompute_aggregator_domain_metrics(orgA, primary.domain),
-      moveCustodian({ ...keyOf(kept), to_org_id: orgB }),
+      moveCustodian({ ...keyOf(kept), to_org_id: orgB }, 'account:test'),
       recompute_aggregator_domain_metrics(orgB, primary.domain),
     ]);
     await recompute_aggregator_domain_metrics(orgB, primary.domain);

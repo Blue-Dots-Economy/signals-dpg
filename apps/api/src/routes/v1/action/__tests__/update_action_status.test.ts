@@ -316,7 +316,11 @@ describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
     expect(dbState.updates).toHaveLength(1);
-    expect(dbState.updates[0]).toMatchObject({ action_status: 'shortlisted' });
+    expect(dbState.updates[0]).toMatchObject({
+      action_status: 'shortlisted',
+      updated_by: 'account:usr_agg_owned',
+      version: expect.anything(),
+    });
   });
 
   it('UPDATE does NOT write performed_by_org_id or performed_by_service_user_id', async () => {

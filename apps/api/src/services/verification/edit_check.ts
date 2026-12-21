@@ -18,7 +18,12 @@ export type EditCheckResult = 'none' | 'invalidated' | 'flagged';
  * `x-show-if`, or an optional field that is now empty, just loses its tick and is never
  * flagged.
  */
-export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state: Record<string, unknown>): Promise<EditCheckResult> {
+export async function applyVerificationEditCheck(
+  tx: DbOrTx,
+  key: ItemKey,
+  state: Record<string, unknown>,
+  actor: string,
+): Promise<EditCheckResult> {
   const hashKey = verificationConfig.hash_key;
   if (!hashKey) return 'none';
   const [active] = await tx
@@ -45,11 +50,18 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
   if (changedRequired.length > 0) {
     await tx
       .update(item_verification)
-      .set({ recordStatus: 'invalid', statusReason: 'edited', changedFields: [...changedRequired].sort(compareCodeUnits), updatedAt: new Date() })
+      .set({
+        recordStatus: 'invalid',
+        statusReason: 'edited',
+        changedFields: [...changedRequired].sort(compareCodeUnits),
+        updatedAt: new Date(),
+        updatedBy: actor,
+        version: sql`${item_verification.version} + 1`,
+      })
       .where(eq(item_verification.recordId, active.recordId));
     await tx
       .update(items)
-      .set({ verification_status: 'pending' })
+      .set({ verification_status: 'pending', updated_by: actor, version: sql`${items.version} + 1` })
       .where(itemKeyMatch(key));
     return 'invalidated';
   }
@@ -58,7 +70,7 @@ export async function applyVerificationEditCheck(tx: DbOrTx, key: ItemKey, state
   if (next.length === previous.length && next.every((field, i) => field === previous[i])) return 'none';
   await tx
     .update(item_verification)
-    .set({ fieldsToCheckAgain: next, updatedAt: sql`now()` })
+    .set({ fieldsToCheckAgain: next, updatedAt: sql`now()`, updatedBy: actor, version: sql`${item_verification.version} + 1` })
     .where(eq(item_verification.recordId, active.recordId));
   return 'flagged';
 }
@@ -97,9 +109,20 @@ export async function assertHashKeyCoversActiveRecords(): Promise<void> {
 }
 
 /** Marks a profile's active record invalid for a reason other than an edit (retire or delete). */
-export async function invalidateActiveVerification(tx: DbOrTx, itemId: string, reason: 'retired' | 'deleted'): Promise<void> {
+export async function invalidateActiveVerification(
+  tx: DbOrTx,
+  itemId: string,
+  reason: 'retired' | 'deleted',
+  actor: string,
+): Promise<void> {
   await tx
     .update(item_verification)
-    .set({ recordStatus: 'invalid', statusReason: reason, updatedAt: new Date() })
+    .set({
+      recordStatus: 'invalid',
+      statusReason: reason,
+      updatedAt: new Date(),
+      updatedBy: actor,
+      version: sql`${item_verification.version} + 1`,
+    })
     .where(and(eq(item_verification.itemId, itemId), eq(item_verification.recordStatus, 'active')));
 }

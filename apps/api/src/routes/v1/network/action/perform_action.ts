@@ -6,7 +6,7 @@ import z, {
 } from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import {
   ensureActionEventPartition,
@@ -123,6 +123,9 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
   });
 };
 
+/** `updated_by` of the background write that stores the match score; no person makes it. */
+const MATCH_SCORE_ACTOR = 'service:signals-dpg-match-score';
+
 export const perform_network_action_handler = async (
   request: PerformNetworkActionRequest,
   reply: FastifyReply
@@ -136,6 +139,9 @@ export const perform_network_action_handler = async (
       message: 'source_item_owner and performed_by_service_user_id must be account ids (uuid)',
     });
   }
+  // The peer-signed body is the verified identity here: the acting org's
+  // service account when an org acted, else the participant.
+  const actor = `account:${body.performed_by_service_user_id ?? body.source_item_owner}`;
 
   if (
     !isServedDomainBinding(
@@ -331,6 +337,8 @@ export const perform_network_action_handler = async (
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
+          created_by: actor,
+          updated_by: actor,
         })
         .returning({
           action_id: item_actions.action_id,
@@ -470,7 +478,7 @@ export const perform_network_action_handler = async (
       if (score === null) return;
       await db
         .update(item_actions)
-        .set({ match_score: score })
+        .set({ match_score: score, updated_by: MATCH_SCORE_ACTOR, version: sql`${item_actions.version} + 1` })
         .where(
           and(
             eq(item_actions.partition_network, body.target_item.item_network),
