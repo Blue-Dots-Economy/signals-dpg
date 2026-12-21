@@ -33,11 +33,9 @@ import {
   setPendingConsent,
 } from '@/lib/pending-consent';
 import { setPendingSignupExtras } from '@/lib/pending-signup-extras';
-import { isMinorFromAge } from '@/lib/guardian-consent';
-import {
-  SignupGuardianFlow,
-  type SignupIdentifier,
-} from '@/components/consent/u18/signup-guardian-flow';
+import { birthYearFromAge, isMinorFromAge } from '@/lib/guardian-consent';
+import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
+import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
 import { getServedScope } from '@/lib/served-binding';
 import type { DotNetworkDomain } from '@/engine/types';
@@ -55,13 +53,6 @@ function hasEmailShape(value: string): boolean {
   const rest = value.slice(at + 1);
   const dot = rest.indexOf('.', 1);
   return dot !== -1 && dot < rest.length - 1;
-}
-
-/** Re-narrows to the discriminated pair the guardian flow's props take. */
-function toSignupIdentifier(identifier: AuthIdentifier): SignupIdentifier {
-  return (identifier.email
-    ? { email: identifier.email }
-    : { phoneNumber: identifier.phoneNumber }) as SignupIdentifier;
 }
 
 /** Sign-up fields the API can reject, each flagged when it did. */
@@ -196,17 +187,11 @@ export function KeycloakLoginPanel() {
    */
   const [age, setAge] = useState<number | undefined>(undefined);
   /**
-   * Set only for a new minor signing up into a guardian-gated domain. The
-   * guardian is captured before the account exists, parked against the signup
-   * identifier, and written onto the user row at first login
-   * (`materializeSignupGuardian`). A minor skips the ordinary terms/privacy
-   * gate; the guardian flow records their consent as guardian-sourced.
+   * Someone aged 18 or under picked their birth year on a guardian-gated
+   * domain. They cannot hold an account, so no account is created; the notice
+   * asks a parent or guardian to sign in instead.
    */
-  const [guardianGate, setGuardianGate] = useState<{
-    identifier: AuthIdentifier;
-    domain: string;
-    age: number;
-  } | null>(null);
+  const [minorNotice, setMinorNotice] = useState(false);
   // Set when terms/privacy need accepting before the account is created.
   const [consentGate, setConsentGate] = useState<
     (OutstandingConsent & { identifier: AuthIdentifier }) | null
@@ -268,8 +253,8 @@ export function KeycloakLoginPanel() {
   }, [domainOptions, domain]);
 
   /**
-   * Whether the chosen domain routes minors through the guardian flow; only
-   * then is a birth year asked for. Resolves to false while the network config
+   * Whether the chosen domain is guardian-gated; only then is a birth year
+   * asked for. Resolves to false while the network config
    * is loading, which just hides the field. `handleSignup` re-reads the flag
    * from the resolved domain entry before deciding the U18 gate.
    */
@@ -380,10 +365,8 @@ export function KeycloakLoginPanel() {
     const selectedDomainMeta = resolveSelectedDomain();
     if (!selectedDomainMeta) return;
 
-    // Normalise once and use it everywhere: the pre-auth guardian capture is
-    // keyed on a hash of the identifier and the server only trims it, so a
-    // non-E.164 phone here would not match the Keycloak token at first login and
-    // the guardian record would be silently dropped.
+    // Normalise once and use it everywhere: the server only trims it, so a
+    // non-E.164 phone here would not match the Keycloak token at first login.
     const identifier: AuthIdentifier =
       signupChannel === 'phone' ? { phoneNumber } : { email: email.trim() };
 
@@ -399,11 +382,13 @@ export function KeycloakLoginPanel() {
       return;
     }
 
-    // A minor in a gated domain needs a guardian captured and OTP-verified
-    // before the account exists. The server re-checks (`services/minor.ts`)
-    // and rejects an adult with NOT_A_MINOR.
+    // Someone aged 18 or under cannot hold an account: a parent or guardian
+    // signs in and creates the profile. The year is kept on this device so the
+    // profile form opens on "my child" with it filled in. The server refuses
+    // such an account anyway (`MINOR_ACCOUNT`).
     if (domainIsGated && age !== undefined && isMinorFromAge(age)) {
-      setGuardianGate({ identifier, domain, age });
+      setPendingChildBirthYear(birthYearFromAge(age));
+      setMinorNotice(true);
       return;
     }
 
@@ -447,8 +432,8 @@ export function KeycloakLoginPanel() {
         source: 'signup',
         accepted: consentStatus.statuses,
         // No variant: `status-by-identifier` is unauthenticated and does not
-        // report one, so this is always the adult set. A minor gets the U18
-        // documents post-auth from the guardian flow.
+        // report one, so this is always the adult set. A minor never reaches
+        // it: they are asked to hand over to a parent or guardian.
       });
       if (!outstanding) return false;
 
@@ -481,19 +466,6 @@ export function KeycloakLoginPanel() {
     setConsentGate(null);
     setIsSigningUp(true);
     await createAccountAndSignIn(identifier, consentAttempt ?? undefined);
-  };
-
-  /**
-   * Guardian captured and verified. The guardian flow already recorded
-   * terms/privacy as guardian-sourced, so the ordinary consent gate must not
-   * run.
-   */
-  const handleGuardianComplete = async () => {
-    if (!guardianGate) return;
-    const { identifier } = guardianGate;
-    setGuardianGate(null);
-    setIsSigningUp(true);
-    await createAccountAndSignIn(identifier);
   };
 
   const createAccountAndSignIn = async (identifier: AuthIdentifier, consentAttempt?: string) => {
@@ -759,15 +731,11 @@ export function KeycloakLoginPanel() {
         </Alert>
       )}
 
-      {guardianGate ? (
-        <SignupGuardianFlow
-          network={themeId}
-          domain={guardianGate.domain}
-          brand={brand !== 'standard' ? brand : null}
-          identifier={toSignupIdentifier(guardianGate.identifier)}
-          age={guardianGate.age}
-          onComplete={() => {
-            void handleGuardianComplete();
+      {minorNotice ? (
+        <MinorAccountNotice
+          onRestart={() => {
+            setMinorNotice(false);
+            setMode('choose');
           }}
         />
       ) : (

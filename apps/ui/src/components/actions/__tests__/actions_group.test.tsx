@@ -1041,7 +1041,7 @@ describe('ActionStatusUpdater', () => {
     // No generic error toast for a minor — the challenge replaces it.
     expect(mocks.toast.error).not.toHaveBeenCalled();
     expect(
-      await screen.findByText(/guardian's confirmation via otp/i),
+      await screen.findByText(/enter the code to confirm for your child/i),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Submit' })).not.toBeInTheDocument(),
@@ -1063,7 +1063,7 @@ describe('ActionStatusUpdater', () => {
       expect(mocks.toast.success).toHaveBeenCalledWith('Request accepted', expect.anything()),
     );
     await waitFor(() =>
-      expect(screen.queryByText(/guardian's confirmation via otp/i)).not.toBeInTheDocument(),
+      expect(screen.queryByText(/enter the code to confirm for your child/i)).not.toBeInTheDocument(),
     );
   });
 
@@ -1322,7 +1322,7 @@ describe('BulkStatusDialog', () => {
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
-    expect(await screen.findByText(/guardian's confirmation via otp/i)).toBeInTheDocument();
+    expect(await screen.findByText(/enter the code to confirm for your child/i)).toBeInTheDocument();
     // The raw per-row failure is never surfaced as a partial-success warning.
     expect(mocks.toast.warning).not.toHaveBeenCalled();
 
@@ -1348,7 +1348,7 @@ describe('BulkStatusDialog', () => {
     await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Updated 2 requests'));
     expect(onSettled).toHaveBeenCalledWith(2, 2, []);
     await waitFor(() =>
-      expect(screen.queryByText(/guardian's confirmation via otp/i)).not.toBeInTheDocument(),
+      expect(screen.queryByText(/enter the code to confirm for your child/i)).not.toBeInTheDocument(),
     );
   });
 
@@ -1370,7 +1370,7 @@ describe('BulkStatusDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
     expect(await screen.findByText(/one request at a time/i)).toBeInTheDocument();
-    expect(screen.queryByText(/guardian's confirmation via otp/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/enter the code to confirm for your child/i)).not.toBeInTheDocument();
     expect(onSettled).toHaveBeenCalledWith(0, 2, ['act-1', 'act-2']);
     expect(mocks.bulkMutateAsync).toHaveBeenCalledTimes(1);
     expect(mocks.toast.warning).not.toHaveBeenCalled();
@@ -1394,7 +1394,7 @@ describe('BulkStatusDialog', () => {
     );
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
-    expect(await screen.findByText(/guardian's confirmation via otp/i)).toBeInTheDocument();
+    expect(await screen.findByText(/enter the code to confirm for your child/i)).toBeInTheDocument();
 
     typeOtp('112233');
 
@@ -1445,13 +1445,13 @@ describe('BulkStatusDialog', () => {
     );
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
-    expect(await screen.findByText(/guardian's confirmation via otp/i)).toBeInTheDocument();
+    expect(await screen.findByText(/enter the code to confirm for your child/i)).toBeInTheDocument();
 
     typeOtp('000000');
 
     expect(await screen.findByText(/incorrect code/i)).toBeInTheDocument();
     // Stays open so the ward can retry with a fresh code.
-    expect(screen.getByText(/guardian's confirmation via otp/i)).toBeInTheDocument();
+    expect(screen.getByText(/enter the code to confirm for your child/i)).toBeInTheDocument();
   });
 });
 

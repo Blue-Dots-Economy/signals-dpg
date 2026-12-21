@@ -23,8 +23,6 @@ vi.mock('@/lib/match-score-api', async () => {
 });
 vi.mock('@/lib/consent-api', () => ({
   submitU18Dob: vi.fn(),
-  submitGuardian: vi.fn(),
-  verifyGuardian: vi.fn(),
 }));
 // The guardian form only opens its T&C / privacy popup when a consent doc is
 // configured; a null config keeps these tests off the consent-gate path (and
@@ -36,7 +34,7 @@ vi.mock('@/hooks/use-consent-config', () => ({
 import { useAuth } from '@/contexts/auth-context';
 import { usePendingActionsCount } from '@/hooks/use-actions';
 import { calculateMatchScore } from '@/lib/match-score-api';
-import { submitGuardian } from '@/lib/consent-api';
+import { submitU18Dob } from '@/lib/consent-api';
 import type { User } from '@/lib/auth-api';
 import type { Item } from '@/lib/item-api';
 import type { MapMarker } from '@/engine/types';
@@ -44,7 +42,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { UserMenu } from '@/components/auth/user-menu';
 import { MarkerPopupCard, getPrecisionInfo } from '@/components/map/marker-popup-card';
 import { MatchScoreCard } from '@/components/match-score/match-score-card';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
+import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -597,64 +595,45 @@ describe('MatchScoreCard modal hand-off', () => {
   });
 });
 
-// ── U18GuardianFlow — inline presentation (#453) ────────────────────────────
+// ── AccountAgeGate — inline presentation (#453, #1095) ──────────────────────
 
-describe('U18GuardianFlow inline mode', () => {
-  it('renders the steps in place (no blocking dialog) starting at the guardian step', async () => {
-    vi.mocked(submitGuardian).mockResolvedValue({ otpSent: true });
-    const onLogout = vi.fn();
-    render(
-      <>
-        <Toaster />
-        <U18GuardianFlow
-          network="blue_dot"
-          brand="standard"
-          initialStep="guardian"
-          inline
-          onComplete={() => {}}
-          onNotMinor={() => {}}
-          onLogout={onLogout}
-        />
-      </>,
-    );
+async function pickYear(year: string) {
+  await userEvent.click(screen.getByRole('combobox'));
+  await userEvent.click(await screen.findByRole('option', { name: year }));
+}
 
-    // Inline: a plain heading in the auth panel, not a Dialog.
-    expect(screen.getByRole('heading', { name: 'Guardian details' })).toBeInTheDocument();
-    expect(
-      screen.getByText("You're under 18, so a guardian needs to confirm this account."),
-    ).toBeInTheDocument();
+describe('AccountAgeGate inline mode', () => {
+  it('renders the year step in place (no blocking dialog) and lets an adult through', async () => {
+    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: false });
+    const onAdult = vi.fn();
+    render(<AccountAgeGate network="blue_dot" inline onAdult={onAdult} onSignOut={() => {}} />);
+
+    expect(screen.getByRole('heading', { name: "When's your birthday?" })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // Started at 'guardian' because the caller already resolved the DOB, so
-    // there is no birth-year step to go back to.
-    expect(screen.queryByRole('button', { name: /^back$/i })).toBeNull();
-    expect(screen.queryByLabelText(/year of birth/i)).toBeNull();
-
-    await userEvent.type(screen.getByLabelText(/guardian name/i), 'Asha Guardian');
-    await userEvent.type(screen.getByLabelText(/guardian phone number/i), '9876543210');
+    await pickYear(String(new Date().getFullYear() - 30));
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
-    await waitFor(() =>
-      expect(submitGuardian).toHaveBeenCalledWith(
-        expect.objectContaining({
-          network: 'blue_dot',
-          brand: 'standard',
-          guardianName: 'Asha Guardian',
-          guardianPhone: '+919876543210',
-          guardianDeclarationAccepted: true,
-        }),
-      ),
-    );
+    await waitFor(() => expect(onAdult).toHaveBeenCalledTimes(1));
+    expect(submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 30 });
+  });
 
-    // The inline heading tracks the step, and the OTP entry replaces the form.
+  it('shows the hand-over notice to someone aged 18 or under', async () => {
+    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
+    const onAdult = vi.fn();
+    const onSignOut = vi.fn();
+    render(<AccountAgeGate network="blue_dot" inline onAdult={onAdult} onSignOut={onSignOut} />);
+
+    await pickYear(String(new Date().getFullYear() - 15));
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+
     expect(
-      await screen.findByRole('heading', { name: 'Confirm with your guardian' }),
+      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('textbox')).toHaveLength(6);
+    expect(onAdult).not.toHaveBeenCalled();
 
-    // The escape hatch stays available inline for a ward who cannot proceed.
-    await userEvent.click(screen.getByRole('button', { name: /not you\? log out/i }));
-    expect(onLogout).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -17,6 +17,10 @@ export interface BirthYearSelectProps {
   idPrefix?: string;
   /** Shown in red under the select, linked for screen readers. */
   error?: string | null;
+  /** Year picked when the select first renders. */
+  initialYear?: number;
+  /** Lists only years for this age or younger (a child's birth year). */
+  maxAge?: number;
 }
 
 const NOW = new Date();
@@ -31,9 +35,17 @@ const YEARS = Array.from({ length: 121 }, (_, i) => CURRENT_YEAR - i);
  * The app Select rather than a native `<select>`, whose 121-option popup the
  * browser sizes to the full window height.
  */
-export function BirthYearSelect({ onChange, disabled, idPrefix = 'birth-year', error }: Readonly<BirthYearSelectProps>) {
+export function BirthYearSelect({
+  onChange,
+  disabled,
+  idPrefix = 'birth-year',
+  error,
+  initialYear,
+  maxAge,
+}: Readonly<BirthYearSelectProps>) {
   const { t } = useTranslation();
-  const [year, setYear] = React.useState<string>('');
+  const [year, setYear] = React.useState<string>(initialYear === undefined ? '' : String(initialYear));
+  const years = maxAge === undefined ? YEARS : YEARS.filter((y) => CURRENT_YEAR - y <= maxAge);
 
   return (
     <>
@@ -56,7 +68,7 @@ export function BirthYearSelect({ onChange, disabled, idPrefix = 'birth-year', e
       {/* `position="popper"` so `max-h-56` bounds the list; Radix's default
           item-aligned mode grows to fill the window. */}
       <SelectContent position="popper" className="max-h-56">
-        {YEARS.map((y) => (
+        {years.map((y) => (
           <SelectItem key={y} value={String(y)}>
             {y}
           </SelectItem>

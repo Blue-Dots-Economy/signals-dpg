@@ -30,7 +30,6 @@ const mocks = vi.hoisted(() => ({
   getConsentStatusByIdentifier: vi.fn(),
   acceptConsent: vi.fn(),
   submitU18Dob: vi.fn(),
-  getU18Status: vi.fn(),
   // auth context / otp page collaborators
   verifyOtp: vi.fn(),
   signOut: vi.fn(),
@@ -67,7 +66,6 @@ vi.mock('@/lib/consent-api', () => ({
   getConsentStatus: async () => ({ statuses: { terms: [], privacy: [] }, variant: 'adult' }),
   acceptConsent: (...a: unknown[]) => mocks.acceptConsent(...a),
   submitU18Dob: (...a: unknown[]) => mocks.submitU18Dob(...a),
-  getU18Status: (...a: unknown[]) => mocks.getU18Status(...a),
 }));
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ verifyOtp: mocks.verifyOtp, signOut: mocks.signOut }),
@@ -116,25 +114,6 @@ vi.mock('@/components/consent/consent-modal', () => ({
     </div>
   ),
 }));
-vi.mock('@/components/consent/u18/signup-guardian-flow', () => ({
-  SignupGuardianFlow: (p: { onBack: () => void }) => (
-    <div data-testid="signup-guardian-flow">
-      <button type="button" onClick={p.onBack}>
-        guardian-back
-      </button>
-    </div>
-  ),
-}));
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (p: { initialStep?: string; onLogout: () => void }) => (
-    <div data-testid="u18-guardian-flow" data-step={p.initialStep}>
-      <button type="button" onClick={p.onLogout}>
-        guardian-logout
-      </button>
-    </div>
-  ),
-}));
-
 const CURRENT_YEAR = new Date().getFullYear();
 
 const UNGATED_DOMAINS = [
@@ -227,7 +206,7 @@ beforeEach(() => {
   mocks.verifyOtp.mockResolvedValue(undefined);
   mocks.resolveHeldDomains.mockResolvedValue([]);
   mocks.acceptConsent.mockResolvedValue(undefined);
-  mocks.submitU18Dob.mockResolvedValue(undefined);
+  mocks.submitU18Dob.mockResolvedValue({ isMinor: false });
   mocks.setUserDomains.mockResolvedValue(undefined);
   mocks.fetchMyProfilesLite.mockResolvedValue([
     { item_id: 'p1', item_domain: 'seeker', lifecycle_status: 'live' },
@@ -676,7 +655,7 @@ describe('LoginPage — existing user missing a birth year (u18 pre-check)', () 
     expect(screen.queryByLabelText(/mobile number/i)).toBeNull();
   });
 
-  it('an existing MINOR is told to verify first, then guardian — and gets the OTP with their age', async () => {
+  it('an existing MINOR is asked to hand over to a parent or guardian, and no code is sent', async () => {
     mocks.u18Precheck.mockResolvedValue({ requiresDob: true });
     await submitAndReachDobStep();
 
@@ -684,22 +663,12 @@ describe('LoginPage — existing user missing a birth year (u18 pre-check)', () 
     await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
 
     expect(
-      await screen.findByText(/first verify your number, then a guardian will confirm your account/i),
+      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
     ).toBeInTheDocument();
-    // The pre-auth guardian flow is for NEW signups only.
-    expect(screen.queryByTestId('signup-guardian-flow')).toBeNull();
-    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalled());
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      '/auth/otp',
-      expect.objectContaining({
-        state: expect.objectContaining({
-          userExists: true,
-          // No domain for an existing user — only the age is carried forward.
-          signupExtras: { domain: '', age: CURRENT_YEAR - 2015 },
-          pendingConsent: null,
-        }),
-      }),
-    );
+    expect(mocks.requestOtp).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    // Only a new signup parks the child's year for the guardian's profile form.
+    expect(localStorage.getItem('pendingChildBirthYear')).toBeNull();
   });
 
   it('an existing ADULT clears the step and continues through the ordinary consent path', async () => {
@@ -736,34 +705,7 @@ describe('LoginPage — existing user missing a birth year (u18 pre-check)', () 
   });
 });
 
-describe('LoginPage — guardian step back navigation and wrong-portal notice', () => {
-  it('Back on the pre-auth guardian flow returns to the birth-year step with the OTP still unsent', async () => {
-    mocks.fetchAuthConfig.mockResolvedValue({
-      selfSignupAllowed: true,
-      loginChannels: ['phone', 'email'],
-    });
-    mocks.checkUser.mockResolvedValue({ userExists: false });
-    mocks.fetchNetworkConfig.mockResolvedValue({ id: 'blue_dot', domains: GATED_DOMAINS });
-    await renderLogin();
-
-    await userEvent.type(screen.getByLabelText(/mobile number/i), '9876543210');
-    await userEvent.click(cta());
-    await userEvent.type(await screen.findByLabelText(/your name/i), 'Asha');
-    await userEvent.click(screen.getByRole('button', { name: /^seeker$/i }));
-    await userEvent.click(cta());
-
-    expect(await screen.findByText(/to create an account, please provide/i)).toBeInTheDocument();
-    await pickBirthYear(2015);
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-
-    expect(await screen.findByTestId('signup-guardian-flow')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'guardian-back' }));
-
-    expect(await screen.findByText(/to create an account, please provide/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('signup-guardian-flow')).toBeNull();
-    expect(mocks.requestOtp).not.toHaveBeenCalled();
-  });
-
+describe('LoginPage — wrong-portal notice', () => {
   it('explains the wrong-portal bounce and clears the router state so it cannot re-fire', async () => {
     mocks.fetchAuthConfig.mockResolvedValue({
       selfSignupAllowed: true,
@@ -791,7 +733,6 @@ describe('LoginPage — guardian step back navigation and wrong-portal notice', 
 describe('OtpPage — resend', () => {
   beforeEach(() => {
     mocks.locationState = { userExists: true, phoneNumber: '+919876543210' };
-    mocks.getU18Status.mockResolvedValue({ isMinor: false });
   });
 
   it('shows the countdown instead of a resend button while the timer is running', async () => {
@@ -846,7 +787,6 @@ describe('OtpPage — resend', () => {
 describe('OtpPage — wrong code', () => {
   beforeEach(() => {
     mocks.locationState = { userExists: true, phoneNumber: '+919876543210' };
-    mocks.getU18Status.mockResolvedValue({ isMinor: false });
   });
 
   it('a network failure is not reported as a wrong code', async () => {
@@ -909,7 +849,6 @@ describe('OtpPage — missing router state', () => {
 
   it('uses the email as the on-screen identifier when signing in by email', async () => {
     mocks.locationState = { userExists: true, email: 'asha@example.in' };
-    mocks.getU18Status.mockResolvedValue({ isMinor: false });
     await renderOtp();
 
     expect(screen.getByText('asha@example.in')).toBeInTheDocument();
@@ -923,7 +862,6 @@ describe('OtpPage — missing router state', () => {
 describe('OtpPage — per-domain portal gate', () => {
   beforeEach(() => {
     mocks.locationState = { userExists: true, phoneNumber: '+919876543210' };
-    mocks.getU18Status.mockResolvedValue({ isMinor: false });
     mocks.getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
   });
 
@@ -941,7 +879,7 @@ describe('OtpPage — per-domain portal gate', () => {
     expect(mocks.navigate).not.toHaveBeenCalledWith('/', { replace: true });
     // Bounced before any post-login work.
     expect(mocks.fetchMyProfilesLite).not.toHaveBeenCalled();
-    expect(mocks.getU18Status).not.toHaveBeenCalled();
+    expect(mocks.submitU18Dob).not.toHaveBeenCalled();
   });
 
   it('lets a user whose only profile is in a served domain through', async () => {
@@ -962,7 +900,7 @@ describe('OtpPage — post-verify persistence', () => {
       userExists: false,
       phoneNumber: '+919876543210',
       name: 'Asha',
-      signupExtras: { domain: 'seeker', age: 15 },
+      signupExtras: { domain: 'seeker', age: 25 },
     };
     mocks.fetchMyProfilesLite.mockResolvedValue([]);
     await renderOtp();
@@ -970,10 +908,8 @@ describe('OtpPage — post-verify persistence', () => {
     submitOtpCode();
 
     await waitFor(() => expect(mocks.setUserDomains).toHaveBeenCalledWith(['seeker']));
-    expect(mocks.submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 15 });
+    expect(mocks.submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 25 });
     expect(getStoredSignupDomain('blue_dot')).toBe('seeker');
-    // A new signup already cleared the pre-auth guardian flow.
-    expect(mocks.getU18Status).not.toHaveBeenCalled();
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/profile/new', { replace: true }));
   });
 
@@ -996,17 +932,15 @@ describe('OtpPage — post-verify persistence', () => {
     mocks.locationState = {
       userExists: true,
       phoneNumber: '+919876543210',
-      signupExtras: { domain: '', age: 16 },
+      signupExtras: { domain: '', age: 30 },
     };
-    mocks.getU18Status.mockResolvedValue({ isMinor: true, guardianVerified: false, hasBirthData: true });
     await renderOtp();
 
     submitOtpCode();
 
-    await waitFor(() => expect(mocks.submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 16 }));
+    await waitFor(() => expect(mocks.submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 30 }));
     expect(mocks.setUserDomains).not.toHaveBeenCalled();
-    // Age now stored → the authenticated guardian step runs before home.
-    expect(await screen.findByTestId('u18-guardian-flow')).toHaveAttribute('data-step', 'guardian');
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
   });
 
   it('warns but still signs in when the pending consent write fails', async () => {
@@ -1015,7 +949,6 @@ describe('OtpPage — post-verify persistence', () => {
       phoneNumber: '+919876543210',
       pendingConsent: { network: 'blue_dot', brand: null, source: 'login', items: [] },
     };
-    mocks.getU18Status.mockResolvedValue({ isMinor: false });
     mocks.acceptConsent.mockRejectedValue(new Error('consent write failed'));
     await renderOtp();
 
@@ -1031,7 +964,6 @@ describe('OtpPage — post-verify persistence', () => {
       phoneNumber: '+919876543210',
       signupExtras: { domain: '', age: 20 },
     };
-    mocks.getU18Status.mockResolvedValue({ isMinor: false });
     mocks.submitU18Dob.mockRejectedValue(new Error('dob write failed'));
     await renderOtp();
 
@@ -1057,28 +989,3 @@ describe('OtpPage — post-verify persistence', () => {
   });
 });
 
-describe('OtpPage — guardian gate logout', () => {
-  it('signs the ward out and returns them to login', async () => {
-    mocks.locationState = { userExists: true, phoneNumber: '+919876543210' };
-    mocks.getU18Status.mockResolvedValue({ isMinor: true, guardianVerified: false, hasBirthData: true });
-    await renderOtp();
-
-    submitOtpCode();
-
-    await userEvent.click(await screen.findByRole('button', { name: 'guardian-logout' }));
-
-    expect(mocks.signOut).toHaveBeenCalled();
-    expect(mocks.navigate).toHaveBeenCalledWith('/auth/login', { replace: true });
-  });
-
-  it('falls through to normal landing when the u18 status lookup fails', async () => {
-    mocks.locationState = { userExists: true, phoneNumber: '+919876543210' };
-    mocks.getU18Status.mockRejectedValue(new Error('u18 status down'));
-    await renderOtp();
-
-    submitOtpCode();
-
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
-    expect(screen.queryByTestId('u18-guardian-flow')).toBeNull();
-  });
-});

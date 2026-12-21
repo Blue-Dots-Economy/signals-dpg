@@ -13,7 +13,6 @@ import {
 } from '@/lib/consent-api';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
 import { useAuth } from '@/contexts/auth-context';
 import type { DotNetworkSchema } from '@/engine/types';
 
@@ -22,21 +21,16 @@ export type ProfileConsentAcceptArgs = {
   brand: string | null;
   item: { item_id: string; item_domain: string; item_type: string };
   version: number;
+  /** The profile is a child's (`subject_is_minor` on the owner's read). */
   isMinor: boolean;
   /** Called after consent is recorded and caches updated (adult self-accept,
    * or a successful guardian OTP). */
   onDone: () => void;
-  /**
-   * Called when the guardian-capture flow resolves (guardian captured, or the
-   * DOB step reclassified the ward as an adult), so the consumer re-syncs its
-   * U18 status before the next accept.
-   */
-  onGuardianStatusChanged?: () => void;
 };
 
 export interface UseProfileConsentAcceptResult {
   accept: (args: ProfileConsentAcceptArgs) => Promise<void>;
-  /** Render once in the tree: hosts the guardian-OTP dialog and capture flow. */
+  /** Render once in the tree: hosts the guardian-OTP dialog. */
   dialogs: React.ReactNode;
   isPending: boolean;
   /** True while a guardian dialog is open. A consumer with its own blocking
@@ -44,22 +38,19 @@ export interface UseProfileConsentAcceptResult {
   guardianActive: boolean;
 }
 
-/** Kept so the later OTP success (in the dialog) can run the same cache updates
- * and the capture flow can signal a U18-status re-sync. */
+/** Kept so the later OTP success (in the dialog) can run the same cache updates. */
 interface GuardianPending {
   ref: ProfileConsentOtpItemRef;
   onDone: () => void;
-  onGuardianStatusChanged?: () => void;
 }
 
 /**
  * Shared profile-creation consent accept flow.
  *
- * - Adult, or a minor on an ungated domain: `acceptProfileConsent`, cache
- *   updates, `onDone()`.
- * - Minor on a guardian-gated domain: issue a guardian OTP and open
- *   `GuardianOtpDialog`; on `409 GUARDIAN_REQUIRED` run the `U18GuardianFlow`
- *   capture first. The ward never self-accepts on a gated domain.
+ * - The owner's own profile, or a child's on an ungated domain:
+ *   `acceptProfileConsent`, cache updates, `onDone()`.
+ * - A child's profile on a guardian-gated domain: issue a guardian OTP to the
+ *   signed-in owner's own verified contact and open `GuardianOtpDialog`.
  *
  * The gate reads `guardian_consent_required` from the cached network config and
  * fails closed (treats the domain as gated) when it is not cached.
@@ -71,7 +62,6 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
   const [isPending, setIsPending] = React.useState(false);
   const [guardian, setGuardian] = React.useState<GuardianPending | null>(null);
   const [guardianSentTo, setGuardianSentTo] = React.useState<string | undefined>(undefined);
-  const [guardianSetup, setGuardianSetup] = React.useState<GuardianPending | null>(null);
 
   // Seeds the profile-consent set directly (not invalidate) so the accepted
   // profile shows in the same render the caller closes the prompt, and
@@ -97,8 +87,7 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
     [queryClient, t],
   );
 
-  // Issues a minor's profile_creation guardian OTP. With no guardian on file
-  // (409 GUARDIAN_REQUIRED) the capture flow runs and re-invokes this.
+  // Issues a child's profile_creation guardian OTP to the owner's own contact.
   const issueOtp = React.useCallback(
     async (pending: GuardianPending) => {
       try {
@@ -117,12 +106,7 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
         }
       } catch (err) {
         const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-        const code = axios.isAxiosError(err)
-          ? (err.response?.data as { error?: string } | undefined)?.error
-          : undefined;
-        if (status === 409 && code === 'GUARDIAN_REQUIRED') {
-          setGuardianSetup(pending);
-        } else if (status === 429) {
+        if (status === 429) {
           toast.error(
             t('u18.guardian_error_rate_limited', 'Too many attempts. Please try again shortly.'),
           );
@@ -162,15 +146,11 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
             ? isGuardianConsentRequiredDomain(netConfig, args.item.item_domain)
             : true;
           if (gated) {
-            await issueOtp({
-              ref,
-              onDone: args.onDone,
-              onGuardianStatusChanged: args.onGuardianStatusChanged,
-            });
+            await issueOtp({ ref, onDone: args.onDone });
             return;
           }
         }
-        // Adult / ungated domain: the ward self-accepts.
+        // The owner's own profile, or an ungated domain: the owner accepts.
         try {
           const res = await acceptProfileConsent({
             network: args.network,
@@ -214,35 +194,8 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
           setGuardian(null);
         }}
       />
-      {guardianSetup && (
-        <U18GuardianFlow
-          network={guardianSetup.ref.network}
-          brand={guardianSetup.ref.brand ?? null}
-          purpose={{ kind: 'profile' }}
-          initialStep="guardian"
-          onComplete={() => {
-            const pending = guardianSetup;
-            setGuardianSetup(null);
-            // A guardian is now on file: re-sync U18 status, then re-issue.
-            pending.onGuardianStatusChanged?.();
-            void issueOtp(pending);
-          }}
-          onNotMinor={() => {
-            const pending = guardianSetup;
-            // The DOB step reclassified the ward as an adult. Close the flow and
-            // any stale OTP dialog and signal a re-sync; the caller re-drives
-            // `accept`.
-            setGuardianSetup(null);
-            setGuardian(null);
-            pending.onGuardianStatusChanged?.();
-          }}
-          onLogout={() => {
-            void signOut();
-          }}
-        />
-      )}
     </>
   );
 
-  return { accept, dialogs, isPending, guardianActive: !!guardian || !!guardianSetup };
+  return { accept, dialogs, isPending, guardianActive: !!guardian };
 }

@@ -75,9 +75,10 @@ interface PrecreateRef {
   network: string;
   brand: string | null;
   item_domain: string;
+  subject_birth_year: number;
 }
 
-interface FinalizeRef extends PrecreateRef {
+interface FinalizeRef extends Omit<PrecreateRef, 'subject_birth_year'> {
   item_type: string;
   item_id: string;
 }
@@ -138,7 +139,12 @@ const updateItemMock = vi.fn(
   (_itemId: string, _payload: UpdateItemPayload): Promise<unknown> => Promise.resolve({}),
 );
 const getU18StatusMock = vi.fn(
-  (_network: string): Promise<{ isMinor: boolean }> => Promise.resolve({ isMinor: false }),
+  (_network: string): Promise<{ hasBirthData: boolean; isMinor: boolean }> =>
+    Promise.resolve({ hasBirthData: true, isMinor: false }),
+);
+const submitU18DobMock = vi.fn(
+  (_body: { network: string; age: number }): Promise<{ isMinor: boolean }> =>
+    Promise.resolve({ isMinor: false }),
 );
 const issueOtpMock = vi.fn(
   (_ref: PrecreateRef): Promise<{ otpSent: boolean }> => Promise.resolve({ otpSent: true }),
@@ -207,25 +213,6 @@ vi.mock('@/components/forms/schema-form', () => ({
   },
 }));
 
-// The guardian *capture* flow (no guardian on file yet) makes its own network
-// calls and is covered by its own tests — stub it down to its two outcomes.
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (p: {
-    initialStep?: string;
-    onComplete: () => void;
-    onNotMinor: () => void;
-  }) => (
-    <div data-testid="u18-setup-flow" data-initial-step={p.initialStep}>
-      <button type="button" onClick={p.onComplete}>
-        guardian captured
-      </button>
-      <button type="button" onClick={p.onNotMinor}>
-        not a minor
-      </button>
-    </div>
-  ),
-}));
-
 vi.mock('@/hooks/use-network-config', () => ({
   useNetworkConfigs: () => networksResult,
   useResolvedNetwork: () => resolvedResult,
@@ -292,6 +279,7 @@ vi.mock('@/lib/user-api', () => ({
 
 vi.mock('@/lib/consent-api', () => ({
   getU18Status: (network: string) => getU18StatusMock(network),
+  submitU18Dob: (body: { network: string; age: number }) => submitU18DobMock(body),
   issueProfilePrecreateOtp: (ref: PrecreateRef) => issueOtpMock(ref),
   verifyProfilePrecreateOtp: (ref: PrecreateRef & { otp: string }) => verifyOtpMock(ref),
   finalizeProfileConsent: (ref: FinalizeRef) => finalizeMock(ref),
@@ -351,7 +339,7 @@ beforeEach(() => {
   getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
   createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0' });
   updateItemMock.mockResolvedValue({});
-  getU18StatusMock.mockResolvedValue({ isMinor: false });
+  getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
   issueOtpMock.mockResolvedValue({ otpSent: true });
   verifyOtpMock.mockResolvedValue({ verified: true });
   finalizeMock.mockResolvedValue({ promoted: true });
@@ -728,21 +716,29 @@ describe('ProfileFormPage submit failures', () => {
   });
 });
 
-// ---- Pre-create guardian OTP (minor on a gated domain) --------------------
+// ---- Pre-create guardian OTP (a child's profile on a gated domain) --------
 
 describe('ProfileFormPage pre-create guardian OTP', () => {
-  const OTP_TITLE = /guardian.s confirmation via otp/i;
+  const OTP_TITLE = /enter the code to confirm for your child/i;
+  const CHILD_YEAR = new Date().getFullYear() - 12;
+  const SEND = /send me the code/i;
 
   beforeEach(() => {
     useNetwork(buildNetwork([GATED_SEEKER]));
     getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
-    getU18StatusMock.mockResolvedValue({ isMinor: true });
+    getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
+    // The child's year parked at sign-up opens the form on "My child".
+    localStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
   });
 
-  /** Tick the consent box once the stored U18 status has landed. */
+  afterEach(() => {
+    localStorage.removeItem('pendingChildBirthYear');
+  });
+
+  /** Tick the consent box once the form has opened on "My child". */
   async function tickConsent() {
-    await waitFor(() => expect(getU18StatusMock).toHaveBeenCalledWith('blue_dot'));
+    expect(await screen.findByRole('radio', { name: /my child/i })).toBeChecked();
     await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
   }
 
@@ -750,7 +746,7 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
   async function tickAndSendCode() {
     await tickConsent();
     const notice = await screen.findByRole('dialog');
-    fireEvent.click(within(notice).getByRole('button', { name: /send code to guardian/i }));
+    fireEvent.click(within(notice).getByRole('button', { name: SEND }));
   }
 
   function typeOtp(digits: string) {
@@ -760,7 +756,9 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     });
   }
 
-  it('blocks creation until the guardian verifies, then creates and finalizes the consent', async () => {
+  const ref = { network: 'blue_dot', brand: null, item_domain: 'seeker', subject_birth_year: CHILD_YEAR };
+
+  it('blocks creation until the guardian verifies, then creates the child profile and finalizes the consent', async () => {
     await renderPage();
 
     const submit = await screen.findByRole('button', { name: 'Save & publish' });
@@ -770,35 +768,21 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
 
     // Ticking explains what is about to happen — no code has been sent yet.
     const notice = await screen.findByRole('dialog');
-    expect(notice).toHaveTextContent('Guardian confirmation needed');
+    expect(notice).toHaveTextContent('Confirm you are the parent or guardian');
+    expect(notice).toHaveTextContent(/your own phone or email/i);
     expect(issueOtpMock).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(/your guardian must verify with a one-time code/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/confirm with the code we send to your phone or email/i)).toBeInTheDocument();
 
-    fireEvent.click(within(notice).getByRole('button', { name: /send code to guardian/i }));
+    fireEvent.click(within(notice).getByRole('button', { name: SEND }));
 
-    await waitFor(() =>
-      expect(issueOtpMock).toHaveBeenCalledWith({
-        network: 'blue_dot',
-        brand: null,
-        item_domain: 'seeker',
-      }),
-    );
+    await waitFor(() => expect(issueOtpMock).toHaveBeenCalledWith(ref));
     expect(await screen.findByText(OTP_TITLE)).toBeInTheDocument();
 
     typeOtp('123456');
 
-    await waitFor(() =>
-      expect(verifyOtpMock).toHaveBeenCalledWith({
-        network: 'blue_dot',
-        brand: null,
-        item_domain: 'seeker',
-        otp: '123456',
-      }),
-    );
+    await waitFor(() => expect(verifyOtpMock).toHaveBeenCalledWith({ ...ref, otp: '123456' }));
     expect(
-      await screen.findByText('Guardian verified. You can now create your profile.'),
+      await screen.findByText("Confirmed. You can now create your child's profile."),
     ).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
 
@@ -812,7 +796,9 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
       item_domain: 'seeker',
       item_type: 'profile_1.0',
       consent: { category: 'profile_creation', version: 1, brand: null },
+      subject_birth_year: CHILD_YEAR,
     });
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_contact');
     // The pre-create token is consumed AFTER the draft exists, to promote it.
     await waitFor(() =>
       expect(finalizeMock).toHaveBeenCalledWith({
@@ -827,16 +813,54 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     expect(await screen.findByText('Profile created!')).toBeInTheDocument();
   });
 
-  it('a minor\u2019s profile held back by the live limit at finalize says "Saved as draft", not "visible"', async () => {
+  it("sends the child's own contact when one is given", async () => {
+    await renderPage();
+    await screen.findByRole('radio', { name: /my child/i });
+    await ui().type(screen.getByLabelText(/child's email/i), 'kid@example.org');
+
+    await tickAndSendCode();
+    await screen.findByText(OTP_TITLE);
+    typeOtp('123456');
+    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+
+    await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
+    expect(createItemMock.mock.calls[0][0]).toMatchObject({
+      subject_birth_year: CHILD_YEAR,
+      subject_contact: { email: 'kid@example.org' },
+    });
+  });
+
+  it('a profile for "Me" sends no child fields and needs no code', async () => {
+    await renderPage();
+    await ui().click(await screen.findByRole('radio', { name: /^me$/i }));
+    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+
+    await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_birth_year');
+    expect(issueOtpMock).not.toHaveBeenCalled();
+    expect(finalizeMock).not.toHaveBeenCalled();
+  });
+
+  it('asks the account holder their own year of birth first when none is stored', async () => {
+    getU18StatusMock.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    await renderPage();
+
+    expect(await screen.findByRole('heading', { name: "When's your birthday?" })).toBeInTheDocument();
+    await waitFor(() => expect(getU18StatusMock).toHaveBeenCalledWith('blue_dot'));
+  });
+
+  it('a child\u2019s profile held back by the live limit at finalize says "Saved as draft", not "visible"', async () => {
     finalizeMock.mockResolvedValue({
       promoted: false,
       message: 'Live profile limit reached. Saved as a draft.',
     });
     await renderPage();
 
-    await tickConsent();
-    const notice = await screen.findByRole('dialog');
-    fireEvent.click(within(notice).getByRole('button', { name: /send code to guardian/i }));
+    await tickAndSendCode();
     expect(await screen.findByText(OTP_TITLE)).toBeInTheDocument();
     typeOtp('123456');
     await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
@@ -889,35 +913,17 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     expect(signOutMock).toHaveBeenCalledTimes(1);
   });
 
-  it('no guardian on file yet (409) runs the capture flow, then retries the OTP', async () => {
-    issueOtpMock.mockRejectedValueOnce(axiosError(409, { error: 'GUARDIAN_REQUIRED' }));
+  it('an owner with no verified contact (409 OWNER_CONTACT_UNVERIFIED) is told plainly and gets no challenge', async () => {
+    issueOtpMock.mockRejectedValueOnce(axiosError(409, { error: 'OWNER_CONTACT_UNVERIFIED' }));
 
     await renderPage();
     await tickAndSendCode();
 
-    const setup = await screen.findByTestId('u18-setup-flow');
-    expect(setup.getAttribute('data-initial-step')).toBe('guardian');
+    expect(
+      await screen.findByText(/need a verified phone number or email on your account/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
-
-    fireEvent.click(within(setup).getByRole('button', { name: 'guardian captured' }));
-
-    await waitFor(() => expect(issueOtpMock).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(OTP_TITLE)).toBeInTheDocument();
-    expect(screen.queryByTestId('u18-setup-flow')).not.toBeInTheDocument();
-  });
-
-  it('a capture flow that resolves the ward as an adult just closes, sending no code', async () => {
-    issueOtpMock.mockRejectedValueOnce(axiosError(409, { error: 'GUARDIAN_REQUIRED' }));
-
-    await renderPage();
-    await tickAndSendCode();
-
-    const setup = await screen.findByTestId('u18-setup-flow');
-    fireEvent.click(within(setup).getByRole('button', { name: 'not a minor' }));
-
-    await waitFor(() => expect(screen.queryByTestId('u18-setup-flow')).not.toBeInTheDocument());
-    expect(issueOtpMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: /agree/i })).not.toBeChecked();
   });
 
   it('a rate-limited OTP issue (429) is reported and opens no challenge', async () => {

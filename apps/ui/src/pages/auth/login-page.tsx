@@ -33,15 +33,13 @@ import type { DotNetworkDomain } from '@/engine/types';
 import { getServedScope } from '@/lib/served-binding';
 import type { SignupExtras } from '@/lib/signup-domain';
 import { SignupDobStep } from '@/components/consent/u18/signup-dob-step';
-import { isMinorFromAge } from '@/lib/guardian-consent';
+import { birthYearFromAge, isMinorFromAge } from '@/lib/guardian-consent';
 import { PhoneInput } from '@/components/auth/phone-input';
 import { useAuthConfig } from '@/hooks/use-auth-config';
 import { KeycloakLoginPanel } from './keycloak-login-panel';
 import { SessionExpiredNotice } from './session-expired-notice';
-import {
-  SignupGuardianFlow,
-  type SignupIdentifier,
-} from '@/components/consent/u18/signup-guardian-flow';
+import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
+import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
 
 type AuthMode = 'phone' | 'email';
 
@@ -148,18 +146,9 @@ function OtpLoginPage() {
   const [pendingUserExists, setPendingUserExists] = useState<boolean>(false);
   const [pendingName, setPendingName] = useState<string>('');
   const [pendingSignupExtras, setPendingSignupExtras] = useState<SignupExtras | null>(null);
-  // Set only for a new minor signup in a guardian-gated domain: renders the
-  // pre-auth guardian flow and defers the ward's own OTP until the guardian is
-  // verified.
-  const [signupGuardianGate, setSignupGuardianGate] = useState<{
-    identifier: AuthIdentifier;
-    domain: string;
-    age: number;
-    resolvedName: string;
-    resolvedSignupExtras: SignupExtras;
-    /** True for an existing user backfilling age before login. */
-    exists: boolean;
-  } | null>(null);
+  // Someone aged 18 or under picked their birth year: shows the notice asking
+  // a parent or guardian to sign in instead. No account is created.
+  const [minorNotice, setMinorNotice] = useState(false);
   // Set for a guardian-gated domain to render the DOB step: after the
   // name/domain form for a new signup, or after the phone check (before the
   // login OTP) for an existing user missing DOB.
@@ -290,8 +279,8 @@ function OtpLoginPage() {
           source: exists ? 'login' : 'signup',
           accepted: consentStatus.statuses,
           // No variant: `status-by-identifier` is unauthenticated and does not
-          // report one, so this is always the adult set. A minor gets the U18
-          // documents post-auth from the guardian flow.
+          // report one, so this is always the adult set. A minor never reaches
+          // it: they are asked to hand over to a parent or guardian.
         });
 
         if (outstanding) {
@@ -312,53 +301,20 @@ function OtpLoginPage() {
     await proceedToOtp(ident, exists, resolvedName, resolvedSignupExtras);
   };
 
-  // Birth-year step: a minor goes to the guardian flow, an adult to consent +
-  // OTP. Age rides in signupExtras for otp-page to persist.
+  // Birth-year step: a minor sees the hand-over notice, an adult goes to
+  // consent + OTP. Age rides in signupExtras for otp-page to persist.
   const handleSignupDob = async (age: number) => {
     const gate = signupDobGate;
     if (!gate) return;
     const extras: SignupExtras = { domain: gate.domain, age };
     setSignupDobGate(null);
 
-    // A minor never sees the adult terms/privacy consent.
+    // Someone aged 18 or under cannot hold an account: a parent or guardian
+    // signs in and creates the profile. The year is kept on this device so the
+    // profile form opens on "my child" with it filled in.
     if (isMinorFromAge(age)) {
-      if (!gate.exists) {
-        // New minor: the guardian flow is the next screen.
-        toast.info(t('auth.minor_toast_title', "You're under 18"), {
-          description: t(
-            'auth.minor_toast_desc',
-            'A guardian needs to confirm your account before you can continue.',
-          ),
-        });
-        setSignupGuardianGate({
-          identifier: gate.identifier,
-          domain: gate.domain,
-          age,
-          resolvedName: gate.resolvedName,
-          resolvedSignupExtras: extras,
-          exists: gate.exists,
-        });
-        return;
-      }
-      // Existing minor: the guardian APIs are session-scoped, so the guardian
-      // step runs after the login OTP (in otp-page). Skip the adult consent
-      // and send the OTP.
-      toast.info(t('auth.minor_toast_title', "You're under 18"), {
-        description: t(
-          'auth.minor_verify_then_guardian_desc',
-          'First verify your number, then a guardian will confirm your account.',
-        ),
-      });
-      setIsLoading(true);
-      try {
-        await proceedToOtp(gate.identifier, gate.exists, gate.resolvedName, extras);
-      } catch (err) {
-        toast.error(t('auth.toast_send_code_error'), {
-          description: apiErrorMessage(err, t, t('auth.toast_send_code_error_desc')),
-        });
-      } finally {
-        setIsLoading(false);
-      }
+      if (!gate.exists) setPendingChildBirthYear(birthYearFromAge(age));
+      setMinorNotice(true);
       return;
     }
 
@@ -514,29 +470,8 @@ function OtpLoginPage() {
     }
   };
 
-  // Hide the signup form while the DOB step or guardian flow is active.
-  const showSignupForm = !signupDobGate && !signupGuardianGate;
-
-  // Guardian verified: send the ward's own OTP. No pendingConsent; the minor's
-  // terms/privacy are recorded guardian-sourced at account creation.
-  const handleGuardianComplete = () => {
-    const gate = signupGuardianGate;
-    if (!gate) return;
-    setSignupGuardianGate(null);
-    // Explain the hand-off to the ward's own OTP.
-    toast.success(t('auth.guardian_confirmed_title', 'Guardian confirmed'), {
-      description: t(
-        'auth.guardian_confirmed_desc',
-        "Now enter the code we're sending to your own {{contactLabel}} to finish creating your account.",
-        { contactLabel },
-      ),
-    });
-    void proceedToOtp(gate.identifier, gate.exists, gate.resolvedName, gate.resolvedSignupExtras).catch((err: unknown) => {
-      toast.error(t('auth.toast_send_code_error'), {
-        description: apiErrorMessage(err, t, t('auth.toast_send_code_error_desc')),
-      });
-    });
-  };
+  // Hide the signup form while the DOB step or the notice is shown.
+  const showSignupForm = !signupDobGate && !minorNotice;
 
   return (
     <>
@@ -553,29 +488,15 @@ function OtpLoginPage() {
       <AuthShell>
         {signupDobGate ? (
           <SignupDobStep existing={signupDobGate.exists} onSubmit={(age) => { void handleSignupDob(age); }} />
-        ) : signupGuardianGate ? (
-          <SignupGuardianFlow
-            network={themeId}
-            domain={signupGuardianGate.domain}
-            brand={brand !== 'standard' ? brand : null}
-            identifier={
-              (signupGuardianGate.identifier.email
-                ? { email: signupGuardianGate.identifier.email }
-                : { phoneNumber: signupGuardianGate.identifier.phoneNumber }) as SignupIdentifier
-            }
-            age={signupGuardianGate.age}
-            onComplete={handleGuardianComplete}
-            onBack={() => {
-              // Back to the birth-year step.
-              const g = signupGuardianGate;
-              if (!g) return;
-              setSignupGuardianGate(null);
-              setSignupDobGate({
-                identifier: g.identifier,
-                domain: g.domain,
-                resolvedName: g.resolvedName,
-                exists: g.exists,
-              });
+        ) : minorNotice ? (
+          <MinorAccountNotice
+            onRestart={() => {
+              // Back to an empty form for the parent's or guardian's own contact.
+              setMinorNotice(false);
+              setUserExists(null);
+              setPhoneNumber('');
+              setEmail('');
+              setName('');
             }}
           />
         ) : !showSignupForm ? null : (
