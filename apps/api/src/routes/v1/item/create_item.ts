@@ -191,6 +191,62 @@ async function resolveSelfConsentPromotes(
   return !(age === null || isMinor(age));
 }
 
+// Who owns the new item: the caller, or `created_by` for an admin api-key caller.
+type CreateOwner =
+  | { userId: string; isAdminApiCaller: boolean }
+  | { status: 400 | 403; body: { error: string; message: string } };
+
+function resolveCreateOwner(
+  request: CreateItemRequest,
+  callerId: string,
+  callerRole: string | null | undefined
+): CreateOwner {
+  const body = request.body;
+
+  // Creating on behalf of another user (`created_by`) is reserved for admin
+  // api-key callers. A UI session owns what it creates even when the user has
+  // an admin role, so a signed-in admin creating their own profile does not
+  // hit CREATED_BY_REQUIRED.
+  const isApiKeyCaller = Boolean(request.headers['x-api-key']);
+  const isAdminApiCaller = isApiKeyCaller && callerRole === 'admin';
+
+  if (!isAdminApiCaller && body.created_by) {
+    return {
+      status: 403,
+      body: {
+        error: 'FORBIDDEN_CREATED_BY',
+        message: 'created_by may only be set by an admin api-key caller',
+      },
+    };
+  }
+
+  if (isAdminApiCaller && !body.created_by) {
+    return {
+      status: 400,
+      body: {
+        error: 'CREATED_BY_REQUIRED',
+        message: 'created_by is required when an admin api-key creates an item',
+      },
+    };
+  }
+
+  // The same answer as a well-formed id with no account (the 23503 mapping above).
+  if (isAdminApiCaller && body.created_by && !isAccountId(body.created_by)) {
+    return {
+      status: 400,
+      body: {
+        error: 'INVALID_REFERENCE',
+        message: 'One or more referenced entities do not exist, including the authenticated user',
+      },
+    };
+  }
+
+  return {
+    userId: isAdminApiCaller ? (body.created_by as string) : callerId,
+    isAdminApiCaller,
+  };
+}
+
 export const create_item_handler = withIdempotencyKey('item.create', createItem);
 
 async function createItem(
@@ -209,36 +265,11 @@ async function createItem(
     });
   }
 
-  // Creating on behalf of another user (`created_by`) is reserved for admin
-  // api-key callers. A UI session owns what it creates even when the user has
-  // an admin role, so a signed-in admin creating their own profile does not
-  // hit CREATED_BY_REQUIRED.
-  const isApiKeyCaller = Boolean(request.headers['x-api-key']);
-  const isAdminApiCaller = isApiKeyCaller && callerRole === 'admin';
-
-  if (!isAdminApiCaller && body.created_by) {
-    return reply.code(403).send({
-      error: 'FORBIDDEN_CREATED_BY',
-      message: 'created_by may only be set by an admin api-key caller',
-    });
+  const owner = resolveCreateOwner(request, callerId, callerRole);
+  if ('status' in owner) {
+    return reply.code(owner.status).send(owner.body);
   }
-
-  if (isAdminApiCaller && !body.created_by) {
-    return reply.code(400).send({
-      error: 'CREATED_BY_REQUIRED',
-      message: 'created_by is required when an admin api-key creates an item',
-    });
-  }
-
-  // The same answer as a well-formed id with no account (the 23503 mapping above).
-  if (isAdminApiCaller && body.created_by && !isAccountId(body.created_by)) {
-    return reply.code(400).send({
-      error: 'INVALID_REFERENCE',
-      message: 'One or more referenced entities do not exist, including the authenticated user',
-    });
-  }
-
-  const userId = isAdminApiCaller ? (body.created_by as string) : callerId;
+  const { userId, isAdminApiCaller } = owner;
 
   // A self create must carry consent when the domain gates go-live on
   // `consent_required` and a profile_creation statement is configured: the

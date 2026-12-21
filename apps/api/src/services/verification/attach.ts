@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import z, { compareCodeUnits } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
