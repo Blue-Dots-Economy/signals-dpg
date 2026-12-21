@@ -116,6 +116,25 @@ const ContactFieldsSchema = z
   // back to the account value at resolve time with a `contact_map_missing` warn.
   .strip();
 
+/**
+ * A profile field (phone, email or both) that names a person who is not the
+ * owner, such as a job posting's hiring manager. Signals links that person's
+ * contact to the profile under `role` (`profile_contact`). Not `contact_fields`:
+ * seeker domains map that to the owner's own phone.
+ */
+const NamedContactSchema = z
+  .object({
+    role: z.string().regex(/^[a-z][a-z0-9_]*$/, 'role must be lower snake case'),
+    phone: z.string().min(1).optional(),
+    email: z.string().min(1).optional(),
+  })
+  .strict()
+  .refine((e) => e.phone !== undefined || e.email !== undefined, {
+    message: 'a named_contacts entry needs a phone or an email field',
+  });
+
+export type NamedContact = z.infer<typeof NamedContactSchema>;
+
 const NetworkDomainSchema = z.object({
   id: z.string().min(1),
   description: z.string().optional(),
@@ -156,7 +175,19 @@ const NetworkDomainSchema = z.object({
   dashboard_tiles: DashboardTilesSchema.optional(),
   card: CardConfigSchema.optional(),
   contact_fields: ContactFieldsSchema.optional(),
+  named_contacts: z.array(NamedContactSchema).optional(),
 }).superRefine((domain, ctx) => {
+  const roles = new Set<string>();
+  for (const [i, entry] of (domain.named_contacts ?? []).entries()) {
+    if (roles.has(entry.role)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `duplicate named_contacts role "${entry.role}"`,
+        path: ['named_contacts', i, 'role'],
+      });
+    }
+    roles.add(entry.role);
+  }
   const last = domain.status_rules[domain.status_rules.length - 1];
   if (last.when !== 'default') {
     ctx.addIssue({
@@ -352,6 +383,23 @@ export const NetworkConfigSchema = z.object({
   dashboard_buckets: DashboardBucketsSchema.optional(),
 }).superRefine((cfg, ctx) => {
   for (const [domainIdx, domain] of cfg.domains.entries()) {
+    const declared = new Set(
+      Object.values(domain.item_schemas).flatMap((doc) =>
+        doc.properties !== null && typeof doc.properties === 'object' ? Object.keys(doc.properties) : [],
+      ),
+    );
+    for (const [i, entry] of (domain.named_contacts ?? []).entries()) {
+      for (const kind of ['phone', 'email'] as const) {
+        const field = entry[kind];
+        if (field !== undefined && !declared.has(field)) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `named_contacts ${kind} field "${field}" is not a property of any item schema in domain "${domain.id}"`,
+            path: ['domains', domainIdx, 'named_contacts', i, kind],
+          });
+        }
+      }
+    }
     for (const [schemaName, schemaDoc] of Object.entries(domain.item_schemas ?? {})) {
       const doc = schemaDoc as Record<string, unknown>;
       const field = doc.display_name_field;
@@ -692,6 +740,16 @@ export function getDomainItemTypes(
   }
 
   return Object.keys(domainConfig.item_schemas);
+}
+
+/** The domain's named-contact fields; [] for another network, an unknown domain or no key. */
+export function getDomainNamedContacts(
+  networkConfig: NetworkConfigDocument,
+  network: string,
+  domain: string
+): NamedContact[] {
+  if (networkConfig.id !== network) return [];
+  return networkConfig.domains.find((entry) => entry.id === domain)?.named_contacts ?? [];
 }
 
 export function getDomainMinimumCacheTtlSeconds(

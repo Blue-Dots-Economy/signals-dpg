@@ -7,3 +7,4 @@ export * from './minor_guardian';
 export * from './item_verification';
 export * from './idempotency_key';
 export * from './contact_account';
+export * from './profile_contact';

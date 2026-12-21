@@ -560,6 +560,7 @@ describe('server-owned fields', () => {
       'item_network',
       'item_state',
       'item_type',
+      'log',
     ]);
   });
 

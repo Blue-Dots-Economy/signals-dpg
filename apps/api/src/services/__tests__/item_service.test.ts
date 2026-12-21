@@ -84,6 +84,11 @@ vi.mock('drizzle-orm', () => ({
   }),
 }));
 
+vi.mock('../items/profile_contacts.js', () => ({
+  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
+  removeProfileContacts: async () => ({ removed: 0, orphansDeleted: 0 }),
+}));
+
 vi.mock('@dpg/schemas', async () => ({
   // The real class, so `instanceof` in the service sees the same constructor the
   // tests throw.
@@ -91,6 +96,7 @@ vi.mock('@dpg/schemas', async () => ({
     .JsonSchemaValidationError,
   getDomainItemSchema: (...a: any[]) => getDomainItemSchema(...a),
   getDomainItemTypes: (...a: any[]) => getDomainItemTypes(...a),
+  getDomainNamedContacts: () => [],
   getInstanceCustomItemSchemaUrl: (...a: any[]) => getInstanceCustomItemSchemaUrl(...a),
   isLocationFieldPrivate: (...a: any[]) => isLocationFieldPrivate(...a),
   maskPrivateState: (...a: any[]) => maskPrivateState(...a),

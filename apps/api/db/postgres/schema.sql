@@ -94,6 +94,19 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS custodian_org_id TEXT
 CREATE INDEX IF NOT EXISTS items_custodian_org_idx
   ON items (custodian_org_id, item_domain);
 
+-- Profile side of the Drizzle-owned profile_contact link (signals-dpg#1047,
+-- drizzle/0036_profile_contact_item_fk.sql): the whole items key, as items is
+-- partitioned. ADD CONSTRAINT has no IF NOT EXISTS, hence the guard.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_contact_item_fk'
+                   AND conrelid = 'profile_contact'::regclass) THEN
+    ALTER TABLE profile_contact ADD CONSTRAINT profile_contact_item_fk
+      FOREIGN KEY (item_id, item_network, item_domain, item_type)
+      REFERENCES items (item_id, item_network, item_domain, item_type) ON DELETE CASCADE;
+  END IF;
+END $$;
+
 -- Facet filter indexes (#203, drizzle/0006_facet_item_state_indexes.sql).
 -- Expression btree per declared `filterable` facet path, NOT a blanket GIN —
 -- a GIN on item_state only accelerates `@>`/`?` operators, not the

@@ -392,6 +392,13 @@ jobs:
             --exclude-table=item_search \
             "$PG_DRIZZLE_URL" > /tmp/drizzle.sql
 
+          # A Drizzle table's foreign key into a partitioned table (profile_contact
+          # -> items) is added by the bundle and a custom migration, never by push,
+          # and its target is excluded above. Drop such keys from both dumps.
+          for f in /tmp/sql.sql /tmp/drizzle.sql; do
+            perl -0pi -e 's/--\n-- Name: [^\n]*; Type: FK CONSTRAINT;[^\n]*\n--\n\nALTER TABLE ONLY [^\n]*\n    ADD CONSTRAINT [^\n]* REFERENCES public\.(items|item_actions|action_events)\([^\n]*\n\n//g' "$f"
+          done
+
           # Strip extension blocks: cube, earthdistance, pgcrypto are
           # loaded by the SQL bundle for the items_geo_earth_idx and
           # uuid generation on partitioned tables. drizzle-kit doesn't

@@ -8,6 +8,7 @@ import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import { invalidateActiveVerification } from '@/services/verification/edit_check';
+import { removeProfileContacts } from '@/services/items/profile_contacts';
 
 type DeleteItemRequest = FastifyRequest<{
   Params: z.infer<typeof UpdateItemParamsSchema>;
@@ -54,6 +55,14 @@ export const delete_item_handler = async (
 
   try {
     const result = await db.transaction(async (tx) => {
+      // Before the row goes: the item foreign key would drop the links on its
+      // own and leave their contacts (encrypted personal data) orphaned.
+      const [owned] = await tx
+        .select({ item_id: items.item_id })
+        .from(items)
+        .where(and(eq(items.item_id, itemId), eq(items.created_by, callerId)))
+        .for('update');
+      if (owned) await removeProfileContacts(tx, itemId);
       const deleted = await tx
         .delete(items)
         .where(and(eq(items.item_id, itemId), eq(items.created_by, callerId)))

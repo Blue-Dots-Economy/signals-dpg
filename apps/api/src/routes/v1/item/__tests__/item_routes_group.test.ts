@@ -113,6 +113,12 @@ vi.mock('@/notifications/notify_item_lifecycle', () => ({
 
 vi.mock('@api/db/postgres/drizzle_config', () => {
   const tx = {
+    // delete_item reads the caller-owned row first; owned iff it would delete it.
+    select: () => ({
+      from: () => ({
+        where: () => ({ for: () => Promise.resolve(dbState.deleteRows.map((r) => ({ item_id: r.item_id }))) }),
+      }),
+    }),
     delete: (table: unknown) => ({
       where: (where: unknown) => ({
         returning: (cols: unknown) => {
@@ -141,6 +147,14 @@ vi.mock('drizzle-orm', () => ({
   DrizzleQueryError,
   eq: (col: unknown, val: unknown) => ({ op: 'eq', col, val }),
   and: (...parts: unknown[]) => ({ op: 'and', parts }),
+}));
+
+const { removeProfileContacts } = vi.hoisted(() => ({
+  removeProfileContacts: vi.fn(async (..._a: unknown[]) => ({ removed: 0, orphansDeleted: 0 })),
+}));
+vi.mock('@/services/items/profile_contacts', () => ({
+  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
+  removeProfileContacts: (...a: unknown[]) => removeProfileContacts(...a),
 }));
 
 vi.mock('@dpg/schemas', async () => {
@@ -638,6 +652,7 @@ describe('delete_item_handler', () => {
     expect(publishItemEvent.mock.calls[0][0]).toEqual({ ...deletedRow, op: 'delete' });
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('yellow_dot', 'student');
     expect(invalidateActiveVerification).toHaveBeenCalledWith(expect.anything(), 'item-1', 'deleted');
+    expect(removeProfileContacts).toHaveBeenCalledWith(expect.anything(), 'item-1');
   });
 
   it('scopes the delete to the caller-owned row (no admin bypass)', async () => {
@@ -673,6 +688,7 @@ describe('delete_item_handler', () => {
     expect(publishItemEvent).not.toHaveBeenCalled();
     expect(invalidateItemFetchCache).not.toHaveBeenCalled();
     expect(invalidateActiveVerification).not.toHaveBeenCalled();
+    expect(removeProfileContacts).not.toHaveBeenCalled();
   });
 
   it('still returns 204 when cache invalidation fails, logging a warning', async () => {

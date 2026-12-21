@@ -246,6 +246,20 @@
       "when": 1797792352864,
       "tag": "0034_items_custodian_org",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797834718279,
+      "tag": "0035_profile_contact",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797834724378,
+      "tag": "0036_profile_contact_item_fk",
+      "breakpoints": true
     }
   ]
 }

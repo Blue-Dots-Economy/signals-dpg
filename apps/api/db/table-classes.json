@@ -81,6 +81,11 @@
       "class": "link",
       "owner": "signals-dpg",
       "note": "Sign-in identity to account (#1019)"
+    },
+    "profile_contact": {
+      "class": "link",
+      "owner": "signals-dpg",
+      "note": "Contacts a profile names, with a role (#1047)"
     }
   },
   "baseline": [
