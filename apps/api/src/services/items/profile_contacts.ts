@@ -3,6 +3,7 @@
  * `named_contacts` (#1047). Runs inside the caller's write transaction.
  */
 import { and, eq, inArray } from 'drizzle-orm';
+import { isLookupPhone } from '@dpg/auth';
 import { items } from '@dpg/database';
 import z, { getDomainNamedContacts, normalizeE164Phone, type NamedContact } from '@dpg/schemas';
 import { profile_contact } from '@api/db/postgres/schema';
@@ -26,8 +27,10 @@ const emailSchema = z.email();
 const isBlank = (value: unknown): boolean =>
   value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
 
+// normalizeE164Phone accepts shorter numbers than the lookup hash does.
 function namedPhone(value: unknown): string | null {
-  return typeof value === 'string' ? normalizeE164Phone(value) : null;
+  const phone = typeof value === 'string' ? normalizeE164Phone(value) : null;
+  return phone !== null && isLookupPhone(phone) ? phone : null;
 }
 
 function namedEmail(value: unknown): string | null {

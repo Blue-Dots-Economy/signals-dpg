@@ -20,6 +20,9 @@ function lookupKey(): Buffer {
 const hmac = (kind: 'phone' | 'email', value: string): string =>
   createHmac('sha256', lookupKey()).update(`${kind}:${value}`).digest('hex');
 
+/** Whether `phoneLookupHash` accepts this phone (10 to 15 digits after the plus). */
+export const isLookupPhone = (e164: string): boolean => E164.test(e164);
+
 /**
  * Keyed hash used to find a contact by phone. Never log the input.
  *

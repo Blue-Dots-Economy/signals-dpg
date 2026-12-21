@@ -23,6 +23,10 @@ describe('planContactLinks', () => {
     expect(planContactLinks(phoneOnly, { hmPhone: '12345' })).toEqual({ links: [], skipped: 1 });
   });
 
+  it('skips an eight-digit phone that normalises but cannot be looked up', () => {
+    expect(planContactLinks(phoneOnly, { hmPhone: '+12345678' })).toEqual({ links: [], skipped: 1 });
+  });
+
   it('drops empty and absent values without counting them', () => {
     expect(planContactLinks(manager, {})).toEqual({ links: [], skipped: 0 });
     expect(planContactLinks(manager, { hmPhone: '', hmEmail: '  ', })).toEqual({ links: [], skipped: 0 });
