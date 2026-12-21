@@ -25,6 +25,7 @@ import {
   ActionPairCapError,
 } from '@/services/action_pair_cap';
 import { resolveConsentVersion } from '@/services/consent_version';
+import { ownersShareContact } from '@/services/accounts/account_store';
 import { isAccountId } from '@/utils/account_id';
 import { apiConfig, getCurrentApiBaseUrl } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
@@ -228,11 +229,13 @@ export const perform_network_action_handler = async (
   // the control. Owner equality uses only the DB-resolved source owner, never
   // the caller-asserted `body.source_item_owner`. A remote source (no local
   // snapshot) relies on the item-id check alone; its instance enforces the
-  // two-profiles-of-one-user case at its own perform endpoint.
+  // two-profiles-of-one-user case at its own perform endpoint. Two owner
+  // accounts on one contact are one person too.
   const isSelfAction =
     body.source_item.item_id === body.target_item.item_id ||
     (sourceItemSnapshot !== null &&
-      sourceItemSnapshot.created_by === targetItemSnapshot.created_by);
+      (sourceItemSnapshot.created_by === targetItemSnapshot.created_by ||
+        (await ownersShareContact(db, sourceItemSnapshot.created_by, targetItemSnapshot.created_by))));
   if (isSelfAction) {
     return reply.code(400).send({
       error: 'SELF_ACTION_NOT_ALLOWED',

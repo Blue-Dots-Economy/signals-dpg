@@ -38,6 +38,11 @@ stay ahead of the generated `0033`, which drops `user` (`HOLD_BEFORE_TAG` in
   provisioning prerequisite (common-services / RDS master in deploy). `migrate.mjs`
   asserts `vector`+`postgis` exist and fails loudly if not — it never creates them
   (the app role is least-privilege).
+- **Drizzle tables with a foreign key into a raw table.** `profile_contact`'s key into
+  the partitioned `items` lives in the custom `0036_profile_contact_item_fk.sql`, not in
+  the schema file. A local `drizzle-kit push` introspects that foreign key, does not
+  find it in the schema, and offers to drop it; decline, or run `db:init` afterwards
+  (`create_items.sql` adds it back).
 - **Leaf partitions are NOT here.** Per-`(network, domain)` partitions are created at
   runtime in `packages/database/src/utils/partition_by_type.ts`.
 

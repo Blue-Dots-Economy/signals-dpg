@@ -157,6 +157,11 @@ vi.mock('drizzle-orm', () => ({
   sql: (strings: TemplateStringsArray) => ({ sql: strings.join('?') }),
 }));
 
+vi.mock('@/services/items/profile_contacts', () => ({
+  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
+  removeProfileContacts: async () => ({ removed: 0, orphansDeleted: 0 }),
+}));
+
 vi.mock('@dpg/schemas', () => ({
   default: { object: (shape: unknown) => ({ shape }) },
   ItemLifecycleBody: { body: true },

@@ -2108,6 +2108,7 @@ describe('POST /admin/participant — caller-supplied item_locations', () => {
       user_id,
       true,
       { item_state: { v: 2 }, item_locations: COORDS },
+      expect.objectContaining({ actor: expect.any(String) }),
     );
   });
 
@@ -2138,6 +2139,7 @@ describe('POST /admin/participant — caller-supplied item_locations', () => {
       user_id,
       true,
       { item_locations: COORDS },
+      expect.objectContaining({ actor: expect.any(String) }),
     );
   });
 

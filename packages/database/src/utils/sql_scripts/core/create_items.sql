@@ -72,7 +72,8 @@ CREATE INDEX IF NOT EXISTS items_custodian_org_idx
 -- partitioned. ADD CONSTRAINT has no IF NOT EXISTS, hence the guard.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_contact_item_fk') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_contact_item_fk'
+                   AND conrelid = 'profile_contact'::regclass) THEN
     ALTER TABLE profile_contact ADD CONSTRAINT profile_contact_item_fk
       FOREIGN KEY (item_id, item_network, item_domain, item_type)
       REFERENCES items (item_id, item_network, item_domain, item_type) ON DELETE CASCADE;

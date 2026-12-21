@@ -185,6 +185,10 @@ vi.mock('@dpg/database', () => ({
   ensureActionEventPartition: pass(ensureActionEventPartition),
 }));
 
+vi.mock('@/services/accounts/account_store', () => ({
+  ownersShareContact: async () => false,
+}));
+
 vi.mock('@dpg/schemas', () => {
   const leaf: Record<string, unknown> = {};
   leaf.array = () => leaf;

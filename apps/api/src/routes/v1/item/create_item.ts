@@ -367,6 +367,7 @@ async function createItem(
         // gated minor is forced draft.
         consent_accepted: selfConsentPromotes,
         actor,
+        log: request.log,
       });
 
       if (body.consent) {

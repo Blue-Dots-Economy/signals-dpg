@@ -23,7 +23,9 @@ const {
   updateSetSpy,
   updateWhereSpy,
   computeActionMatchScoreSpy,
+  ownersShareContactSpy,
 } = vi.hoisted(() => ({
+  ownersShareContactSpy: vi.fn(async (_exec: unknown, _a: string, _b: string) => false),
   BASE_URL: 'http://source.local',
   updateSetSpy: vi.fn(),
   updateWhereSpy: vi.fn(async () => undefined),
@@ -121,6 +123,10 @@ vi.mock('@dpg/database', async () => {
   };
 });
 
+vi.mock('@/services/accounts/account_store', () => ({
+  ownersShareContact: ownersShareContactSpy,
+}));
+
 vi.mock('@/services/consent_version', () => ({
   resolveConsentVersion: vi.fn(async () => 1),
 }));
@@ -179,6 +185,7 @@ vi.mock('@dpg/schemas', async () => {
 
 // Imported after mocks.
 import { perform_network_action } from '../perform_action.js';
+import { isCurrentInstanceItem } from '@/utils/action_event_runtime';
 
 const VALID_BODY = {
   action_type: 'connect',
@@ -213,6 +220,9 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     updateSetSpy.mockClear();
     updateWhereSpy.mockClear();
     computeActionMatchScoreSpy.mockClear();
+    ownersShareContactSpy.mockReset();
+    ownersShareContactSpy.mockResolvedValue(false);
+    vi.mocked(isCurrentInstanceItem).mockImplementation(() => true);
   });
 
   it('returns 201 with the created row, then persists the computed match_score without blocking the response', async () => {
@@ -271,6 +281,34 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: 'SELF_ACTION_NOT_ALLOWED' });
+  });
+
+  it('rejects an action between two owner accounts that share one contact', async () => {
+    ownersShareContactSpy.mockResolvedValueOnce(true);
+    const res = await buildApp().inject({ method: 'POST', url: '/action/perform', payload: VALID_BODY });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: 'SELF_ACTION_NOT_ALLOWED' });
+    expect(ownersShareContactSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      '5ee6e000-0000-4000-8000-000000000001',
+      '9a0f1de0-0000-4000-8000-000000000002',
+    );
+  });
+
+  it('allows an action between owners on different contacts', async () => {
+    const res = await buildApp().inject({ method: 'POST', url: '/action/perform', payload: VALID_BODY });
+    expect(res.statusCode).toBe(201);
+    expect(ownersShareContactSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not compare contacts for a remote source', async () => {
+    ownersShareContactSpy.mockResolvedValue(true);
+    vi.mocked(isCurrentInstanceItem).mockImplementation(
+      (item: { item_id: string }) => item.item_id !== VALID_BODY.source_item.item_id,
+    );
+    const res = await buildApp().inject({ method: 'POST', url: '/action/perform', payload: VALID_BODY });
+    expect(res.statusCode).toBe(201);
+    expect(ownersShareContactSpy).not.toHaveBeenCalled();
   });
 
   it('does not update the row when the computed score is null', async () => {

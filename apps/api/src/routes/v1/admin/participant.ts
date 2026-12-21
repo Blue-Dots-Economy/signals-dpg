@@ -847,6 +847,7 @@ async function handleUpdateItem(
             ...(hasItemState ? { item_state: body.item_state } : {}),
             ...(hasItemLocations ? { item_locations: body.item_locations } : {}),
           },
+          { actor: requestActor(request), log: request.log },
         );
         itemWritten = true;
         blockedByLiveLimit = updated.blockedByLiveLimit;
@@ -948,6 +949,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         source_id: body.source_id,
         actor: requestActor(request),
         acting_aggregator_org_id: custodianScopeFor(request.acting_org),
+        log: request.log,
       });
       const { item_id } = created;
       insertedItemId = item_id;
@@ -1045,6 +1047,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         source_id: body.source_id,
         actor: requestActor(request),
         acting_aggregator_org_id: custodianScopeFor(request.acting_org),
+        log: request.log,
       });
       onboarded_item_id = item_id;
 

@@ -20,6 +20,7 @@ import { hasAcceptedProfileConsent } from '@/services/consent_acceptance';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { buildRetiredItemState } from '@/services/items/retire_pii';
 import { cancelItemConnections } from '@/services/items/retire_connections';
+import { removeProfileContacts } from '@/services/items/profile_contacts';
 import { invalidateActiveVerification } from '@/services/verification/edit_check';
 import type { RetireCancelledCounterparty } from '@/services/items/retire_connections';
 import { dispatchRetireCancelNotifications } from '@/notifications/notify_retire';
@@ -259,6 +260,7 @@ const item_lifecycle_handler = async (
           })
           .where(eq(items.item_id, item_id));
         await invalidateActiveVerification(tx, item_id, 'retired');
+        await removeProfileContacts(tx, item_id);
 
         return {
           item_id,

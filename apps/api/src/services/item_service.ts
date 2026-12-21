@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { and, count, eq, ne, sql, type SQL } from 'drizzle-orm';
 import {
   getDomainItemSchema,
+  getDomainNamedContacts,
   getDomainItemTypes,
   getInstanceCustomItemSchemaUrl,
   isLocationFieldPrivate,
@@ -16,6 +17,7 @@ import {
 } from '@dpg/schemas';
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
+import { syncProfileContacts } from './items/profile_contacts.js';
 import {
   bindingKey,
   defaultAggregatorQuery,
@@ -209,6 +211,8 @@ export interface CreateItemServiceParams {
    * the custodian; without one, see `inheritedCustodian`.
    */
   acting_aggregator_org_id?: string;
+  /** Request logger for a named-contact value that could not be used. */
+  log?: ContactSyncLog;
 }
 
 export interface UpdateItemServiceBody {
@@ -446,6 +450,60 @@ const inheritedCustodian = (
     LIMIT 1),
   (${defaultAggregatorQuery(bindingKey(params.item_network, params.item_domain))}))`;
 
+/** The `warn` of a request logger; named-contact sync logs through it. */
+export type ContactSyncLog = { warn: (obj: Record<string, unknown>, msg: string) => void };
+
+/**
+ * Keeps the profile's `profile_contact` rows in step with its named-contact
+ * fields, in the caller's transaction (a savepoint when one is open). Runs
+ * only when the domain declares `named_contacts`, and on an update only when
+ * the delta touches a named field. `state` is the full plaintext state.
+ */
+async function syncNamedContacts(
+  exec: DbOrTx,
+  input: {
+    itemId: string;
+    itemNetwork: string;
+    itemDomain: string;
+    ownerAccountId: string;
+    state: Record<string, unknown>;
+    actor: string;
+    delta?: Record<string, unknown>;
+  },
+  log: ContactSyncLog | undefined,
+): Promise<void> {
+  const entries = getDomainNamedContacts(
+    await getNetworkConfigById(input.itemNetwork),
+    input.itemNetwork,
+    input.itemDomain,
+  );
+  if (entries.length === 0) return;
+  const delta = input.delta;
+  if (
+    delta !== undefined &&
+    !entries.some((e) => (e.phone !== undefined && e.phone in delta) || (e.email !== undefined && e.email in delta))
+  ) {
+    return;
+  }
+  const result = await exec.transaction((tx) =>
+    syncProfileContacts(tx, {
+      itemId: input.itemId,
+      itemNetwork: input.itemNetwork,
+      itemDomain: input.itemDomain,
+      ownerAccountId: input.ownerAccountId,
+      state: input.state,
+      actor: input.actor,
+    }),
+  );
+  if (result.skipped > 0) {
+    // Counts only: the skipped values are personal data.
+    log?.warn(
+      { itemId: input.itemId, network: input.itemNetwork, domain: input.itemDomain, skipped: result.skipped },
+      'named contact values skipped: not a valid phone or email',
+    );
+  }
+}
+
 export async function createItemInternal(
   exec: DbOrTx,
   params: CreateItemServiceParams
@@ -542,6 +600,18 @@ export async function createItemInternal(
       'An item with the same type and id already exists'
     );
   }
+  await syncNamedContacts(
+    exec,
+    {
+      itemId: result[0].itemId,
+      itemNetwork: params.item_network,
+      itemDomain: params.item_domain,
+      ownerAccountId: params.created_by,
+      state: submittedItemState,
+      actor: params.actor,
+    },
+    params.log,
+  );
   return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification) };
 }
 
@@ -1007,7 +1077,8 @@ export async function updateItemInternal(
   itemId: string,
   callerId: string,
   isAdmin: boolean,
-  body: UpdateItemServiceBody
+  body: UpdateItemServiceBody,
+  options: { actor?: string; log?: ContactSyncLog } = {},
 ): Promise<UpdateItemInternalResult> {
   const ownershipFilter = isAdmin
     ? eq(items.item_id, itemId)
@@ -1025,6 +1096,7 @@ export async function updateItemInternal(
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
   let verificationState: Record<string, unknown> | undefined;
   let verificationEdit: EditCheckResult = 'none';
+  let contactSync: ((tx: DbOrTx) => Promise<void>) | undefined;
 
   // The schema is needed to merge/validate state, classify lifecycle, and
   // jitter a private location field.
@@ -1113,6 +1185,21 @@ export async function updateItemInternal(
         blockedByLiveLimit = lifecycle.blockedByLiveLimit;
         changed ||= lifecycle.lifecycle_status !== existingItem.lifecycle_status;
       };
+      const delta = body.item_state;
+      contactSync = (tx) =>
+        syncNamedContacts(
+          tx,
+          {
+            itemId: existingItem.item_id,
+            itemNetwork: existingItem.item_network,
+            itemDomain: existingItem.item_domain,
+            ownerAccountId: existingItem.created_by,
+            state,
+            actor: options.actor ?? `account:${callerId}`,
+            delta,
+          },
+          options.log,
+        );
     }
   }
 
@@ -1123,6 +1210,7 @@ export async function updateItemInternal(
     if (reclassify) await reclassify(tx);
     const written = await writeItemUpdate(tx, updateValues, ownershipFilter, expectedStatus);
     const savedRow = written[0];
+    if (savedRow && contactSync) await contactSync(tx);
     if (savedRow && verificationState) {
       verificationEdit = await applyVerificationEditCheck(
         tx,

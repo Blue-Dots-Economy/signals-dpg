@@ -8,6 +8,7 @@ import {
   assertSuppliedLocationsInCountry,
   createItemInternal,
   type DbOrTx,
+  type ContactSyncLog,
   type ItemLocation,
 } from '@/services/item_service';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
@@ -37,6 +38,8 @@ export interface CreateProfileItemInput {
   actor: string;
   /** The aggregator org acting on the participant's behalf; it becomes the custodian. */
   acting_aggregator_org_id?: string;
+  /** Request logger for a named-contact value that could not be used. */
+  log?: ContactSyncLog;
 }
 
 export interface CreateProfileItemResult {
@@ -69,6 +72,7 @@ export const create_profile_item = async (
     source_id: input.source_id,
     actor: input.actor,
     acting_aggregator_org_id: input.acting_aggregator_org_id,
+    log: input.log,
   });
 
   return { item_id: result.itemId, blockedByLiveLimit: result.blockedByLiveLimit };

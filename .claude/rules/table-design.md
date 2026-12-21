@@ -100,5 +100,5 @@ Check here before adding a table. The planned direction comes from the rebuild d
 | `pii_reveal_audit` | Reveals of personal data | Stays a ledger until telemetry runs everywhere, then moves to telemetry |
 | `aggregator_default_audit` | Changes to the default aggregator (database trigger) | Stays a ledger until telemetry runs everywhere, then moves to telemetry |
 | `item_verification` | Signed verification record per profile (#929) | Keep, changed: one row per profile, uuid v7, foreign key to `items` (signals-dpg#1014) |
-| `profile_contact` (planned) | A contact named on a profile, with a role | New link table (signals-dpg#1023) |
+| `profile_contact` | Link (class `link`): a contact named on a profile, with a role, kept in step with the domain's `named_contacts` fields. Holds no personal data itself; removed on retire and delete, and a contact left with no account and no link is deleted with it (signals-dpg#1047) | Keep (signals-dpg#1023) |
 | `outbox` (planned) | Events written in the same transaction as the change | New operational table (signals-dpg#1024) |

@@ -120,6 +120,27 @@ export async function findAccountById(accountId: string, exec: DbOrTx = db): Pro
   return row ?? null;
 }
 
+/**
+ * Whether two accounts belong to one person: they sit on the same contact (a
+ * participant and a service account of one phone, say). An account without a
+ * contact shares none.
+ */
+export async function ownersShareContact(exec: DbOrTx, accountA: string, accountB: string): Promise<boolean> {
+  if (!isAccountId(accountA) || !isAccountId(accountB)) return false;
+  const rows = await exec
+    .select({ contactId: users.contactId })
+    .from(users)
+    .where(inArray(users.id, [accountA, accountB]));
+  const [first, second] = rows;
+  return (
+    rows.length === 2 &&
+    first !== undefined &&
+    second !== undefined &&
+    first.contactId !== null &&
+    first.contactId === second.contactId
+  );
+}
+
 export async function findAccountByPhone(raw: string, exec: DbOrTx = db): Promise<AccountRow | null> {
   const e164 = normalizeE164Phone(raw);
   if (e164 === null) return null;
