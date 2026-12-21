@@ -14,7 +14,7 @@ COMMENT ON COLUMN "items"."lifecycle_status" IS 'draft, live, paused or retired.
 COMMENT ON COLUMN "items"."created_at" IS 'When the item was created.';--> statement-breakpoint
 COMMENT ON COLUMN "items"."updated_at" IS 'When the item last changed.';--> statement-breakpoint
 COMMENT ON COLUMN "items"."updated_by" IS 'Who last changed the row: account:<uuid> or service:<client_id>, set by the server. Null when unknown (written before signals-dpg#1093).';--> statement-breakpoint
-COMMENT ON COLUMN "items"."version" IS 'Row version: 1 on insert, plus 1 on every update. Used as the ETag.';--> statement-breakpoint
+COMMENT ON COLUMN "items"."version" IS 'Row version: 1 on insert, plus 1 on every update. Intended as the ETag (signals-dpg#1060).';--> statement-breakpoint
 COMMENT ON TABLE "item_actions" IS 'Interactions between two items (connect, apply and similar) and their current status. Partitioned by network.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."partition_network" IS 'Network the action is stored under; partition key.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."action_type" IS 'Interaction type from network.json, e.g. connect.';--> statement-breakpoint
@@ -37,9 +37,9 @@ COMMENT ON COLUMN "item_actions"."remarks" IS 'Free-text note from the last stat
 COMMENT ON COLUMN "item_actions"."match_score" IS 'Compatibility score between the two items; null until scored.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."created_at" IS 'When the action was made.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."updated_at" IS 'When the action last changed.';--> statement-breakpoint
-COMMENT ON COLUMN "item_actions"."created_by" IS 'Who created the row: account:<uuid> or service:<client_id>, set by the server. Null only for rows written before signals-dpg#1093 with no recorded creator.';--> statement-breakpoint
+COMMENT ON COLUMN "item_actions"."created_by" IS 'Who created the row: account:<uuid> or service:<client_id>, set by the server; service:peer when another instance stored it (the instance token proves a network peer, not which one). Null for rows written before signals-dpg#1093.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."updated_by" IS 'Who last changed the row: account:<uuid> or service:<client_id>, set by the server. Null when unknown (written before signals-dpg#1093).';--> statement-breakpoint
-COMMENT ON COLUMN "item_actions"."version" IS 'Row version: 1 on insert, plus 1 on every update. Used as the ETag.';--> statement-breakpoint
+COMMENT ON COLUMN "item_actions"."version" IS 'Row version: 1 on insert, plus 1 on every update. Intended as the ETag (signals-dpg#1060).';--> statement-breakpoint
 COMMENT ON TABLE "item_verification" IS 'Signed verification records for profiles; at most one active record per profile.';--> statement-breakpoint
 COMMENT ON COLUMN "item_verification"."record_id" IS 'Id of the signed record, from the issuer.';--> statement-breakpoint
 COMMENT ON COLUMN "item_verification"."network" IS 'Network of the verified profile.';--> statement-breakpoint
@@ -67,6 +67,6 @@ COMMENT ON COLUMN "item_verification"."issued_at" IS 'When the issuer signed the
 COMMENT ON COLUMN "item_verification"."signature_checked_at" IS 'When the signature was checked.';--> statement-breakpoint
 COMMENT ON COLUMN "item_verification"."created_at" IS 'When the record was attached.';--> statement-breakpoint
 COMMENT ON COLUMN "item_verification"."updated_at" IS 'When the record last changed.';--> statement-breakpoint
-COMMENT ON COLUMN "item_verification"."created_by" IS 'Who created the row: account:<uuid> or service:<client_id>, set by the server. Null only for rows written before signals-dpg#1093 with no recorded creator.';--> statement-breakpoint
+COMMENT ON COLUMN "item_verification"."created_by" IS 'Who created the row: account:<uuid> or service:<client_id>, set by the server. Null for rows written before signals-dpg#1093.';--> statement-breakpoint
 COMMENT ON COLUMN "item_verification"."updated_by" IS 'Who last changed the row: account:<uuid> or service:<client_id>, set by the server. Null when unknown (written before signals-dpg#1093).';--> statement-breakpoint
-COMMENT ON COLUMN "item_verification"."version" IS 'Row version: 1 on insert, plus 1 on every update. Used as the ETag.';
+COMMENT ON COLUMN "item_verification"."version" IS 'Row version: 1 on insert, plus 1 on every update. Intended as the ETag (signals-dpg#1060).';
