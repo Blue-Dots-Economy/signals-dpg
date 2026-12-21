@@ -124,10 +124,9 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
 };
 
 /**
- * `created_by`/`updated_by` of an action stored for a peer. The instance token
- * is HMAC over one network-wide secret, so it proves "a network peer" and no
- * more; the body's owner and performer ids are claims, kept in their own
- * columns, not the writer.
+ * `created_by`/`updated_by` of an action stored for another instance. The
+ * owner and performer ids in the body are kept in their own columns, not as
+ * the writer.
  */
 const PEER_ACTOR = 'service:peer';
 

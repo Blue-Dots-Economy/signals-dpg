@@ -37,7 +37,7 @@ COMMENT ON COLUMN "item_actions"."remarks" IS 'Free-text note from the last stat
 COMMENT ON COLUMN "item_actions"."match_score" IS 'Compatibility score between the two items; null until scored.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."created_at" IS 'When the action was made.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."updated_at" IS 'When the action last changed.';--> statement-breakpoint
-COMMENT ON COLUMN "item_actions"."created_by" IS 'Who created the row: account:<uuid> or service:<client_id>, set by the server; service:peer when another instance stored it (the instance token proves a network peer, not which one). Null for rows written before signals-dpg#1093.';--> statement-breakpoint
+COMMENT ON COLUMN "item_actions"."created_by" IS 'Who created the row: account:<uuid> or service:<client_id>, set by the server; service:peer when another instance stored it. Null for rows written before signals-dpg#1093.';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."updated_by" IS 'Who last changed the row: account:<uuid> or service:<client_id>, set by the server. Null when unknown (written before signals-dpg#1093).';--> statement-breakpoint
 COMMENT ON COLUMN "item_actions"."version" IS 'Row version: 1 on insert, plus 1 on every update. Intended as the ETag (signals-dpg#1060).';--> statement-breakpoint
 COMMENT ON TABLE "item_verification" IS 'Signed verification records for profiles; at most one active record per profile.';--> statement-breakpoint
