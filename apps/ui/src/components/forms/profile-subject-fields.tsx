@@ -96,6 +96,7 @@ export function ProfileSubjectFields({ value, onChange, showErrors, disabled }: 
           <div className="space-y-1.5">
             <Label htmlFor="child-birth-year">{t('profile.subject_child_birth_year', "Child's year of birth")}</Label>
             <BirthYearSelect
+              ariaLabel={null}
               idPrefix="child-birth"
               initialYear={value.birthYear}
               maxAge={MINOR_MAX_AGE}

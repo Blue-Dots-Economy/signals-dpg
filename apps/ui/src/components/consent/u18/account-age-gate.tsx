@@ -1,9 +1,10 @@
-import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { DobStep } from './dob-step';
-import { MinorAccountNotice } from './minor-account-notice';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/contexts/auth-context';
+import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 
 export interface AccountAgeGateProps {
   network: string;
@@ -27,23 +28,30 @@ export interface AccountAgeGateProps {
  */
 export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: AccountAgeGateProps) {
   const { t } = useTranslation();
-  const [minor, setMinor] = React.useState(false);
+  const navigate = useNavigate();
+  const { endLocalSession } = useAuth();
 
-  const title = t('u18.step_title_dob', "When's your birthday?");
+  const title = t('u18.step_title_year', 'What is your year of birth?');
   const subtitle = t(
     'u18.account_age_subtitle',
     'We ask for your year of birth once. Anyone aged 18 or under needs a parent or guardian to sign in for them.',
   );
 
-  const body = minor ? (
-    <MinorAccountNotice onRestart={onSignOut} />
-  ) : (
+  const body = (
     <>
       <DobStep
         network={network}
         onResolved={(isMinor) => {
-          if (isMinor) setMinor(true);
-          else onAdult();
+          if (!isMinor) {
+            onAdult();
+            return;
+          }
+          // The API has ended the session. Forget it here too, with no
+          // sign-out call or "session expired" redirect, and move to a page
+          // that does not depend on being signed in, so the reason stays on
+          // screen.
+          endLocalSession();
+          void navigate(MINOR_ACCOUNT_PATH, { replace: true });
         }}
       />
       <div className="text-center">
@@ -61,12 +69,10 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
   if (inline) {
     return (
       <div className="flex flex-col gap-4">
-        {!minor && (
-          <div>
-            <h2 className="text-2xl font-bold text-foreground">{title}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
-          </div>
-        )}
+        <div>
+          <h2 className="text-2xl font-bold text-foreground">{title}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
+        </div>
         {body}
       </div>
     );
@@ -80,18 +86,16 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
       }}
       dismissible={false}
       showCloseButton={false}
-      title={minor ? t('u18.minor_account_title', 'A parent or guardian needs to sign in') : title}
+      title={title}
       contentClassName="max-w-lg"
       onInteractOutside={(e) => e.preventDefault()}
       onEscapeKeyDown={(e) => e.preventDefault()}
     >
       <div className="flex flex-col gap-4 overflow-y-auto p-6">
-        {!minor && (
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{subtitle}</DialogDescription>
-          </DialogHeader>
-        )}
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{subtitle}</DialogDescription>
+        </DialogHeader>
         {body}
       </div>
     </ResponsiveDialog>

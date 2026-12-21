@@ -408,6 +408,18 @@ describe('ProfileFormPage edit-mode item load outcomes', () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/?network=blue_dot'));
   });
 
+  it("leaves a parked child year alone on edit, for the next create in this tab", async () => {
+    sessionStorage.setItem('pendingChildBirthYear', '2014');
+    paramsMock = { id: 'item-1' };
+    editItemResult = { data: null, isSuccess: false, isError: true, error: new Error('boom') };
+
+    await renderPage('/profile/item-1');
+    await screen.findByText("Couldn't load profile");
+
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2014');
+    sessionStorage.removeItem('pendingChildBirthYear');
+  });
+
   it('toasts (and logs) a load failure without redirecting, so the user can retry', async () => {
     paramsMock = { id: 'item-1' };
     editItemResult = { data: null, isSuccess: false, isError: true, error: new Error('boom') };
@@ -813,6 +825,35 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     expect(await screen.findByText('Profile created!')).toBeInTheDocument();
   });
 
+  it("names the child's year field for screen readers", async () => {
+    await renderPage();
+    expect(
+      await screen.findByRole('combobox', { name: "Child's year of birth" }),
+    ).toBeInTheDocument();
+  });
+
+  it('a different year after confirming needs a new code, issued for the new year', async () => {
+    await renderPage();
+    await tickAndSendCode();
+    await screen.findByText(OTP_TITLE);
+    typeOtp('123456');
+    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
+    expect(issueOtpMock).toHaveBeenCalledTimes(1);
+
+    const newYear = CHILD_YEAR - 1;
+    await ui().click(screen.getByRole('combobox', { name: "Child's year of birth" }));
+    await ui().click(await screen.findByRole('option', { name: String(newYear) }));
+
+    // The old confirmation no longer counts: consent is unticked and create is held.
+    expect(screen.getByRole('checkbox', { name: /agree/i })).not.toBeChecked();
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+    expect(createItemMock).not.toHaveBeenCalled();
+
+    await tickAndSendCode();
+    await waitFor(() => expect(issueOtpMock).toHaveBeenCalledTimes(2));
+    expect(issueOtpMock).toHaveBeenLastCalledWith({ ...ref, subject_birth_year: newYear });
+  });
+
   it("sends the child's own contact when one is given", async () => {
     await renderPage();
     await screen.findByRole('radio', { name: /my child/i });
@@ -849,7 +890,8 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     getU18StatusMock.mockResolvedValue({ hasBirthData: false, isMinor: false });
     await renderPage();
 
-    expect(await screen.findByRole('heading', { name: "When's your birthday?" })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What is your year of birth?' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
     await waitFor(() => expect(getU18StatusMock).toHaveBeenCalledWith('blue_dot'));
   });
 

@@ -294,7 +294,7 @@ describe('useProfileConsentAccept — gating and failure branches', () => {
     expect(acceptClient.getQueryData(queryKeys.profileConsent(network))).toEqual(
       new Set(['p-ungated']),
     );
-    expect(await screen.findByText(/your profile is now live/i)).toBeInTheDocument();
+    expect(await screen.findByText('Consent recorded — your profile is now live')).toBeInTheDocument();
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(hookResult.guardianActive).toBe(false);
   });
@@ -458,6 +458,23 @@ describe('useProfileConsentAccept — gating and failure branches', () => {
     expect(screen.getByTestId('guardian-otp-dialog')).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
     expect(acceptClient.getQueryData(queryKeys.profileConsent(network))).toBeUndefined();
+  });
+
+  it("says the child's profile is live once the guardian's code is accepted", async () => {
+    vi.mocked(issueProfileConsentOtp).mockResolvedValue({ otpSent: true });
+    vi.mocked(verifyProfileConsentOtp).mockResolvedValue({ verified: true, promoted: true });
+    render(<AcceptHarness />, { wrapper: acceptWrapper });
+
+    await act(async () => {
+      await hookResult.accept(minorArgs('p-child-ok'));
+    });
+    await act(async () => {
+      await captured.otp!.onSubmitOtp('123456');
+    });
+
+    expect(
+      await screen.findByText("Consent recorded — your child's profile is now live"),
+    ).toBeInTheDocument();
   });
 
   it('logging out from the guardian dialog signs the ward out', async () => {

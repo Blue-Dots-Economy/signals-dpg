@@ -68,7 +68,7 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
   // refreshes my-items (draft → live leaves the list stale). Shared by both
   // branches, so the success toast fires exactly once per acceptance.
   const recordAndFinish = React.useCallback(
-    (network: string, itemId: string, onDone: () => void, liveLimitMessage?: string) => {
+    (network: string, itemId: string, onDone: () => void, forChild: boolean, liveLimitMessage?: string) => {
       queryClient.setQueryData<Set<string>>(
         queryKeys.profileConsent(network),
         (prev) => new Set([...(prev ?? []), itemId]),
@@ -79,7 +79,9 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
         toast.warning(t('profile.toast_saved_as_draft'), { description: liveLimitMessage });
       } else {
         toast.success(
-          t('profile.guardian_consent_recorded', 'Consent recorded — your profile is now live'),
+          forChild
+            ? t('profile.guardian_consent_recorded', "Consent recorded — your child's profile is now live")
+            : t('profile.consent_recorded', 'Consent recorded — your profile is now live'),
         );
       }
       onDone();
@@ -160,7 +162,7 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
             item_id: args.item.item_id,
             version: args.version,
           });
-          recordAndFinish(args.network, args.item.item_id, args.onDone, res?.message);
+          recordAndFinish(args.network, args.item.item_id, args.onDone, false, res?.message);
         } catch (err) {
           // The caller keeps its prompt open to retry.
           toast.error(apiErrorMessage(err, t, t('profile.error_generic_desc')));
@@ -190,7 +192,7 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
           // Throws on an invalid/expired code; GuardianOtpDialog shows the
           // inline error and stays open, so do not catch here.
           const res = await verifyProfileConsentOtp({ ...pending.ref, otp });
-          recordAndFinish(pending.ref.network, pending.ref.item_id, pending.onDone, res?.message);
+          recordAndFinish(pending.ref.network, pending.ref.item_id, pending.onDone, true, res?.message);
           setGuardian(null);
         }}
       />

@@ -532,7 +532,6 @@
   "legal.back_to_sign_in": "Back to sign in",
   "legal.contents_label": "Contents",
   "legal.unavailable": "Legal documents unavailable.",
-  "u18.step_title_dob": "When's your birthday?",
   "u18.dob_desc": "We ask for your birth year to check whether a guardian needs to confirm your account.",
   "u18.dob_label_year": "Birth year",
   "u18.dob_year_placeholder": "Year",
@@ -627,12 +626,6 @@
   "consent.profile_minor_notice": "This profile is your child's. We will send a one-time code to your own phone or email to confirm you agree.",
   "consent.profile_minor_verify": "Send me the code",
   "auth.dob_title_existing": "Please confirm your birth year",
-  "profile": {
-    "guardian_consent_recorded": "Consent recorded — your profile is now live"
-  },
-  "u18": {
-    "guardian_error_same_contact_not_allowed": "Your guardian's contact can't be the same as your own. Please use a different email or phone number."
-  },
   "u18.guardian_accept_both_prefix": "On behalf of my ward, I accept the ",
   "u18.guardian_accept_both_join": " and ",
   "actions.btn_view_profile": "View profile",
@@ -673,7 +666,6 @@
   "profile.retire_confirm_proceed": "Retire permanently",
   "profile.toast_retired": "Profile retired — it has been permanently removed from the network.",
   "auth.signup_dob_label_ym": "Select your birth year",
-  "u18.dob_label_ym": "Select your birth year",
   "share.button": "Share profile",
   "share.copied": "Link copied to clipboard",
   "share.copy_failed": "Could not copy the link",
@@ -858,5 +850,12 @@
   "profile.subject_child_phone": "Child's phone number (optional)",
   "profile.subject_child_phone_invalid": "Enter a valid phone number, or leave it empty.",
   "profile.subject_child_email": "Child's email (optional)",
-  "profile.subject_child_email_invalid": "Enter a valid email, or leave it empty."
+  "profile.subject_child_email_invalid": "Enter a valid email, or leave it empty.",
+  "u18.step_title_year": "What is your year of birth?",
+  "u18.own_year_label": "Your own year of birth",
+  "u18.own_year_confirm_minor": "You entered a year that makes you 18 or under. People under 18 can't have their own account. Is this your own year of birth?",
+  "u18.own_year_confirm_yes": "Yes, it's my own year",
+  "u18.own_year_confirm_no": "No, change it",
+  "profile.guardian_consent_recorded": "Consent recorded — your child's profile is now live",
+  "profile.consent_recorded": "Consent recorded — your profile is now live"
 }

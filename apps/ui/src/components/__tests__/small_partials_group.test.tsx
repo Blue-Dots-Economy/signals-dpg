@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -5,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import type { RJSFSchema } from '@rjsf/utils';
+import { pickBirthYear } from '@/test/pick-dob';
 
 // ── Module mocks ───────────────────────────────────────────────────────────
 // Only the data/registry edges are mocked; every component under test renders
@@ -598,43 +600,86 @@ describe('MatchScoreCard modal hand-off', () => {
 
 // ── AccountAgeGate — inline presentation (#453, #1095) ──────────────────────
 
-async function pickYear(year: string) {
-  await userEvent.click(screen.getByRole('combobox'));
-  await userEvent.click(await screen.findByRole('option', { name: year }));
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}</output>;
 }
 
-describe('AccountAgeGate inline mode', () => {
-  it('renders the year step in place (no blocking dialog) and lets an adult through', async () => {
+function renderAgeGate(props: Partial<React.ComponentProps<typeof AccountAgeGate>> = {}) {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} {...props} />
+      <LocationProbe />
+    </MemoryRouter>,
+  );
+}
+
+describe('AccountAgeGate', () => {
+  it('asks for the account holder\'s own year of birth, in place, and lets an adult through', async () => {
     vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: false });
     const onAdult = vi.fn();
-    render(<AccountAgeGate network="blue_dot" inline onAdult={onAdult} onSignOut={() => {}} />);
+    renderAgeGate({ onAdult });
 
-    expect(screen.getByRole('heading', { name: "When's your birthday?" })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What is your year of birth?' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    await pickYear(String(new Date().getFullYear() - 30));
+    await pickBirthYear(new Date().getFullYear() - 30);
+    expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
     await waitFor(() => expect(onAdult).toHaveBeenCalledTimes(1));
     expect(submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 30 });
   });
 
-  it('shows the hand-over notice to someone aged 18 or under', async () => {
+  it('as a dialog, has one title and a description, never the refusal inside it', async () => {
     vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
-    const onAdult = vi.fn();
-    const onSignOut = vi.fn();
-    render(<AccountAgeGate network="blue_dot" inline onAdult={onAdult} onSignOut={onSignOut} />);
+    vi.mocked(useAuth).mockReturnValue(authValue(ada));
+    renderAgeGate({ inline: false });
 
-    await pickYear(String(new Date().getFullYear() - 15));
+    const dialog = await screen.findByRole('dialog', { name: 'What is your year of birth?' });
+    expect(dialog).toHaveAccessibleDescription(/We ask for your year of birth once/);
+    expect(screen.getAllByRole('heading', { name: 'What is your year of birth?' })).toHaveLength(1);
+
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+    await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/auth/minor'));
+    expect(screen.queryByTestId('minor-account-notice')).toBeNull();
+  });
+
+  it('asks to confirm a year that makes them 18 or under before sending it; "No" sends nothing', async () => {
+    renderAgeGate();
+
+    await pickBirthYear(new Date().getFullYear() - 15);
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
     expect(
-      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
+      screen.getByText(
+        "You entered a year that makes you 18 or under. People under 18 can't have their own account. Is this your own year of birth?",
+      ),
     ).toBeInTheDocument();
-    expect(onAdult).not.toHaveBeenCalled();
+    expect(submitU18Dob).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
-    expect(onSignOut).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'No, change it' }));
+    expect(submitU18Dob).not.toHaveBeenCalled();
+    expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
+  });
+
+  it('on a confirmed minor year, forgets the session on this device and shows the refusal page', async () => {
+    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
+    const endLocalSession = vi.fn();
+    vi.mocked(useAuth).mockReturnValue({ ...authValue(ada), endLocalSession });
+    const onAdult = vi.fn();
+    renderAgeGate({ onAdult });
+
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+    await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
+
+    await waitFor(() => expect(endLocalSession).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('location')).toHaveTextContent('/auth/minor');
+    expect(onAdult).not.toHaveBeenCalled();
   });
 });
 

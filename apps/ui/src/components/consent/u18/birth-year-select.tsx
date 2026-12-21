@@ -21,6 +21,11 @@ export interface BirthYearSelectProps {
   initialYear?: number;
   /** Lists only years for this age or younger (a child's birth year). */
   maxAge?: number;
+  /**
+   * The select's accessible name. Defaults to "Birth year". Pass `null` when a
+   * visible `<Label htmlFor>` names it: an `aria-label` would override that.
+   */
+  ariaLabel?: string | null;
 }
 
 const NOW = new Date();
@@ -42,6 +47,7 @@ export function BirthYearSelect({
   error,
   initialYear,
   maxAge,
+  ariaLabel,
 }: Readonly<BirthYearSelectProps>) {
   const { t } = useTranslation();
   const [year, setYear] = React.useState<string>(initialYear === undefined ? '' : String(initialYear));
@@ -59,7 +65,7 @@ export function BirthYearSelect({
     >
       <SelectTrigger
         id={`${idPrefix}-year`}
-        aria-label={t('auth.dob_label_year', 'Birth year')}
+        aria-label={ariaLabel === null ? undefined : (ariaLabel ?? t('auth.dob_label_year', 'Birth year'))}
         {...fieldErrorAria(`${idPrefix}-year-error`, error)}
         className="h-11 w-full"
       >

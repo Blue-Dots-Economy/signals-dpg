@@ -17,9 +17,25 @@ const CHILD_PROFILE_KEYS = [
   'profile.subject_legend',
   'profile.subject_child',
   'profile.child_confirm_desc',
+  'profile.consent_recorded',
+  'profile.guardian_consent_recorded',
+  'u18.step_title_year',
+  'u18.own_year_label',
+  'u18.own_year_confirm_minor',
+  'u18.own_year_confirm_yes',
+  'u18.own_year_confirm_no',
 ];
 
 describe('locale consistency', () => {
+  // i18next runs with flat keys (`keySeparator: false`): a nested object is
+  // never looked up, so its copy silently falls back to English.
+  it.each(Object.entries(locales))('%s: has no nested key objects', (_path, strings) => {
+    const nested = Object.entries(strings)
+      .filter(([, value]) => typeof value === 'object' && value !== null)
+      .map(([key]) => key);
+    expect(nested).toEqual([]);
+  });
+
   it.each(Object.entries(locales))('%s: has its own copy for a child profile', (_path, strings) => {
     for (const key of CHILD_PROFILE_KEYS) {
       expect(typeof strings[key], key).toBe('string');
