@@ -996,14 +996,15 @@ describe('guardianGateBlocksGoLive', () => {
     await expect(guardianGateBlocksGoLive(exec, item)).resolves.toBe(false);
   });
 
-  it("blocks a minor's profile under an adult owner without reading the owner's age", async () => {
+  it("blocks a minor's profile under an adult owner until a guardian row is on the item", async () => {
     guardianConsentRequired.mockReturnValue(true);
     const { exec, queue, rec } = makeExec();
+    queue.push([{ age: 40, createdBy: 'account:g1' }]);
     queue.push([]);
 
     await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
-    expect(rec.selectWheres).toHaveLength(1);
-    const where = JSON.stringify(rec.selectWheres[0]);
+    expect(rec.selectWheres).toHaveLength(2);
+    const where = JSON.stringify(rec.selectWheres[1]);
     expect(where).toContain('guardian');
     expect(where).toContain('i1');
     // Looked up by item, not by user: older guardian rows carry the ward's id.
@@ -1013,9 +1014,31 @@ describe('guardianGateBlocksGoLive', () => {
   it("allows a minor's profile once a guardian row exists on the item", async () => {
     guardianConsentRequired.mockReturnValue(true);
     const { exec, queue } = makeExec();
+    queue.push([{ age: 40, createdBy: 'account:g1' }]);
     queue.push([{ id: 'c1' }]);
 
     await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
+  });
+
+  it("allows a minor's profile owned by a backfill-created guardian with no age", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    const { exec, queue } = makeExec();
+    queue.push([{ age: null, createdBy: 'service:backfill-1095' }]);
+    queue.push([{ id: 'c1' }]);
+
+    await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
+  });
+
+  it("blocks a minor's profile whose owner is not a known adult, even with a guardian row", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    for (const owner of [{ age: null, createdBy: 'account:g1' }, { age: 15, createdBy: 'account:g1' }]) {
+      const { exec, queue, rec } = makeExec();
+      queue.push([owner]);
+      queue.push([{ id: 'c1' }]);
+
+      await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
+      expect(rec.selectWheres).toHaveLength(1);
+    }
   });
 
   it('a profile whose subject is now an adult falls back to the owner age', async () => {

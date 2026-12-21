@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 const {
-  readOwnedProfileSubject, getOwnerOtpContact,
+  readOwnedProfileSubject, getOwnerOtpContact, isEligibleGuardianAccount,
   getNetworkConfigById, guardianConsentRequired, resolveConsentVersion,
   issueGuardianOtp, verifyGuardianOtp, assertVerifyAttemptAllowed, guardianOtpErrorReply,
   recordGuardianProfileConsentAndPromote, publishItemEvent, invalidateItemFetchCache,
@@ -10,6 +10,7 @@ const {
 } = vi.hoisted(() => ({
   readOwnedProfileSubject: vi.fn(),
   getOwnerOtpContact: vi.fn(),
+  isEligibleGuardianAccount: vi.fn(),
   getNetworkConfigById: vi.fn(),
   guardianConsentRequired: vi.fn(),
   resolveConsentVersion: vi.fn(),
@@ -61,6 +62,11 @@ vi.mock('@/services/minor_profile', async () => {
     isMinorProfile: actual.isMinorProfile,
     readOwnedProfileSubject: (...a: any[]) => readOwnedProfileSubject(...a),
   };
+});
+
+vi.mock('@/services/guardian_eligibility', async () => {
+  const actual = await vi.importActual<typeof import('@/services/guardian_eligibility')>('@/services/guardian_eligibility');
+  return { ...actual, isEligibleGuardianAccount: (...a: any[]) => isEligibleGuardianAccount(...a) };
 });
 
 vi.mock('@/services/owner_contact', () => ({
@@ -166,7 +172,8 @@ function primeMinor() {
   issueGuardianOtp.mockResolvedValue({ sentTo: '******7347' });
   recordGuardianProfileConsentAndPromote.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
   guardianOtpErrorReply.mockReturnValue(null);
-  redisMock.getdel.mockResolvedValue('1');
+  isEligibleGuardianAccount.mockResolvedValue(true);
+  redisMock.getdel.mockResolvedValue(String(CHILD_YEAR));
   redisMock.set.mockResolvedValue('OK');
 }
 
@@ -234,6 +241,20 @@ describe('shared guards', () => {
     expect(reply.statusCode).toBe(409);
     expect(err(reply)).toBe('NOT_A_MINOR');
   });
+
+  it.each([...itemRoutes, ...precreateRoutes])(
+    '%s → 409 GUARDIAN_MUST_BE_ADULT when the caller is not a known adult, and no OTP',
+    async (url) => {
+      isEligibleGuardianAccount.mockResolvedValue(false);
+      const reply = await call(url, { ...ITEM, ...PRECREATE, otp: '000000' });
+      expect(reply.statusCode).toBe(409);
+      expect(err(reply)).toBe('GUARDIAN_MUST_BE_ADULT');
+      expect(isEligibleGuardianAccount).toHaveBeenCalledWith('u1');
+      expect(issueGuardianOtp).not.toHaveBeenCalled();
+      expect(verifyGuardianOtp).not.toHaveBeenCalled();
+      expect(recordGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(precreateRoutes)('%s → 409 NOT_A_MINOR when the subject is not a minor', async (url) => {
     const reply = await call(url, { ...PRECREATE, subject_birth_year: CHILD_YEAR - 20, otp: '000000' });
@@ -325,7 +346,7 @@ describe('precreate/verify', () => {
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ verified: true });
     expect(verifyGuardianOtp).toHaveBeenCalledWith({ scope: 'u1:profile_create:blue_dot:seeker', otp: '123456' });
-    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, '1', 'EX', 900);
+    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, String(CHILD_YEAR), 'EX', 900);
   });
 
   it('400 INVALID_OTP and writes no token when the OTP does not match', async () => {
@@ -395,6 +416,15 @@ describe('finalize', () => {
     expect(reply.body).toEqual({ promoted: false, message: 'LIVE_LIMIT_DRAFT' });
   });
 
+  it('409 SUBJECT_BIRTH_YEAR_MISMATCH when the profile differs from the verified birth year; nothing recorded', async () => {
+    redisMock.getdel.mockResolvedValue(String(CHILD_YEAR - 1));
+    const reply = await call(url, ITEM);
+    expect(reply.statusCode).toBe(409);
+    expect(err(reply)).toBe('SUBJECT_BIRTH_YEAR_MISMATCH');
+    expect(recordGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
+    expect(redisMock.set).not.toHaveBeenCalled();
+  });
+
   it('409 GUARDIAN_PRECREATE_REQUIRED when no guardian OTP was verified (D13)', async () => {
     // The self consent row written at create time does not satisfy the gate —
     // only a verified guardian OTP token does.
@@ -412,7 +442,7 @@ describe('finalize', () => {
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(400);
     expect(err(reply)).toBe('CONSENT_VERSION_UNCONFIGURED');
-    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, '1', 'EX', 900);
+    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, String(CHILD_YEAR), 'EX', 900);
     expect(recordGuardianProfileConsentAndPromote).not.toHaveBeenCalled();
   });
 
@@ -421,7 +451,7 @@ describe('finalize', () => {
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(500);
     expect(err(reply)).toBe('CONSENT_WRITE_FAILED');
-    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, '1', 'EX', 900);
+    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, String(CHILD_YEAR), 'EX', 900);
     expect(log.error).toHaveBeenCalled();
   });
 
@@ -430,7 +460,7 @@ describe('finalize', () => {
     const reply = await call(url, ITEM);
     expect(reply.statusCode).toBe(500);
     expect(err(reply)).toBe('CONSENT_WRITE_FAILED');
-    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, '1', 'EX', 900);
+    expect(redisMock.set).toHaveBeenCalledWith(TOKEN_KEY, String(CHILD_YEAR), 'EX', 900);
   });
 });
 

@@ -15,6 +15,7 @@ import { guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
 import { isMinorBirthYear, isMinorProfile, readOwnedProfileSubject } from '@/services/minor_profile';
 import { getOwnerOtpContact } from '@/services/owner_contact';
+import { GUARDIAN_MUST_BE_ADULT, isEligibleGuardianAccount } from '@/services/guardian_eligibility';
 import { resolveConsentVersion } from '@/services/consent_version';
 import {
   issueGuardianOtp, verifyGuardianOtp, assertVerifyAttemptAllowed, guardianOtpErrorReply,
@@ -72,14 +73,22 @@ const precreateTokenKey = (userId: string, network: string, domain: string) =>
   `u18:precreate:${userId}:${network}:${domain}`;
 const PRECREATE_TOKEN_TTL_SEC = 900; // 15 min — long enough to fill + submit the form after verifying
 
-/** The caller owns the profile and its subject is a minor now (#1095). */
+/**
+ * The caller owns the profile, its subject is a minor now (#1095), and the
+ * caller is a known adult who may confirm for them (`isEligibleGuardian`).
+ */
 async function assertOwnedMinorItem(userId: string, body: { network: string; item_domain: string; item_type: string; item_id: string }) {
   const profile = await readOwnedProfileSubject(userId, {
     network: body.network, item_domain: body.item_domain, item_type: body.item_type, item_id: body.item_id,
   });
-  if (!profile) return { ok: false as const, code: 'NOT_ITEM_OWNER' };
-  if (!isMinorProfile(profile)) return { ok: false as const, code: 'NOT_A_MINOR' };
-  return { ok: true as const };
+  if (!profile) return { ok: false as const, code: 'NOT_ITEM_OWNER', status: 403 };
+  if (profile.subject_birth_year === null || !isMinorProfile(profile)) {
+    return { ok: false as const, code: 'NOT_A_MINOR', status: 409 };
+  }
+  if (!(await isEligibleGuardianAccount(userId))) {
+    return { ok: false as const, code: GUARDIAN_MUST_BE_ADULT.error, status: 409 };
+  }
+  return { ok: true as const, subjectBirthYear: profile.subject_birth_year };
 }
 
 /** Every U18 document the guardian accepts with the OTP; null when one is not configured. */
@@ -138,10 +147,13 @@ export const u18_profile_consent: FastifyPluginAsyncZod = async (fastify) => {
  * The subject is a minor now and the domain is guardian-gated. Shared by the
  * pre-create issue/verify handlers, which run before any item exists.
  */
-async function assertMinorGatedDomain(subjectBirthYear: number, network: string, domain: string) {
+async function assertMinorGatedDomain(userId: string, subjectBirthYear: number, network: string, domain: string) {
   const now = new Date();
   if (subjectBirthYear > now.getUTCFullYear() || !isMinorBirthYear(subjectBirthYear, now)) {
     return { ok: false as const, code: 'NOT_A_MINOR', status: 409 };
+  }
+  if (!(await isEligibleGuardianAccount(userId))) {
+    return { ok: false as const, code: GUARDIAN_MUST_BE_ADULT.error, status: 409 };
   }
   const networkConfig = await getNetworkConfigById(network);
   if (!guardianConsentRequired(networkConfig, domain)) {
@@ -160,7 +172,7 @@ const precreate_issue_handler = async (
   if (!apiConfig.served_domains.some((b) => b.network === body.network)) {
     return reply.code(400).send({ error: 'UNKNOWN_NETWORK', message: `Network "${body.network}" is not served` });
   }
-  const check = await assertMinorGatedDomain(body.subject_birth_year, body.network, body.item_domain);
+  const check = await assertMinorGatedDomain(userId, body.subject_birth_year, body.network, body.item_domain);
   if (!check.ok) return reply.code(check.status).send({ error: check.code, message: check.code });
 
   const contact = await getOwnerOtpContact(userId);
@@ -196,7 +208,7 @@ const precreate_verify_handler = async (
   if (!apiConfig.served_domains.some((b) => b.network === body.network)) {
     return reply.code(400).send({ error: 'UNKNOWN_NETWORK', message: `Network "${body.network}" is not served` });
   }
-  const check = await assertMinorGatedDomain(body.subject_birth_year, body.network, body.item_domain);
+  const check = await assertMinorGatedDomain(userId, body.subject_birth_year, body.network, body.item_domain);
   if (!check.ok) return reply.code(check.status).send({ error: check.code, message: check.code });
 
   const scope = precreateScope(userId, body.network, body.item_domain);
@@ -214,7 +226,14 @@ const precreate_verify_handler = async (
 
   // Token proves a guardian OTP was verified for a not-yet-created profile in
   // this (network, domain); `finalize` consumes it once the item exists.
-  await redis.set(precreateTokenKey(userId, body.network, body.item_domain), '1', 'EX', PRECREATE_TOKEN_TTL_SEC);
+  // The token holds the verified birth year: finalize accepts only a profile
+  // created with that same subject.
+  await redis.set(
+    precreateTokenKey(userId, body.network, body.item_domain),
+    String(body.subject_birth_year),
+    'EX',
+    PRECREATE_TOKEN_TTL_SEC,
+  );
   return reply.code(200).send({ verified: true });
 };
 
@@ -229,10 +248,7 @@ const finalize_handler = async (
     return reply.code(400).send({ error: 'UNKNOWN_NETWORK', message: `Network "${body.network}" is not served` });
   }
   const check = await assertOwnedMinorItem(userId, body);
-  if (!check.ok) {
-    const status = check.code === 'NOT_ITEM_OWNER' ? 403 : 409;
-    return reply.code(status).send({ error: check.code, message: check.code });
-  }
+  if (!check.ok) return reply.code(check.status).send({ error: check.code, message: check.code });
 
   // Atomically consume the pre-create token (guardian OTP must have verified
   // before creating this item). getdel is single round-trip, so two concurrent
@@ -242,11 +258,17 @@ const finalize_handler = async (
   if (!token) {
     return reply.code(409).send({ error: 'GUARDIAN_PRECREATE_REQUIRED', message: 'Guardian OTP not verified for this profile creation' });
   }
+  if (token !== String(check.subjectBirthYear)) {
+    return reply.code(409).send({
+      error: 'SUBJECT_BIRTH_YEAR_MISMATCH',
+      message: "The profile's birth year differs from the one the guardian confirmed",
+    });
+  }
 
   const versions = await resolveGuardianVersions(body.network, body.brand);
   if (versions === null) {
     // Put the token back so a config fix + retry can still finalize.
-    await redis.set(tokenKey, '1', 'EX', PRECREATE_TOKEN_TTL_SEC);
+    await redis.set(tokenKey, token, 'EX', PRECREATE_TOKEN_TTL_SEC);
     return reply.code(400).send({ error: 'CONSENT_VERSION_UNCONFIGURED', message: 'u18 consent documents not configured' });
   }
 
@@ -260,7 +282,7 @@ const finalize_handler = async (
     });
   } catch (err) {
     request.log.error({ err }, 'Failed to finalize guardian profile consent');
-    await redis.set(tokenKey, '1', 'EX', PRECREATE_TOKEN_TTL_SEC); // allow retry
+    await redis.set(tokenKey, token, 'EX', PRECREATE_TOKEN_TTL_SEC); // allow retry
     return reply.code(500).send({ error: 'CONSENT_WRITE_FAILED', message: 'Failed to record guardian profile consent' });
   }
   if (result.promoted) await afterGuardianPromotion(body, request.log);
@@ -275,10 +297,7 @@ const issue_handler = async (request: IssueReq, reply: FastifyReply) => {
     return reply.code(400).send({ error: 'UNKNOWN_NETWORK', message: `Network "${body.network}" is not served` });
   }
   const check = await assertOwnedMinorItem(userId, body);
-  if (!check.ok) {
-    const status = check.code === 'NOT_ITEM_OWNER' ? 403 : 409;
-    return reply.code(status).send({ error: check.code, message: check.code });
-  }
+  if (!check.ok) return reply.code(check.status).send({ error: check.code, message: check.code });
   const contact = await getOwnerOtpContact(userId);
   if (!contact) return reply.code(409).send(OWNER_CONTACT_UNVERIFIED);
   const parentName = contact.name;
@@ -309,10 +328,7 @@ const verify_handler = async (request: VerifyReq, reply: FastifyReply) => {
     return reply.code(400).send({ error: 'UNKNOWN_NETWORK', message: `Network "${body.network}" is not served` });
   }
   const check = await assertOwnedMinorItem(userId, body);
-  if (!check.ok) {
-    const status = check.code === 'NOT_ITEM_OWNER' ? 403 : 409;
-    return reply.code(status).send({ error: check.code, message: check.code });
-  }
+  if (!check.ok) return reply.code(check.status).send({ error: check.code, message: check.code });
   const scope = profileScope(userId, body.item_id);
   try {
     await assertVerifyAttemptAllowed(scope);

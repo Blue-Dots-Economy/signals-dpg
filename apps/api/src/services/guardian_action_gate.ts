@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
-import { getAccountAge } from '@/services/account_age';
+import { readOwnerGuardianStatus } from '@/services/guardian_eligibility';
 import { getOwnerOtpContact } from '@/services/owner_contact';
 import { isMinorProfile, readSubjectBirthYear } from '@/services/minor_profile';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
@@ -37,25 +37,29 @@ export type GateResult =
   | { status: 'rate_limited' }
   | { status: 'no_provider' }
   | { status: 'external_minor_blocked'; reason: 'minor' | 'age_unknown' } // U18 on external channel
-  | { status: 'minor_bulk_blocked' }; // MINOR_BULK_ACTIONS_ENABLED=false and >1 gated row
+  | { status: 'minor_bulk_blocked' } // MINOR_BULK_ACTIONS_ENABLED=false and >1 gated row
+  | { status: 'guardian_not_eligible' }; // gated, but the owner is not a known adult: no OTP
 
 /**
  * Whether an action from this source profile needs the guardian: the profile
- * is a minor's (#1095), or its owner is a minor by stored age. `ownerAge` is
- * returned so the external-channel rule can tell an unknown age apart.
+ * is a minor's (#1095), or its owner is a minor by stored age. The guardian is
+ * the owner, so `eligibleGuardian` says whether the owner may confirm (a known
+ * adult, see `isEligibleGuardian`). `ownerAge` lets the external-channel rule
+ * tell an unknown age apart.
  */
 async function sourceMinorStatus(
   ownerUserId: string,
   network: string,
   sourceDomain: string,
   sourceItemId: string,
-): Promise<{ minor: boolean; ownerAge: number | null }> {
-  const [subjectBirthYear, ownerAge] = await Promise.all([
+): Promise<{ minor: boolean; ownerAge: number | null; eligibleGuardian: boolean }> {
+  const [subjectBirthYear, owner] = await Promise.all([
     readSubjectBirthYear({ network, item_domain: sourceDomain, item_id: sourceItemId }),
-    getAccountAge(ownerUserId),
+    readOwnerGuardianStatus(ownerUserId),
   ]);
-  const minor = isMinorProfile({ subject_birth_year: subjectBirthYear }) || (ownerAge !== null && isMinor(ownerAge));
-  return { minor, ownerAge };
+  const minor =
+    isMinorProfile({ subject_birth_year: subjectBirthYear }) || (owner.age !== null && isMinor(owner.age));
+  return { minor, ownerAge: owner.age, eligibleGuardian: owner.eligibleGuardian };
 }
 
 /**
@@ -70,7 +74,7 @@ export async function guardianActionGate(input: GateInput): Promise<GateResult> 
     return { status: 'not_required' };
   }
 
-  const { minor, ownerAge } = await sourceMinorStatus(
+  const { minor, ownerAge, eligibleGuardian } = await sourceMinorStatus(
     input.ownerUserId,
     input.network,
     input.sourceDomain,
@@ -89,6 +93,10 @@ export async function guardianActionGate(input: GateInput): Promise<GateResult> 
   // Self channel: an owner of unknown age on their own profile is not gated here.
   if (!minor) {
     return { status: 'not_required' };
+  }
+  // Only a known adult owner receives or answers the guardian OTP.
+  if (!eligibleGuardian) {
+    return { status: 'guardian_not_eligible' };
   }
 
   const scope =
@@ -208,7 +216,7 @@ export async function guardianBulkActionGate(args: {
   const results = new Map<number, GateResult>();
 
   const configCache = new Map<string, Awaited<ReturnType<typeof getNetworkConfigById>>>();
-  const minorCache = new Map<string, boolean>();
+  const minorCache = new Map<string, { minor: boolean; eligibleGuardian: boolean }>();
   const getCfg = async (network: string) => {
     const hit = configCache.get(network);
     if (hit) return hit;
@@ -220,9 +228,15 @@ export async function guardianBulkActionGate(args: {
     const key = `${item.ownerUserId}|${item.network}|${item.sourceDomain}|${item.sourceItemId}`;
     const hit = minorCache.get(key);
     if (hit !== undefined) return hit;
-    const { minor } = await sourceMinorStatus(item.ownerUserId, item.network, item.sourceDomain, item.sourceItemId);
-    minorCache.set(key, minor);
-    return minor;
+    const { minor, eligibleGuardian } = await sourceMinorStatus(
+      item.ownerUserId,
+      item.network,
+      item.sourceDomain,
+      item.sourceItemId,
+    );
+    const status = { minor, eligibleGuardian };
+    minorCache.set(key, status);
+    return status;
   };
 
   // Grouped by owner and network: the scope and provider-name lookups are
@@ -231,7 +245,13 @@ export async function guardianBulkActionGate(args: {
   for (const item of args.items) {
     const cfg = await getCfg(item.network);
     if (!guardianConsentRequired(cfg, item.sourceDomain)) continue;
-    if (!(await isMinorSource(item))) continue;
+    const source = await isMinorSource(item);
+    if (!source.minor) continue;
+    // Only a known adult owner receives or answers the guardian OTP.
+    if (!source.eligibleGuardian) {
+      results.set(item.index, { status: 'guardian_not_eligible' });
+      continue;
+    }
     const key = `${item.ownerUserId}::${item.network}`;
     const bucket = groups.get(key);
     if (bucket) bucket.push(item);
@@ -338,6 +358,11 @@ export function guardianGateFailure(gate: GateResult): BulkItemFailure | null {
       return new BulkItemFailure(
         'MINOR_ACTION_CHANNEL_BLOCKED',
         "This participant is a minor; actions for minors must be completed in the app and can't be performed via this channel.",
+      );
+    case 'guardian_not_eligible':
+      return new BulkItemFailure(
+        'GUARDIAN_MUST_BE_ADULT',
+        "A minor's profile needs a parent or guardian aged over 18 to confirm this action.",
       );
     case 'minor_bulk_blocked':
       return new BulkItemFailure(

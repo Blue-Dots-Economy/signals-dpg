@@ -25,9 +25,22 @@ const getGuardianContactPlaintext = vi.fn();
 const getGuardianNamePlaintext = vi.fn(async (_owner?: string) => 'Parent P');
 const readSubjectBirthYear = vi.fn();
 // The owner's age, OTP contact and the source profile's subject (#1095).
-vi.mock('@/services/account_age', () => ({
-  getAccountAge: (...args: unknown[]) => getWardAge(...args),
-}));
+const ownerCreatedBy = vi.fn((_owner: string): string => 'account:self');
+vi.mock('@/services/guardian_eligibility', async () => {
+  const actual = await vi.importActual<typeof import('@/services/guardian_eligibility')>('@/services/guardian_eligibility');
+  return {
+    ...actual,
+    readOwnerGuardianStatus: async (owner: string) => {
+      const age = (await getWardAge(owner)) as number | null;
+      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner) }) };
+    },
+  };
+});
+// The source is a minor's profile held by an adult guardian.
+const asMinorProfile = () => {
+  getWardAge.mockResolvedValue(40);
+  readSubjectBirthYear.mockResolvedValue(new Date().getUTCFullYear() - 11);
+};
 vi.mock('@/services/owner_contact', () => ({
   getOwnerOtpContact: async (owner: string) => {
     const contact = await getGuardianContactPlaintext(owner);
@@ -80,9 +93,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   setting.enabled = true;
   getNetworkConfigById.mockResolvedValue(cfg);
-  getWardAge.mockResolvedValue(15);
   getGuardianContactPlaintext.mockResolvedValue({ contact: '+919000000000', contactType: 'phone' });
-  readSubjectBirthYear.mockResolvedValue(null);
+  asMinorProfile();
   issueGuardianOtp.mockResolvedValue({ sentTo: '******0000' });
 });
 
@@ -142,6 +154,7 @@ describe('guardianBulkActionGate with MINOR_BULK_ACTIONS_ENABLED=false (#917)', 
   it('leaves adults alone', async () => {
     setting.enabled = false;
     getWardAge.mockResolvedValue(30);
+    readSubjectBirthYear.mockResolvedValue(null);
     const map = await guardianBulkActionGate({ items: [row(0), row(1)] });
     expect(map.size).toBe(0);
   });
