@@ -67,8 +67,6 @@ const mockAuthConfig = {
 
 vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
 
-const materializeSignupGuardian = vi.fn(async () => {});
-vi.mock('@/services/signup_guardian', () => ({ materializeSignupGuardian }));
 
 // Mocked at the module seam: the real one reaches for notification-service
 // credentials this suite has no business knowing about.
@@ -172,8 +170,6 @@ beforeEach(() => {
   dbState.insertError = null;
   mockAuthConfig.allow_self_signup = true;
   mockAuthConfig.login_channels = ['phone', 'email'];
-  materializeSignupGuardian.mockClear();
-  materializeSignupGuardian.mockImplementation(async () => {});
   sendWelcomeNotifications.mockClear();
   sendWelcomeNotifications.mockImplementation(async () => {});
   tagUserForDomain.mockClear();
@@ -625,33 +621,40 @@ describe('identity conflicts — never merge, never rekey', () => {
   });
 });
 
-describe('guardian materialization (U18)', () => {
-  it('runs for a genuinely new user, keyed on the signup identifiers', async () => {
-    await provisionUserFromClaims(claims({ phone_number: '+911234567890' }), makeLog());
+describe('minor accounts (#1095)', () => {
+  it('refuses an account whose stored age is a minor with MINOR_ACCOUNT', async () => {
+    returning({ age: 15 });
 
-    expect(materializeSignupGuardian).toHaveBeenCalledWith({
-      id: SUB,
-      email: 'asha@example.org',
-      phoneNumber: '+911234567890',
-    });
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('MINOR_ACCOUNT');
   });
 
-  it('does not run for a returning user', async () => {
-    returning();
+  it('treats age 18 as a minor and 19 as an adult', async () => {
+    returning({ age: 18 });
+    expect((await provisionUserFromClaims(claims(), makeLog())).ok).toBe(false);
 
-    await provisionUserFromClaims(claims(), makeLog());
-
-    expect(materializeSignupGuardian).not.toHaveBeenCalled();
+    returning({ age: 19 });
+    expect((await provisionUserFromClaims(claims(), makeLog())).ok).toBe(true);
   });
 
-  it('never blocks the login when it fails', async () => {
-    materializeSignupGuardian.mockRejectedValueOnce(new Error('consent versions missing'));
-    const log = makeLog();
+  it('lets an account with no stored age sign in', async () => {
+    returning({ age: null });
 
-    const result = await provisionUserFromClaims(claims(), log);
+    expect((await provisionUserFromClaims(claims(), makeLog())).ok).toBe(true);
+  });
 
-    expect(result.ok).toBe(true);
-    expect(log.error).toHaveBeenCalled();
+  it('refuses a new account whose signup age is a minor, without a welcome', async () => {
+    takeSignupExtras.mockResolvedValueOnce({ age: 14 });
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('MINOR_ACCOUNT');
+    expect(sendWelcomeNotifications).not.toHaveBeenCalled();
   });
 });
 
@@ -675,15 +678,6 @@ describe('welcome notifications', () => {
     await provisionUserFromClaims(claims(), makeLog());
 
     expect(sendWelcomeNotifications).not.toHaveBeenCalled();
-  });
-
-  it('runs even when guardian materialization failed', async () => {
-    materializeSignupGuardian.mockRejectedValueOnce(new Error('boom'));
-
-    const result = await provisionUserFromClaims(claims(), makeLog());
-
-    expect(result.ok).toBe(true);
-    expect(sendWelcomeNotifications).toHaveBeenCalledTimes(1);
   });
 
   it('never blocks the login when it throws', async () => {
@@ -844,22 +838,6 @@ describe('parked signup details (Keycloak self-signup)', () => {
     await provisionUserFromClaims(claims(), makeLog());
 
     expect(store.updateAccount).not.toHaveBeenCalled();
-  });
-
-  it('applies the stash BEFORE guardian materialization', async () => {
-    // For a gated minor the OTP-verified guardian capture must win on age.
-    const order: string[] = [];
-    takeSignupExtras.mockImplementation(async () => {
-      order.push('extras');
-      return { age: 20 };
-    });
-    materializeSignupGuardian.mockImplementation(async () => {
-      order.push('guardian');
-    });
-
-    await provisionUserFromClaims(claims(), makeLog());
-
-    expect(order).toEqual(['extras', 'guardian']);
   });
 
   it('never fails the login when the stash read blows up', async () => {

@@ -39,7 +39,7 @@ import { and, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items, ensureItemPartition } from '@dpg/database';
-import { minor_guardian, consent_record } from '@api/db/postgres/schema';
+import { consent_record } from '@api/db/postgres/schema';
 import { createItemInternal, promoteItemOnProfileConsent } from '@/services/item_service';
 import { apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
@@ -101,7 +101,6 @@ describeIf(
     afterAll(async () => {
       try {
         await db.delete(consent_record).where(eq(consent_record.userId, minor_user_id));
-        await db.delete(minor_guardian).where(eq(minor_guardian.userId, minor_user_id));
         if (served_network && served_domain && served_item_type && item_id) {
           await db
             .delete(items)

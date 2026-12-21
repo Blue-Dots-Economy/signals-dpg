@@ -143,6 +143,8 @@ vi.mock('drizzle-orm', () => ({
   eq: (a: unknown, b: unknown) => ({ op: 'eq', a, b }),
   inArray: (a: unknown, b: unknown) => ({ op: 'inArray', a, b }),
   desc: (col: unknown) => ({ op: 'desc', col }),
+  isNull: (a: unknown) => ({ op: 'isNull', a }),
+  lt: (a: unknown, b: unknown) => ({ op: 'lt', a, b }),
 }));
 
 vi.mock('@dpg/database', () => ({
@@ -158,6 +160,7 @@ vi.mock('@dpg/database', () => ({
     item_private_state: 'items.item_private_state',
     created_by: 'items.created_by',
     custodian_org_id: 'items.custodian_org_id',
+    subject_birth_year: 'items.subject_birth_year',
     created_at: 'items.created_at',
     updated_at: 'items.updated_at',
   },
@@ -843,11 +846,19 @@ describe('participant_read_handler — item + consent projection', () => {
       query: { email: 'a@b.com', network: 'blue_dot' },
     });
 
-    // An aggregator still reads only the profiles it is the custodian of.
+    // An aggregator still reads only the profiles it is the custodian of,
+    // and never a minor's profile (#1095).
     expect(queries[0].where).toEqual({
       op: 'and',
       args: [
         { op: 'eq', a: 'items.created_by', b: 'u1' },
+        {
+          op: 'or',
+          args: [
+            { op: 'isNull', a: 'items.subject_birth_year' },
+            { op: 'lt', a: 'items.subject_birth_year', b: new Date().getUTCFullYear() - 18 },
+          ],
+        },
         { op: 'eq', a: 'items.custodian_org_id', b: AGG.org_id },
       ],
     });
@@ -1496,6 +1507,17 @@ describe('participant_decrypt_handler — item_ids mode', () => {
     });
 
     expect(leafFor(queries[0].where, 'items.item_network')).toBeUndefined();
+  });
+
+  it("never decrypts a minor's profile (#1095)", async () => {
+    rowQueue.push([]);
+
+    await call(participant_decrypt_handler, {
+      acting_org: NETSVC,
+      body: { item_ids: ['i1'] },
+    });
+
+    expect(leafFor(queries[0].where, 'items.subject_birth_year')).toBeDefined();
   });
 });
 

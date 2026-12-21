@@ -503,6 +503,7 @@ describe('failure mapping', () => {
     ['SELF_SIGNUP_DISABLED', 403],
     ['LOGIN_CHANNEL_DISABLED', 403],
     ['USER_BANNED', 403],
+    ['MINOR_ACCOUNT', 403],
     ['NO_IDENTIFIER', 403],
     ['IDENTITY_CONFLICT', 409],
     ['PROVISIONING_FAILED', 500],

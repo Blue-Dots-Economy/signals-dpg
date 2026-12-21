@@ -138,6 +138,7 @@ type ItemRow = {
   item_state: Record<string, unknown>;
   item_private_state: string;
   item_locations?: Array<{ lat: number; lng: number; label?: string }>;
+  subject_birth_year?: number | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -295,6 +296,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
                   item_network: seeded?.item_network ?? 'blue_dot',
                   item_domain: seeded?.item_domain ?? 'seeker',
                   item_type: seeded?.item_type ?? 'profile_1.0',
+                  subject_birth_year: seeded?.subject_birth_year ?? null,
                 },
               ]);
             }
@@ -1311,6 +1313,44 @@ describe('POST /admin/participant', () => {
     expect(vi.mocked(recordParticipantConsent)).toHaveBeenCalled();
     const [, consentArgs] = vi.mocked(recordParticipantConsent).mock.calls[0];
     expect(consentArgs.itemId).toBe(VALID_UUID_A);
+  });
+
+  it("refuses an update that targets a minor's profile with U18_NOT_ALLOWED (#1095)", async () => {
+    const user_id = 'usr_ns_guardian';
+    dbState.existingUserRows = [
+      { id: user_id, email: VALID_EMAIL, phoneNumber: null, onboardedByOrgId: 'org_ns_1' },
+    ];
+    dbState.itemsByUser.set(user_id, [
+      {
+        item_id: VALID_UUID_A,
+        item_network: 'blue_dot',
+        item_domain: 'seeker',
+        item_type: 'profile_1.0',
+        item_state: {},
+        item_private_state: '',
+        subject_birth_year: new Date().getUTCFullYear() - 12,
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+    ]);
+    dbState.itemOwnerLookup.set(VALID_UUID_A, user_id);
+    lastQueriedUserId = user_id;
+    lastQueriedItemId = VALID_UUID_A;
+    const { updateItemInternal } = await import('@/services/item_service');
+    vi.mocked(updateItemInternal).mockClear();
+    vi.mocked(recordParticipantConsent).mockClear();
+    const app = await buildApp({ org_id: 'org_ns_1', org_type: 'network_service' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/participant',
+      payload: baseBody({ item_id: VALID_UUID_A, item_state: { v: 2 } }),
+    });
+    // Same status as this route's age refusal.
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('U18_NOT_ALLOWED');
+    expect(vi.mocked(updateItemInternal)).not.toHaveBeenCalled();
+    expect(vi.mocked(recordParticipantConsent)).not.toHaveBeenCalled();
+    expect(dbState.updates).toHaveLength(0);
   });
 
   it('network_service + existing user + invalid item_id (other user) → 403 ITEM_NOT_OWNED_BY_USER', async () => {

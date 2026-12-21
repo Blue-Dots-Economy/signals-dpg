@@ -2,7 +2,7 @@
  * Keycloak sign-in → local account. Keycloak owns credentials; this module runs
  * when a human's token reaches signals: the channel gate (LOGIN_CHANNELS), the
  * self-signup gate (SELF_SIGNUP_MODE), the account (through the account store),
- * the `member` row, and guardian materialization for a U18 self-signup.
+ * the `member` row, and the refusal of a minor's account (`MINOR_ACCOUNT`).
  *
  * A person's account id is their `sub`, and the account's sign-in identity is
  * that same `sub`, so `items.created_by` and every `*_owner` column keep
@@ -22,7 +22,6 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { member as memberTable, organization as organizationTable } from '@api/db/postgres/schema/auth';
 import { normalizeE164Phone } from '@dpg/schemas';
 import { authConfig } from '@/config';
-import { materializeSignupGuardian } from '@/services/signup_guardian';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
@@ -36,6 +35,7 @@ import {
 } from '@/services/accounts/account_store';
 import type { AccountPatch, AccountRow, ContactDetails } from '@/services/accounts/account_store';
 import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
+import { isMinor } from '@/services/minor';
 import { actingOrgGrant, grantIsWildcard } from '@/utils/keycloak_token';
 import type { KeycloakClaims } from '@/utils/keycloak_token';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +55,8 @@ export type ProvisioningErrorCode =
   | 'SELF_SIGNUP_DISABLED'
   /** The account is banned. */
   | 'USER_BANNED'
+  /** The account's stored age is a minor's: a parent or guardian signs in for them (#1095). */
+  | 'MINOR_ACCOUNT'
   /** A different account already owns this token's email/phone. */
   | 'IDENTITY_CONFLICT'
   /** The token carries no usable identifier at all. */
@@ -198,6 +200,7 @@ export async function provisionUserFromClaims(
         message: existing.banReason?.trim() || 'This account has been suspended.',
       };
     }
+    if (existing.age !== null && isMinor(existing.age)) return minorAccountRefusal();
 
     const refreshed = await syncFromToken(existing, identity, log);
     if (!refreshed.ok) return refreshed;
@@ -436,23 +439,12 @@ async function createFromToken(
   // Apply what the self-signup form parked for this identifier: the Keycloak
   // identity exists before the account, so `domains` and age have nowhere to
   // go until now (see signup_extras.ts). Runs before guardian materialization
-  // so that, for a gated minor, the OTP-verified guardian capture wins on DOB.
   // The returned domain tells the welcome mail which portal to link.
-  const signupDomain = await applySignupExtras(user.id, identity, log);
+  const signup = await applySignupExtras(user.id, identity, log);
+  if (signup.age !== null && isMinor(signup.age)) return minorAccountRefusal();
+  const signupDomain = signup.domain;
 
   await ensureOrgMembership(user.id, identity, log);
-
-  // New users only. A failure is logged but never blocks the login: a
-  // half-captured guardian record must not lock a ward out of their account.
-  try {
-    await materializeSignupGuardian({
-      id: user.id,
-      email: identity.email,
-      phoneNumber: identity.phoneNumber,
-    });
-  } catch (err) {
-    log.error({ err, user_id: user.id }, 'materializeSignupGuardian failed');
-  }
 
   // Swallows each channel's failure internally; the try/catch is defence in
   // depth, since a welcome message must never be the reason a login fails.
@@ -473,6 +465,14 @@ async function createFromToken(
   }
 
   return { ok: true, user, created: true };
+}
+
+function minorAccountRefusal(): ProvisioningResult {
+  return {
+    ok: false,
+    code: 'MINOR_ACCOUNT',
+    message: "A parent or guardian signs in and manages the profile of anyone aged 18 and under.",
+  };
 }
 
 /**
@@ -535,25 +535,26 @@ async function ensureOrgMembership(
  * the DOB step), so a Redis outage must not fail a login that has already
  * succeeded.
  *
- * Returns the applied domain, or `null` when none was applied or the lookup
- * failed; the welcome mail uses it to pick the portal link.
+ * Returns the applied domain (the welcome mail uses it to pick the portal
+ * link) and age; each is `null` when none was applied or the lookup failed.
  */
 async function applySignupExtras(
   userId: string,
   identity: TokenIdentity,
   log: FastifyBaseLogger
-): Promise<string | null> {
+): Promise<{ domain: string | null; age: number | null }> {
+  const none = { domain: null, age: null };
   try {
     const extras = await takeSignupExtras({
       email: identity.email,
       phoneNumber: identity.phoneNumber,
     });
-    if (!extras) return null;
+    if (!extras) return none;
 
     const patch: AccountPatch = {};
     if (extras.domain) patch.domains = [extras.domain];
     if (typeof extras.age === 'number') patch.age = extras.age;
-    if (Object.keys(patch).length === 0) return null;
+    if (Object.keys(patch).length === 0) return none;
 
     await updateAccount(userId, patch, `account:${userId}`);
 
@@ -567,9 +568,9 @@ async function applySignupExtras(
       { user_id: userId, domain: extras.domain ?? null, age: extras.age ?? null },
       'provisioning: applied parked signup details',
     );
-    return extras.domain ?? null;
+    return { domain: extras.domain ?? null, age: patch.age ?? null };
   } catch (err) {
     log.error({ err, user_id: userId }, 'provisioning: could not apply parked signup details');
-    return null;
+    return none;
   }
 }

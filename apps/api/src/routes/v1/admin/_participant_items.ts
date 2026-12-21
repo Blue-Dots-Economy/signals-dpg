@@ -3,6 +3,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { apiConfig } from '@/config';
+import { notMinorProfile } from '@/services/minor_profile';
 
 /** Shared readers for the participant admin routes. */
 
@@ -85,10 +86,11 @@ export async function readItemsForUser(
 ) {
   const { statuses, limit, custodianOrgId } = filter;
   const networks = servedNetworks();
-  const conditions = [eq(items.created_by, user_id)];
+  // A minor's profile (#1095) is never returned to an external caller.
+  const conditions = [eq(items.created_by, user_id), notMinorProfile()];
   if (networks.length > 0) conditions.push(inArray(items.item_network, networks));
   if (custodianOrgId !== undefined) conditions.push(eq(items.custodian_org_id, custodianOrgId));
-  const scope = conditions.length === 1 ? conditions[0] : and(...conditions);
+  const scope = and(...conditions);
   const query = db
     .select({
       item_id: items.item_id,

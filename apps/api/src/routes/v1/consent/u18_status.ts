@@ -8,17 +8,15 @@ import {
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
 import { isMinor } from '@/services/minor';
-import { getMinorGuardian, getWardAge } from '@/services/minor_guardian_repo';
+import { getAccountAge } from '@/services/account_age';
 
 type Req = FastifyRequest<{ Querystring: U18StatusQuery }>;
 
 /**
- * GET /u18/status — read-only U18 status for the authenticated ward.
+ * GET /u18/status — read-only age status for the signed-in account.
  *
- * Derives everything from the stored `user.age` (captured once) plus
- * the `minor_guardian` guardian-verified flag. The UI reads this to decide
- * whether to run the guardian flow — and whether the age is already on file —
- * instead of re-asking at profile-creation / action time.
+ * Derived from the stored `user.age` (captured once). The UI reads it to know
+ * whether the age is already on file instead of re-asking.
  * The server stays authoritative; the client never supplies age or minor status.
  */
 export const u18_status: FastifyPluginAsyncZod = async (fastify) => {
@@ -47,12 +45,6 @@ export const u18_status_handler = async (request: Req, reply: FastifyReply) => {
     return reply.code(400).send({ error: 'UNKNOWN_NETWORK', message: `Network "${network}" is not served` });
   }
 
-  const age = await getWardAge(userId);
-  const mg = await getMinorGuardian(userId);
-  return reply.code(200).send({
-    hasBirthData: age !== null,
-    isMinor: age !== null && isMinor(age),
-    guardianVerified: mg?.guardianVerified ?? false,
-    guardianContactType: mg?.guardianContactType ?? null,
-  });
+  const age = await getAccountAge(userId);
+  return reply.code(200).send({ hasBirthData: age !== null, isMinor: age !== null && isMinor(age) });
 };

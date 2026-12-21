@@ -192,7 +192,7 @@ describe('guardianActionGate', () => {
     expect(getWardAge).not.toHaveBeenCalled();
   });
 
-  it('returns not_required when gated but the ward is an adult (no minor_guardian row)', async () => {
+  it('returns not_required when gated but the ward is an adult', async () => {
     getWardAge.mockResolvedValue(null);
     const result = await guardianActionGate(baseInput);
     expect(result).toEqual({ status: 'not_required' });

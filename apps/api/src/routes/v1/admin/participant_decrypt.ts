@@ -16,6 +16,7 @@ import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { readConfiguredDomains } from '@/utils/org_metadata';
 import { ITEMS_NEWEST_FIRST, servedNetworks } from './_participant_items.js';
 import { findAccountsByIds, readContacts, type ContactDetails } from '@/services/accounts/account_store';
+import { notMinorProfile } from '@/services/minor_profile';
 import { isAccountId } from '@/utils/account_id';
 import { getNetworkConfigById } from '@/network_configs';
 import {
@@ -334,6 +335,8 @@ function scopeConditions(isAgg: boolean, networks: string[], domains: string[]) 
   return [
     networks.length > 0 ? inArray(items.item_network, networks) : undefined,
     isAgg ? inArray(items.item_domain, domains) : undefined,
+    // A minor's profile (#1095) is never decrypted for an external caller.
+    notMinorProfile(),
   ] as const;
 }
 

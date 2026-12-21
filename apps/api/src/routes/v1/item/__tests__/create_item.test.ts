@@ -179,8 +179,8 @@ vi.mock('@/services/geocoding/resolve_locations_for_create', () => ({
   resolveLocationsForCreate: (...a: unknown[]) => resolveLocationsForCreate(...a),
 }));
 
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getWardAge: (...a: unknown[]) => getWardAge(...a),
+vi.mock('@/services/account_age', () => ({
+  getAccountAge: (...a: unknown[]) => getWardAge(...a),
 }));
 
 vi.mock('@/services/minor', () => ({

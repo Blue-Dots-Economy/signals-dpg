@@ -70,8 +70,8 @@ vi.mock('@dpg/schemas', () => ({
   ProfileConsentStatusResponseSchema: {},
 }));
 
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getWardAge: (...a: unknown[]) => getWardAge(...a),
+vi.mock('@/services/account_age', () => ({
+  getAccountAge: (...a: unknown[]) => getWardAge(...a),
 }));
 
 vi.mock('@/services/minor', () => ({ isMinor: (age: number) => age <= 18 }));

@@ -2,7 +2,7 @@
  * Signup data that has nowhere to live until the account exists. Self-signup
  * creates the Keycloak identity, but the local `user` row only appears at first
  * login, so the domain and age from the signup form are parked in Redis with a
- * short TTL, keyed on the signup identifier (as `signup_guardian.ts` does).
+ * short TTL, keyed on the signup identifier.
  *
  * The Redis key is a hash of the identifier; a raw email or phone number must
  * never sit in a Redis key.

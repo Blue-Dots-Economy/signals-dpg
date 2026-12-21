@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isMinorBirthYear, isMinorProfile, minorBirthYearFloor } from '../minor_profile';
+import { isMinorBirthYear, isMinorProfile, minorBirthYearFloor, notMinorProfile } from '../minor_profile';
 
 const NOW = new Date('2026-06-01T00:00:00Z');
 
@@ -23,5 +23,19 @@ describe('isMinorBirthYear / minorBirthYearFloor', () => {
     expect(minorBirthYearFloor(NOW)).toBe(2008);
     expect(isMinorBirthYear(2008, NOW)).toBe(true);
     expect(isMinorBirthYear(2007, NOW)).toBe(false);
+  });
+});
+
+describe('notMinorProfile', () => {
+  it('filters on subject_birth_year', () => {
+    const names = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== 'object') return;
+      const n = node as { name?: unknown; queryChunks?: unknown[] };
+      if (typeof n.name === 'string') names.add(n.name);
+      n.queryChunks?.forEach(walk);
+    };
+    walk(notMinorProfile());
+    expect(names.has('subject_birth_year')).toBe(true);
   });
 });

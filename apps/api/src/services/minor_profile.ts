@@ -3,7 +3,7 @@
  * its subject, recorded as `items.subject_birth_year`. Null means the owner is
  * the subject.
  */
-import { and, count, eq, gte, inArray, isNotNull } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import type { DbOrTx } from '@/services/db_types';
@@ -12,6 +12,14 @@ import { isMinor } from '@/services/minor';
 /** The earliest birth year that is still a minor this year (same `<= 18` rule as `isMinor`). */
 export function minorBirthYearFloor(now: Date = new Date()): number {
   return now.getUTCFullYear() - 18;
+}
+
+/**
+ * SQL condition: the item is not a minor's profile. External callers (aggregator,
+ * voice) never read a minor's profile through the guardian's account.
+ */
+export function notMinorProfile(now: Date = new Date()) {
+  return or(isNull(items.subject_birth_year), lt(items.subject_birth_year, minorBirthYearFloor(now)));
 }
 
 export function isMinorBirthYear(birthYear: number, now: Date = new Date()): boolean {

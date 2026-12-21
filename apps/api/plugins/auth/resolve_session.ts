@@ -109,6 +109,12 @@ const PROVISIONING_FAILURES: Record<ProvisioningErrorCode, AuthFailure> = {
     error: 'Forbidden',
     message: 'Account suspended',
   },
+  MINOR_ACCOUNT: {
+    status: 403,
+    code: 'MINOR_ACCOUNT',
+    error: 'Forbidden',
+    message: 'A parent or guardian signs in for anyone aged 18 and under',
+  },
   IDENTITY_CONFLICT: {
     status: 409,
     code: 'IDENTITY_CONFLICT',

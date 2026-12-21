@@ -29,7 +29,7 @@ import { requestActor } from '@/utils/audit_actor';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
 import { isAccountId } from '@/utils/account_id';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
-import { getWardAge } from '@/services/minor_guardian_repo';
+import { getAccountAge } from '@/services/account_age';
 import { isMinorBirthYear } from '@/services/minor_profile';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
@@ -190,7 +190,7 @@ async function resolveSelfConsentPromotes(
   if (!guardianConsentRequired(networkConfig, body.item_domain)) return true;
   // A minor's profile needs the guardian's consent row (profile-consent finalize).
   if (body.subject_birth_year != null) return false;
-  const age = await getWardAge(userId);
+  const age = await getAccountAge(userId);
   return !(age === null || isMinor(age));
 }
 
