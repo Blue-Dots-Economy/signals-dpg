@@ -56,13 +56,25 @@ export interface ProfileRef {
   item_id: string;
 }
 
-/** The profile's subject birth year (null when the owner is the subject, or no such profile). */
-export async function readSubjectBirthYear(ref: ProfileRef, exec: DbOrTx = db): Promise<number | null> {
+/**
+ * The subject birth year of a profile owned by `created_by` (null when the
+ * owner is the subject, or the profile is not theirs). Scoped to the owner so
+ * a caller never learns whether someone else's profile is a minor's.
+ */
+export async function readSubjectBirthYear(
+  ref: ProfileRef & { created_by: string },
+  exec: DbOrTx = db,
+): Promise<number | null> {
   const [row] = await exec
     .select({ subject_birth_year: items.subject_birth_year })
     .from(items)
     .where(
-      and(eq(items.item_network, ref.network), eq(items.item_domain, ref.item_domain), eq(items.item_id, ref.item_id)),
+      and(
+        eq(items.item_network, ref.network),
+        eq(items.item_domain, ref.item_domain),
+        eq(items.item_id, ref.item_id),
+        eq(items.created_by, ref.created_by),
+      ),
     )
     .limit(1);
   return row?.subject_birth_year ?? null;

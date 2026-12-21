@@ -54,7 +54,7 @@ async function sourceMinorStatus(
   sourceItemId: string,
 ): Promise<{ minor: boolean; ownerAge: number | null; eligibleGuardian: boolean }> {
   const [subjectBirthYear, owner] = await Promise.all([
-    readSubjectBirthYear({ network, item_domain: sourceDomain, item_id: sourceItemId }),
+    readSubjectBirthYear({ network, item_domain: sourceDomain, item_id: sourceItemId, created_by: ownerUserId }),
     readOwnerGuardianStatus(ownerUserId),
   ]);
   const minor =

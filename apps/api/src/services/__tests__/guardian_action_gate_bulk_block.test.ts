@@ -110,6 +110,21 @@ describe('guardianBulkActionGate with MINOR_BULK_ACTIONS_ENABLED=false (#917)', 
     expect(issueGuardianOtp).not.toHaveBeenCalled();
   });
 
+  it("ignores a minor's profile the caller does not own: no OTP, no bulk block", async () => {
+    // The lookup only returns a subject for the profile's own owner, as the SQL does.
+    readSubjectBirthYear.mockImplementation(async (ref: { created_by?: string }) =>
+      (ref.created_by ?? 'guardian-x') === 'guardian-x' ? new Date().getUTCFullYear() - 12 : null,
+    );
+    getWardAge.mockResolvedValue(40);
+    for (const enabled of [false, true]) {
+      setting.enabled = enabled;
+      const map = await guardianBulkActionGate({ items: [row(0, 'adult-1'), row(1, 'adult-1')] });
+      expect(map.size).toBe(0);
+    }
+    expect(readSubjectBirthYear).toHaveBeenCalledWith(expect.objectContaining({ created_by: 'adult-1' }));
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+  });
+
   it('blocks a batch even when it carries a guardian OTP', async () => {
     setting.enabled = false;
     const map = await guardianBulkActionGate({ items: [row(0), row(1)], otp: '123456' });

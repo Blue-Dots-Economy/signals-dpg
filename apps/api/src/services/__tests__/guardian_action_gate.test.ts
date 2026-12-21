@@ -115,7 +115,7 @@ describe("guardianActionGate — a minor's profile owned by the guardian (#1095)
 
     const result = await guardianActionGate(baseInput);
 
-    expect(readSubjectBirthYear).toHaveBeenCalledWith({ network: 'blue_dot', item_domain: 'seeker', item_id: 'item-src' });
+    expect(readSubjectBirthYear).toHaveBeenCalledWith({ network: 'blue_dot', item_domain: 'seeker', item_id: 'item-src', created_by: 'ward-1' });
     expect(getGuardianContactPlaintext).toHaveBeenCalledWith('ward-1');
     expect(issueGuardianOtp).toHaveBeenCalledWith(
       expect.objectContaining({ scope: EXPECTED_SCOPE, contact: '+919800000001', contactType: 'phone' }),
