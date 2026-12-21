@@ -160,6 +160,22 @@ export function looksLikeKeycloakToken(token: string): boolean {
   }
 }
 
+/** A forwarded user client's token is admitted only when addressed to signals-api. */
+function verifyForwardedAudience(
+  azp: string,
+  audiences: string[],
+  claims: KeycloakClaims
+): KeycloakTokenResult {
+  if (!audiences.includes(keycloakConfig.api_client_id)) {
+    return {
+      ok: false,
+      code: 'FORWARDED_TOKEN_REJECTED',
+      message: `Token from forwarded client '${azp}' is not addressed to '${keycloakConfig.api_client_id}'`,
+    };
+  }
+  return { ok: true, claims };
+}
+
 /**
  * Verify a Keycloak access token: signature against the realm JWKS, `iss`,
  * `exp`/`nbf`, and — the part that matters in a shared realm — that the token
@@ -220,17 +236,11 @@ export async function verifyKeycloakToken(
   // A forwarded user client is judged by its own rule only: the shared realm
   // lets its token carry `signals-ui` in `aud` too, which must not admit it.
   if (azp !== undefined && forwardedPairFor(azp) !== undefined) {
-    if (!audiences.includes(keycloakConfig.api_client_id)) {
-      return {
-        ok: false,
-        code: 'FORWARDED_TOKEN_REJECTED',
-        message: `Token from forwarded client '${azp}' is not addressed to '${keycloakConfig.api_client_id}'`,
-      };
-    }
-    return {
-      ok: true,
-      claims: { ...payload, sub: payload.sub, aud: audiences } as KeycloakClaims,
-    };
+    return verifyForwardedAudience(azp, audiences, {
+      ...payload,
+      sub: payload.sub,
+      aud: audiences,
+    } as KeycloakClaims);
   }
 
   const accepted = keycloakConfig.accepted_client_ids;
