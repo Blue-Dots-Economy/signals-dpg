@@ -13,6 +13,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { resolveCaller } from '@/services/authz/caller';
 import {
   createConsentRecord,
+  planConsentRecord,
   type ConsentRecorded,
   type ConsentRefusal,
   type ConsentWriteContext,
@@ -44,7 +45,11 @@ export const create_consent_records: FastifyPluginAsyncZod = async (fastify) => 
   fastify.route({
     method: 'POST',
     url: '',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
+    config: {
+      rbac: { owner: true, capability: 'profiles.onboard' },
+      subject_scope_allowed: true,
+      scoped_precheck: childPrecheck,
+    },
     schema: {
       operationId: 'createConsentRecords',
       tags: ['consent'],
@@ -81,6 +86,25 @@ export const create_consent_records: FastifyPluginAsyncZod = async (fastify) => 
     handler: withIdempotencyKey<CreateRequest>('consent_records.create', createHandler, { refusal: refuse }),
   });
 };
+
+/**
+ * A child session's single entry is checked in full before the guardian code
+ * is sent (stale version, prerequisite, configuration), so a refusal costs no
+ * code. A batch is checked entry by entry after the code.
+ */
+async function childPrecheck(request: FastifyRequest): Promise<ConsentRefusal | null> {
+  const caller = resolveCaller(request);
+  const parsed = CreateConsentRecordBody.safeParse(request.body);
+  if (caller.kind !== 'owner' || !parsed.success) return null;
+  const plan = await planConsentRecord(parsed.data, {
+    caller,
+    actor: ledgerActor(request),
+    guardianApproved: true,
+    idempotencyKey: null,
+    log: request.log,
+  });
+  return plan.ok ? null : plan;
+}
 
 /** One entry: validate and record, in the request's transaction. */
 async function recordOne(entry: unknown, ctx: ConsentWriteContext): Promise<ConsentRecorded | ConsentRefusal> {

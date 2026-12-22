@@ -297,10 +297,15 @@ function sourceFor(body: CreateConsentRecordBody, givenBy: 'self' | 'guardian'):
 }
 
 /** Records one consent and applies its effect on the profile, in one transaction. */
-export async function createConsentRecord(
+/**
+ * Every check of one entry, without writing: who may record it, the target,
+ * the prerequisite and the version. Also run for a child session before the
+ * guardian code is sent (`scoped_precheck`), so a refusal costs no code.
+ */
+export async function planConsentRecord(
   body: CreateConsentRecordBody,
   ctx: ConsentWriteContext,
-): Promise<ConsentRecorded | ConsentRefusal> {
+): Promise<{ ok: true; target: Target; version: number } | ConsentRefusal> {
   const shape = shapeRefusal(body);
   if (shape) return shape;
   const target = await resolveTarget(body, ctx);
@@ -312,6 +317,17 @@ export async function createConsentRecord(
   }
   const version = await resolveVersion(body, target, exec);
   if (typeof version !== 'number') return version;
+  return { ok: true, target, version };
+}
+
+export async function createConsentRecord(
+  body: CreateConsentRecordBody,
+  ctx: ConsentWriteContext,
+): Promise<ConsentRecorded | ConsentRefusal> {
+  const plan = await planConsentRecord(body, ctx);
+  if (!plan.ok) return plan;
+  const { target, version } = plan;
+  const exec = ctx.exec ?? db;
   if (body.decision === 'given') {
     // The same consent already current answers the held row and writes none.
     const held = await latestConsent(exec, keyOf(body, target));

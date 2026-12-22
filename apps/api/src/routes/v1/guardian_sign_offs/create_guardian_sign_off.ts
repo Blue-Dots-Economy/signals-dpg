@@ -37,7 +37,7 @@ export const create_guardian_sign_off: FastifyPluginAsyncZod = async (fastify) =
   fastify.route({
     method: 'POST',
     url: '',
-    config: { rbac: { access: 'signed_in' }, subject_scope_allowed: true },
+    config: { rbac: { access: 'signed_in' }, subject_scope_allowed: true, scoped_precheck: childPrecheck },
     schema: {
       operationId: 'createGuardianSignOff',
       tags: ['consent'],
@@ -70,6 +70,15 @@ export const create_guardian_sign_off: FastifyPluginAsyncZod = async (fastify) =
 /** The owner's reach: their own profiles; a child session only the child's. */
 const reachOf = (caller: Caller, request: FastifyRequest) => (item: { custodian_org_id: string | null; created_by: string; item_id: string }) =>
   assertCustody(caller, item, request.log);
+
+/** A child session's sign-off is checked in full before the guardian code is sent. */
+async function childPrecheck(request: FastifyRequest): Promise<ConsentRefusal | null> {
+  const caller = resolveCaller(request);
+  const parsed = CreateGuardianSignOffBody.safeParse(request.body);
+  if (caller.kind !== 'owner' || !parsed.success) return null;
+  const plan = await planSignOff(parsed.data, caller.account_id, reachOf(caller, request));
+  return plan.ok ? null : plan;
+}
 
 async function signOffHandler(request: SignOffRequest, reply: FastifyReply, scope: IdempotencyScope | null) {
   const caller = resolveCaller(request);

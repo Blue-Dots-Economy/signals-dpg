@@ -89,6 +89,7 @@ function request(over: {
   scoped?: boolean;
   sid?: string;
   body?: unknown;
+  config?: Record<string, unknown>;
 }): FastifyRequest {
   const fields = {
     method: over.method ?? 'POST',
@@ -99,7 +100,7 @@ function request(over: {
     params: over.params ?? {},
     query: over.query ?? {},
     body: over.body,
-    routeOptions: { url: over.url ?? '/api/v1/items', config: {} },
+    routeOptions: { url: over.url ?? '/api/v1/items', config: over.config ?? {} },
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
     ...(over.scoped === false ? {} : { subject_scope: { identity_id: 'idn_child' } }),
   };
@@ -419,6 +420,30 @@ describe('scoped_write_gate', () => {
     expect(codeOf(reply)).toBe('ACTION_NOT_FOUND');
     expect(issued).toEqual([]);
     expect(contactFor).not.toHaveBeenCalled();
+  });
+
+  it("runs the route's precheck before sending a code and before using one (#1061)", async () => {
+    const scoped_precheck = vi.fn(async () => ({ status: 409, error: 'CONSENT_VERSION_STALE', message: 'stale', current_version: 2 }));
+    const req = { url: '/api/v1/consent-records', body: { item_id: ITEM_X }, config: { scoped_precheck } };
+    const first = makeReply();
+    await scoped_write_gate(request(req), first);
+    expect(first.statusCode).toBe(409);
+    expect(first.body).toMatchObject({ code: 'consent_version_stale', current_version: 2 });
+    expect(issued).toEqual([]);
+
+    // A code issued earlier is not used up by a refused repeat.
+    scoped_precheck.mockResolvedValueOnce(null as never);
+    await challenge(req);
+    const repeat = makeReply();
+    await scoped_write_gate(request({ ...req, otp: '123456' }), repeat);
+    expect(repeat.statusCode).toBe(409);
+    expect(codes.size).toBe(1);
+
+    scoped_precheck.mockResolvedValue(null as never);
+    const ok = makeReply();
+    const approved = request({ ...req, otp: '123456' });
+    await scoped_write_gate(approved, ok);
+    expect(approved.guardian_approved).toBe(true);
   });
 
   it("never names another profile's action in the guardian's message", async () => {
