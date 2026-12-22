@@ -38,17 +38,21 @@ export type HandoverResult =
   | { kind: 'none' }
   /** Due, but the child's contact or sign-in already holds an account. */
   | { kind: 'contact_taken' }
+  /** This child row was already handed over (or removed) by another request. */
+  | { kind: 'gone' }
   | { kind: 'handed_over'; row: IdentityRow; guardianId: string; profiles: SubjectProfile[] };
 
 type Planned =
   | { kind: 'none' }
+  | { kind: 'gone' }
   | { kind: 'contact_taken' }
   | { kind: 'handed_over'; row: IdentityRow; guardianId: string; profiles: SubjectProfile[]; childName: string | null };
 
 /**
  * Runs the handover for this child row when it is due. Idempotent: the child
  * row is gone afterwards, so a second sign-in binds the new owner row and
- * never reaches here; a concurrent one waits on the lock and finds no row.
+ * never reaches here; a concurrent one waits on the lock, finds no row and
+ * gets `gone`.
  */
 export async function handOverIfAdult(
   row: IdentityRow,
@@ -58,7 +62,12 @@ export async function handOverIfAdult(
 ): Promise<HandoverResult> {
   if (row.role !== 'child' || row.subjectContactId === null) return { kind: 'none' };
   // Runs on every child-session request: a plain read first, the lock only once it is due.
-  if (!handoverDue(await readSubjectProfiles(db, row.id, row.userId), now)) return { kind: 'none' };
+  const subjectProfiles = await readSubjectProfiles(db, row.id, row.userId);
+  if (!handoverDue(subjectProfiles, now)) {
+    // No profiles left can mean another request just handed this row over.
+    if (subjectProfiles.length === 0 && !(await findIdentityForSubject(row.id, sub))) return { kind: 'gone' };
+    return { kind: 'none' };
+  }
   // On a shared contact the child signs in with the guardian's own sign-in,
   // which already has an owner row: there is no sign-in to hand over to.
   if (await findAccountBySubject(sub)) return { kind: 'none' };
@@ -67,7 +76,8 @@ export async function handOverIfAdult(
   const planned: Planned = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`adult-handover:${row.id}`}))`);
     const current = await findIdentityForSubject(row.id, sub, tx);
-    if (!current || current.role !== 'child') return { kind: 'none' };
+    if (!current) return { kind: 'gone' };
+    if (current.role !== 'child') return { kind: 'none' };
 
     const guardianId = current.userId;
     const profiles = await readSubjectProfiles(tx, current.id, guardianId);
@@ -97,7 +107,7 @@ export async function handOverIfAdult(
     log.warn({ identity_id: row.id }, 'adult handover: due, but the child contact or sign-in already has an account');
     return planned;
   }
-  if (planned.kind === 'none') return planned;
+  if (planned.kind === 'none' || planned.kind === 'gone') return planned;
 
   log.info(
     { identity_id: row.id, guardian_id: planned.guardianId, account_id: planned.row.userId, profiles: planned.profiles.length },

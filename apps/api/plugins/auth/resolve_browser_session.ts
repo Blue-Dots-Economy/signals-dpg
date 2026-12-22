@@ -203,6 +203,13 @@ async function bindAdultHandover(
 ): Promise<Binding> {
   if (row.role !== 'child') return { kind: 'bound', row };
   const handover = await handOverIfAdult(row, sub, request.log);
+  if (handover.kind === 'gone') {
+    // Another request handed this row over first: bind the new owner row, never the deleted child row.
+    const owner = usableIdentityRows(await findIdentitiesBySubject(sub)).find((r) => r.role === 'owner');
+    if (!owner) return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
+    await updateSession(sessionId, { identityId: owner.id });
+    return { kind: 'bound', row: owner };
+  }
   if (handover.kind !== 'handed_over') return { kind: 'bound', row };
   await updateSession(sessionId, { identityId: handover.row.id });
   return { kind: 'bound', row: handover.row };

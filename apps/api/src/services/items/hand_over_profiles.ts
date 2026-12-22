@@ -4,7 +4,7 @@
  * (child row, new account) is `services/auth/adult_handover.ts`.
  */
 import { and, eq, inArray, ne, or, sql } from 'drizzle-orm';
-import { item_actions, items } from '@dpg/database';
+import { action_events, item_actions, items } from '@dpg/database';
 import { item_metrics, profile_contact } from '@api/db/postgres/schema';
 import type { DbOrTx, Tx } from '@/services/db_types';
 import { isMinorBirthYear } from '@/services/minor_profile';
@@ -72,8 +72,8 @@ export function ageFromProfiles(profiles: SubjectProfile[], now: Date = new Date
  * Moves the profiles to `newOwnerId`: the owner, the subject birth year
  * (cleared, so the under-18 gates read the owner from now on), the `subject`
  * links (the owner is the subject now), the owner columns of their actions
- * and their metrics row. Every write is limited to rows the guardian still
- * owns, so a rerun changes nothing.
+ * and their events, and their metrics row. Every write is limited to rows
+ * the guardian still owns, so a rerun changes nothing.
  */
 export async function moveSubjectProfiles(
   tx: Tx,
@@ -127,6 +127,20 @@ export async function moveSubjectProfiles(
       or(
         and(eq(item_actions.source_item_owner, input.guardianId), inArray(item_actions.source_item_id, ids)),
         and(eq(item_actions.target_item_owner, input.guardianId), inArray(item_actions.target_item_id, ids)),
+      ),
+    );
+
+  // Their past events too: `GET /event/fetch` lists events by these owner columns.
+  await tx
+    .update(action_events)
+    .set({
+      source_item_owner: sql`CASE WHEN ${action_events.source_item_owner} = ${input.guardianId} AND ${inArray(action_events.source_item_id, ids)} THEN ${input.newOwnerId}::uuid ELSE ${action_events.source_item_owner} END`,
+      target_item_owner: sql`CASE WHEN ${action_events.target_item_owner} = ${input.guardianId} AND ${inArray(action_events.target_item_id, ids)} THEN ${input.newOwnerId}::uuid ELSE ${action_events.target_item_owner} END`,
+    })
+    .where(
+      or(
+        and(eq(action_events.source_item_owner, input.guardianId), inArray(action_events.source_item_id, ids)),
+        and(eq(action_events.target_item_owner, input.guardianId), inArray(action_events.target_item_id, ids)),
       ),
     );
 

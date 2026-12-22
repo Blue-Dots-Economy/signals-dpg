@@ -12,7 +12,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { NotifyEvent, NotifyResult } from '@dpg/notification';
 import { GUARDIAN_HANDOVER } from '@dpg/notification';
-import { ensureActionPartition, ensureItemPartition } from '@dpg/database';
+import { ensureActionEventPartition, ensureActionPartition, ensureItemPartition } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics, profile_contact, user_identities, users } from '@api/db/postgres/schema';
 import {
@@ -152,6 +152,32 @@ async function seedAction(sourceItem: string, sourceOwner: string, targetItem: s
   return actionId;
 }
 
+async function seedEvent(actionId: string, sourceItem: string, sourceOwner: string, targetItem: string, targetOwner: string) {
+  await db.execute(sql`
+    INSERT INTO action_events (
+      action_type, partition_network, origin_instance_domain, action_id, action_status, update_count,
+      source_item_network, source_item_domain, source_item_type, source_item_id, source_item_instance_url, source_item_owner,
+      target_item_network, target_item_domain, target_item_type, target_item_id, target_item_instance_url, target_item_owner
+    ) VALUES (
+      ${ACTION_TYPE}, ${NETWORK}, 'local', ${actionId}, 'pending', 0,
+      ${NETWORK}, ${DOMAIN}, ${ITEM_TYPE}, ${sourceItem}, 'http://x', ${sourceOwner},
+      ${NETWORK}, ${DOMAIN}, ${ITEM_TYPE}, ${targetItem}, 'http://x', ${targetOwner}
+    )
+  `);
+}
+
+/** The action ids `GET /event/fetch` lists for this user and item (its default owner filter). */
+const visibleEvents = async (userId: string, itemId: string) => {
+  const rows = await db.execute<{ action_id: string }>(sql`
+    SELECT action_id FROM action_events
+    WHERE partition_network = ${NETWORK}
+      AND (source_item_id = ${itemId} OR target_item_id = ${itemId})
+      AND (source_item_owner = ${userId} OR target_item_owner = ${userId})
+    ORDER BY action_id
+  `);
+  return rows.rows.map((r) => r.action_id).sort();
+};
+
 const readItem = async (itemId: string) => {
   const rows = await db.execute<{ created_by: string; subject_birth_year: number | null; lifecycle_status: string; version: number; updated_by: string | null }>(
     sql`SELECT created_by, subject_birth_year, lifecycle_status, version, updated_by FROM items WHERE item_network = ${NETWORK} AND item_id = ${itemId}`,
@@ -189,6 +215,7 @@ describeIf('handover at 18 (integration)', () => {
   beforeAll(async () => {
     await ensureItemPartition(db, NETWORK, DOMAIN);
     await ensureActionPartition(db, NETWORK, ACTION_TYPE);
+    await ensureActionEventPartition(db, NETWORK, ACTION_TYPE);
   });
 
   beforeEach(() => {
@@ -204,6 +231,8 @@ describeIf('handover at 18 (integration)', () => {
     const strangerProfile = await seedProfile(stranger.id, await seedChild(stranger.id), YEAR - 30);
     const sentAction = await seedAction(profile, guardian.id, strangerProfile, stranger.id);
     const receivedAction = await seedAction(strangerProfile, stranger.id, profile, guardian.id);
+    await seedEvent(sentAction, profile, guardian.id, strangerProfile, stranger.id);
+    await seedEvent(receivedAction, strangerProfile, stranger.id, profile, guardian.id);
     const before = await readItem(profile);
     expect(isMinorProfile(before)).toBe(false);
 
@@ -232,6 +261,12 @@ describeIf('handover at 18 (integration)', () => {
     expect(await readAction(sentAction)).toEqual({ source_item_owner: sub, target_item_owner: stranger.id });
     expect(await readAction(receivedAction)).toEqual({ source_item_owner: stranger.id, target_item_owner: sub });
 
+    // Past events follow too: the young adult sees them, the guardian no longer does, the counterparty still does.
+    const both = [sentAction, receivedAction].sort();
+    expect(await visibleEvents(sub, profile)).toEqual(both);
+    expect(await visibleEvents(guardian.id, profile)).toEqual([]);
+    expect(await visibleEvents(stranger.id, profile)).toEqual(both);
+
     // The guardian is told once.
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
@@ -254,8 +289,8 @@ describeIf('handover at 18 (integration)', () => {
 
     expect((await handOverIfAdult(child, sub, log)).kind).toBe('handed_over');
     const once = await readItem(profile);
-    // A stale copy of the child row (another tab, a racing request) finds nothing.
-    expect(await handOverIfAdult(child, sub, log)).toEqual({ kind: 'none' });
+    // A stale copy of the child row (another tab, a racing request) is told the row is gone.
+    expect(await handOverIfAdult(child, sub, log)).toEqual({ kind: 'gone' });
 
     expect(await readItem(profile)).toEqual(once);
     expect(sent).toHaveLength(1);

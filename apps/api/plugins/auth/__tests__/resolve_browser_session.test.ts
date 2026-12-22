@@ -500,6 +500,34 @@ describe('identity binding', () => {
       expect(updateSession).not.toHaveBeenCalled();
     });
 
+    it('a request that lost the handover race binds the new owner row, not the deleted child row', async () => {
+      readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+      findIdentityForSubject.mockResolvedValue(KID_A);
+      handOverIfAdult.mockResolvedValue({ kind: 'gone' });
+      findIdentitiesBySubject.mockResolvedValue([ADULT]);
+      const request = makeRequest({ cookie: 'sid-1' });
+
+      const result = await resolveBrowserSession(request, makeReply());
+
+      expect(result).toEqual({ ok: true });
+      expect(findIdentitiesBySubject).toHaveBeenCalledWith('user-1');
+      expect(updateSession).toHaveBeenCalledWith('sid-1', { identityId: ADULT.id });
+      expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request, ADULT);
+      expect(request.subject_scope).toBeUndefined();
+    });
+
+    it('a request that lost the race with no owner row to bind is refused', async () => {
+      readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+      findIdentityForSubject.mockResolvedValue(KID_A);
+      handOverIfAdult.mockResolvedValue({ kind: 'gone' });
+      findIdentitiesBySubject.mockResolvedValue([]);
+
+      const result = await resolveBrowserSession(makeRequest({ cookie: 'sid-1' }), makeReply());
+
+      expect(result).toMatchObject({ ok: false, failure: { status: 401, code: 'SESSION_IDENTITY_GONE' } });
+      expect(resolveHumanSession).not.toHaveBeenCalled();
+    });
+
     it('an owner row is never checked', async () => {
       findIdentitiesBySubject.mockResolvedValue([OWNER]);
 
