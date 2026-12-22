@@ -227,8 +227,14 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
         phone_number:
           '+919910' + Math.floor(100000 + Math.random() * 900000).toString(),
         name: 'Alice PII Seeker',
-        terms_accepted: true,
-        privacy_accepted: true,
+        // An adult with every consent goes live at once; the action routes
+        // refuse a draft profile with PROFILE_NOT_LIVE.
+        age: 30,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
         channel: 'voice',
         source_id: `pii_reveal_alice_${Date.now()}`,
         network: primary.network,
@@ -266,8 +272,14 @@ describeIf(`GET /action/:action_id/contact-details (integration)${
         phone_number:
           '+919911' + Math.floor(100000 + Math.random() * 900000).toString(),
         name: 'Bob PII Provider',
-        terms_accepted: true,
-        privacy_accepted: true,
+        // An adult with every consent goes live at once; the action routes
+        // refuse a draft profile with PROFILE_NOT_LIVE.
+        age: 30,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
         channel: 'voice',
         source_id: `pii_reveal_bob_${Date.now()}`,
         network: secondary.network,
