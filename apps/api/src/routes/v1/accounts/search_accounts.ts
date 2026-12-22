@@ -7,7 +7,8 @@ import { resolveCaller } from '@/services/authz/caller';
 import { parseKnownPhone } from '@/services/phone';
 import {
   accountsErrorHandler,
-  custodianScope,
+  accountAccess,
+  PERMISSIONS_UNAVAILABLE,
   isRefusal,
   requireOrgCaller,
   sendRefusal,
@@ -72,11 +73,7 @@ async function searchAccountsHandler(request: SearchRequest, reply: FastifyReply
   }
   if (!account) return reply.code(200).send({ data: [] });
 
-  const summary = await readAccountSummary(account.id, {
-    custodianOrgId: custodianScope(org),
-    includeMinorProfiles: false,
-    network,
-    domain,
-  });
+  const summary = await readAccountSummary(account.id, { ...accountAccess(org, request.log).scope, network, domain });
+  if (summary === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
   return reply.code(200).send({ data: [summary] });
 }

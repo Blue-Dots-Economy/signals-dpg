@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import {
+import z, {
   CreateAccountBody,
   CreateAccountResponse,
   ProblemOrLegacyResponse,
@@ -22,6 +22,7 @@ import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { recordParticipantConsent } from '@/services/participant_consent';
+import { isMinor } from '@/services/minor';
 import { parseKnownPhone, parseMobilePhone } from '@/services/phone';
 import { requestActor } from '@/utils/audit_actor';
 import { publishItemEvents } from '@/utils/publish_item_event';
@@ -31,7 +32,8 @@ import {
   checkAgeGates,
   checkConsents,
   consentsToCompliance,
-  custodianScope,
+  accountAccess,
+  PERMISSIONS_UNAVAILABLE,
   isOnboardingOrg,
   isRefusal,
   requireOrgCaller,
@@ -41,6 +43,8 @@ import {
 } from './_account_access';
 
 type CreateRequest = FastifyRequest<{ Body: CreateAccountBody }>;
+
+const ReplayedAccount = z.object({ account_id: z.string() });
 
 /**
  * POST /api/v1/accounts — find or create the account for a phone or email.
@@ -76,6 +80,15 @@ export const create_account: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     errorHandler: accountsErrorHandler,
+    // A replayed response (Idempotency-Key) carries the stored body only; its
+    // Location is rebuilt from the account id, as on the first response.
+    preSerialization: async (_request, reply, payload) => {
+      if (reply.getHeader('idempotent-replayed') === 'true' && reply.statusCode < 300) {
+        const replayed = ReplayedAccount.safeParse(payload);
+        if (replayed.success) reply.header('location', `${base}/${replayed.data.account_id}`);
+      }
+      return payload;
+    },
     handler: withIdempotencyKey<CreateRequest>('accounts.create', (request, reply, scope) =>
       createAccountHandler(request, reply, scope, base),
     ),
@@ -130,10 +143,8 @@ async function createAccountHandler(
     : await createNew(request, org, contact);
   if (isRefusal(outcome)) return sendRefusal(request, reply, outcome);
 
-  const summary = await readAccountSummary(outcome.account_id, {
-    custodianOrgId: custodianScope(org),
-    includeMinorProfiles: false,
-  });
+  const summary = await readAccountSummary(outcome.account_id, accountAccess(org, request.log).scope);
+  if (summary === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
   const status = outcome.created ? 201 : 200;
   const responseBody: CreateAccountResponse = { ...summary, created: outcome.created };
   // Stored before the reply: a concurrent request with the same key then
@@ -156,8 +167,14 @@ async function findExisting(
 ): Promise<Outcome | Refusal> {
   const body = request.body;
   const writes = body.age !== undefined || (body.consents?.length ?? 0) > 0;
+  const onboarding = isOnboardingOrg(org, existing);
+  // A stored minor's age is refused to the onboarding org, as `/admin/participant`
+  // does; another org learns nothing more than the id (minor status stays private).
+  if (onboarding && existing.age !== null && isMinor(existing.age) && body.age === undefined) {
+    return { status: 422, error: 'U18_NOT_ALLOWED', message: 'under-18 accounts cannot be onboarded here' };
+  }
   if (!writes) return { account_id: existing.id, created: false };
-  if (!isOnboardingOrg(org, existing)) {
+  if (!onboarding) {
     return {
       status: 403,
       error: 'ACCOUNT_NOT_OWNED_BY_ORG',
@@ -256,7 +273,15 @@ async function createNew(
       });
     },
   });
-  if (!result.ok) return signUpRefusal(result);
+  if (!result.ok) {
+    // A concurrent create for the same contact won the unique index: answer as
+    // found. A conflict with no local account is another identity's contact.
+    if (result.statusCode === 409) {
+      const raced = await findAccountByContact(contact.email_norm, contact.phone_norm);
+      if (raced) return findExisting(request, org, raced);
+    }
+    return signUpRefusal(result);
+  }
 
   notifyAggregatorInit({
     log: request.log,

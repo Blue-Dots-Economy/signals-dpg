@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/routes/v1/admin/_participant_items', () => ({ holdsAnyProfileOf: vi.fn(async () => false) }));
+vi.mock('@/services/accounts/account_summary', () => ({ readHeldItems: vi.fn(async () => []) }));
+vi.mock('@/services/authz/caller', () => ({ assertCustody: vi.fn(async () => 'ok') }));
 vi.mock('@/services/consent_version', () => ({ resolveConsentVersion: vi.fn(async () => 2) }));
 vi.mock('@/network_configs', () => ({ getNetworkConfigById: vi.fn(async () => ({})) }));
 vi.mock('@/services/minor', () => ({
@@ -9,17 +10,18 @@ vi.mock('@/services/minor', () => ({
 }));
 
 const {
-  canSeeAccount,
+  accountAccess,
   checkAgeGates,
   checkConsents,
   consentsToCompliance,
-  custodianScope,
+  custodyFilter,
   etagFor,
   isOnboardingOrg,
   parseIfMatch,
   requireOrgCaller,
 } = await import('../_account_access');
-const { holdsAnyProfileOf } = await import('@/routes/v1/admin/_participant_items');
+const { readHeldItems } = await import('@/services/accounts/account_summary');
+const { assertCustody } = await import('@/services/authz/caller');
 
 const aggregator = { kind: 'org', org_id: 'org-a', org_type: 'aggregator', via: 'forwarded' } as const;
 const networkService = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'service' } as const;
@@ -36,32 +38,47 @@ describe('requireOrgCaller', () => {
   });
 });
 
-describe('org scope', () => {
-  it('gives the network-wide scope only to a network_service org on its own service token', () => {
-    expect(custodianScope(networkService)).toBeUndefined();
-    expect(custodianScope(narrowedNs)).toBe('org-ns');
-    expect(custodianScope(aggregator)).toBe('org-a');
-  });
-
+describe('onboarding org', () => {
   it('treats the onboarding org, or a network-wide caller, as the account owner org', () => {
     expect(isOnboardingOrg(aggregator, account())).toBe(true);
     expect(isOnboardingOrg(aggregator, account({ onboardedByOrgId: 'org-b' }))).toBe(false);
     expect(isOnboardingOrg(networkService, account({ onboardedByOrgId: 'org-b' }))).toBe(true);
+    expect(isOnboardingOrg(narrowedNs, account({ onboardedByOrgId: 'org-b' }))).toBe(false);
   });
 });
 
-describe('canSeeAccount', () => {
-  it('lets the owner see only their own participant account', async () => {
-    expect(await canSeeAccount({ kind: 'owner', account_id: 'acc-1' }, account())).toBe(true);
-    expect(await canSeeAccount({ kind: 'owner', account_id: 'acc-2' }, account())).toBe(false);
-    expect(await canSeeAccount({ kind: 'owner', account_id: 'acc-1' }, account({ accountType: 'service' }))).toBe(false);
+describe('custodyFilter', () => {
+  it('asks the access layer once per custodian org within one request', async () => {
+    vi.mocked(assertCustody).mockClear();
+    const filter = custodyFilter(aggregator, log);
+    expect(await filter('org-x')).toBe('ok');
+    expect(await filter('org-x')).toBe('ok');
+    await filter(null);
+    expect(assertCustody).toHaveBeenCalledTimes(2);
+    expect(assertCustody).toHaveBeenCalledWith(aggregator, { custodian_org_id: 'org-x', created_by: '' }, log);
+  });
+});
+
+describe('accountAccess', () => {
+  it('lets the owner see only their own participant account, with minor profiles', async () => {
+    const owner = accountAccess({ kind: 'owner', account_id: 'acc-1' }, log);
+    expect(owner.scope).toEqual({ includeMinorProfiles: true });
+    expect(await owner.canSee(account())).toBe(true);
+    expect(await owner.canSee(account({ accountType: 'service' }))).toBe(false);
+    expect(await accountAccess({ kind: 'owner', account_id: 'acc-2' }, log).canSee(account())).toBe(false);
   });
 
-  it('lets an org see an account it onboarded or holds a profile of', async () => {
+  it('lets an org see an account it onboarded or holds a reachable profile of', async () => {
+    const access = accountAccess(aggregator, log);
+    expect(access.scope.includeMinorProfiles).toBe(false);
+    expect(access.scope.custody).toBeTypeOf('function');
+    expect(await access.canSee(account())).toBe(true);
     const other = account({ onboardedByOrgId: 'org-b' });
-    expect(await canSeeAccount(aggregator, other)).toBe(false);
-    vi.mocked(holdsAnyProfileOf).mockResolvedValueOnce(true);
-    expect(await canSeeAccount(aggregator, other)).toBe(true);
+    expect(await access.canSee(other)).toBe(false);
+    vi.mocked(readHeldItems).mockResolvedValueOnce([{} as never]);
+    expect(await access.canSee(other)).toBe(true);
+    vi.mocked(readHeldItems).mockResolvedValueOnce('unavailable');
+    expect(await access.canSee(other)).toBe('unavailable');
   });
 });
 
@@ -69,13 +86,16 @@ describe('parseIfMatch / etagFor', () => {
   it('round-trips the account version', () => {
     expect(etagFor(3)).toBe('"3"');
     expect(parseIfMatch('"3"')).toEqual({ kind: 'version', version: 3 });
-    expect(parseIfMatch('W/"3"')).toEqual({ kind: 'version', version: 3 });
+  });
+
+  it('compares strongly: a weak tag matches nothing, * matches any account', () => {
+    expect(parseIfMatch('W/"3"')).toEqual({ kind: 'version', version: null });
+    expect(parseIfMatch('*')).toEqual({ kind: 'any' });
   });
 
   it('is missing without a value and matches nothing for a malformed one', () => {
     expect(parseIfMatch(undefined)).toEqual({ kind: 'missing' });
     expect(parseIfMatch('  ')).toEqual({ kind: 'missing' });
-    expect(parseIfMatch('*')).toEqual({ kind: 'version', version: null });
     expect(parseIfMatch('"1", "2"')).toEqual({ kind: 'version', version: null });
     expect(parseIfMatch(['"1"', '"2"'])).toEqual({ kind: 'version', version: null });
   });

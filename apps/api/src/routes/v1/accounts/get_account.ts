@@ -7,8 +7,8 @@ import { resolveCaller } from '@/services/authz/caller';
 import {
   ACCOUNT_NOT_FOUND,
   accountsErrorHandler,
-  canSeeAccount,
-  custodianScope,
+  accountAccess,
+  PERMISSIONS_UNAVAILABLE,
   etagFor,
   sendRefusal,
 } from './_account_access';
@@ -56,14 +56,13 @@ async function getAccountHandler(request: GetRequest, reply: FastifyReply) {
       message: 'x-acting-org-id header is required',
     });
   }
+  const access = accountAccess(caller, request.log);
   const account = await findAccountById(request.params.account_id);
-  if (!account || !(await canSeeAccount(caller, account))) return sendRefusal(request, reply, ACCOUNT_NOT_FOUND);
+  const visible = account ? await access.canSee(account) : false;
+  if (visible === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
+  if (!account || !visible) return sendRefusal(request, reply, ACCOUNT_NOT_FOUND);
 
-  const summary = await readAccountSummary(
-    account.id,
-    caller.kind === 'owner'
-      ? { includeMinorProfiles: true }
-      : { custodianOrgId: custodianScope(caller), includeMinorProfiles: false },
-  );
+  const summary = await readAccountSummary(account.id, access.scope);
+  if (summary === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
   return reply.code(200).header('etag', etagFor(account.version)).send(summary);
 }
