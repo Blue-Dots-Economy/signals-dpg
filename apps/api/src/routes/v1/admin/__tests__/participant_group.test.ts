@@ -94,9 +94,22 @@ function thenable() {
       return nextRows();
     },
     orderBy: (...cols: unknown[]) => {
+      // Ledger reads (#1061) sort newest first; fixtures list rows oldest
+      // first and as `given`, so replay them that way.
+      if (JSON.stringify(cols) === JSON.stringify([{ op: 'desc', col: 'cr.seq' }])) return ledgerThenable();
       orderings.push(cols);
       return thenable();
     },
+  };
+}
+
+function ledgerThenable() {
+  const rows = () =>
+    nextRows().then((r) =>
+      [...r].reverse().map((row) => ({ decision: 'given', givenBy: 'self', ...(row as object) })),
+    );
+  return {
+    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => rows().then(res, rej),
   };
 }
 
@@ -207,6 +220,9 @@ vi.mock('@api/db/postgres/schema', () => ({
     // #692: the reads now filter on the accepted version and the network.
     documentVersion: 'cr.documentVersion',
     network: 'cr.network',
+    decision: 'cr.decision',
+    givenBy: 'cr.givenBy',
+    seq: 'cr.seq',
   },
 }));
 
@@ -913,7 +929,7 @@ describe('participant_read_handler — item + consent projection', () => {
   /** Queue a disclose-path read: user, age, items, item-consent, user-consent. */
   function queueRead(opts: {
     age?: number | null;
-    userConsentRows?: { category: string; version: number }[];
+    userConsentRows?: { category: string; version: number; decision?: string }[];
   }) {
     rowQueue.push(withAge(onboarded, opts.age ?? 30));
     rowQueue.push([]); // no items — item-consent read is short-circuited
@@ -962,6 +978,26 @@ describe('participant_read_handler — item + consent projection', () => {
 
     expect((reply.body as { compliance: unknown }).compliance).toEqual(
       compliance(true, true, true),
+    );
+  });
+
+  it('reports false after a withdrawal at the current version (#1061)', async () => {
+    queueRead({
+      userConsentRows: [
+        { category: 'terms', version: 2 },
+        { category: 'terms', version: 2, decision: 'withdrawn' },
+        { category: 'privacy', version: 2 },
+      ],
+    });
+    consentVersionState.current = { terms: 2, privacy: 2, profile_creation: 2 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com' },
+    });
+
+    expect((reply.body as { compliance: unknown }).compliance).toEqual(
+      compliance(false, true, true),
     );
   });
 
