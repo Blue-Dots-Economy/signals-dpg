@@ -335,21 +335,6 @@ describe('ProfileFormPage inline consent on edit-of-draft (Task 5)', () => {
     expect(screen.queryByRole('checkbox', { name: /agree/i })).not.toBeInTheDocument();
   });
 
-  it('edit-of-draft held by the live limit: warns and skips the consent step', async () => {
-    updateItemMock.mockResolvedValue({ message: 'Live profile limit reached. Saved as a draft.' });
-    await renderPage('/profile/item-1');
-
-    await userEvent.click(await screen.findByRole('checkbox', { name: /agree/i }));
-    await userEvent.click(await screen.findByRole('button', { name: /save & publish/i }));
-
-    await waitFor(() =>
-      expect(toastMock.warning).toHaveBeenCalledWith('Saved as draft', {
-        description: 'Live profile limit reached. Saved as a draft.',
-      }),
-    );
-    expect(acceptMock).not.toHaveBeenCalled();
-  });
-
   it('edit-of-draft submit (adult) updates then records consent', async () => {
     await renderPage('/profile/item-1');
 

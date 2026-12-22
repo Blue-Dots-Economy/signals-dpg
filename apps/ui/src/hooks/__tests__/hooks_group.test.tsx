@@ -10,7 +10,7 @@ import type {
   UpdateActionStatusResponse,
 } from '@/lib/action-api';
 import type { BulkEnvelope } from '@/lib/bulk';
-import type { Item, ItemLifecycleAction, ItemLifecycleResponse } from '@/lib/item-api';
+import type { Item, ItemLifecycleAction } from '@/lib/item-api';
 import type { CalculateMatchScorePayload, MatchScoreResult } from '@/lib/match-score-api';
 import type { DotActionSchema } from '@/engine/types';
 
@@ -50,7 +50,7 @@ const mocks = vi.hoisted(() => ({
     }),
   ),
   setItemLifecycle: vi.fn(
-    async (itemId: string, _action: ItemLifecycleAction): Promise<ItemLifecycleResponse> => ({
+    async (itemId: string, _action: ItemLifecycleAction): Promise<Pick<Item, 'item_id' | 'lifecycle_status'>> => ({
       item_id: itemId,
       lifecycle_status: 'live',
     }),

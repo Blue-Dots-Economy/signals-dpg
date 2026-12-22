@@ -135,7 +135,7 @@ const createItemMock = vi.fn(
     Promise.resolve({ item_id: 'new-1', item_type: 'profile_1.0' }),
 );
 const updateItemMock = vi.fn(
-  (_itemId: string, _payload: UpdateItemPayload): Promise<unknown> => Promise.resolve({}),
+  (_itemId: string, _payload: UpdateItemPayload, _ifMatch: string): Promise<unknown> => Promise.resolve({}),
 );
 const getU18StatusMock = vi.fn(
   (_network: string): Promise<{ isMinor: boolean }> => Promise.resolve({ isMinor: false }),
@@ -260,7 +260,8 @@ vi.mock('@/lib/active-profile', () => ({
 vi.mock('@/lib/item-api', async (orig) => ({
   ...(await orig<typeof import('@/lib/item-api')>()),
   createItem: (payload: CreateItemPayload) => createItemMock(payload),
-  updateItem: (itemId: string, payload: UpdateItemPayload) => updateItemMock(itemId, payload),
+  updateItem: (itemId: string, payload: UpdateItemPayload, ifMatch: string) =>
+    updateItemMock(itemId, payload, ifMatch),
 }));
 
 vi.mock('@/theme/theme-provider', async () => {
@@ -592,13 +593,14 @@ describe('ProfileFormPage submit failures', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('a 409 PROFILE_LIMIT_REACHED toasts the cap message, not "already exists"', async () => {
+  it('a 422 PROFILE_LIMIT_REACHED toasts the cap message, not "already exists"', async () => {
     // Every 409 used to render the duplicate copy, so a participant at the cap
     // was told they "already have a profile for this role" — wrong, and it hid
     // the one instruction that works (#737). A toast, because the banner sits
     // at the top of the form, out of sight of the Save button (#927).
     createItemMock.mockRejectedValue(
-      httpError(409, {
+      httpError(422, {
+        code: 'profile_limit_reached',
         error: 'PROFILE_LIMIT_REACHED',
         limit_type: 'total',
         message: 'This account has reached its profile limit. Retire any profile to add another.',
@@ -653,6 +655,25 @@ describe('ProfileFormPage submit failures', () => {
     await submitCreate();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This profile is retired and can no longer be edited');
+  });
+
+  it('a problem body names the bad fields in errors[]: they go to the form fields, with no banner', async () => {
+    createItemMock.mockRejectedValue(
+      httpError(422, {
+        code: 'invalid_item_state',
+        error: 'INVALID_ITEM_STATE',
+        message: 'Invalid item_state',
+        errors: [{ code: 'invalid', pointer: '/item_state/Full Name', detail: 'Please enter a valid Full Name.' }],
+      }),
+    );
+
+    await renderPage();
+    await submitCreate();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('server-errors')).toHaveTextContent('{"Full Name":"Please enter a valid Full Name."}'),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('server field errors go to the form fields, with no banner', async () => {

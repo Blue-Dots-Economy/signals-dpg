@@ -41,8 +41,18 @@ describe('useMyItems', () => {
       expect.not.objectContaining({ limit: expect.anything() }),
       expect.anything(),
     );
+    // The owner's own list, with private fields and the verification view, as
+    // the old owner read sent them.
     expect(fetchAllItems).toHaveBeenCalledWith(
-      expect.objectContaining({ created_by_me: true }),
+      expect.objectContaining({
+        account_id: 'u1',
+        reveal: ['private_state'],
+        include: ['verification'],
+      }),
+      expect.anything(),
+    );
+    expect(fetchAllItems).toHaveBeenCalledWith(
+      expect.not.objectContaining({ created_by_me: expect.anything() }),
       expect.anything(),
     );
     expect(result.current.isFetched).toBe(true);

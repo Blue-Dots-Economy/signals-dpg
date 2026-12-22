@@ -1,0 +1,244 @@
+import { describe, it, expect, vi } from 'vitest';
+
+type ClientResponse = { data: unknown; headers?: Record<string, unknown> };
+type Config = { params?: URLSearchParams; signal?: AbortSignal; headers?: Record<string, string> };
+
+// Each case re-imports `item-api` against a stubbed `createApiClient`, because
+// the module builds its client once at import time.
+async function loadItemApi() {
+  vi.resetModules();
+  const post = vi.fn<(url: string, body?: unknown, config?: Config) => Promise<ClientResponse>>();
+  const patch = vi.fn<(url: string, body?: unknown, config?: Config) => Promise<ClientResponse>>();
+  const get = vi.fn<(url: string, config?: Config) => Promise<ClientResponse>>();
+  vi.doMock('@/lib/api-client', () => ({
+    createApiClient: () => ({ post, patch, get }),
+  }));
+  const api = await import('@/lib/item-api');
+  return { api, post, patch, get };
+}
+
+const item = (id: string, version = 1) => ({
+  item_id: id,
+  item_network: 'blue_dot',
+  item_domain: 'student',
+  item_type: 'profile_1.0',
+  item_instance_url: null,
+  item_schema_url: null,
+  item_state: { name: 'Ada' },
+  item_locations: [],
+  created_at: '2026-12-01T00:00:00.000Z',
+  updated_at: '2026-12-01T00:00:00.000Z',
+  lifecycle_status: 'live',
+  version,
+});
+
+describe('createItem', () => {
+  it('posts to /items and returns the bare item', async () => {
+    const { api, post } = await loadItemApi();
+    post.mockResolvedValue({ data: item('new-1') });
+
+    const payload = {
+      item_network: 'blue_dot',
+      item_domain: 'student',
+      item_type: 'profile_1.0',
+      item_state: { name: 'Ada' },
+      item_locations: [{ lat: 12.9, lng: 77.6, label: 'Bengaluru' }],
+      consent: { category: 'profile_creation' as const, version: 2, brand: null },
+    };
+    const result = await api.createItem(payload);
+
+    expect(post).toHaveBeenCalledWith('/api/v1/items', payload);
+    expect(result.item_id).toBe('new-1');
+    expect(result.lifecycle_status).toBe('live');
+  });
+});
+
+describe('fetchItems', () => {
+  it('lists the owner items by network, domain and type, with no owner flag', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { data: [] } });
+
+    await api.fetchItems({ item_network: 'blue_dot', item_domain: 'student', item_type: 'profile_1.0' });
+
+    expect(get.mock.calls[0]![0]).toBe('/api/v1/items');
+    expect(get.mock.calls[0]![1]?.params?.toString()).toBe(
+      'item_network=blue_dot&item_domain=student&item_type=profile_1.0',
+    );
+  });
+
+  it('serialises the optional filters as comma lists, and forwards the abort signal', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { data: [item('i-1')], next_cursor: 'c2' } });
+    const controller = new AbortController();
+
+    const res = await api.fetchItems(
+      {
+        item_network: 'blue_dot',
+        item_domain: 'student',
+        item_type: 'profile_1.0',
+        lifecycle_status: ['draft', 'live', 'paused', 'retired'],
+        include: ['verification'],
+        limit: 5,
+        cursor: 'c1',
+      },
+      controller.signal,
+    );
+
+    const params = get.mock.calls[0]![1]?.params;
+    expect(params?.get('lifecycle_status')).toBe('draft,live,paused,retired');
+    expect(params?.get('include')).toBe('verification');
+    expect(params?.get('limit')).toBe('5');
+    expect(params?.get('cursor')).toBe('c1');
+    expect(params?.has('offset')).toBe(false);
+    expect(params?.has('created_by_me')).toBe(false);
+    expect(get.mock.calls[0]![1]?.signal).toBe(controller.signal);
+    expect(res).toEqual({ data: [item('i-1')], next_cursor: 'c2' });
+  });
+});
+
+describe('fetchAllItems', () => {
+  it('follows next_cursor until the last page, 100 at a time', async () => {
+    const { api, get } = await loadItemApi();
+    get
+      .mockResolvedValueOnce({ data: { data: [item('a'), item('b')], next_cursor: 'c1' } })
+      .mockResolvedValueOnce({ data: { data: [item('c')], next_cursor: 'c2' } })
+      .mockResolvedValueOnce({ data: { data: [] } });
+
+    const all = await api.fetchAllItems({
+      item_network: 'blue_dot',
+      item_domain: 'student',
+      item_type: 'profile_1.0',
+    });
+
+    expect(all.map((i) => i.item_id)).toEqual(['a', 'b', 'c']);
+    expect(get).toHaveBeenCalledTimes(3);
+    const pages = get.mock.calls.map((c) => c[1]?.params);
+    expect(pages.map((p) => p?.get('limit'))).toEqual(['100', '100', '100']);
+    expect(pages.map((p) => p?.get('cursor'))).toEqual([null, 'c1', 'c2']);
+  });
+
+  it('stops on a page with no next_cursor', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValueOnce({ data: { data: [item('a')] } });
+
+    const all = await api.fetchAllItems({ item_network: 'blue_dot', item_domain: 'student' });
+
+    expect(all.map((i) => i.item_id)).toEqual(['a']);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('getItem', () => {
+  it('reads one item by id and keeps the ETag the server sent', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: item('i-1', 4), headers: { etag: '"4-0a1b2c3d"' } });
+
+    const res = await api.getItem('i-1');
+
+    expect(get.mock.calls[0]![0]).toBe('/api/v1/items/i-1');
+    expect(res).toEqual({ ...item('i-1', 4), etag: '"4-0a1b2c3d"' });
+  });
+
+  it('asks for the includes as a comma list', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: item('i-1', 4), headers: {} });
+
+    await api.getItem('i-1', { include: ['verification'] });
+
+    expect(get.mock.calls[0]![1]?.params?.get('include')).toBe('verification');
+  });
+
+  it('falls back to the item version when no ETag is readable', async () => {
+    // A read with `include` carries no ETag, and a cross-origin response hides
+    // it unless the API exposes the header; the write routes accept "<version>".
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: item('i-1', 7), headers: {} });
+
+    const res = await api.getItem('i-1');
+
+    expect(res?.etag).toBe('"7"');
+  });
+
+  it('answers null for an item the caller cannot see (404)', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockRejectedValue({ response: { status: 404, data: { error: 'ITEM_NOT_FOUND', code: 'item_not_found' } } });
+
+    await expect(api.getItem('i-1')).resolves.toBeNull();
+  });
+
+  it('rethrows any other failure', async () => {
+    const { api, get } = await loadItemApi();
+    const err = { response: { status: 500, data: {} } };
+    get.mockRejectedValue(err);
+
+    await expect(api.getItem('i-1')).rejects.toBe(err);
+  });
+});
+
+describe('updateItem', () => {
+  it('sends a merge patch with If-Match and returns the bare item', async () => {
+    const { api, patch } = await loadItemApi();
+    patch.mockResolvedValue({ data: item('i-1', 5) });
+
+    const result = await api.updateItem('i-1', { item_state: { name: 'Ada B' } }, '"4"');
+
+    expect(patch).toHaveBeenCalledWith(
+      '/api/v1/items/i-1',
+      { item_state: { name: 'Ada B' } },
+      { headers: { 'Content-Type': 'application/merge-patch+json', 'If-Match': '"4"' } },
+    );
+    expect(result.version).toBe(5);
+  });
+});
+
+describe('setItemLifecycle', () => {
+  it('posts the action to the item lifecycle sub-resource', async () => {
+    const { api, post } = await loadItemApi();
+    post.mockResolvedValue({ data: { ...item('i-1'), lifecycle_status: 'retired' } });
+
+    const result = await api.setItemLifecycle('i-1', 'retire');
+
+    expect(post).toHaveBeenCalledWith('/api/v1/items/i-1/lifecycle', { action: 'retire' });
+    expect(result.lifecycle_status).toBe('retired');
+  });
+});
+
+describe('owner verification view', () => {
+  it('derives the verified fields from the revealed verification block', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({
+      data: {
+        ...item('i-1'),
+        verification: {
+          status: 'verified',
+          verified_by: 'org-1',
+          verified_at: '2026-12-01T00:00:00.000Z',
+          required: ['name'],
+          optional: ['skill'],
+          missing_required: [],
+          changed_fields: [],
+          fields_to_check_again: ['skill'],
+          to_sign: { attributes: { name: { hash: 'h1', required: true }, skill: { hash: 'h2', required: false } } },
+        },
+      },
+      headers: {},
+    });
+
+    const res = await api.getItem('i-1', { include: ['verification'], reveal: ['private_state'] });
+
+    // Who verified and when stay off the owner view, as on the old owner read.
+    expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name'] });
+    expect(get.mock.calls[0]![1]?.params?.get('reveal')).toBe('private_state');
+  });
+
+  it('keeps only the status when the block carries no field detail', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({
+      data: { data: [{ ...item('i-1'), verification: { status: 'pending', verified_by: null, verified_at: null } }] },
+    });
+
+    const res = await api.fetchItems({ include: ['verification'] });
+
+    expect(res.data[0]!.verification).toEqual({ status: 'pending', verified_fields: [] });
+  });
+});

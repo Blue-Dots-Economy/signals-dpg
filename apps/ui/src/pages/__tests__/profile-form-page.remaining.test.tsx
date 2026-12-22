@@ -93,6 +93,7 @@ function liveItem(lifecycle: 'draft' | 'live'): Item {
     item_network: 'blue_dot',
     item_state: { 'Full Name': 'Asha', Address: 'Old Street' },
     lifecycle_status: lifecycle,
+    etag: '"1-aa"',
   } as unknown as Item;
 }
 
@@ -106,7 +107,13 @@ let resolvedResult: { data: DotNetworkSchema | undefined; isError: boolean } = {
   data: buildNetwork([seekerDomain(ADDRESS_SCHEMA)]),
   isError: false,
 };
-let editItemResult: { data: Item | null; isSuccess: boolean; isError: boolean; error: unknown } = {
+let editItemResult: {
+  data: Item | null;
+  isSuccess: boolean;
+  isError: boolean;
+  error: unknown;
+  refetch?: () => Promise<{ data: Item | null }>;
+} = {
   data: null,
   isSuccess: false,
   isError: false,
@@ -132,11 +139,11 @@ const acceptMock = vi.fn((_args: unknown): Promise<void> => Promise.resolve());
 const setActiveProfileMock = vi.fn((_networkId: string, _profileId: string): void => undefined);
 const suggestMock = vi.fn((_query: string): Promise<GeoSuggestion[]> => Promise.resolve([]));
 const createItemMock = vi.fn(
-  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string; message?: string }> =>
+  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string; lifecycle_status?: string }> =>
     Promise.resolve({ item_id: 'new-1', item_type: 'profile_1.0' }),
 );
 const updateItemMock = vi.fn(
-  (_itemId: string, _payload: UpdateItemPayload): Promise<unknown> => Promise.resolve({}),
+  (_itemId: string, _payload: UpdateItemPayload, _ifMatch: string): Promise<unknown> => Promise.resolve({}),
 );
 
 // ---- Mocks ----------------------------------------------------------------
@@ -290,7 +297,8 @@ vi.mock('@/lib/active-profile', () => ({
 vi.mock('@/lib/item-api', async (orig) => ({
   ...(await orig<typeof import('@/lib/item-api')>()),
   createItem: (payload: CreateItemPayload) => createItemMock(payload),
-  updateItem: (itemId: string, payload: UpdateItemPayload) => updateItemMock(itemId, payload),
+  updateItem: (itemId: string, payload: UpdateItemPayload, ifMatch: string) =>
+    updateItemMock(itemId, payload, ifMatch),
 }));
 
 vi.mock('@/theme/theme-provider', async () => {
@@ -406,18 +414,13 @@ describe('ProfileFormPage submit-time geocoding', () => {
     ]);
   });
 
-  it('warns, with the server message, when a new profile was saved as a draft by the live limit', async () => {
-    createItemMock.mockResolvedValueOnce({
-      item_id: 'new-1',
-      item_type: 'profile_1.0',
-      message: 'Live profile limit reached. Saved as a draft.',
-    });
+  it('warns when a new profile came back as a draft (the live limit)', async () => {
+    createItemMock.mockResolvedValueOnce({ item_id: 'new-1', item_type: 'profile_1.0', lifecycle_status: 'draft' });
     await renderPage();
 
     await submitForm(/create profile/i);
 
     expect(await screen.findByText('Saved as draft')).toBeInTheDocument();
-    expect(screen.getByText('Live profile limit reached. Saved as a draft.')).toBeInTheDocument();
     expect(screen.queryByText('Profile created!')).toBeNull();
   });
 
@@ -528,7 +531,7 @@ describe('ProfileFormPage submit-time geocoding', () => {
 // ---- Create payload: per-domain instance wiring ---------------------------
 
 describe('ProfileFormPage create payload instance wiring', () => {
-  it("forwards the domain's instance URL and its custom item-schema URL", async () => {
+  it('sends neither URL even when the network registers them: the server sets both', async () => {
     useNetwork(
       buildNetwork([seekerDomain(ADDRESS_SCHEMA)], {
         instances: [
@@ -539,7 +542,6 @@ describe('ProfileFormPage create payload instance wiring', () => {
               'profile_1.0': 'https://seeker.example.org/schemas/profile_1.0.json',
             },
           },
-          { domain_id: 'provider', instance_url: 'https://provider.example.org' },
         ],
       }),
     );
@@ -548,22 +550,10 @@ describe('ProfileFormPage create payload instance wiring', () => {
     await submitForm(/create profile/i);
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
-    expect(createItemMock.mock.calls[0][0]).toMatchObject({
-      item_domain: 'seeker',
-      item_type: 'profile_1.0',
-      item_instance_url: 'https://seeker.example.org',
-      item_schema_url: 'https://seeker.example.org/schemas/profile_1.0.json',
-    });
-  });
-
-  it('omits both URLs when the network registers no instance for the domain', async () => {
-    await renderPage();
-    await submitForm(/create profile/i);
-
-    await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
     const payload = createItemMock.mock.calls[0][0];
-    expect(payload.item_instance_url).toBeUndefined();
-    expect(payload.item_schema_url).toBeUndefined();
+    expect(payload).toMatchObject({ item_domain: 'seeker', item_type: 'profile_1.0' });
+    expect('item_instance_url' in payload).toBe(false);
+    expect('item_schema_url' in payload).toBe(false);
   });
 });
 
@@ -583,6 +573,8 @@ describe('ProfileFormPage successful live edit', () => {
 
     await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(1));
     expect(updateItemMock.mock.calls[0][0]).toBe('item-1');
+    // The save lands only on the version the form was read at.
+    expect(updateItemMock.mock.calls[0][2]).toBe('"1-aa"');
     expect(updateItemMock.mock.calls[0][1]).toEqual({
       item_state: { 'Full Name': 'Asha', Address: 'MG Road, Bengaluru' },
       item_locations: [{ lat: 12.9, lng: 77.6 }],
@@ -593,15 +585,32 @@ describe('ProfileFormPage successful live edit', () => {
     expect(acceptMock).not.toHaveBeenCalled();
   });
 
-  it('warns, with the server message, when the live profile limit kept the profile in draft', async () => {
-    updateItemMock.mockResolvedValueOnce({ message: 'Live profile limit reached. Saved as a draft.' });
+  it('warns when the saved profile came back as a draft (the live limit)', async () => {
+    updateItemMock.mockResolvedValueOnce({ ...liveItem('draft') });
     await renderPage('/profile/item-1');
 
     await submitForm(/^update$/i);
 
     expect(await screen.findByText('Saved as draft')).toBeInTheDocument();
-    expect(screen.getByText('Live profile limit reached. Saved as a draft.')).toBeInTheDocument();
     expect(screen.queryByText('Profile updated!')).toBeNull();
+  });
+
+  it('surfaces the server message on a guardian-code 428 and does not reload', async () => {
+    const refetch = vi.fn(() => Promise.resolve({ data: liveItem('live') }));
+    editItemResult = { ...editItemResult, refetch };
+    updateItemMock.mockRejectedValueOnce(
+      httpError(428, {
+        code: 'guardian_otp_required',
+        error: 'GUARDIAN_OTP_REQUIRED',
+        message: 'Enter the code we sent to your guardian.',
+      }),
+    );
+    await renderPage('/profile/item-1');
+
+    await submitForm(/^update$/i);
+
+    expect(await screen.findByText('Enter the code we sent to your guardian.')).toBeInTheDocument();
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it('omits item_locations entirely when nothing geocoded, so the stored coordinate survives', async () => {

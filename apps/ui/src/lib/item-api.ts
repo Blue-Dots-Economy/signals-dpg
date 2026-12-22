@@ -8,20 +8,36 @@ export interface CreateItemPayload {
   item_network: string;
   item_domain: string;
   item_type: string;
-  item_instance_url?: string;
-  item_schema_url?: string;
   item_state: Record<string, unknown>;
   item_locations?: ItemLocation[];
   consent?: { category: 'profile_creation'; version: number; brand?: string | null };
 }
 
-export interface CreateItemResponse {
-  item_type: string;
-  item_id: string;
-  /** Set when the live profile limit kept the profile in draft. */
-  message?: string;
+export type ItemLifecycleStatus = 'draft' | 'live' | 'paused' | 'retired';
+
+/** `GET /items` filters. List params are sent as comma lists. */
+export interface ListItemsQuery {
+  item_network?: string;
+  item_domain?: string;
+  item_type?: string;
+  item_id?: string[];
+  /** The owner's own account id: lets a list carry `reveal`. */
+  account_id?: string;
+  /** Omitted: every status but `retired`. */
+  lifecycle_status?: ItemLifecycleStatus[];
+  include?: Array<'verification' | 'consent' | 'total'>;
+  reveal?: Array<'private_state'>;
+  limit?: number;
+  cursor?: string;
 }
 
+export interface ListItemsResponse {
+  data: Item[];
+  next_cursor?: string;
+  total?: number;
+}
+
+/** The inter-instance network fetch's query (`network-api`). */
 export interface FetchItemsQuery {
   item_id?: string;
   item_network: string;
@@ -29,10 +45,6 @@ export interface FetchItemsQuery {
   item_type: string;
   item_instance_url?: string;
   item_schema_url?: string;
-  created_by_me?: boolean;
-  /** Include retired profiles (excluded by default), so the login redirect does
-   * not treat a retired-only user as profile-less. */
-  include_retired?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -48,9 +60,11 @@ export interface Item {
   item_locations: ItemLocation[];
   created_at: string;
   updated_at: string;
-  lifecycle_status?: 'draft' | 'live' | 'paused' | 'retired';
+  lifecycle_status?: ItemLifecycleStatus;
   verification_status?: 'pending' | 'verified';
-  /** Owner reads only (`/item/fetch`): the participant's own verification view. */
+  /** Row version; the write routes take `"<version>"` as an If-Match tag. */
+  version?: number;
+  /** Owner reads only: the participant's own verification view. */
   verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
   // Set only on discover BFF items: the cosine relevance score, rescaled by
   // `fetchDiscover` from the wire's ~0-1 to 0-100 (see `toPercentScale`).
@@ -59,12 +73,15 @@ export interface Item {
   distanceMeters?: number;
 }
 
+/** An item read by id with the tag a later write must send as `If-Match`. */
+export type EditableItem = Item & { etag: string };
+
+/** The inter-instance network fetch's response (`network-api`). */
 export interface FetchItemsResponse {
   meta: {
     total: number;
     limit: number;
     offset: number;
-    // Set only by the inter-instance network fetch (`fetchNetworkItems`):
     // `partial` is true when a peer instance did not answer in time.
     partial?: boolean;
     unavailable_instances?: string[];
@@ -79,68 +96,132 @@ export interface UpdateItemPayload {
   item_locations?: ItemLocation[];
 }
 
-export interface UpdateItemResponse {
-  item: Item;
-  /** Set when the live profile limit kept the profile in draft. */
-  message?: string;
-}
-
 export interface ApiError {
   error: string;
   message: string;
 }
 
-export async function createItem(payload: CreateItemPayload): Promise<CreateItemResponse> {
-  const response = await apiClient.post<CreateItemResponse>('/api/v1/item/create', payload);
-  return response.data;
+/** The verification block the read routes send; the field detail comes only with `reveal=private_state`. */
+interface WireVerification {
+  status: 'pending' | 'verified' | 'not_applicable';
+  fields_to_check_again?: string[];
+  to_sign?: { attributes: Record<string, unknown> } | null;
 }
 
-export async function fetchItems(query: FetchItemsQuery, signal?: AbortSignal): Promise<FetchItemsResponse> {
+type WireItem = Omit<Item, 'verification'> & { verification?: WireVerification };
+
+/**
+ * The owner's view of verification: the status and the ticked fields only, so
+ * who verified and when stay off the page. A field marked for a re-check is
+ * not ticked.
+ */
+function toItem({ verification, ...rest }: WireItem): Item {
+  if (!verification) return rest;
+  const recheck = new Set(verification.fields_to_check_again ?? []);
+  const verified_fields =
+    verification.status === 'verified'
+      ? Object.keys(verification.to_sign?.attributes ?? {})
+          .filter((field) => !recheck.has(field))
+          .sort()
+      : [];
+  return { ...rest, verification: { status: verification.status, verified_fields } };
+}
+
+export async function createItem(payload: CreateItemPayload): Promise<Item> {
+  const response = await apiClient.post<WireItem>('/api/v1/items', payload);
+  return toItem(response.data);
+}
+
+function setList(params: URLSearchParams, key: string, values: readonly string[] | undefined) {
+  if (values && values.length > 0) params.set(key, values.join(','));
+}
+
+/** One page of the caller's own items. */
+export async function fetchItems(query: ListItemsQuery, signal?: AbortSignal): Promise<ListItemsResponse> {
   const params = new URLSearchParams();
-
-  params.set('item_network', query.item_network);
-  params.set('item_domain', query.item_domain);
-  params.set('item_type', query.item_type);
-
-  if (query.item_id) params.set('item_id', query.item_id);
-  if (query.item_instance_url) params.set('item_instance_url', query.item_instance_url);
-  if (query.item_schema_url) params.set('item_schema_url', query.item_schema_url);
-  if (query.created_by_me) params.set('created_by_me', 'true');
-  if (query.include_retired) params.set('include_retired', 'true');
+  if (query.item_network) params.set('item_network', query.item_network);
+  if (query.item_domain) params.set('item_domain', query.item_domain);
+  if (query.item_type) params.set('item_type', query.item_type);
+  setList(params, 'item_id', query.item_id);
+  if (query.account_id) params.set('account_id', query.account_id);
+  setList(params, 'lifecycle_status', query.lifecycle_status);
+  setList(params, 'include', query.include);
+  setList(params, 'reveal', query.reveal);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
-  if (query.offset !== undefined) params.set('offset', String(query.offset));
+  if (query.cursor) params.set('cursor', query.cursor);
 
-  const response = await apiClient.get<FetchItemsResponse>('/api/v1/item/fetch', { params, signal });
-  return response.data;
+  const response = await apiClient.get<{ data: WireItem[]; next_cursor?: string; total?: number }>(
+    '/api/v1/items',
+    { params, signal },
+  );
+  return { ...response.data, data: response.data.data.map((item) => toItem(item)) };
 }
 
-// Page size for fetchAllItems: 300 profiles (the provider total limit) is 3 requests.
+// The list's maximum page size: 300 profiles (the provider total limit) is 3 requests.
 const FETCH_PAGE_SIZE = 100;
 
-/** Every item matching `query`, fetched page by page until `meta.total` is reached. */
+/** Every item matching `query`, following `next_cursor` until the last page. */
 export async function fetchAllItems(
-  query: Omit<FetchItemsQuery, 'limit' | 'offset'>,
+  query: Omit<ListItemsQuery, 'limit' | 'cursor'>,
   signal?: AbortSignal,
 ): Promise<Item[]> {
   const all: Item[] = [];
+  let cursor: string | undefined;
   for (;;) {
-    const res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, offset: all.length }, signal);
-    all.push(...res.items);
-    if (res.items.length === 0 || all.length >= res.meta.total) return all;
+    const res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal);
+    all.push(...res.data);
+    if (!res.next_cursor || res.data.length === 0) return all;
+    cursor = res.next_cursor;
   }
 }
 
-export async function updateItem(itemId: string, payload: UpdateItemPayload): Promise<UpdateItemResponse> {
-  const response = await apiClient.patch<UpdateItemResponse>(`/api/v1/item/${itemId}`, payload);
-  return response.data;
+function isNotFound(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null || !('response' in err)) return false;
+  const { response } = err;
+  return typeof response === 'object' && response !== null && 'status' in response && response.status === 404;
+}
+
+/**
+ * One of the caller's items by id, with the tag to send as `If-Match` on the
+ * next write. `null` when the caller cannot see it. The read's ETag is used
+ * when the browser can read it; otherwise (a read with `include` carries none,
+ * and a cross-origin response hides the header) the row version, which the
+ * write routes accept as `"<version>"`.
+ */
+export async function getItem(
+  itemId: string,
+  opts: { include?: Array<'verification' | 'consent'>; reveal?: Array<'private_state'> } = {},
+  signal?: AbortSignal,
+): Promise<EditableItem | null> {
+  const params = new URLSearchParams();
+  setList(params, 'include', opts.include);
+  setList(params, 'reveal', opts.reveal);
+  try {
+    const response = await apiClient.get<WireItem>(`/api/v1/items/${encodeURIComponent(itemId)}`, {
+      params,
+      signal,
+    });
+    const header: unknown = response.headers?.etag;
+    const etag = typeof header === 'string' && header !== '' ? header : `"${response.data.version ?? 0}"`;
+    return { ...toItem(response.data), etag };
+  } catch (err) {
+    if (isNotFound(err)) return null;
+    throw err;
+  }
+}
+
+/**
+ * A merge patch of one item, landing only on the version `ifMatch` names: a
+ * newer write in between answers 412 `VERSION_MISMATCH`.
+ */
+export async function updateItem(itemId: string, payload: UpdateItemPayload, ifMatch: string): Promise<Item> {
+  const response = await apiClient.patch<WireItem>(`/api/v1/items/${encodeURIComponent(itemId)}`, payload, {
+    headers: { 'Content-Type': 'application/merge-patch+json', 'If-Match': ifMatch },
+  });
+  return toItem(response.data);
 }
 
 export type ItemLifecycleAction = 'pause' | 'unpause' | 'retire';
-
-export interface ItemLifecycleResponse {
-  item_id: string;
-  lifecycle_status: 'draft' | 'live' | 'paused' | 'retired';
-}
 
 /**
  * Changes a profile's lifecycle. `pause` is valid only on `live`; `unpause`
@@ -148,15 +229,11 @@ export interface ItemLifecycleResponse {
  * PII, cancels open connections, de-indexes the profile and removes it from the
  * owner's list.
  */
-export async function setItemLifecycle(
-  itemId: string,
-  action: ItemLifecycleAction,
-): Promise<ItemLifecycleResponse> {
-  const response = await apiClient.post<ItemLifecycleResponse>('/api/v1/item/lifecycle', {
-    item_id: itemId,
+export async function setItemLifecycle(itemId: string, action: ItemLifecycleAction): Promise<Item> {
+  const response = await apiClient.post<WireItem>(`/api/v1/items/${encodeURIComponent(itemId)}/lifecycle`, {
     action,
   });
-  return response.data;
+  return toItem(response.data);
 }
 
 export {

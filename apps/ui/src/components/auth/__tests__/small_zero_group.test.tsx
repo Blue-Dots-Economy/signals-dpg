@@ -6,7 +6,7 @@ import { Toaster } from 'sonner';
 import i18next from 'i18next';
 import type { ConsentConfigDocument } from '@dpg/schemas';
 import type { DotNetworkSchema } from '@/engine/types';
-import type { Item, FetchItemsQuery, FetchItemsResponse } from '@/lib/item-api';
+import type { Item, ListItemsQuery, ListItemsResponse } from '@/lib/item-api';
 
 // ── Mocks ──────────────────────────────────────────────────────────────────
 // NOTE: every mocked export is wrapped in an arrow so the vi.mock factory never
@@ -29,10 +29,10 @@ vi.mock('@/lib/network-api', () => ({
 
 const mockFetchItems = vi.fn();
 vi.mock('@/lib/item-api', () => ({
-  fetchItems: (query: FetchItemsQuery) => mockFetchItems(query),
+  fetchItems: (query: ListItemsQuery) => mockFetchItems(query),
   // login-profiles pages through everything; one mocked page stands in for all.
-  fetchAllItems: (query: FetchItemsQuery) =>
-    mockFetchItems(query).then((r: FetchItemsResponse) => r.items),
+  fetchAllItems: (query: ListItemsQuery) =>
+    mockFetchItems(query).then((r: ListItemsResponse) => r.data),
 }));
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
@@ -57,8 +57,8 @@ function makeItem(
   };
 }
 
-function itemsResponse(items: Item[]): FetchItemsResponse {
-  return { meta: { total: items.length, limit: 100, offset: 0 }, items };
+function itemsResponse(items: Item[]): ListItemsResponse {
+  return { data: items };
 }
 
 function consentConfig(overrides: {
@@ -281,7 +281,7 @@ describe('fetchMyProfilesLite', () => {
 
   it('fetches own profiles per domain, deriving item_type from the domain schema', async () => {
     mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema, domainWithoutSchema]));
-    mockFetchItems.mockImplementation((query: FetchItemsQuery) =>
+    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
       Promise.resolve(
         itemsResponse(
           query.item_domain === 'student'
@@ -304,8 +304,8 @@ describe('fetchMyProfilesLite', () => {
       item_network: 'blue_dot',
       item_domain: 'student',
       item_type: 'profile_1.0',
-      created_by_me: true,
-      include_retired: true,
+      // Every status, retired too: a retired-only user is set up, not new.
+      lifecycle_status: ['draft', 'live', 'paused', 'retired'],
     });
     expect(mockFetchItems).toHaveBeenCalledWith(
       expect.objectContaining({ item_domain: 'provider', item_type: 'profile' }),
@@ -331,7 +331,7 @@ describe('fetchMyProfilesLite', () => {
 
   it('degrades a failing domain to an empty list without losing the other domain', async () => {
     mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema, domainWithoutSchema]));
-    mockFetchItems.mockImplementation((query: FetchItemsQuery) =>
+    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
       query.item_domain === 'student'
         ? Promise.reject(new Error('domain fetch blew up'))
         : Promise.resolve(itemsResponse([makeItem('p-1', 'provider', 'paused')])),

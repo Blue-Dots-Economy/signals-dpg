@@ -13,7 +13,7 @@ interface UseMyItemsResult {
 }
 
 /**
- * The current user's items (`created_by_me`) across every domain of a network,
+ * The current user's items across every domain of a network,
  * flattened. Own-data tier: 60s staleTime plus invalidate-on-write. A domain
  * whose fetch rejects contributes an empty list rather than failing the query.
  */
@@ -23,7 +23,7 @@ export function useMyItems(network: DotNetworkSchema | null): UseMyItemsResult {
   const { data, isLoading, isFetched } = useQuery({
     queryKey: network ? queryKeys.myItems(network.id) : ['my-items', null],
     queryFn: async ({ signal }) => {
-      if (!network) return [];
+      if (!network || !user) return [];
       const results = await Promise.all(
         (network.domains ?? []).map((domain) => {
           const itemTypeKeys = domain.item_schemas ? Object.keys(domain.item_schemas) : [];
@@ -33,7 +33,11 @@ export function useMyItems(network: DotNetworkSchema | null): UseMyItemsResult {
               item_network: network.id,
               item_domain: domain.id,
               item_type: itemType,
-              created_by_me: true,
+              // Own items with their private fields and verification view;
+              // a reveal on a list needs the account filter.
+              account_id: user.id,
+              reveal: ['private_state'],
+              include: ['verification'],
             },
             signal,
           ).catch(() => [] as Item[]);

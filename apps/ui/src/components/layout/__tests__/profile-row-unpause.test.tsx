@@ -51,6 +51,24 @@ describe('ProfileRowActions — unpause refused by the live profile limit', () =
     );
   });
 
+  it('reads the code of a problem body that carries only the snake_case code', async () => {
+    vi.mocked(setItemLifecycle).mockRejectedValue(
+      httpError(409, {
+        type: 'https://example.org/problems/profile_limit_reached',
+        code: 'profile_limit_reached',
+        message: 'Live profile limit reached. Pause or retire any live profile to unpause this one.',
+      }),
+    );
+
+    await resume();
+
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Live profile limit reached. Pause or retire any live profile to unpause this one.',
+      ),
+    );
+  });
+
   it('keeps the generic message for any other failure', async () => {
     vi.mocked(setItemLifecycle).mockRejectedValue(httpError(500, { error: 'INTERNAL_SERVER_ERROR' }));
 

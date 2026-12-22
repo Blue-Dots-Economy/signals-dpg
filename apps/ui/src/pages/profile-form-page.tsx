@@ -59,7 +59,7 @@ import {
   updateItem,
   type CreateItemPayload,
   type UpdateItemPayload,
-  type Item,
+  type EditableItem,
 } from '@/lib/item-api';
 import { parseLocationFields, buildLocationQueries } from '@dpg/schemas/location_fields';
 import { getGeoProvider } from '@/lib/geo/provider';
@@ -110,7 +110,7 @@ export function ProfileFormPage() {
   const [selectedDomain, setSelectedDomain] = React.useState<string | null>(
     () => (!isEdit && singleServedDomain ? singleServedDomain : null),
   );
-  const [existingItem, setExistingItem] = React.useState<Item | null>(null);
+  const [existingItem, setExistingItem] = React.useState<EditableItem | null>(null);
   const [initialData, setInitialData] = React.useState<Record<string, unknown> | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   // Lifecycle controls (pause/resume/retire) live on the sidebar's "My
@@ -453,11 +453,6 @@ export function ProfileFormPage() {
   }, [network, queryClient]);
 
   // Network-level instance URL and schema URL for the selected domain.
-  const domainInstance = React.useMemo(() => {
-    if (!selectedDomain || !network) return null;
-    return network.instances?.find((i) => i.domain_id === selectedDomain) ?? null;
-  }, [selectedDomain, network]);
-
   const handleSubmit = async (data: Record<string, unknown>) => {
     if (!selectedDomain || !network) return;
 
@@ -536,7 +531,7 @@ export function ProfileFormPage() {
           updatePayload.item_locations = item_locations;
         }
 
-        const updated = await updateItem(existingItem.item_id, updatePayload);
+        const updated = await updateItem(existingItem.item_id, updatePayload, existingItem.etag);
         // Bust the by-id caches for this item, or re-opening the editor within
         // the own-data stale window seeds the form from the pre-edit copy and
         // the seed-once guard pins it. removeQueries for editItem (nothing
@@ -556,15 +551,6 @@ export function ProfileFormPage() {
           void queryClient.invalidateQueries({ queryKey: queryKeys.myItems(network.id) });
           void queryClient.invalidateQueries({ queryKey: ['browse-items', network.id] });
         };
-
-        // The live limit kept it in draft. The API only reports that once every
-        // other gate passed, consent included, so there is nothing to accept.
-        if (needsConsent && profileDoc && updated.message) {
-          refreshLists();
-          toast.warning(t('profile.toast_saved_as_draft'), { description: updated.message });
-          void navigate(`/?network=${resolvedNetwork?.id ?? ''}`);
-          return;
-        }
 
         // Editing a draft with a configured statement: record profile_creation
         // consent, which promotes it to live. `onDone` runs immediately for an
@@ -598,8 +584,8 @@ export function ProfileFormPage() {
 
         // Plain edit (live, or no statement configured): refresh the lists now.
         refreshLists();
-        if (updated.message) {
-          toast.warning(t('profile.toast_saved_as_draft'), { description: updated.message });
+        if (updated.lifecycle_status === 'draft') {
+          toast.warning(t('profile.toast_saved_as_draft'));
         } else {
           toast.success(t('profile.toast_updated'), {
             description: t('profile.toast_updated_desc'),
@@ -612,15 +598,6 @@ export function ProfileFormPage() {
           item_type: defaultItemType ?? 'profile',
           item_state: data,
         };
-
-        if (domainInstance?.instance_url) {
-          createPayload.item_instance_url = domainInstance.instance_url;
-        }
-
-        const customSchemaUrls = domainInstance?.custom_item_schema_urls as Record<string, string> | undefined;
-        if (defaultItemType && customSchemaUrls?.[defaultItemType]) {
-          createPayload.item_schema_url = customSchemaUrls[defaultItemType];
-        }
 
         createPayload.item_locations = item_locations;
 
@@ -651,7 +628,9 @@ export function ProfileFormPage() {
         // Minor on a gated domain: consume the pre-create token the guardian
         // verified to record guardian profile_creation consent and promote the
         // fresh draft to live.
-        let liveLimitMessage = created.message;
+        // A profile that came back as a draft stayed one: say so instead of "you're visible".
+        let keptDraft = created.lifecycle_status === 'draft';
+        let draftNote: string | undefined;
         if (minorGatedCreate) {
           const finalized = await finalizeProfileConsent({
             network: network.id,
@@ -661,7 +640,8 @@ export function ProfileFormPage() {
             item_id: created.item_id,
           });
           // The guardian promotion is where a minor's profile meets the live limit.
-          liveLimitMessage ??= finalized.message;
+          keptDraft = finalized.message !== undefined;
+          draftNote = finalized.message;
         }
         // Invalidate after the minor promotion above, so my-items does not
         // refetch the still-draft status.
@@ -669,9 +649,8 @@ export function ProfileFormPage() {
         // Network-level prefix of the browse-items key: invalidates every
         // domain's browse cache for this network.
         void queryClient.invalidateQueries({ queryKey: ['browse-items', network.id] });
-        // The live profile limit kept it in draft: say so instead of "you're visible".
-        if (liveLimitMessage) {
-          toast.warning(t('profile.toast_saved_as_draft'), { description: liveLimitMessage });
+        if (keptDraft) {
+          toast.warning(t('profile.toast_saved_as_draft'), draftNote ? { description: draftNote } : undefined);
         } else {
           toast.success(t('profile.toast_created'), {
             description: t('profile.toast_created_desc'),
@@ -718,7 +697,7 @@ export function ProfileFormPage() {
           description: t('profile.toast_sign_in_desc'),
         });
         void navigate(`/auth/login?redirect=${encodeURIComponent(redirectTo)}`);
-      } else if (status === 409 && info.code === 'PROFILE_LIMIT_REACHED') {
+      } else if (info.code === 'PROFILE_LIMIT_REACHED') {
         // A toast, not the banner: the banner sits at the top of a long form,
         // out of sight of the Save button that triggered it.
         toast.error(isEdit ? t('profile.error_update_failed') : t('profile.error_create_failed'), {
