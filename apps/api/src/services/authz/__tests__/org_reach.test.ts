@@ -52,6 +52,17 @@ describe('checkOrgReach', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['', 'not-an-org', '../admin'])(
+    'gives two identical invalid ids (%j) no reach',
+    async (id) => {
+      const fetchMock = respond(500, {});
+      expect(await checkOrgReach({ callerOrgId: id, custodianOrgId: id }, log)).toEqual({
+        kind: 'no_reach',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
   it('gives a Signals org_<uuid> custodian itself reach without asking OPA', async () => {
     const fetchMock = respond(500, {});
     expect(

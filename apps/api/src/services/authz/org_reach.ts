@@ -35,15 +35,15 @@ export async function checkOrgReach(
   input: OrgReachInput,
   log: FastifyBaseLogger,
 ): Promise<OrgReach> {
-  if (input.callerOrgId === input.custodianOrgId) {
-    return { kind: 'reach', via: 'custodian' };
-  }
   // The custodian id becomes a URL path segment; anything but an org id is refused.
   if (
     !OrgIdSchema.safeParse(input.callerOrgId).success ||
     !OrgIdSchema.safeParse(input.custodianOrgId).success
   ) {
     return { kind: 'no_reach' };
+  }
+  if (input.callerOrgId === input.custodianOrgId) {
+    return { kind: 'reach', via: 'custodian' };
   }
 
   const logContext = { custodian_org_id: input.custodianOrgId, caller_org_id: input.callerOrgId };
