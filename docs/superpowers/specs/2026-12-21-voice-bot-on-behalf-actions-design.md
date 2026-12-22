@@ -118,6 +118,7 @@ x-acting-org-id: <bot org>
 - Newest first, at most 100 actions per profile (agreed). If a profile has more, the item also gets `"actions_truncated": true`.
 - The same profiles as today: an aggregator still sees only the participants it onboarded, and now their actions too.
 - Minors: no actions are returned, even to the aggregator that onboarded them (see "Minors are always refused").
+- With `include_actions=true`, the user behind the key must be a member of the org in `x-acting-org-id`, as on `fetch` and `update-status`; otherwise 403 `ACTING_ORG_NOT_MEMBER`. Lookups without the flag are unchanged.
 
 ## 2. `GET /api/v1/action/fetch`
 

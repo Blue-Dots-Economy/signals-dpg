@@ -77,6 +77,8 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     slug: `agg-int-read-b-${ts}`,
   };
 
+  const unjoined_org_id = `org_${randomUUID()}`;
+
   const ns = {
     org_id: `org_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
@@ -164,6 +166,13 @@ describeIf(`GET /api/v1/admin/participant (integration)${
         type: 'network_service',
         createdAt: now,
       },
+      {
+        id: unjoined_org_id,
+        slug: `agg-int-read-unjoined-${ts}`,
+        name: 'aggregator with no service member',
+        type: 'aggregator',
+        createdAt: now,
+      },
     ]);
 
     await db.insert(member).values([
@@ -232,7 +241,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
       await store.deleteAccount(svc_user_id);
       await db
         .delete(organization)
-        .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));
+        .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id, unjoined_org_id]));
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('integration test cleanup failed:', err);
@@ -508,6 +517,16 @@ describeIf(`GET /api/v1/admin/participant (integration)${
       updated_at: '2026-02-01T00:00:00.000Z',
     });
     expect(actions[1]).toMatchObject({ direction: 'received', action_status: 'cancelled' });
+  });
+
+  it('include_actions=true refuses a caller that is not a member of the org it names', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?email=${encodeURIComponent(actor.email)}&include_actions=true`,
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': unjoined_org_id },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('ACTING_ORG_NOT_MEMBER');
   });
 
   it('include_actions=true caps each item at 100 actions and flags the cut', async () => {

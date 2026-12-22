@@ -285,6 +285,10 @@ vi.mock('@/network_configs', () => ({
 }));
 
 const readActionsForItems = vi.fn();
+const isOrgMember = vi.fn(async (_user_id: string, _org_id: string) => true);
+vi.mock('../../action/_resolve_service_participant.js', () => ({
+  is_org_member: (user_id: string, org_id: string) => isOrgMember(user_id, org_id),
+}));
 vi.mock('../_participant_items', async () => {
   const actual = await vi.importActual<typeof import('../_participant_items')>('../_participant_items');
   return { ...actual, readActionsForItems: (ids: string[]) => readActionsForItems(ids) };
@@ -788,6 +792,20 @@ describe('participant_read_handler — item + consent projection', () => {
     expect(readActionsForItems).toHaveBeenCalledWith(['i2']);
     const items = (reply.body as { items: Record<string, unknown>[] }).items;
     expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []], ['i2', []]]);
+  });
+
+  it('refuses include_actions with 403 ACTING_ORG_NOT_MEMBER when the caller is not a member of the acting org', async () => {
+    isOrgMember.mockResolvedValueOnce(false);
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(reply.statusCode).toBe(403);
+    expect((reply.body as { error: string }).error).toBe('ACTING_ORG_NOT_MEMBER');
+    expect(isOrgMember).toHaveBeenCalledWith(NETSVC.service_user_id, NETSVC.org_id);
+    expect(readActionsForItems).not.toHaveBeenCalled();
   });
 
   it('reads no actions without include_actions', async () => {
