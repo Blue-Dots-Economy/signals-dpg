@@ -5,7 +5,7 @@ import type { DotNetworkSchema } from '@/engine/types';
 import { apiErrorMessage } from '@/lib/api-error';
 
 /**
- * Whether a domain routes minors through the U18 guardian consent flow.
+ * Whether a domain needs guardian consent for a minor's profile.
  * Mirrors apps/api/src/services/minor.ts; the server is authoritative and this
  * only decides which UI to render.
  */
@@ -24,15 +24,23 @@ export function ageFromBirthYear(year: number, now: Date = new Date()): number {
   return now.getFullYear() - year;
 }
 
+/** The birth year for an age, the inverse of `ageFromBirthYear`. */
+export function birthYearFromAge(age: number, now: Date = new Date()): number {
+  return now.getFullYear() - age;
+}
+
 /**
  * Mirrors the server's `isMinor` (apps/api/src/services/minor.ts): `age <= 18`,
  * so the whole boundary year counts as U18 (fail-closed, no birth month). Only
- * decides whether to render the pre-auth guardian step; the
- * /u18/signup/guardian route rejects an adult with NOT_A_MINOR.
+ * decides what the UI shows (the sign-up hand-over notice, the child's year
+ * list); the API refuses a minor's account and checks a child's year itself.
  */
 export function isMinorFromAge(age: number): boolean {
-  return age <= 18;
+  return age <= MINOR_MAX_AGE;
 }
+
+/** Oldest age that counts as a minor (inclusive). */
+export const MINOR_MAX_AGE = 18;
 
 /**
  * Toasts a guardian OTP-send failure: 429 and 503 get shared copy, anything

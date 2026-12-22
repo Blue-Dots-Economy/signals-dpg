@@ -27,7 +27,7 @@ describe('ProfileConsentModal — adult', () => {
 });
 
 describe('ProfileConsentModal — minor', () => {
-  it('ticking reveals the under-18 notice; onAccept only fires from "Verify with guardian"', async () => {
+  it('ticking reveals the child-profile notice; onAccept only fires from "Send me the code"', async () => {
     const onAccept = vi.fn();
     render(<ProfileConsentModal open minor statement={STATEMENT} onAccept={onAccept} />);
 
@@ -35,17 +35,17 @@ describe('ProfileConsentModal — minor', () => {
     expect(screen.getByText(/confirm your profile consent/i)).toBeInTheDocument();
     const accept = screen.getByRole('button', { name: /accept & continue/i });
     await userEvent.click(accept);
-    expect(screen.queryByText(/under 18/i)).toBeNull();
+    expect(screen.queryByText(/This profile is your child's/i)).toBeNull();
 
     await userEvent.click(screen.getByRole('checkbox'));
     await userEvent.click(accept);
 
     // Ticking does NOT self-accept — it reveals the guardian-verification notice.
     expect(onAccept).not.toHaveBeenCalled();
-    expect(screen.getByText(/guardian confirmation needed/i)).toBeInTheDocument();
-    expect(screen.getByText(/under 18/i)).toBeInTheDocument();
+    expect(screen.getByText(/confirm your child's profile/i)).toBeInTheDocument();
+    expect(screen.getByText(/This profile is your child's/i)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /verify with guardian/i }));
+    await userEvent.click(screen.getByRole('button', { name: /send me the code/i }));
     expect(onAccept).toHaveBeenCalledOnce();
   });
 
@@ -58,12 +58,12 @@ describe('ProfileConsentModal — minor', () => {
 
     await userEvent.click(screen.getByRole('checkbox'));
     await userEvent.click(screen.getByRole('button', { name: /accept & continue/i }));
-    expect(screen.getByRole('button', { name: /verify with guardian/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /send me the code/i })).toBeInTheDocument();
 
     // Close then reopen — back to the tick step, notice gone.
     rerender(<ProfileConsentModal open={false} minor statement={STATEMENT} onAccept={onAccept} />);
     rerender(<ProfileConsentModal open minor statement={STATEMENT} onAccept={onAccept} />);
-    expect(screen.queryByRole('button', { name: /verify with guardian/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /send me the code/i })).toBeNull();
     expect(screen.getByRole('checkbox')).toHaveAttribute('aria-checked', 'false');
   });
 });

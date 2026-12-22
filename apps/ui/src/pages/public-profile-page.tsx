@@ -26,7 +26,6 @@ import {
 } from '@/lib/profile-actions';
 import { ActionAbortedError } from '@/lib/action-abort';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
-import { getU18Status, type U18StatusResponse } from '@/lib/consent-api';
 import { apiConfig } from '@/lib/api-config';
 import { formatDomainLabel } from '@/lib/domain-icons';
 import { ActionHandler } from '@/components/actions/action-handler';
@@ -179,21 +178,6 @@ function ProfileActionRow({
   const queryClient = useQueryClient();
   const [matchOpen, setMatchOpen] = React.useState(false);
 
-  // The viewer's U18 status, as on home-page. On failure it stays null (no
-  // confirm-before-OTP dialog); the server enforces the guardian gate anyway.
-  const [u18Status, setU18Status] = React.useState<U18StatusResponse | null>(null);
-  React.useEffect(() => {
-    if (!user || !net) {
-      setU18Status(null);
-      return;
-    }
-    let cancelled = false;
-    getU18Status(net.id)
-      .then((s) => { if (!cancelled) setU18Status(s); })
-      .catch(() => { if (!cancelled) setU18Status(null); });
-    return () => { cancelled = true; };
-  }, [user, net]);
-
   const {
     score,
     isLoading: matchLoading,
@@ -316,10 +300,10 @@ function ProfileActionRow({
     <>
       <ActionHandler
         onActionSubmit={onActionSubmit}
-        // Confirm before the guardian OTP only for a minor whose active
-        // profile's domain requires guardian consent.
+        // Confirm before the guardian OTP only when the active profile is a
+        // child's and its domain requires guardian consent.
         guardianConfirmRequired={
-          u18Status?.isMinor === true &&
+          activeItem.subject_is_minor === true &&
           !!net &&
           !!activeItem &&
           isGuardianConsentRequiredDomain(net, activeItem.item_domain)

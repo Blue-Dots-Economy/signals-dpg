@@ -70,7 +70,7 @@ function typeOtp(digits: string) {
   });
 }
 
-const OTP_DIALOG_TITLE = /guardian's confirmation via otp/i;
+const OTP_DIALOG_TITLE = /enter the code to confirm for your child/i;
 
 describe('Guardian-OTP challenge/response (ActionHandler + GuardianOtpDialog)', () => {
   beforeEach(() => {
@@ -182,6 +182,6 @@ describe('GuardianOtpDialog sentTo', () => {
   it('falls back to the generic copy without one', async () => {
     const { GuardianOtpDialog } = await import('../guardian-otp-dialog');
     render(<GuardianOtpDialog open onOpenChange={() => {}} onSubmitOtp={async () => {}} />);
-    expect(screen.getByText(/We sent a code to your guardian\. Ask them/)).toBeInTheDocument();
+    expect(screen.getByText(/We sent a code to your phone or email\. Enter it below/)).toBeInTheDocument();
   });
 });

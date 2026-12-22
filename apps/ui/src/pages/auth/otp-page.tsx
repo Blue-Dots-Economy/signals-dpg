@@ -12,9 +12,9 @@ import { getServedScope } from '@/lib/served-binding';
 import { evaluateDomainGate, resolveHeldDomains } from '@/lib/domain-gate';
 import { toast } from 'sonner';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
-import { acceptConsent, submitU18Dob, getU18Status } from '@/lib/consent-api';
+import { acceptConsent, submitU18Dob } from '@/lib/consent-api';
 import type { ConsentAcceptBody } from '@dpg/schemas';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
+import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { setStoredSignupDomain, type SignupExtras } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
@@ -39,15 +39,19 @@ function getAuthIdentifier(state: AuthState): AuthIdentifier {
 export function OtpPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { verifyOtp, signOut } = useAuth();
+  const { verifyOtp, signOut, endLocalSession } = useAuth();
   const { t } = useTranslation();
-  const { themeId, brand } = useNetworkTheme();
+  const { themeId } = useNetworkTheme();
   const [isLoading, setIsLoading] = useState(false);
   const { countdown, restart: restartCountdown } = useResendCountdown(60);
   const [inlineError, setInlineError] = useState<{ title: string; description: string } | null>(null);
-  // An existing gated minor is held on a blocking guardian flow after the login
-  // OTP and before landing on home. Null until the post-verify check decides.
-  const [guardianGate, setGuardianGate] = useState<{ initialStep: 'dob' | 'guardian' } | null>(null);
+  // Someone aged 18 or under: the API holds no session for them. Forget it
+  // here too (no sign-out call, no "session expired") and open the page that
+  // says why.
+  const refuseMinor = () => {
+    endLocalSession();
+    void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+  };
 
   const state = location.state as AuthState | null;
   const identifierLabel = state?.email ?? state?.phoneNumber;
@@ -56,7 +60,7 @@ export function OtpPage() {
     if (!identifierLabel) void navigate('/auth/login');
   }, [identifierLabel, navigate]);
 
-  // Final step once verification (and any guardian flow) has settled: toast
+  // Final step once verification has settled: toast
   // and land. The landing (profile form for a user with no completed profile)
   // comes from `resolvePostLoginLanding`, shared with the OIDC callback.
   const finishSignIn = async () => {
@@ -78,7 +82,11 @@ export function OtpPage() {
       await verifyOtp(getAuthIdentifier(state), otp, state.userExists ? undefined : state.name);
     } catch (err) {
       // Only a rejected code is "incorrect"; network, server and rate-limit failures say so.
-      const { status } = readApiError(err);
+      const { status, code } = readApiError(err);
+      if (code === 'MINOR_ACCOUNT') {
+        refuseMinor();
+        return;
+      }
       setInlineError(
         status === 400 || status === 401
           ? { title: t('auth.otp_incorrect_title'), description: t('auth.otp_incorrect_desc') }
@@ -130,31 +138,18 @@ export function OtpPage() {
             // Best-effort: profile-form falls back to held items if unset.
           }
         }
-        // Age exists only for guardian-gated flows. Idempotent for a signup
-        // minor already materialized on create.
+        // Age exists only for guardian-gated flows. A minor's age ends the
+        // session server-side: open the refusal page instead of landing.
         if (age !== undefined) {
           try {
-            await submitU18Dob({ network: themeId, age });
+            const { isMinor } = await submitU18Dob({ network: themeId, age });
+            if (isMinor) {
+              refuseMinor();
+              return;
+            }
           } catch {
             toast.error(t('auth.toast_consent_persist_error', 'Could not save your consent. You may be asked again next time.'));
           }
-        }
-      }
-
-      // Existing gated minor: now that the login OTP proved ownership, run the
-      // authenticated guardian flow before home (the guardian APIs need this
-      // session). New signups already cleared the pre-auth guardian flow.
-      // Best-effort: a failed lookup falls through to home, whose gate is a
-      // backstop; the API gate is the real control.
-      if (state.userExists) {
-        try {
-          const u18 = await getU18Status(themeId);
-          if (u18.isMinor && !u18.guardianVerified) {
-            setGuardianGate({ initialStep: u18.hasBirthData ? 'guardian' : 'dob' });
-            return;
-          }
-        } catch {
-          // fall through to finishSignIn
         }
       }
 
@@ -190,28 +185,6 @@ export function OtpPage() {
   };
 
   if (!identifierLabel) return null;
-
-  // Blocking guardian gate for an existing minor, so the ward never sees home
-  // until the guardian is verified. `onNotMinor` and `onComplete` both proceed.
-  if (guardianGate) {
-    return (
-      <AuthShell>
-        <U18GuardianFlow
-          inline
-          network={themeId}
-          brand={brand === 'standard' ? null : brand}
-          purpose={{ kind: 'login' }}
-          initialStep={guardianGate.initialStep}
-          onComplete={finishSignIn}
-          onNotMinor={finishSignIn}
-          onLogout={() => {
-            void signOut();
-            void navigate('/auth/login', { replace: true });
-          }}
-        />
-      </AuthShell>
-    );
-  }
 
   return (
     <>
