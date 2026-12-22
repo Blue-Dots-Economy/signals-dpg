@@ -73,6 +73,7 @@ const { keycloakConfig } = await import('@/config');
 const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../items_routes');
+const { default: consent_records_routes } = await import('../../consent_records/consent_records_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 type Headers = Record<string, string>;
@@ -130,7 +131,7 @@ const session = async (sub: string, identityId?: string): Promise<Headers> => {
   return { cookie: `sid=${sid}`, 'x-csrf-token': csrf };
 };
 
-type Payload = Record<string, unknown>;
+type Payload = Record<string, unknown> | Array<Record<string, unknown>>;
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 const inject = (method: Method, url: string, headers: Headers, payload?: Payload) =>
   app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
@@ -212,6 +213,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     registerRouteAccess(app);
     await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
     await app.ready();
 
     // With three rows on one sign-in the guardian, too, picks a row first.
@@ -446,6 +448,60 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       const res = await inject('PATCH', `/api/v1/accounts/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
       expect(res.statusCode, res.body).toBe(403);
       expect(res.json().error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+    });
+  });
+
+  describe('/consent-records (#1061)', () => {
+    it('refuses account consent in a child session', async () => {
+      const res = await approved('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'platform_terms',
+        version: 1,
+      });
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json().code).toBe('subject_scope_forbidden');
+    });
+
+    it("records the child's profile consent as the guardian's, after the code", async () => {
+      // The guardian's own account consent comes first, from the guardian's session.
+      const account = await inject('POST', '/api/v1/consent-records', guardianHeaders, [
+        { network, category: 'platform_terms', version: 1 },
+        { network, category: 'privacy', version: 1 },
+      ]);
+      expect(account.json().summary, account.body).toMatchObject({ succeeded: 2 });
+      const res = await approved('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileA,
+        version: 1,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json()).toMatchObject({ item_id: profileA, given_by: 'guardian', variant: 'u18', account_id: guardianId });
+    });
+
+    it("hides a sibling's profile from a child session", async () => {
+      const res = await approved('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileB,
+        version: 1,
+      });
+      expect(res.statusCode, res.body).toBe(404);
+    });
+
+    it("lists only the child's profile rows and the account's terms and privacy", async () => {
+      const res = await inject('GET', '/api/v1/consent-records?limit=100', headersA);
+      expect(res.statusCode, res.body).toBe(200);
+      const rows = res.json().data as Array<{ item_id: string | null; category: string }>;
+      expect(rows.length).toBeGreaterThan(0);
+      for (const r of rows) {
+        if (r.item_id === null) expect(['platform_terms', 'privacy']).toContain(r.category);
+        else expect(r.item_id).toBe(profileA);
+      }
+      const sibling = await inject('GET', `/api/v1/consent-records?item_id=${profileB}`, headersA);
+      expect(sibling.statusCode).toBe(404);
+      const guardianRows = await inject('GET', `/api/v1/consent-records?item_id=${guardianProfile}`, guardianHeaders);
+      expect(guardianRows.statusCode, guardianRows.body).toBe(200);
     });
   });
 });

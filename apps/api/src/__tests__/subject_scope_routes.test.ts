@@ -33,10 +33,12 @@ const ALLOWED = [
   'POST /api/v1/actions/:action_id/status',
   'POST /api/v1/actions/status-changes',
   'GET /api/v1/accounts/:account_id',
-  // A child session records consent for its own profiles; account
+  // A child session records and reads consent for its own profiles; account
   // consent is refused in the handler (SUBJECT_SCOPE_FORBIDDEN), and every
   // write needs the guardian code from the gate.
   'POST /api/v1/consent-records',
+  'GET /api/v1/consent-records',
+  'GET /api/v1/consent-records/:consent_record_id',
 ];
 
 // Older route groups are never opened to a child session.

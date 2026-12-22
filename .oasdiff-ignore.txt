@@ -45,3 +45,9 @@ GET /api/v1/action/{action_id}/contact-details API path removed without deprecat
 # POST /api/v1/action/perform/bulk (replaced by POST /api/v1/actions with an array) and POST /api/v1/action/update-status (replaced by POST /api/v1/actions/{action_id}/status and POST /api/v1/actions/status-changes) were already marked deprecated, so oasdiff reports no break for them.
 # The alias is for service callers only (decision 11): a browser session is refused 403 service_caller_required and uses POST /api/v1/actions.
 POST /api/v1/action/perform the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
+# Additive (signals-dpg#1061): the account read says whether an age is known and whether it is a minor's, and include=consent adds the latest consent records; item reads with include=consent add the latest profile consent record.
+GET /api/v1/accounts/{account_id} added the optional property `age_known` to the response with the `200` status
+GET /api/v1/accounts/{account_id} added the optional property `consent` to the response with the `200` status
+GET /api/v1/accounts/{account_id} added the optional property `is_minor` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/consent/record` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `consent/record` to the response with the `200` status

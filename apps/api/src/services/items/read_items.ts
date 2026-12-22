@@ -1,9 +1,9 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { consent_record, pii_reveal_audit } from '@api/db/postgres/schema';
+import { pii_reveal_audit } from '@api/db/postgres/schema';
 import type { items } from '@dpg/database';
-import { CreatedItemResponse, type ItemReadResponse, type ItemReveal } from '@dpg/schemas';
+import { CreatedItemResponse, type ConsentRecord, type ItemReadResponse, type ItemReveal } from '@dpg/schemas';
+import { latestProfileConsent, serialiseRows } from '@/services/consent/latest_consent';
 import { getNetworkConfigById } from '@/network_configs';
 import { readContacts, type ContactDetails } from '@/services/accounts/account_store';
 import { buildVerificationBlock, loadVerificationRows, settingsFor, type VerificationBlock, type VerificationRow } from '@/services/verification/records';
@@ -16,7 +16,6 @@ import {
   type DomainContactContext,
 } from '@/utils/contact_fields';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
-import type { DbOrTx } from '@/services/db_types';
 import type { ItemReadRow } from './item_list_query';
 
 /**
@@ -150,20 +149,11 @@ function verificationStatus(
     : { status: 'pending', verified_by: null, verified_at: null };
 }
 
-/** Item ids among `itemIds` with a recorded profile-creation consent. */
-async function itemsWithProfileConsent(exec: DbOrTx, itemIds: string[]): Promise<Set<string>> {
-  if (itemIds.length === 0) return new Set();
-  const rows = await exec
-    .selectDistinct({ itemId: consent_record.itemId })
-    .from(consent_record)
-    .where(
-      and(
-        eq(consent_record.level, 'item'),
-        eq(consent_record.consentCategory, 'profile_creation'),
-        inArray(consent_record.itemId, itemIds),
-      ),
-    );
-  return new Set(rows.flatMap((r) => (r.itemId === null ? [] : [r.itemId])));
+/** The latest profile consent record per item, serialised, for `include=consent`. */
+async function profileConsentBlocks(itemIds: string[]): Promise<Map<string, ConsentRecord>> {
+  const latest = await latestProfileConsent(itemIds);
+  const records = await serialiseRows([...latest.values()], null);
+  return new Map(records.flatMap((r) => (r.item_id === null ? [] : [[r.item_id, r] as const])));
 }
 
 export interface ReadOptions {
@@ -203,7 +193,7 @@ export async function buildItemReads(
   const [verificationRows, contacts, consented] = await Promise.all([
     withVerification ? loadVerificationRows(keys) : Promise.resolve<VerificationRows>(new Map()),
     revealContact ? readContacts(rows.map((r) => r.created_by)) : Promise.resolve(new Map<string, ContactDetails>()),
-    withConsent ? itemsWithProfileConsent(db, rows.map((r) => r.item_id)) : Promise.resolve(new Set<string>()),
+    withConsent ? profileConsentBlocks(rows.map((r) => r.item_id)) : Promise.resolve(new Map<string, ConsentRecord>()),
   ]);
 
   const data: ItemReadResponse[] = [];
@@ -239,7 +229,10 @@ export async function buildItemReads(
           ? await buildVerificationBlock({ key, state: merged, settings, rows: stored })
           : verificationStatus(settings, stored?.active);
     }
-    if (withConsent) out.consent = { profile_creation: consented.has(r.item_id) };
+    if (withConsent) {
+      const record = consented.get(r.item_id) ?? null;
+      out.consent = { profile_creation: record?.decision === 'given', record };
+    }
     if (failed && (revealState || revealContact)) out.reveal_failed = true;
     if ((revealState || revealContact) && merged) revealed.push({ itemId: r.item_id, ownerId: r.created_by });
     data.push(out);
