@@ -79,7 +79,8 @@ function authValue(
     signOut,
     isKeycloakLogin: false,
     startKeycloakLogin: async () => {},
-    completeKeycloakLogin: async () => {},
+    completeKeycloakLogin: async () => ada,
+    reloadUser: async () => ada,
     endLocalSession: () => {},
   };
 }

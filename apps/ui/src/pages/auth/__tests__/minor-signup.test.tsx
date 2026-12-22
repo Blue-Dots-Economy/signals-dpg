@@ -38,7 +38,7 @@ vi.mock('sonner', async (orig) => ({
 }));
 
 const startKeycloakLogin = vi.fn(async () => {});
-const completeKeycloakLogin = vi.fn(async () => {});
+const completeKeycloakLogin = vi.fn(async (): Promise<unknown> => ({ id: 'user-1' }));
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
@@ -148,6 +148,7 @@ vi.mock('@/lib/login-profiles', () => ({
 }));
 
 const { LoginPage } = await import('../login-page.js');
+const { OidcCallbackPage } = await import('../oidc-callback-page.js');
 
 /**
  * The callback page reads `returnTo` / `consentAttempt` off `window.location`,
@@ -165,6 +166,8 @@ const wrap = (ui: React.ReactElement, path: string) => {
         <Route path="/auth/login" element={ui} />
         <Route path="/auth/callback" element={ui} />
         <Route path="/profile/new" element={<div>profile form</div>} />
+        <Route path="/auth/who" element={<div>chooser</div>} />
+        <Route path="/my-actions" element={<div>my actions</div>} />
       </Routes>
     </MemoryRouter>
   </QueryClientProvider>
@@ -186,7 +189,7 @@ beforeEach(() => {
   ]);
   loginChannels = ['phone', 'email'];
   startKeycloakLogin.mockClear().mockResolvedValue(undefined);
-  completeKeycloakLogin.mockClear().mockResolvedValue(undefined);
+  completeKeycloakLogin.mockClear().mockResolvedValue({ id: 'user-1' });
   signupWithKeycloak.mockClear().mockResolvedValue({ ok: true, alreadyRegistered: false });
   // Default: consent already accepted for the current version, so no gate.
   fetchConsentConfigs.mockReset().mockResolvedValue([]);
@@ -342,5 +345,31 @@ describe('Minor-led sign-up (#1111)', () => {
   it('shows a refusal the login callback sent back', async () => {
     renderAt(<LoginPage />, '/auth/login?auth_error=1&minor_signup_error=MINOR_SIGNUP_PENDING');
     expect(await screen.findByText(/finish it on the device and browser where you started it/i)).toBeTruthy();
+  });
+});
+
+describe('Login callback with several people on one sign-in (#1111)', () => {
+  beforeEach(() => {
+    keycloakEnabled = true;
+  });
+
+  it('routes to the chooser and comes back to finish', async () => {
+    completeKeycloakLogin.mockResolvedValue({ id: 'g', identityChoiceRequired: true });
+    renderAt(<OidcCallbackPage />, '/auth/callback?returnTo=%2Fmy-actions');
+    expect(await screen.findByText('chooser')).toBeTruthy();
+    expect(acceptConsent).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('sharedSignIn')).toBe('1');
+  });
+
+  it('a child session lands without the account-level steps', async () => {
+    completeKeycloakLogin.mockResolvedValue({
+      id: 'g',
+      identityChoiceRequired: false,
+      sessionScope: { kind: 'child', identity_id: 'c-1', label: 'Asha' },
+    });
+    renderAt(<OidcCallbackPage />, '/auth/callback?returnTo=%2Fmy-actions');
+    expect(await screen.findByText('my actions')).toBeTruthy();
+    expect(fetchMyProfilesLite).not.toHaveBeenCalled();
+    expect(getConsentStatus).not.toHaveBeenCalled();
   });
 });

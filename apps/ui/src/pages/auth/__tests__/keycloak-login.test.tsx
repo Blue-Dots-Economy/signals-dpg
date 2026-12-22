@@ -42,7 +42,7 @@ vi.mock('sonner', async (orig) => ({
 }));
 
 const startKeycloakLogin = vi.fn(async () => {});
-const completeKeycloakLogin = vi.fn(async () => {});
+const completeKeycloakLogin = vi.fn(async (): Promise<unknown> => ({ id: 'user-1' }));
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
@@ -203,7 +203,7 @@ beforeEach(() => {
   ]);
   loginChannels = ['phone', 'email'];
   startKeycloakLogin.mockClear().mockResolvedValue(undefined);
-  completeKeycloakLogin.mockClear().mockResolvedValue(undefined);
+  completeKeycloakLogin.mockClear().mockResolvedValue({ id: 'user-1' });
   signupWithKeycloak.mockClear().mockResolvedValue({ ok: true, alreadyRegistered: false });
   // Default: consent already accepted for the current version, so no gate.
   fetchConsentConfigs.mockReset().mockResolvedValue([]);

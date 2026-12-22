@@ -33,6 +33,7 @@ import { setStoredSignupDomain } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
 import { resolvePostLoginLanding } from '@/lib/post-login-landing';
 import { preLoginConsentApplies } from './pre-login-consent';
+import { markSharedSignIn, whoIsUsingUrl } from '@/lib/who-is-using';
 
 /** How long to wait for the consent write before landing the user anyway. */
 const CONSENT_WRITE_TIMEOUT_MS = 8000;
@@ -192,7 +193,24 @@ export function OidcCallbackPage() {
         const params = new URLSearchParams(window.location.search);
         const returnTo = params.get('returnTo') ?? undefined;
         const consentAttempt = params.get('consentAttempt') ?? undefined;
-        await completeKeycloakLogin();
+        const me = await completeKeycloakLogin();
+
+        // Several people share this sign-in (#1111). Every other route refuses
+        // until one is chosen, so choose first, then come back here with the
+        // same parameters to finish the steps below for that person.
+        if (me.identityChoiceRequired) {
+          markSharedSignIn();
+          void navigate(whoIsUsingUrl(`/auth/callback${window.location.search}`), { replace: true });
+          return;
+        }
+
+        // A child signed in as themselves acts on the guardian's account. The
+        // account-level steps below (signup extras, account age, terms) are the
+        // guardian's and closed to this session, so land straight away.
+        if (me.sessionScope) {
+          void navigate(returnTo ?? '/', { replace: true });
+          return;
+        }
 
         // Per-domain gate: turn away a user who already holds a profile in a
         // domain this deployment does not serve, before any write. The held

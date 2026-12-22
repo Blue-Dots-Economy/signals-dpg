@@ -34,7 +34,13 @@ export interface User {
   updatedAt: string;
   /** First browser session in the app (from `/auth/me`); plays the welcome
    * tours. Absent when not known. */
-  firstLogin?: boolean;
+  firstLogin?: boolean;  /**
+   * Several people use this sign-in and none is chosen yet (#1111): the app
+   * shows "Who is using the app?" before anything else.
+   */
+  identityChoiceRequired?: boolean;
+  /** Set when a child is signed in as themselves on the guardian's account. */
+  sessionScope?: SessionScope | null;
 }
 
 export interface VerifyOtpResponse {

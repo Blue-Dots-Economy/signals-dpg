@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { UserMenu } from '../user-menu';
@@ -118,5 +118,59 @@ describe('UserMenu contact-support entry (#551)', () => {
     renderMenu();
     await userEvent.click(screen.getByRole('button', { name: /ada lovelace|AL/i }));
     expect(screen.queryByRole('button', { name: /contact support/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('UserMenu — a shared sign-in (#1111)', () => {
+  beforeEach(() => {
+    mockUsePendingActionsCount.mockReturnValue({ data: 0 });
+    mockSupportConfig.mockReturnValue({ config: supportConfig, isLoading: false });
+    sessionStorage.clear();
+  });
+
+  it('a child session shows the child, not the account holder', async () => {
+    mockUseAuth.mockReturnValue({
+      user: { ...testUser, email: '', sessionScope: { kind: 'child', identity_id: 'c-1', label: 'Asha' } },
+      signOut: vi.fn(),
+    });
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByRole('button'));
+
+    expect(screen.getByText('Signed in as Asha')).toBeInTheDocument();
+    expect(screen.queryByText('Ada Lovelace')).toBeNull();
+    expect(screen.getByRole('button', { name: /switch person/i })).toBeInTheDocument();
+  });
+
+  it('switch person returns to the chooser without sign-out', async () => {
+    const signOut = vi.fn();
+    sessionStorage.setItem('sharedSignIn', '1');
+    mockUseAuth.mockReturnValue({ user: testUser, signOut });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/']}>
+          <TooltipProvider>
+            <Routes>
+              <Route path="/" element={<UserMenu />} />
+              <Route path="/auth/who" element={<p>chooser</p>} />
+            </Routes>
+          </TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: /ada lovelace|AL/i }));
+    await user.click(screen.getByRole('button', { name: /switch person/i }));
+
+    expect(await screen.findByText('chooser')).toBeInTheDocument();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it('a sign-in with one person offers no switch', async () => {
+    mockUseAuth.mockReturnValue({ user: testUser, signOut: vi.fn() });
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByRole('button', { name: /ada lovelace|AL/i }));
+    expect(screen.queryByRole('button', { name: /switch person/i })).toBeNull();
   });
 });
