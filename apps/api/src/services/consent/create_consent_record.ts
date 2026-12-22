@@ -15,7 +15,9 @@ import { findAccountById, type AccountRow } from '@/services/accounts/account_st
 import { accountAccess } from '@/routes/v1/accounts/_account_access';
 import { readItemById, type ItemReadRow } from '@/services/items/item_list_query';
 import { isMinorProfile } from '@/services/minor_profile';
-import { isMinor } from '@/services/minor';
+import { guardianConsentRequired, isMinor } from '@/services/minor';
+import { getNetworkConfigById } from '@/network_configs';
+import type { NetworkConfigDocument } from '@dpg/schemas';
 import { isEligibleGuardian, readGuardianFacts } from '@/services/guardian_eligibility';
 import { hasAcceptedTermsAndPrivacy } from '@/services/consent_acceptance';
 import { promoteItemOnProfileConsent } from '@/services/item_service';
@@ -184,6 +186,31 @@ async function actionRefusal(body: CreateConsentRecordBody, itemId: string): Pro
   return null;
 }
 
+/**
+ * The age gates `/accounts` applies to account consent: a minor's account
+ * cannot give it here (#1095: the guardian owns a minor's profile), and an org
+ * recording consent for an account of unknown age on a network with a
+ * guardian-gated domain needs the age first. A withdrawal is never gated.
+ */
+async function accountAgeRefusal(
+  account: AccountRow,
+  network: string,
+  ctx: ConsentWriteContext,
+): Promise<ConsentRefusal | null> {
+  if (account.age !== null && isMinor(account.age)) {
+    return refuse(422, 'U18_NOT_ALLOWED', "A minor's account consent is not recorded here.");
+  }
+  if (ctx.caller.kind !== 'org' || account.age !== null) return null;
+  let config: NetworkConfigDocument | null = null;
+  try {
+    config = await getNetworkConfigById(network);
+  } catch (err) {
+    ctx.log.warn({ err, network }, 'network config load failed during the consent age gate');
+  }
+  const gated = config?.domains.some((d) => guardianConsentRequired(config, d.id)) ?? false;
+  return gated ? refuse(422, 'AGE_REQUIRED', 'The account needs an age before an organisation records its consent on this network.') : null;
+}
+
 interface Target {
   account: AccountRow;
   item: ItemReadRow | null;
@@ -200,6 +227,10 @@ async function resolveTarget(body: CreateConsentRecordBody, ctx: ConsentWriteCon
     }
     if (body.decision === 'withdrawn' && ctx.caller.kind === 'org') {
       return refuse(422, 'CONSENT_NOT_WITHDRAWABLE', 'Only the account holder can withdraw account consent.');
+    }
+    if (body.decision === 'given') {
+      const gate = await accountAgeRefusal(account, body.network, ctx);
+      if (gate) return gate;
     }
     const variant = account.age !== null && isMinor(account.age) ? 'u18' : 'adult';
     return { account, item: null, givenBy: 'self', variant };

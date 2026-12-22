@@ -23,6 +23,8 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 vi.mock('@dpg/database', () => ({ item_actions: { action_id: 'a.id' } }));
+const networkConfig = vi.fn();
+vi.mock('@/network_configs', () => ({ getNetworkConfigById: (...a: unknown[]) => networkConfig(...a) }));
 vi.mock('@/services/accounts/account_store', () => ({ findAccountById: (...a: unknown[]) => findAccountById(...a) }));
 vi.mock('@/routes/v1/accounts/_account_access', () => ({ accountAccess: () => ({ canSee }) }));
 vi.mock('@/services/items/item_list_query', () => ({ readItemById: (...a: unknown[]) => readItemById(...a) }));
@@ -146,10 +148,26 @@ describe('createConsentRecord: account consent', () => {
     expect(recordConsent.mock.calls[0]?.[0]).toBe('outer-tx');
   });
 
-  it('uses the u18 variant for a minor account', async () => {
+  it("refuses a minor's account consent for any caller, as /accounts does; a withdrawal is not gated", async () => {
     findAccountById.mockResolvedValue({ id: ACCOUNT, age: 15 });
-    await createConsentRecord(body(), ctx());
+    expect(await createConsentRecord(body(), ctx())).toMatchObject({ status: 422, error: 'U18_NOT_ALLOWED' });
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ error: 'U18_NOT_ALLOWED' });
+    latestConsent.mockResolvedValueOnce({ decision: 'given', documentVersion: 1 });
+    await createConsentRecord(body({ decision: 'withdrawn', version: undefined }), ctx());
     expect(checkConsentVersion).toHaveBeenCalledWith(expect.objectContaining({ variant: 'u18', category: 'terms' }));
+  });
+
+  it('an org needs a known age on a network with a guardian-gated domain', async () => {
+    findAccountById.mockResolvedValue({ id: ACCOUNT, age: null, onboardedByOrgId: 'org-a' });
+    networkConfig.mockResolvedValue({ domains: [{ id: 'seeker', guardian_consent_required: true }] });
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ error: 'AGE_REQUIRED' });
+    networkConfig.mockResolvedValue({ domains: [{ id: 'seeker' }] });
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ ok: true });
+    networkConfig.mockRejectedValueOnce(new Error('config'));
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ ok: true });
+    // The owner of an unknown age is not gated.
+    networkConfig.mockResolvedValue({ domains: [{ id: 'seeker', guardian_consent_required: true }] });
+    expect(await createConsentRecord(body(), ctx())).toMatchObject({ ok: true });
   });
 
   it("hides another account from an owner, and a missing account", async () => {

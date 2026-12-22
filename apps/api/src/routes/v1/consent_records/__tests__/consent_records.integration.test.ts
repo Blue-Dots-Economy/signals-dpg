@@ -472,7 +472,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     });
 
     it('lets the onboarding org record account consent, with the org and channel recorded', async () => {
-      const person = await seedParticipant({ org: aggA });
+      const person = await seedParticipant({ org: aggA, age: 30 });
       const res = await send('POST', '', await asService(aggA), terms({ account_id: person, channel: 'voice' }));
       expect(res.statusCode, res.body).toBe(201);
       expect(res.json()).toMatchObject({
@@ -480,6 +480,14 @@ describeIf('consent-records resource (integration, #1061)', () => {
         channel: 'voice',
         actor: `service:${SERVICE_CLIENT}`,
       });
+    });
+
+    it('runs the /accounts age gates: a minor is u18_not_allowed, an unknown age on a gated network age_required', async () => {
+      const caller = await asService(aggA);
+      const minor = await seedParticipant({ org: aggA, age: 15 });
+      expect((await send('POST', '', caller, terms({ account_id: minor }))).json().code).toBe('u18_not_allowed');
+      const unknown = await seedParticipant({ org: aggA });
+      expect((await send('POST', '', caller, terms({ account_id: unknown }))).json().code).toBe('age_required');
     });
 
     it('needs account_id (400) and hides an account the org cannot reach (404)', async () => {
@@ -498,7 +506,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     });
 
     it('a coordinator records profile consent only for a profile in custody', async () => {
-      const person = await seedParticipant({ org: aggA });
+      const person = await seedParticipant({ org: aggA, age: 30 });
       const inCustody = await seedItem(person, { custodian: aggA });
       const elsewhere = await seedItem(person, { custodian: aggB });
       const caller = await asCoordinator(aggA);
