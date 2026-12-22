@@ -93,8 +93,8 @@ async function buildBulkGuardianGate<B extends CreateActionBody>(
 /**
  * Creates each action in `items` through the target instance's
  * `/network/action/perform`, best-effort per item, and returns the per-item
- * results. Shared by `/action/perform`, `/action/perform/bulk` and
- * `POST /actions`; only how the actor is decided differs between them.
+ * results. Shared by the `/action/perform` alias and `POST /actions`; only
+ * how the actor is decided differs between them.
  */
 export async function performActions<B extends CreateActionBody>(
   items: unknown[],

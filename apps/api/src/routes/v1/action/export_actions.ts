@@ -434,8 +434,7 @@ const NOT_ENABLED = {
 
 /**
  * Who is exporting and which statuses they may export — all enforced here,
- * not in the UI. Same loud ownership check as fetch_actions (a foreign or
- * missing item_id is an identical 403). The exportable statuses come from
+ * not in the UI. A foreign or missing item_id is an identical 403. The exportable statuses come from
  * config (the reveal statuses of the interactions the requester's domain can
  * export); asking for anything else is refused rather than served masked.
  */

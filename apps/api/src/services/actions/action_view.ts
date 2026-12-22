@@ -43,8 +43,8 @@ export interface ActionViewOptions {
 }
 
 /**
- * The read-side view of a set of action rows, shared by `GET /action/fetch`,
- * `GET /actions` and `GET /actions/{action_id}`: names (a private one only at
+ * The read-side view of a set of action rows, shared by `GET /actions` and
+ * `GET /actions/{action_id}`: names (a private one only at
  * a revealing status), the facet and `q` filters, distance and the
  * counterparty's `column_fields`. One `items` query resolves every side.
  */
@@ -67,7 +67,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
   // contact-details gate so the list never reveals what that would refuse.
   // A resolution failure falls back to an empty set (mask).
   const getNetworkConfigCached = memoizeNetworkConfigs((err, network) =>
-    log.warn({ err, network }, 'network config unavailable in fetch_actions — masking'),
+    log.warn({ err, network }, 'network config unavailable in the action view — masking'),
   );
 
   // The counterparty is whichever side of the action the caller does NOT
@@ -105,7 +105,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     } catch (err) {
       log.warn(
         { err, network: cMeta.item_network, domain: cMeta.item_domain, item_type: cMeta.item_type },
-        'facet schema resolution failed in fetch_actions — dropping facets for this item type',
+        'facet schema resolution failed in the action view — dropping facets for this item type',
       );
     }
     facetAllowedCache.set(cacheKey, allowed);
@@ -146,7 +146,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     } catch (err) {
       log.warn(
         { err, action_id: row.action_id, action_type: row.action_type },
-        'pii reveal-status resolution failed in fetch_actions — defaulting to masked',
+        'pii reveal-status resolution failed in the action view — defaulting to masked',
       );
     }
     revealStatusesByAction.set(row.action_id, statuses);
@@ -173,7 +173,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     } catch (err) {
       log.warn(
         { err, item_id: id, field: entry.fieldName },
-        'pii decrypt failed in fetch_actions — falling back to mask',
+        'pii decrypt failed in the action view — falling back to mask',
       );
     }
     unmaskedCache.set(id, value);
@@ -246,7 +246,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     } catch (err) {
       log.warn(
         { err, action_id: row.action_id },
-        'column field resolution failed in fetch_actions — no column values',
+        'column field resolution failed in the action view — no column values',
       );
     }
     return {

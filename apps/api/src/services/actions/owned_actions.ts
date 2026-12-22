@@ -3,8 +3,8 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { item_actions } from '@dpg/database';
 
 /**
- * Filters for the owner-scoped action rows shared by `GET /action/fetch` and
- * `POST /action/export`, so the list and an export always select the same rows.
+ * Filters for the owner-scoped action rows of `POST /action/export`; the
+ * scoped variant below selects the rows of `GET /actions`.
  */
 export interface OwnedActionsFilters {
   action_id?: string;

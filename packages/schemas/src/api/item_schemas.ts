@@ -57,8 +57,7 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   updated_by: true,
   version: true,
 }).extend({
-  // Required from an admin api-key caller (the user the item is authored for)
-  // and refused from any other caller; see create_item.ts.
+  // Not read on create: POST /items decides the owner itself.
   created_by: z.string().min(1).optional(),
   item_locations: ItemLocationsArray.optional(),
   // A minor's profile held by their guardian's account (#1095): the subject's

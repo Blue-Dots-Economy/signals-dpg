@@ -37,7 +37,7 @@ const scopedColumns = (scope: ActionScope) => ({
  * GET /api/v1/actions (X4, signals-dpg#1060): the actions on the caller's
  * profiles. An owner sees the actions on their own profiles; an org those on
  * the profiles in its custody, never through a minor's. The filters are those
- * of `GET /action/fetch`; paging is by an opaque cursor, not an offset.
+ * of the former `GET /action/fetch`; paging is by an opaque cursor, not an offset.
  */
 export const list_actions: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({

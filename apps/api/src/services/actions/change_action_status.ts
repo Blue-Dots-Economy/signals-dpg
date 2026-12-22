@@ -149,8 +149,8 @@ async function buildBulkGuardianAcceptGate(
 
 /**
  * Changes the status of each action in `items` (entries carry `action_id`),
- * best-effort per item. Shared by `/action/update-status` and the `/actions`
- * status routes; only who may act for a party differs between them.
+ * best-effort per item, for the `/actions` status routes; the caller decides
+ * who may act for a party.
  *
  * For receiver responses (accept/reject/…) the caller must act for the target
  * item. The exception is a cancellation (a status bucketed under

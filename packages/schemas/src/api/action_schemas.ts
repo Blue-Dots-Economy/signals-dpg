@@ -350,7 +350,7 @@ const listParam = <T extends readonly [string, ...string[]]>(values: T) =>
 
 /**
  * `GET /api/v1/actions` (X4, signals-dpg#1060): the filters of
- * `GET /action/fetch`, paged by an opaque `cursor` instead of an offset.
+ * the former `GET /action/fetch`, paged by an opaque `cursor` instead of an offset.
  */
 export const ListActionsQuerySchema = FetchOwnedActionsQuerySchema.omit({ offset: true, include: true }).extend({
   cursor: z.string().min(1).max(1024).optional().describe('`next_cursor` of the previous page, for the same sort.'),

@@ -36,8 +36,8 @@ const ReplayedItem = z.object({ version: z.number().int() });
 /**
  * POST /api/v1/items/{item_id}/lifecycle (I6, signals-dpg#1060): pause, unpause
  * or retire an item. Retire is terminal and scrubs the item's personal data.
- * A `network_service` org on its own service token may change any item, as on
- * `/item/lifecycle` (end-to-end tests and the voice bot rely on it).
+ * A `network_service` org on its own service token may change any item
+ * (end-to-end tests and the voice bot rely on it).
  */
 export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({

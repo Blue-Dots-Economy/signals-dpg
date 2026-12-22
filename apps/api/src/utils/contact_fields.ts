@@ -64,7 +64,7 @@ export interface DomainConfigForName {
 /**
  * The `name` fallback field: the item type's `display_name_field`, else the
  * domain's `card.title_field`. Used by the decrypt handler and
- * `private_display_name`; fetch_actions/metrics use `resolve_display_name`,
+ * `private_display_name`; the action view and metrics use `resolve_display_name`,
  * a different display_name_field-only rule.
  */
 export function resolveNameFallbackField(
