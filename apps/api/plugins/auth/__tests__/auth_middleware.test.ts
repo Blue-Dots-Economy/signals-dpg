@@ -884,3 +884,72 @@ describe('caller and route rule matrix', () => {
     );
   });
 });
+
+describe('subject scope and identity choice', () => {
+  const SCOPE = { identity_id: '0190aaaa-0000-7000-8000-00000000000b' };
+
+  function scopedRequest(over: Record<string, unknown> = {}) {
+    return {
+      headers: {},
+      log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+      routeOptions: { config: { rbac: { access: 'signed_in' } } },
+      subject_scope: SCOPE,
+      identity_choice_pending: true,
+      ...over,
+    } as unknown as FakeRequest & { subject_scope?: unknown; identity_choice_pending?: unknown };
+  }
+
+  it('a subject_scope set before auth is cleared', async () => {
+    resolveBrowserSession.mockResolvedValue({ ok: true });
+    const request = scopedRequest();
+
+    await run(auth_middleware, request);
+
+    expect(request.subject_scope).toBeUndefined();
+  });
+
+  it('service, forwarded and api-key callers never carry subject_scope', async () => {
+    verifyApiKey.mockResolvedValueOnce({ valid: true, userId: 'usr_key' });
+    const viaKey = scopedRequest({ headers: { 'x-api-key': 'k' } });
+    await run(auth_middleware, viaKey);
+    expect(viaKey.subject_scope).toBeUndefined();
+
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, { user: { id: 'usr_service_1' }, service_client_id: 'aggregator-dpg' });
+      return { ok: true };
+    });
+    const viaService = scopedRequest();
+    await run(auth_middleware, viaService);
+    expect(viaService.subject_scope).toBeUndefined();
+    expect(viaService.identity_choice_pending).toBeUndefined();
+  });
+
+  it('a session waiting for an identity choice gets 409 on an ordinary route', async () => {
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { identity_choice_pending: true });
+      return { ok: true };
+    });
+
+    const reply = await run(auth_middleware, scopedRequest({ identity_choice_pending: undefined }));
+
+    expect(reply.statusCode).toBe(409);
+    expect(bodyOf(reply).code).toBe('IDENTITY_CHOICE_REQUIRED');
+  });
+
+  it('a session waiting for an identity choice reaches a route marked identity_choice_allowed', async () => {
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { identity_choice_pending: true });
+      return { ok: true };
+    });
+
+    const reply = await run(
+      auth_middleware,
+      scopedRequest({
+        identity_choice_pending: undefined,
+        routeOptions: { config: { rbac: { access: 'signed_in' }, identity_choice_allowed: true } },
+      }),
+    );
+
+    expect(reply.sendCount).toBe(0);
+  });
+});

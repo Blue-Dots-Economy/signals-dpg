@@ -33,6 +33,10 @@ export async function auth_middleware(
   request: FastifyRequest,
   reply: FastifyReply
 ) {
+  // Only the cookie path below may set these, from the server-side session.
+  delete request.subject_scope;
+  delete request.identity_choice_pending;
+
   // API key first, with no fallback: an invalid `x-api-key` gets 403 rather
   // than a second chance via another channel.
   const apiKey = request.headers['x-api-key'];
@@ -70,6 +74,13 @@ export async function auth_middleware(
   // session behind it) is not an error: the bearer path is tried next.
   const browser = await resolveBrowserSession(request, reply);
   if (browser.ok) {
+    if (request.identity_choice_pending && request.routeOptions?.config?.identity_choice_allowed !== true) {
+      return reply.status(409).send({
+        code: 'IDENTITY_CHOICE_REQUIRED',
+        error: 'Conflict',
+        message: 'Choose who is using the app first',
+      });
+    }
     // On an owner route a cookie session acts for itself, never for an org.
     if (routeRule(request).owner && request.headers['x-acting-org-id'] !== undefined) {
       return reply.status(400).send({

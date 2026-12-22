@@ -28,6 +28,10 @@ vi.mock('@/utils/keycloak_token', () => ({
   verifyKeycloakLogoutToken: (...a: unknown[]) => verifyKeycloakLogoutToken(...a),
 }));
 vi.mock('@api/plugins/auth/resolve_session', () => ({ resolveHumanSession: vi.fn() }));
+vi.mock('@/services/accounts/account_store', () => ({
+  findIdentitiesBySubject: vi.fn(),
+  findIdentityForSubject: vi.fn(),
+}));
 
 const mockAuthConfig = { keycloak_enabled: true };
 const mockInstance = { INSTANCE_ENV: 'production' as string };

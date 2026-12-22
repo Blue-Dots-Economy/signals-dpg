@@ -52,6 +52,12 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** Who may call this route; required on every route. */
     rbac?: RouteAccess;
+    /**
+     * Answers a cookie session that has not yet chosen which of its sign-in's
+     * identities to act as (no `request.user`); every other route gets 409
+     * `IDENTITY_CHOICE_REQUIRED` then.
+     */
+    identity_choice_allowed?: true;
   }
 }
 

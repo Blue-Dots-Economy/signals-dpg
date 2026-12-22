@@ -29,6 +29,7 @@ import {
 } from '../../src/utils/keycloak_token';
 import { provisionUserFromClaims } from '../../src/services/auth/provisioning';
 import type { ProvisioningErrorCode } from '../../src/services/auth/provisioning';
+import type { IdentityRow } from '../../src/services/accounts/account_store';
 import {
   resolveServiceAccount,
   resolveServiceAccountForClient,
@@ -399,7 +400,8 @@ async function resolveForwardedSession(
 
 /**
  * Human path: named-client and realm-role gates, then the local user mirror.
- * Reached only from the cookie path (`resolve_browser_session.ts`).
+ * Reached only from the cookie path (`resolve_browser_session.ts`), with the
+ * identity row the session is bound to, when there is one.
  *
  * A missing `azp` is a rejection, not a pass: `verifyKeycloakToken` accepts on
  * an `aud` match alone, so a token with no `azp` would otherwise skip the client
@@ -408,6 +410,7 @@ async function resolveForwardedSession(
 export async function resolveHumanSession(
   claims: KeycloakClaims,
   request: FastifyRequest,
+  identityRow?: IdentityRow,
 ): Promise<SessionResolution> {
   const azp = typeof claims.azp === 'string' ? claims.azp : undefined;
 
@@ -441,7 +444,7 @@ export async function resolveHumanSession(
     return { ok: false, failure: isAggregatorAccount ? AGGREGATOR_ACCOUNT : MISSING_REALM_ROLE };
   }
 
-  const provisioned = await provisionUserFromClaims(claims, request.log);
+  const provisioned = await provisionUserFromClaims(claims, request.log, identityRow);
   if (!provisioned.ok) {
     return {
       ok: false,

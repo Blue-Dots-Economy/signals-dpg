@@ -13,7 +13,12 @@ import {
 
 // Stands in for auth_middleware_if_enabled. `behaviour` lets each test choose
 // whether the middleware authenticates, rejects, or is switched off entirely.
-let behaviour: 'authenticated' | 'rejects' | 'disabled' = 'authenticated';
+let behaviour: 'authenticated' | 'rejects' | 'disabled' | 'child' | 'pending' = 'authenticated';
+const CHILD_ID = '0190aaaa-0000-7000-8000-00000000000b';
+const readIdentityLabel = vi.fn(async (id: string) => (id === CHILD_ID ? 'Ravi' : null));
+vi.mock('@/services/accounts/account_store', () => ({
+  readIdentityLabel: (id: string) => readIdentityLabel(id),
+}));
 // How the caller arrived: a browser session cookie, or a service credential.
 let via: 'browser' | 'apikey' | 'client_credentials' | 'none' = 'none';
 
@@ -47,6 +52,11 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
       });
     }
     if (behaviour === 'disabled') return; // AUTH_MIDDLEWARE_ENABLED=false
+    if (behaviour === 'pending') {
+      request.identity_choice_pending = true;
+      return;
+    }
+    if (behaviour === 'child') request.subject_scope = { identity_id: CHILD_ID };
     request.user = {
       id: 'user-1',
       email: 'asha@example.org',
@@ -97,6 +107,32 @@ describe('GET /api/v1/auth/me', () => {
       name: 'Asha',
       role: 'admin',
       first_login: false,
+      session_scope: null,
+      identity_choice_required: false,
+    });
+  });
+
+  it('reports session_scope with label and identity_choice_required', async () => {
+    behaviour = 'child';
+    const child = await get();
+    expect(child.statusCode).toBe(200);
+    expect(child.json()).toMatchObject({
+      id: 'user-1',
+      session_scope: { kind: 'child', identity_id: CHILD_ID, label: 'Ravi' },
+      identity_choice_required: false,
+    });
+
+    behaviour = 'pending';
+    const pending = await get();
+    expect(pending.statusCode).toBe(200);
+    expect(pending.json()).toEqual({
+      id: '',
+      email: '',
+      name: '',
+      role: null,
+      first_login: false,
+      session_scope: null,
+      identity_choice_required: true,
     });
   });
 

@@ -175,7 +175,7 @@ describe('AUTH_PROVIDER=keycloak — token validation', () => {
     const { result, request } = await resolveHuman(okClaims);
 
     expect(result.ok).toBe(true);
-    expect(provisionUserFromClaims).toHaveBeenCalledWith(okClaims, request.log);
+    expect(provisionUserFromClaims).toHaveBeenCalledWith(okClaims, request.log, undefined);
     expect(request.user).toEqual({
       id: 'user-1',
       email: 'asha@example.org',

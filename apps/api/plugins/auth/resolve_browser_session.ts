@@ -8,10 +8,13 @@ import {
   safeEqual,
   type BrowserSession,
 } from '@/services/auth/browser_session';
+import { findIdentitiesBySubject, findIdentityForSubject } from '@/services/accounts/account_store';
+import type { IdentityRow } from '@/services/accounts/account_store';
 import { refreshTokens, OidcExchangeError } from '@/services/auth/oidc_exchange';
 import {
   resolveHumanSession,
   TOKEN_FAILURES,
+  type AuthFailure,
   type SessionResolution,
 } from './resolve_session';
 
@@ -105,7 +108,55 @@ export async function resolveBrowserSession(
     return { ok: false, failure: TOKEN_FAILURES[verified.code] };
   }
 
-  return resolveHumanSession(verified.claims, request);
+  const binding = await bindIdentity(request, reply, sessionId, session, verified.claims.sub);
+  if (binding.kind === 'failed') return { ok: false, failure: binding.failure };
+  if (binding.kind === 'choice_pending') {
+    request.identity_choice_pending = true;
+    return { ok: true };
+  }
+
+  const resolved = await resolveHumanSession(verified.claims, request, binding.row);
+  if (resolved.ok && binding.row?.role === 'child') {
+    request.subject_scope = { identity_id: binding.row.id };
+  }
+  return resolved;
+}
+
+type Binding =
+  | { kind: 'bound'; row: IdentityRow | undefined }
+  | { kind: 'choice_pending' }
+  | { kind: 'failed'; failure: AuthFailure };
+
+/**
+ * Which identity row this session acts as. A stored `identityId` must still
+ * belong to the token's `sub`, else the session ends. Without one: no row
+ * leaves first sign-in to provisioning, a single row is bound and stored, and
+ * several rows wait for the person to choose.
+ */
+async function bindIdentity(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  sessionId: string,
+  session: BrowserSession,
+  sub: string,
+): Promise<Binding> {
+  try {
+    if (session.identityId !== undefined) {
+      const row = await findIdentityForSubject(session.identityId, sub);
+      if (row) return { kind: 'bound', row };
+      await destroySession(sessionId);
+      clearSessionCookie(reply);
+      return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
+    }
+    const rows = await findIdentitiesBySubject(sub);
+    if (rows.length > 1) return { kind: 'choice_pending' };
+    const [row] = rows;
+    if (row) await updateSession(sessionId, { identityId: row.id });
+    return { kind: 'bound', row };
+  } catch (err) {
+    request.log.error({ err }, 'browser session: identity lookup failed');
+    return { kind: 'failed', failure: IDENTITY_LOOKUP_FAILED };
+  }
 }
 
 /**
@@ -232,6 +283,20 @@ const UNAUTHENTICATED = {
   code: 'UNAUTHORIZED',
   error: 'Unauthorized',
   message: 'Missing or invalid authentication',
+};
+
+const SESSION_IDENTITY_GONE: AuthFailure = {
+  status: 401,
+  code: 'SESSION_IDENTITY_GONE',
+  error: 'Unauthorized',
+  message: 'This sign-in is no longer available; please sign in again',
+};
+
+const IDENTITY_LOOKUP_FAILED: AuthFailure = {
+  status: 500,
+  code: 'PROVISIONING_FAILED',
+  error: 'Internal Server Error',
+  message: 'Could not resolve the local user record',
 };
 
 const CSRF_FAILED = {

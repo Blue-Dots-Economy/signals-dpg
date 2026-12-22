@@ -117,6 +117,62 @@ export async function findAccountBySubject(subject: string, exec: DbOrTx = db): 
 }
 
 
+/** A sign-in identity row: the account holder (`owner`) or one of their children (`child`). */
+export interface IdentityRow {
+  id: string;
+  userId: string;
+  role: 'owner' | 'child';
+  subjectContactId: string | null;
+}
+
+const identityColumns = () => ({
+  id: user_identities.id,
+  userId: user_identities.userId,
+  role: user_identities.role,
+  subjectContactId: user_identities.subjectContactId,
+});
+
+/** Every identity row of a provider subject, the owner row first, then children oldest first. */
+export async function findIdentitiesBySubject(subject: string, exec: DbOrTx = db): Promise<IdentityRow[]> {
+  return exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(and(eq(user_identities.provider, IDP_PROVIDER), eq(user_identities.subject, subject)))
+    .orderBy(sql`${user_identities.role} = 'owner' DESC`, user_identities.createdAt, user_identities.id);
+}
+
+/** One identity row, only when it belongs to `subject`. */
+export async function findIdentityForSubject(
+  id: string,
+  subject: string,
+  exec: DbOrTx = db,
+): Promise<IdentityRow | null> {
+  if (!isAccountId(id)) return null;
+  const [row] = await exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(
+      and(
+        eq(user_identities.id, id),
+        eq(user_identities.provider, IDP_PROVIDER),
+        eq(user_identities.subject, subject),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** The decrypted name on a child row; null for an owner row or an unknown id. */
+export async function readIdentityLabel(id: string, exec: DbOrTx = db): Promise<string | null> {
+  if (!isAccountId(id)) return null;
+  const [row] = await exec
+    .select({ labelEnc: user_identities.labelEnc })
+    .from(user_identities)
+    .where(eq(user_identities.id, id))
+    .limit(1);
+  return row?.labelEnc ? decryptPiiBlob(row.labelEnc, getPiiKey()) : null;
+}
+
 /**
  * Any account type, by primary key: the ids `member` and `apikey` hold. An id
  * that is not a UUID names no account, and is "not found" rather than a query

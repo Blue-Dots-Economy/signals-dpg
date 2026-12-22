@@ -70,6 +70,12 @@ export const BrowserSessionSchema = z.object({
    * and an id token without `sid`, have none.
    */
   idpSid: z.string().optional(),
+  /**
+   * The `user_identities` row this session acts as. Written only by the
+   * server (first resolution with a single row, or the identity chooser) and
+   * re-checked against the token `sub` on every request.
+   */
+  identityId: z.string().uuid().optional(),
 });
 
 export type BrowserSession = z.infer<typeof BrowserSessionSchema>;

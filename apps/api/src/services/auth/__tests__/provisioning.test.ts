@@ -15,6 +15,7 @@ import type { FastifyBaseLogger } from 'fastify';
 // ── account store fake ─────────────────────────────────────────────────────
 const store = vi.hoisted(() => ({
   findAccountBySubject: vi.fn(),
+  findAccountById: vi.fn(),
   findAccountByEmail: vi.fn(),
   findAccountByPhone: vi.fn(),
   readContact: vi.fn(),
@@ -157,6 +158,7 @@ const memberInserts = () => dbState.inserted.filter((i) => i.table === memberTab
 beforeEach(() => {
   for (const fn of Object.values(store)) fn.mockReset();
   store.findAccountBySubject.mockResolvedValue(null);
+  store.findAccountById.mockResolvedValue(null);
   store.findAccountByEmail.mockResolvedValue(null);
   store.findAccountByPhone.mockResolvedValue(null);
   store.readContact.mockResolvedValue(null);
@@ -655,6 +657,91 @@ describe('minor accounts (#1095)', () => {
     if (result.ok) return;
     expect(result.code).toBe('MINOR_ACCOUNT');
     expect(sendWelcomeNotifications).not.toHaveBeenCalled();
+  });
+});
+
+describe('child identity rows', () => {
+  const GUARDIAN = '99999999-8888-7777-6666-555555555555';
+  const childRow = {
+    id: '0190aaaa-0000-7000-8000-000000000001',
+    userId: GUARDIAN,
+    role: 'child' as const,
+    subjectContactId: 'c1',
+  };
+
+  /** The child's own token names their phone; the guardian account holds the stored details. */
+  function guardianAccount(acc: Record<string, unknown> = {}) {
+    store.findAccountById.mockResolvedValue(account({ id: GUARDIAN, ...acc }));
+    store.readContact.mockResolvedValue(contactOf({ name: 'Meera', email: 'meera@example.org' }));
+  }
+
+  const childClaims = () =>
+    claims({ email: 'kid@example.org', email_verified: true, phone_number: '+919876543210', phone_number_verified: true });
+
+  it('a child row resolves to the guardian account with subject_scope', async () => {
+    guardianAccount();
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(store.findAccountById).toHaveBeenCalledWith(GUARDIAN);
+    expect(store.findAccountBySubject).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      ok: true,
+      created: false,
+      user: { id: GUARDIAN, email: 'meera@example.org', name: 'Meera', role: 'user' },
+    });
+  });
+
+  it("a child login never writes the token's contact onto the guardian account", async () => {
+    guardianAccount();
+
+    await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(store.updateContact).not.toHaveBeenCalled();
+    expect(store.createAccount).not.toHaveBeenCalled();
+    expect(memberInserts()).toEqual([]);
+    expect(takeSignupExtras).not.toHaveBeenCalled();
+  });
+
+  it("a child login is not refused on the guardian account's age", async () => {
+    guardianAccount({ age: 15 });
+
+    expect((await provisionUserFromClaims(childClaims(), makeLog(), childRow)).ok).toBe(true);
+  });
+
+  it('a child login on a banned guardian account is refused', async () => {
+    guardianAccount({ banned: true, banReason: 'Spam' });
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('USER_BANNED');
+  });
+
+  it('a child row whose guardian account is gone fails closed', async () => {
+    store.findAccountById.mockResolvedValue(null);
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('PROVISIONING_FAILED');
+  });
+
+  it('an owner row whose stored age is a minor is still refused MINOR_ACCOUNT', async () => {
+    returning({ age: 15 });
+
+    const result = await provisionUserFromClaims(claims(), makeLog(), {
+      id: '0190aaaa-0000-7000-8000-000000000002',
+      userId: SUB,
+      role: 'owner',
+      subjectContactId: null,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('MINOR_ACCOUNT');
   });
 });
 

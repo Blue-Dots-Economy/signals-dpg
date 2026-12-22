@@ -2,12 +2,15 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { contact, user_identities, users } from '@api/db/postgres/schema';
-import { childLabelHash, phoneLookupHash } from '@dpg/auth';
+import { childLabelHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
 import { uuidv7 } from '@api/db/postgres/uuidv7';
 import {
   createAccount,
   deleteAccount,
   deleteContactIfOrphan,
+  findIdentitiesBySubject,
+  findIdentityForSubject,
+  readIdentityLabel,
   findAccountByEmail,
   findAccountById,
   findAccountByPhone,
@@ -259,6 +262,43 @@ describe('account store (integration)', () => {
       const childOnly = `${tag}-child-only-${n++}`;
       await addChild(childOnly, g.id, owner?.contactId ?? '', 'Ravi');
       expect(await findAccountBySubject(childOnly)).toBeNull();
+    });
+
+    it('finds every row of a subject, owner first, and one row only for its own subject', async () => {
+      const g = await make();
+      const owner = await findAccountById(g.id);
+      const kid = await addChild(g.subject, g.id, owner?.contactId ?? '', 'Asha');
+      const other = await make();
+
+      const rows = await findIdentitiesBySubject(g.subject);
+      expect(rows.map((r) => r.role)).toEqual(['owner', 'child']);
+      expect(rows[1]).toEqual({ id: kid.id, userId: g.id, role: 'child', subjectContactId: owner?.contactId });
+
+      expect(await findIdentityForSubject(kid.id, g.subject)).toEqual(rows[1]);
+      expect(await findIdentityForSubject(kid.id, other.subject)).toBeNull();
+      expect(await findIdentityForSubject('not-a-uuid', g.subject)).toBeNull();
+    });
+
+    it('readIdentityLabel decrypts a child name and is null for an owner row', async () => {
+      const g = await make();
+      const owner = await findAccountById(g.id);
+      const [kid] = await db
+        .insert(user_identities)
+        .values({
+          provider: 'keycloak',
+          subject: g.subject,
+          userId: g.id,
+          role: 'child',
+          subjectContactId: owner?.contactId ?? '',
+          labelEnc: encryptPiiBlob('Asha', getPiiKey()),
+          labelHash: childLabelHash('Asha'),
+          createdBy: 'service:test',
+        })
+        .returning();
+      const ownerRow = (await findIdentitiesBySubject(g.subject))[0];
+
+      expect(await readIdentityLabel(kid?.id ?? '')).toBe('Asha');
+      expect(await readIdentityLabel(ownerRow?.id ?? '')).toBeNull();
     });
 
     it('an identity row keeps its contact from orphan deletion', async () => {

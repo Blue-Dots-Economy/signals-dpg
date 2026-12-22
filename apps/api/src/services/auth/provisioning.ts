@@ -27,13 +27,14 @@ import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
 import {
   findAccountByEmail,
+  findAccountById,
   findAccountByPhone,
   findAccountBySubject,
   readContact,
   updateAccount,
   updateContact,
 } from '@/services/accounts/account_store';
-import type { AccountPatch, AccountRow, ContactDetails } from '@/services/accounts/account_store';
+import type { AccountPatch, AccountRow, ContactDetails, IdentityRow } from '@/services/accounts/account_store';
 import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
 import { isMinor } from '@/services/minor';
 import { actingOrgGrant, grantIsWildcard } from '@/utils/keycloak_token';
@@ -159,7 +160,8 @@ function channelAllowed(identity: TokenIdentity): boolean {
  */
 export async function provisionUserFromClaims(
   claims: KeycloakClaims,
-  log: FastifyBaseLogger
+  log: FastifyBaseLogger,
+  identityRow?: IdentityRow,
 ): Promise<ProvisioningResult> {
   const identity = readIdentity(claims);
 
@@ -179,6 +181,8 @@ export async function provisionUserFromClaims(
         'None of this account’s login identifiers use a channel enabled on this instance.',
     };
   }
+
+  if (identityRow?.role === 'child') return resolveChildLogin(identityRow, identity, log);
 
   let existing: AccountRow | null;
   try {
@@ -212,6 +216,44 @@ export async function provisionUserFromClaims(
   }
 
   return createFromToken(identity, log);
+}
+
+/**
+ * A child's sign-in acts as the guardian's account. The token's contact is
+ * the child's, and the guardian account's stored age is not the child's, so
+ * neither token sync nor the minor-account refusal applies, and no org
+ * membership or signup extras are taken from this token.
+ */
+async function resolveChildLogin(
+  row: IdentityRow,
+  identity: TokenIdentity,
+  log: FastifyBaseLogger,
+): Promise<ProvisioningResult> {
+  let guardian: AccountRow | null;
+  let details: ContactDetails | null;
+  try {
+    guardian = await findAccountById(row.userId);
+    details = guardian ? await readContact(guardian.id) : null;
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the guardian account');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  if (!guardian) {
+    log.error({ sub: identity.sub }, 'provisioning: child identity has no guardian account');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  if (guardian.banned) {
+    return {
+      ok: false,
+      code: 'USER_BANNED',
+      message: guardian.banReason?.trim() || 'This account has been suspended.',
+    };
+  }
+  return {
+    ok: true,
+    created: false,
+    user: { id: guardian.id, email: details?.email ?? '', name: details?.name ?? '', role: guardian.role },
+  };
 }
 
 /**

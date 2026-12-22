@@ -55,6 +55,13 @@ vi.mock('@/utils/keycloak_token', () => ({
   verifyKeycloakToken: (...a: unknown[]) => verifyKeycloakToken(...a),
 }));
 
+const findIdentitiesBySubject = vi.fn();
+const findIdentityForSubject = vi.fn();
+vi.mock('@/services/accounts/account_store', () => ({
+  findIdentitiesBySubject: (...a: unknown[]) => findIdentitiesBySubject(...a),
+  findIdentityForSubject: (...a: unknown[]) => findIdentityForSubject(...a),
+}));
+
 const resolveHumanSession = vi.fn();
 vi.mock('../resolve_session', () => ({
   resolveHumanSession: (...a: unknown[]) => resolveHumanSession(...a),
@@ -106,6 +113,8 @@ beforeEach(() => {
   verifyKeycloakToken.mockResolvedValue({ ok: true, claims: { sub: 'user-1' } });
   resolveHumanSession.mockResolvedValue({ ok: true });
   updateSession.mockImplementation(async (_id, patch) => ({ ...storedSession(), ...patch }));
+  findIdentitiesBySubject.mockResolvedValue([]);
+  findIdentityForSubject.mockResolvedValue(null);
 });
 
 describe('no cookie', () => {
@@ -392,7 +401,7 @@ describe('token verification', () => {
 
     await resolveBrowserSession(request, makeReply());
 
-    expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request);
+    expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request, undefined);
   });
 
   it('propagates a refusal from the human path unchanged', async () => {
@@ -404,6 +413,112 @@ describe('token verification', () => {
     const result = await resolveBrowserSession(makeRequest({ cookie: 'sid-1' }), makeReply());
 
     expect(result).toMatchObject({ ok: false, failure: { code: 'USER_BANNED' } });
+  });
+});
+
+describe('identity binding', () => {
+  const OWNER = { id: '0190aaaa-0000-7000-8000-00000000000a', userId: 'acc-1', role: 'owner', subjectContactId: null };
+  const KID_A = { id: '0190aaaa-0000-7000-8000-00000000000b', userId: 'acc-1', role: 'child', subjectContactId: 'c-1' };
+  const KID_B = { id: '0190aaaa-0000-7000-8000-00000000000c', userId: 'acc-1', role: 'child', subjectContactId: 'c-1' };
+
+  it('binds the only row and persists identityId', async () => {
+    findIdentitiesBySubject.mockResolvedValue([OWNER]);
+    const request = makeRequest({ cookie: 'sid-1' });
+
+    const result = await resolveBrowserSession(request, makeReply());
+
+    expect(result).toEqual({ ok: true });
+    expect(findIdentitiesBySubject).toHaveBeenCalledWith('user-1');
+    expect(updateSession).toHaveBeenCalledWith('sid-1', { identityId: OWNER.id });
+    expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request, OWNER);
+    expect(request.subject_scope).toBeUndefined();
+  });
+
+  it('a bound child row sets subject_scope from the session, not from the request', async () => {
+    readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+    findIdentityForSubject.mockResolvedValue(KID_A);
+    const request = makeRequest({ cookie: 'sid-1' });
+
+    const result = await resolveBrowserSession(request, makeReply());
+
+    expect(result).toEqual({ ok: true });
+    expect(findIdentityForSubject).toHaveBeenCalledWith(KID_A.id, 'user-1');
+    expect(findIdentitiesBySubject).not.toHaveBeenCalled();
+    expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request, KID_A);
+    expect(request.subject_scope).toEqual({ identity_id: KID_A.id });
+  });
+
+  it('does not set subject_scope when the human path refuses', async () => {
+    readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+    findIdentityForSubject.mockResolvedValue(KID_A);
+    resolveHumanSession.mockResolvedValue({
+      ok: false,
+      failure: { status: 403, code: 'USER_BANNED', error: 'Forbidden', message: '' },
+    });
+    const request = makeRequest({ cookie: 'sid-1' });
+
+    await resolveBrowserSession(request, makeReply());
+
+    expect(request.subject_scope).toBeUndefined();
+  });
+
+  it('three rows (guardian plus two siblings) leave the session unbound', async () => {
+    findIdentitiesBySubject.mockResolvedValue([OWNER, KID_A, KID_B]);
+    const request = makeRequest({ cookie: 'sid-1' });
+
+    const result = await resolveBrowserSession(request, makeReply());
+
+    expect(result).toEqual({ ok: true });
+    expect(request.identity_choice_pending).toBe(true);
+    expect(request.subject_scope).toBeUndefined();
+    expect(resolveHumanSession).not.toHaveBeenCalled();
+    expect(updateSession).not.toHaveBeenCalledWith('sid-1', expect.objectContaining({ identityId: expect.anything() }));
+  });
+
+  it('no row yet goes to the human path unbound, so first sign-in still creates the account', async () => {
+    const request = makeRequest({ cookie: 'sid-1' });
+
+    await resolveBrowserSession(request, makeReply());
+
+    expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request, undefined);
+    expect(updateSession).not.toHaveBeenCalled();
+  });
+
+  it('a deleted bound row ends the session', async () => {
+    readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+    findIdentityForSubject.mockResolvedValue(null);
+    const reply = makeReply();
+
+    const result = await resolveBrowserSession(makeRequest({ cookie: 'sid-1' }), reply);
+
+    expect(result).toMatchObject({ ok: false, failure: { status: 401, code: 'SESSION_IDENTITY_GONE' } });
+    expect(destroySession).toHaveBeenCalledWith('sid-1');
+    expect(reply.clearCookie).toHaveBeenCalledWith(SESSION_COOKIE, { path: '/' });
+    expect(resolveHumanSession).not.toHaveBeenCalled();
+  });
+
+  it('an identityId from another subject is refused', async () => {
+    // The lookup is keyed on the verified sub, so another subject's row reads as missing.
+    readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+    verifyKeycloakToken.mockResolvedValue({ ok: true, claims: { sub: 'someone-else' } });
+    findIdentityForSubject.mockImplementation(async (id: string, sub: string) =>
+      id === KID_A.id && sub === 'user-1' ? KID_A : null,
+    );
+
+    const result = await resolveBrowserSession(makeRequest({ cookie: 'sid-1' }), makeReply());
+
+    expect(findIdentityForSubject).toHaveBeenCalledWith(KID_A.id, 'someone-else');
+    expect(result).toMatchObject({ ok: false, failure: { code: 'SESSION_IDENTITY_GONE' } });
+    expect(destroySession).toHaveBeenCalledWith('sid-1');
+  });
+
+  it('a failed identity lookup is a 500 and keeps the session', async () => {
+    findIdentitiesBySubject.mockRejectedValue(new Error('db down'));
+
+    const result = await resolveBrowserSession(makeRequest({ cookie: 'sid-1' }), makeReply());
+
+    expect(result).toMatchObject({ ok: false, failure: { status: 500 } });
+    expect(destroySession).not.toHaveBeenCalled();
   });
 });
 
