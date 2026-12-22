@@ -362,4 +362,27 @@ describeIf('minor-led sign-up callback (integration)', () => {
     expect(await findAccountBySubject(childSub)).toBeNull();
     expect(await childRowsOf(guardian.id)).toHaveLength(1);
   });
+
+  it("an unrelated contact's first login still creates its account while sign-ups are pending", async () => {
+    const guardian = await seedGuardian();
+    await ownPhoneSignup(guardian.id); // a pending link on someone else's login
+    const sub = randomUUID();
+    const phone = freshPhone();
+
+    const result = await provisionUserFromClaims(
+      {
+        sub,
+        iss: 'http://kc/realms/bluedots',
+        aud: ['signals-ui'],
+        azp: 'signals-ui',
+        exp: 9999999999,
+        phone_number: phone,
+        phone_number_verified: true,
+      } as Parameters<typeof provisionUserFromClaims>[0],
+      log,
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect((await findAccountBySubject(sub))?.id).toBe(sub);
+  });
 });
