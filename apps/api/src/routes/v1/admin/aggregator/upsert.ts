@@ -61,6 +61,7 @@ export const aggregator_upsert_handler = async (
 
   const meta_obj = { ...(metadata ?? {}), external_id, domains: domains ?? [] };
   const meta_str = JSON.stringify(meta_obj);
+  const synced_at = new Date();
 
   if (existing) {
     await db
@@ -69,6 +70,7 @@ export const aggregator_upsert_handler = async (
         name,
         logo: logo_url ?? null,
         metadata: meta_str,
+        syncedAt: synced_at,
       })
       .where(eq(organization.id, existing.id));
     return reply.code(200).send({ org_id: existing.id, created: false });
@@ -83,7 +85,8 @@ export const aggregator_upsert_handler = async (
       logo: logo_url ?? null,
       type: 'aggregator',
       metadata: meta_str,
-      createdAt: new Date(),
+      createdAt: synced_at,
+      syncedAt: synced_at,
     });
   } catch (err) {
     const e = err as { code?: string; message?: string } | null;

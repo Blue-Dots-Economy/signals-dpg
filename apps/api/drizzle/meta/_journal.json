@@ -281,6 +281,34 @@
       "when": 1797871686447,
       "tag": "0039_item_tables_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797875712840,
+      "tag": "0040_timestamptz_kept_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797875736987,
+      "tag": "0041_kept_tables_standard_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797875812504,
+      "tag": "0042_audit_tables_created_at_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797875812978,
+      "tag": "0043_kept_tables_comments",
+      "breakpoints": true
     }
   ]
 }

@@ -39,7 +39,8 @@ export const aggregator_default_audit = pgTable(
     toOrgId: text('to_org_id'),
     /** The Postgres role that ran the statement. */
     changedBy: text('changed_by').notNull(),
-    changedAt: timestamp('changed_at').notNull().defaultNow(),
+    changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('aggregator_default_audit_binding_idx').on(table.binding, table.changedAt),

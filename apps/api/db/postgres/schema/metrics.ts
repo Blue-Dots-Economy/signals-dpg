@@ -39,8 +39,8 @@ export const item_metrics = pgTable('item_metrics', {
 
   profileStatus: text('profile_status'),
   profileCompletionPct: integer('profile_completion_pct'),
-  profileCreatedAt: timestamp('profile_created_at'),
-  profileLastUpdatedAt: timestamp('profile_last_updated_at'),
+  profileCreatedAt: timestamp('profile_created_at', { withTimezone: true }),
+  profileLastUpdatedAt: timestamp('profile_last_updated_at', { withTimezone: true }),
   ageDays: integer('age_days'),
 
   // Directional action counts — full maps over the 4 canonical buckets.
@@ -54,7 +54,7 @@ export const item_metrics = pgTable('item_metrics', {
 
   actionableTags: text('actionable_tags').array(),
 
-  lastComputedAt: timestamp('last_computed_at').notNull(),
+  lastComputedAt: timestamp('last_computed_at', { withTimezone: true }).notNull(),
 }, (table) => [
   index('item_metrics_org_domain_status_idx').on(
     table.onboardedByOrgId,

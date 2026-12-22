@@ -16,7 +16,7 @@ export const organization = pgTable('organization', {
   name: text('name').notNull(),
   slug: text('slug').unique(),
   logo: text('logo'),
-  createdAt: timestamp('created_at').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   metadata: text('metadata'),
   type: text('type'),
   // Served-domain bindings ("<network>/<domain>", e.g.
@@ -32,6 +32,11 @@ export const organization = pgTable('organization', {
   // Not indexed: `organization` holds tens to hundreds of rows, where a
   // sequential scan beats GIN and GIN would tax every upsert.
   defaultForBindings: text('default_for_bindings').array(),
+  // Reference-copy bookkeeping (table standard). synced_at is stamped by
+  // POST /admin/aggregator/upsert; source_version stays null until
+  // aggregator-dpg sends its org version.
+  sourceVersion: integer('source_version'),
+  syncedAt: timestamp('synced_at', { withTimezone: true }),
 }, (table) => [
   // The flag grants PII-decrypt rights over the users it captures, so it must
   // never land on a `network_service` org. Approval state lives in
