@@ -366,6 +366,23 @@ describe('guardianActionGate', () => {
       expect(issueGuardianOtp).not.toHaveBeenCalled();
     });
 
+    it('external minor block unchanged with MINOR_SESSIONS_ENABLED, approved or not', async () => {
+      const { apiConfig } = await import('@/config');
+      const before = apiConfig.minor_sessions_enabled;
+      apiConfig.minor_sessions_enabled = true;
+      try {
+        asMinorProfile();
+        expect(await guardianActionGate(externalInput)).toEqual({ status: 'external_minor_blocked', reason: 'minor' });
+        expect(await guardianActionGate({ ...externalInput, guardianApproved: true })).toEqual({
+          status: 'external_minor_blocked',
+          reason: 'minor',
+        });
+        expect(issueGuardianOtp).not.toHaveBeenCalled();
+      } finally {
+        apiConfig.minor_sessions_enabled = before;
+      }
+    });
+
     it('lets a gated adult proceed (not_required)', async () => {
       getWardAge.mockResolvedValue(36);
 

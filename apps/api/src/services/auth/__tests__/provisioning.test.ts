@@ -785,7 +785,7 @@ describe('child identity rows', () => {
     expect(result.code).toBe('PROVISIONING_FAILED');
   });
 
-  it('an owner row whose stored age is a minor is still refused MINOR_ACCOUNT', async () => {
+  it('stored-age refusal on an owner row kept: a minor owner row is refused MINOR_ACCOUNT', async () => {
     returning({ age: 15 });
 
     const result = await provisionUserFromClaims(claims(), makeLog(), {
