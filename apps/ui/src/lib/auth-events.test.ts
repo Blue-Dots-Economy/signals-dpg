@@ -23,7 +23,7 @@ describe('auth-events — session expiry signal', () => {
   });
 
   it('fires ONCE however many failures report the same dead session', () => {
-    // THE reason this module exists. Four queries poll /action/fetch, and a
+    // THE reason this module exists. Four queries poll GET /actions, and a
     // measured expiry produced bursts of nine simultaneous 401s. Each one
     // detects the same dead session; without the latch that is nine logouts and
     // nine navigations.
