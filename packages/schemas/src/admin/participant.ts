@@ -109,6 +109,26 @@ export const UpsertParticipantRequest = z
 export const PARTICIPANT_ITEMS_ORDER =
   'Ordered newest first by `created_at` (ties broken by `item_id`), so a caller that reads only the head of the list gets the participant\'s most recent profile.';
 
+/** Most actions `GET /admin/participant?include_actions=true` returns per item. */
+export const PARTICIPANT_ACTIONS_MAX = 100;
+
+export const ParticipantActionSnapshot = z.object({
+  action_id: z.uuid(),
+  action_type: z.string(),
+  action_status: z.string(),
+  direction: z.enum(['sent', 'received']),
+  counterparty_item: z.object({
+    item_network: z.string(),
+    item_domain: z.string(),
+    item_type: z.string(),
+    item_id: z.uuid(),
+    item_instance_url: z.string(),
+  }),
+  remarks: z.string().nullable(),
+  created_at: z.iso.datetime(),
+  updated_at: z.iso.datetime(),
+});
+
 export const ParticipantItemSnapshot = z.object({
   item_id: z.uuid(),
   item_network: z.string(),
@@ -122,6 +142,11 @@ export const ParticipantItemSnapshot = z.object({
   item_locations: ItemLocationsArray,
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
+});
+
+export const ParticipantItemWithActionsSnapshot = ParticipantItemSnapshot.extend({
+  actions: z.array(ParticipantActionSnapshot).optional(),
+  actions_truncated: z.literal(true).optional(),
 });
 
 export const UpsertParticipantResponse = z.object({
@@ -169,6 +194,7 @@ export const GetParticipantRequest = z
       .optional(),
     /** Return only the newest `limit` items (after `lifecycle_status`). Omitted returns all. */
     limit: z.coerce.number().int().min(1).max(1000).optional(),
+    include_actions: z.enum(['true', 'false']).transform((v) => v === 'true').optional().default(false),
   })
   .refine((q) => Boolean(q.email) || Boolean(q.phone_number), {
     message: 'either email or phone_number is required',
@@ -205,7 +231,7 @@ export const GetParticipantResponse = z.object({
    * aggregator-not-entitled branches report all `false`.
    */
   compliance: z.array(ParticipantComplianceEntry),
-  items: z.array(ParticipantItemSnapshot).describe(PARTICIPANT_ITEMS_ORDER),
+  items: z.array(ParticipantItemWithActionsSnapshot).describe(PARTICIPANT_ITEMS_ORDER),
 });
 
 export type UpsertParticipantRequest = z.infer<typeof UpsertParticipantRequest>;
@@ -215,3 +241,4 @@ export type GetParticipantRequest = z.infer<typeof GetParticipantRequest>;
 export type GetParticipantResponse = z.infer<typeof GetParticipantResponse>;
 export type ParticipantComplianceKey = z.infer<typeof ParticipantComplianceKeySchema>;
 export type ParticipantComplianceEntry = z.infer<typeof ParticipantComplianceEntry>;
+export type ParticipantActionSnapshot = z.infer<typeof ParticipantActionSnapshot>;
