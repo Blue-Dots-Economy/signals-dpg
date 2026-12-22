@@ -92,12 +92,13 @@ export async function readMinorSignupMark(id: string): Promise<MinorSignupMark> 
 /**
  * Releases a realm user left by a minor sign-up to the holder of its contact:
  * removes the mark and blanks the name the guardian typed, in one write, so
- * the holder sets their own. Throws when Keycloak cannot be written.
+ * the holder sets their own (Keycloak asks for it at the next login). Throws
+ * when Keycloak cannot be written.
  */
 export async function releaseMinorSignupUser(id: string): Promise<void> {
   const client = getAdminClient();
   if (!client) throw new Error('Keycloak admin client is not configured');
-  await client.setUserAttribute(id, MINOR_SIGNUP_ATTRIBUTE, [], { clearName: true });
+  await client.setUserAttribute(id, MINOR_SIGNUP_ATTRIBUTE, [], { clearName: true, addRequiredAction: 'UPDATE_PROFILE' });
 }
 
 /** Deletes a realm user; a missing one is not an error. Throws when the admin client is missing. */

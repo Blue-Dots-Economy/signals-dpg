@@ -221,8 +221,12 @@ describe('the minor sign-up mark', () => {
     mockKeycloakConfig.api_client_secret = 'shh';
   });
 
-  it('releases a user: clears the mark and the typed name in one write', async () => {
+  it('releases a user: clears the mark and the typed name, and asks for a name at next login, in one write', async () => {
     await releaseMinorSignupUser(USER_ID);
-    expect(setUserAttribute).toHaveBeenCalledWith(USER_ID, 'signals_minor_signup', [], { clearName: true });
+    expect(setUserAttribute).toHaveBeenCalledTimes(1);
+    expect(setUserAttribute).toHaveBeenCalledWith(USER_ID, 'signals_minor_signup', [], {
+      clearName: true,
+      addRequiredAction: 'UPDATE_PROFILE',
+    });
   });
 });
