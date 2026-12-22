@@ -20,6 +20,15 @@ const OTHER_ACTION_ID = '00000000-0000-4000-8000-000000000bbb';
 
 
 // The ledger, passed through to the mocked insert one row at a time.
+
+// The §2g withdrawal gate (#1061) reads the ledger; these tests cover the action
+// paths, so no account here has withdrawn consent unless a test says so.
+vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
+  accountConsentWithdrawn: async () => consentGate.withdrawn,
+}));
+const consentGate = vi.hoisted(() => ({ withdrawn: false }));
+
 vi.mock('@/services/consent/ledger', async () => {
   const { consent_record } = await import('@api/db/postgres/schema');
   type Exec = { insert: (t: unknown) => { values: (v: unknown) => Promise<unknown> } };

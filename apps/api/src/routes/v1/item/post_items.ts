@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { and, eq } from 'drizzle-orm';
 import z, {
@@ -136,6 +137,8 @@ async function postItemsHandler(
       ? await ownerPlan(request, caller, { account_id, source_id, channel }, body)
       : await orgPlan(caller, { account_id, source_id, channel }, body);
   if ('status' in plan) return sendRefusal(request, reply, plan);
+  const withdrawn = await withdrawnConsentRefusal(plan.ownerId, body.item_network);
+  if (withdrawn) return sendRefusal(request, reply, withdrawn);
 
   const custodian = plan.custodianOrgId;
   const outcome = await createProfile(request, {

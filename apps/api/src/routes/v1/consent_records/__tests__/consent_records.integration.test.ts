@@ -374,6 +374,30 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(terms_out.json()).toMatchObject({ category: 'platform_terms', decision: 'withdrawn', version: 1 });
     });
 
+    it('withdrawn terms stop writes with 422 consent_required until given again (§2g)', async () => {
+      const owner = await seedParticipant();
+      const headers = await ownerSession(owner);
+      const itemId = await seedItem(owner);
+      await send('POST', '', headers, [terms(), privacy()]);
+      const patch = () =>
+        app.inject({
+          method: 'PATCH',
+          url: `/api/v1/items/${itemId}`,
+          headers: { ...headers, 'content-type': 'application/merge-patch+json', 'if-match': '*' },
+          payload: JSON.stringify({ item_state: { name: 'Asha K' } }),
+        });
+
+      const out = await send('POST', '', headers, terms({ decision: 'withdrawn', version: undefined }));
+      expect(out.statusCode, out.body).toBe(201);
+      const refused = await patch();
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json().code).toBe('consent_required');
+
+      const back = await send('POST', '', headers, terms());
+      expect(back.statusCode, back.body).toBe(201);
+      expect((await patch()).json().code).not.toBe('consent_required');
+    });
+
     it('refuses to withdraw action consent (422)', async () => {
       const owner = await seedParticipant();
       const itemId = await seedItem(owner);
@@ -416,6 +440,43 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]?.idempotencyKey).toBe(headers['idempotency-key']);
     });
+
+    it('answers 405 with Allow to PATCH, PUT and DELETE: records never change (§2h)', async () => {
+      const owner = await seedParticipant();
+      const headers = await ownerSession(owner);
+      const id = (await send('POST', '', headers, terms())).json().consent_record_id;
+      for (const method of ['PATCH', 'PUT', 'DELETE'] as const) {
+        const one = await app.inject({ method, url: `/api/v1/consent-records/${id}`, headers });
+        expect(one.statusCode, one.body).toBe(405);
+        expect(one.headers.allow).toBe('GET');
+        expect(one.json().code).toBe('method_not_allowed');
+        const all = await app.inject({ method, url: '/api/v1/consent-records', headers });
+        expect(all.statusCode).toBe(405);
+        expect(all.headers.allow).toBe('GET, POST');
+      }
+      expect(await rowsOf(owner)).toHaveLength(1);
+    });
+
+    it('concurrent requests with one Idempotency-Key write one row and give one answer', async () => {
+      const owner = await seedParticipant();
+      const headers = { ...(await ownerSession(owner)), 'idempotency-key': randomUUID() };
+      const answers = await Promise.all([0, 1, 2, 3].map(() => send('POST', '', headers, terms())));
+      for (const a of answers) expect(a.statusCode, a.body).toBe(201);
+      expect(new Set(answers.map((a) => a.json().consent_record_id)).size).toBe(1);
+      expect(await rowsOf(owner)).toHaveLength(1);
+    });
+
+    it('a repeat without a key answers 200 with the held record and adds no row (§2f)', async () => {
+      const owner = await seedParticipant();
+      const headers = await ownerSession(owner);
+      const first = await send('POST', '', headers, terms());
+      expect(first.statusCode, first.body).toBe(201);
+      expect(first.json().is_current).toBe(true);
+      const again = await send('POST', '', headers, terms());
+      expect(again.statusCode, again.body).toBe(200);
+      expect(again.json().consent_record_id).toBe(first.json().consent_record_id);
+      expect(await rowsOf(owner)).toHaveLength(1);
+    });
   });
 
   describe('org callers (F/J/S)', () => {
@@ -427,7 +488,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     });
 
     it('lets the onboarding org record account consent, with the org and channel recorded', async () => {
-      const person = await seedParticipant({ org: aggA });
+      const person = await seedParticipant({ org: aggA, age: 30 });
       const res = await send('POST', '', await asService(aggA), terms({ account_id: person, channel: 'voice' }));
       expect(res.statusCode, res.body).toBe(201);
       expect(res.json()).toMatchObject({
@@ -435,6 +496,14 @@ describeIf('consent-records resource (integration, #1061)', () => {
         channel: 'voice',
         actor: `service:${SERVICE_CLIENT}`,
       });
+    });
+
+    it('runs the /accounts age gates: a minor is u18_not_allowed, an unknown age on a gated network age_required', async () => {
+      const caller = await asService(aggA);
+      const minor = await seedParticipant({ org: aggA, age: 15 });
+      expect((await send('POST', '', caller, terms({ account_id: minor }))).json().code).toBe('u18_not_allowed');
+      const unknown = await seedParticipant({ org: aggA });
+      expect((await send('POST', '', caller, terms({ account_id: unknown }))).json().code).toBe('age_required');
     });
 
     it('needs account_id (400) and hides an account the org cannot reach (404)', async () => {
@@ -453,7 +522,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     });
 
     it('a coordinator records profile consent only for a profile in custody', async () => {
-      const person = await seedParticipant({ org: aggA });
+      const person = await seedParticipant({ org: aggA, age: 30 });
       const inCustody = await seedItem(person, { custodian: aggA });
       const elsewhere = await seedItem(person, { custodian: aggB });
       const caller = await asCoordinator(aggA);

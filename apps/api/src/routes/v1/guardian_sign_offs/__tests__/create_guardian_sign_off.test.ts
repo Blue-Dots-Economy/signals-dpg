@@ -48,7 +48,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(planSignOff).mockResolvedValue(plan);
   vi.mocked(guardianCodeApproves).mockResolvedValue(true);
-  vi.mocked(writeSignOff).mockResolvedValue({ ok: true, rows: [] });
+  vi.mocked(writeSignOff).mockImplementation(async (_b, _p, ctx) => {
+    const signed = { ok: true as const, rows: [] };
+    await ctx.inTransaction?.('tx' as never, signed);
+    return signed;
+  });
 });
 
 describe('POST /guardian-sign-offs', () => {
@@ -95,12 +99,17 @@ describe('POST /guardian-sign-offs', () => {
 
   it('records after the code, publishes a promotion, and stores the answer', async () => {
     const changed = { item_id: ITEM, item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0' };
-    vi.mocked(writeSignOff).mockResolvedValue({ ok: true, rows: [], changed, message: 'limit' });
+    const signed = { ok: true as const, rows: [], changed, message: 'limit' };
+    vi.mocked(writeSignOff).mockImplementation(async (_b, _p, ctx) => {
+      await ctx.inTransaction?.('tx' as never, signed);
+      return signed;
+    });
     const res = await post(await buildApp());
     expect(res.statusCode, res.body).toBe(201);
     expect(res.json()).toEqual({ item_id: ITEM, records: [], message: 'limit' });
     expect(publishItemEvent).toHaveBeenCalledWith({ ...changed, op: 'upsert' }, expect.anything());
-    expect(saveResponse).toHaveBeenCalledWith({}, null, 201, expect.anything());
+    // Stored in the sign-off's own transaction.
+    expect(saveResponse).toHaveBeenCalledWith('tx', null, 201, expect.anything());
     const reachable = vi.mocked(planSignOff).mock.calls[0]?.[2];
     await reachable?.({ item_id: ITEM, created_by: 'u1', custodian_org_id: null } as never);
     expect(assertCustody).toHaveBeenCalled();
@@ -112,9 +121,9 @@ describe('POST /guardian-sign-offs', () => {
     expect(guardianCodeApproves).not.toHaveBeenCalled();
   });
 
-  it('answers 500 when the write fails, and logs a failed store', async () => {
+  it('answers 500 when the write or the stored answer fails (they commit together)', async () => {
     vi.mocked(saveResponse).mockRejectedValueOnce(new Error('store'));
-    expect((await post(await buildApp())).statusCode).toBe(201);
+    expect((await post(await buildApp())).statusCode).toBe(500);
     vi.mocked(writeSignOff).mockRejectedValueOnce(new Error('db'));
     const res = await post(await buildApp());
     expect(res.statusCode).toBe(500);

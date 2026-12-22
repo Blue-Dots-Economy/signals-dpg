@@ -21,7 +21,7 @@ import { stableStringify } from '@/utils/stable_stringify';
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 // RFC 9110 token-ish: visible ASCII only, so the key is safe in logs and SQL params.
-const KEY_PATTERN = /^[\x21-\x7E]{1,255}$/;
+export const IDEMPOTENCY_KEY_PATTERN = /^[\x21-\x7E]{1,255}$/;
 
 export type IdempotencyScope = {
   callerId: string;
@@ -46,7 +46,7 @@ export function readIdempotencyKey(input: {
   body: unknown;
 }): KeyRead {
   if (input.header === undefined) return { ok: true, scope: null };
-  if (typeof input.header !== 'string' || !KEY_PATTERN.test(input.header)) return { ok: false };
+  if (typeof input.header !== 'string' || !IDEMPOTENCY_KEY_PATTERN.test(input.header)) return { ok: false };
   const caller = input.userId ?? 'anonymous';
   return {
     ok: true,
