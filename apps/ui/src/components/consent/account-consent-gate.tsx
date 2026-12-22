@@ -2,50 +2,86 @@ import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ConsentModal } from '@/components/consent/consent-modal';
-import { loadOutstandingConsent, recordGateConsent, type OutstandingConsent } from '@/lib/consent-gate';
+import { AccountGateError } from '@/components/consent/account-gate-error';
+import {
+  loadOutstandingConsent,
+  recordGateConsent,
+  reloadMatchesStale,
+  type OutstandingConsent,
+} from '@/lib/consent-gate';
 
 export interface AccountConsentGateProps {
   outstanding: OutstandingConsent;
-  /** Called once the documents are recorded, or the write failed (asked again next sign-in). */
+  /** Called once every document is recorded, or nothing is owed any more. */
   onDone: () => void;
+  onSignOut: () => void;
 }
 
 /**
- * The terms/privacy gate after sign-in. Each accepted document is recorded
- * with `POST /consent-records` at the version shown. A 409
- * `CONSENT_VERSION_STALE` means a document changed while it was on screen:
- * the current documents are read again and shown, and the person is asked
- * again. Any other failure is non-fatal: the user lands and is asked again
- * next sign-in.
+ * The terms/privacy gate for a signed-in account. Each accepted document is
+ * recorded with `POST /consent-records` at the version shown.
+ *
+ * A 409 `CONSENT_VERSION_STALE` means a document changed while it was on
+ * screen: the documents are read again and shown, but only when they now
+ * carry the version the 409 named; otherwise asking again would loop, so the
+ * blocking error shows instead. Any other failure also shows the blocking
+ * error, with Retry and Sign out: the person never lands unrecorded.
  */
-export function AccountConsentGate({ outstanding, onDone }: Readonly<AccountConsentGateProps>) {
+export function AccountConsentGate({ outstanding, onDone, onSignOut }: Readonly<AccountConsentGateProps>) {
   const { t } = useTranslation();
   const [current, setCurrent] = React.useState(outstanding);
+  const [failed, setFailed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  // State lags a fast double press; the ref does not, so one press is one write.
+  const inFlight = React.useRef(false);
 
-  const accept = async () => {
-    if (busy) return;
+  const run = async (step: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
+      await step();
+    } catch {
+      setFailed(true);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  const showReloaded = (next: OutstandingConsent | null) => {
+    if (!next) {
+      onDone();
+      return;
+    }
+    setFailed(false);
+    setCurrent(next);
+  };
+
+  const accept = () =>
+    run(async () => {
       const result = await recordGateConsent(current.pendingConsent);
-      if (result === 'recorded') {
+      if (result.kind === 'recorded') {
         onDone();
         return;
       }
       const next = await loadOutstandingConsent(current.pendingConsent.network, current.pendingConsent.brand);
-      if (!next) {
-        onDone();
+      if (!reloadMatchesStale(next, result)) {
+        setFailed(true);
         return;
       }
-      toast.info(t('consent.version_changed', 'This document was just updated. Please read it again.'));
-      setCurrent(next);
-    } catch {
-      toast.error(t('auth.toast_consent_persist_error'));
-      onDone();
-    } finally {
-      setBusy(false);
-    }
-  };
+      if (next) toast.info(t('consent.version_changed', 'This document was just updated. Please read it again.'));
+      showReloaded(next);
+    });
+
+  const retry = () =>
+    run(async () => {
+      showReloaded(await loadOutstandingConsent(current.pendingConsent.network, current.pendingConsent.brand));
+    });
+
+  if (failed) {
+    return <AccountGateError busy={busy} onRetry={() => void retry()} onSignOut={onSignOut} />;
+  }
 
   return (
     <ConsentModal
@@ -56,6 +92,8 @@ export function AccountConsentGate({ outstanding, onDone }: Readonly<AccountCons
       initialTab="privacy"
       config={current.config}
       variant={current.variant}
+      busy={busy}
+      onSignOut={onSignOut}
       onAccept={() => {
         void accept();
       }}

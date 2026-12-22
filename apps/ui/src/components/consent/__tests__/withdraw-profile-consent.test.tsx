@@ -11,6 +11,8 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const withdrawConsent = vi.fn();
 vi.mock('@/lib/consent-api', () => ({ withdrawConsent: (...a: unknown[]) => withdrawConsent(...a) }));
 vi.mock('@/lib/item-api', () => ({ setItemLifecycle: vi.fn() }));
+const theme = vi.hoisted(() => ({ brand: 'standard' }));
+vi.mock('@/theme/theme-provider', () => ({ useNetworkTheme: () => ({ themeId: 'blue_dot', brand: theme.brand }) }));
 import { toast } from 'sonner';
 
 const liveProfile = {
@@ -21,7 +23,13 @@ const liveProfile = {
 
 function renderRow(over: { consentWithdrawable?: boolean; status?: 'live' | 'paused' | 'draft' } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(queryKeys.profileConsent('blue_dot'), new Set(['p-1', 'p-2']));
+  client.setQueryData(
+    queryKeys.profileConsent('blue_dot'),
+    new Map([
+      ['p-1', 'given'],
+      ['p-2', 'given'],
+    ]),
+  );
   const onChanged = vi.fn();
   render(
     <QueryClientProvider client={client}>
@@ -40,9 +48,12 @@ function renderRow(over: { consentWithdrawable?: boolean; status?: 'live' | 'pau
 }
 
 describe('withdrawing profile consent (signals-dpg#1061)', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    theme.brand = 'standard';
+  });
 
-  it('asks first, then withdraws, drops the profile from the consented set and refreshes', async () => {
+  it('asks first, then withdraws, marks the profile withdrawn (not unanswered) and refreshes', async () => {
     withdrawConsent.mockResolvedValue({});
     const { client, onChanged } = renderRow();
 
@@ -57,8 +68,27 @@ describe('withdrawing profile consent (signals-dpg#1061)', () => {
       expect(withdrawConsent).toHaveBeenCalledWith({ network: 'blue_dot', category: 'profile_creation', item_id: 'p-1' }),
     );
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect([...(client.getQueryData<Set<string>>(queryKeys.profileConsent('blue_dot')) ?? [])]).toEqual(['p-2']);
+    // Marked withdrawn rather than dropped, so home does not prompt for consent again at once.
+    const decisions = client.getQueryData<Map<string, string>>(queryKeys.profileConsent('blue_dot'));
+    expect(decisions?.get('p-1')).toBe('withdrawn');
+    expect(decisions?.get('p-2')).toBe('given');
     expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/paused/i));
+  });
+
+  it("records the withdrawal under the deployment's brand", async () => {
+    theme.brand = 'acme';
+    withdrawConsent.mockResolvedValue({});
+    renderRow();
+    await userEvent.click(screen.getByTestId('withdraw-consent'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw consent' }));
+    await waitFor(() =>
+      expect(withdrawConsent).toHaveBeenCalledWith({
+        network: 'blue_dot',
+        brand: 'acme',
+        category: 'profile_creation',
+        item_id: 'p-1',
+      }),
+    );
   });
 
   it('cancel sends nothing', async () => {

@@ -26,6 +26,10 @@ export interface ConsentGateBodyProps {
   docs: ConsentGateDoc[];
   /** Called when the reader accepts, after the checkbox has been ticked. */
   onAccept: () => void;
+  /** Shown as a "Sign out" button under accept: the way out for someone who will not agree. */
+  onSignOut?: () => void;
+  /** A write is in flight: accept does nothing until it settles. */
+  busy?: boolean;
 }
 
 /** Colour of the "scroll to the end" hint: done, missed after a Continue, or neutral. */
@@ -37,6 +41,8 @@ function scrollHintTone(allRead: boolean, attempted: boolean): string {
 export function ConsentGateBody({
   docs,
   onAccept,
+  onSignOut,
+  busy = false,
 }: Readonly<ConsentGateBodyProps>): React.JSX.Element {
   const { t } = useTranslation();
   const readerRef = useRef<HTMLElement>(null);
@@ -130,9 +136,11 @@ export function ConsentGateBody({
 
         <button
           type="button"
-          aria-disabled={!canAccept}
+          aria-disabled={!canAccept || busy}
+          aria-busy={busy || undefined}
           aria-describedby="consent-scroll-hint"
           onClick={() => {
+            if (busy) return;
             if (!canAccept) {
               setAttempted(true);
               if (canTick) document.getElementById('consent-agree')?.focus();
@@ -144,6 +152,15 @@ export function ConsentGateBody({
         >
           {t('consent.accept_continue')}
         </button>
+        {onSignOut && (
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            {t('menu.sign_out', 'Sign out')}
+          </button>
+        )}
       </div>
     </div>
   );

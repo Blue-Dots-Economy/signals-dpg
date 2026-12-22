@@ -314,6 +314,10 @@ const preferredSources: string[] = [];
 
 // ─── module mocks ────────────────────────────────────────────────────────────
 
+// The year of birth and terms are the app shell's gate (`AccountGateHost`, tested
+// on its own); the page only waits for it.
+const accountGate = vi.hoisted(() => ({ pending: false }));
+vi.mock('@/components/consent/account-gate-host', () => ({ useAccountGatePending: () => accountGate.pending }));
 vi.mock('@/hooks/use-network-config', () => ({
   useNetworkConfig: (id: string | null) => ({
     config: id ? (state.resolved[id] ?? null) : null,
@@ -989,57 +993,17 @@ describe('HomePage — active profile switching', () => {
   });
 });
 
-describe('HomePage — year-of-birth gate exits', () => {
-  function guardedNoAge(): void {
+describe('HomePage — the year of birth is not asked here', () => {
+  it('shows no year-of-birth step of its own, even with no stored age (the app shell asks)', async () => {
     state.networks = [blueDotGuarded];
     state.resolved = { blue_dot: blueDotGuarded };
     state.u18Status = NO_BIRTH_DATA_STATUS;
     state.myItems = [myProfile];
     state.browse = { provider: { items: [remoteProvider], total: 1 } };
-  }
-
-  it('asks an account with no stored age on a guardian-gated domain, then lets an adult through', async () => {
-    const user = userEvent.setup();
-    guardedNoAge();
-    renderHome('/?view=list&domain=provider');
-
-    const gate = await screen.findByTestId('account-age-gate');
-    await user.click(within(gate).getByRole('button', { name: 'resolved as adult' }));
-
-    await waitFor(() => expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument());
-    expect(await findCard('Acme Welding')).toBeInTheDocument();
-  });
-
-  it('does not ask once an age is stored', async () => {
-    guardedNoAge();
-    state.u18Status = ADULT_STATUS;
     renderHome('/?view=list&domain=provider');
 
     expect(await findCard('Acme Welding')).toBeInTheDocument();
     expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument();
-  });
-
-  it('lets someone who cannot finish the step sign out of it', async () => {
-    const user = userEvent.setup();
-    guardedNoAge();
-    renderHome('/?view=list&domain=provider');
-
-    const gate = await screen.findByTestId('account-age-gate');
-    await user.click(within(gate).getByRole('button', { name: 'gate log out' }));
-
-    expect(signOut).toHaveBeenCalledTimes(1);
-  });
-
-  it('still asks when the stored status cannot be read', async () => {
-    // Fail-closed: an unreadable status still asks; the API is the control.
-    state.networks = [blueDotGuarded];
-    state.resolved = { blue_dot: blueDotGuarded };
-    state.u18Status = null;
-    state.myItems = [myProfile];
-    renderHome('/?view=list&domain=provider');
-
-    expect(await screen.findByTestId('account-age-gate')).toBeInTheDocument();
-    expect(u18StatusFetches).toContain('u1');
   });
 });
 

@@ -210,6 +210,38 @@ describe('ConsentModal — gate mode', () => {
     expect(onAccept).toHaveBeenCalledOnce();
   });
 
+  it('offers a keyboard-reachable Sign out, the way out for someone who will not agree', async () => {
+    const user = userEvent.setup();
+    const onSignOut = vi.fn();
+    render(
+      <ConsentModal open mode="gate" initialTab="privacy" config={config} onAccept={vi.fn()} onSignOut={onSignOut} />,
+    );
+
+    const signOut = screen.getByRole('button', { name: 'Sign out' });
+    // Reached with Tab alone, from inside the non-dismissible dialog.
+    for (let i = 0; i < 10 && document.activeElement !== signOut; i += 1) await user.tab();
+    expect(signOut).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onSignOut).toHaveBeenCalledOnce();
+  });
+
+  it('has no Sign out when the caller gives none', () => {
+    render(<ConsentModal open mode="gate" initialTab="privacy" config={config} onAccept={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+  });
+
+  it('does nothing on Accept while a write is in flight', async () => {
+    const user = userEvent.setup();
+    const onAccept = vi.fn();
+    render(<ConsentModal open mode="gate" initialTab="privacy" config={config} onAccept={onAccept} busy />);
+    stubReaderAsFullyRead();
+    await user.click(screen.getByRole('checkbox'));
+    const acceptBtn = screen.getByRole('button', { name: /accept/i });
+    expect(acceptBtn).toHaveAttribute('aria-busy', 'true');
+    await user.click(acceptBtn);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
   it('shows every document in one continuous scroll rather than tabs', () => {
     render(
       <ConsentModal

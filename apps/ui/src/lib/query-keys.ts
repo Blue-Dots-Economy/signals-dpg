@@ -38,6 +38,9 @@ export const queryKeys = {
   // The user's profile-creation-consent status for a network (set of consented
   // item ids). Config-ish; invalidated on consent-accept.
   profileConsent: (networkId: string) => ['profile-consent', networkId] as const,
+  /** The signed-in account's own next step: year of birth, terms/privacy, or none. */
+  accountGate: (accountId: string, networkId: string, brand: string | null) =>
+    ['account-gate', accountId, networkId, brand] as const,
   // Support-form capabilities (enabled + attachment limits). Instance-wide, not
   // per network or user, so the key carries nothing.
   supportConfig: () => ['support-config'] as const,

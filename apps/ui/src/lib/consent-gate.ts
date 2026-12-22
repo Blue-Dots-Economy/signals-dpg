@@ -58,28 +58,26 @@ export function outstandingGateCategories(
 const LEDGER_CATEGORY = { terms: 'platform_terms', privacy: 'privacy' } as const satisfies Record<GateCategory, ConsentRecord['category']>;
 
 /**
- * Versions given per gate document, from the latest row per key. A withdrawn
- * latest row counts as nothing given.
+ * Versions the account itself has given per gate document, from the latest
+ * row per key. A withdrawn latest row counts as nothing given. Rows about a
+ * profile (`item_id` set, e.g. a child's u18 terms from a guardian sign-off)
+ * are not the account's own and never satisfy, or block, the account gate.
  */
 export function acceptedGateVersions(rows: readonly ConsentRecord[], network: string): Record<GateCategory, number[]> {
   const accepted: Record<GateCategory, number[]> = { terms: [], privacy: [] };
   for (const c of GATE_CATEGORIES) {
     for (const row of rows) {
-      if (row.network === network && row.category === LEDGER_CATEGORY[c] && row.decision === 'given') {
+      if (
+        row.network === network &&
+        row.item_id == null &&
+        row.category === LEDGER_CATEGORY[c] &&
+        row.decision === 'given'
+      ) {
         accepted[c].push(row.version);
       }
     }
   }
   return accepted;
-}
-
-/**
- * The variant the server stamped on the account's latest terms row; adult
- * when nothing is recorded. Never chosen by the client.
- */
-export function recordedVariant(rows: readonly ConsentRecord[], network: string): ConsentVariant {
-  const terms = rows.find((r) => r.network === network && r.category === 'platform_terms');
-  return terms?.variant === 'u18' ? 'u18' : 'adult';
 }
 
 /** The gate documents to record, each at the version that was shown. */
@@ -90,10 +88,14 @@ export interface PendingGateConsent {
   items: { category: GateCategory; version: number }[];
 }
 
-/** What the caller needs to render the modal and record the acceptance. */
+/**
+ * What the caller needs to render the modal and record the acceptance. The
+ * account holder is always an adult (a minor cannot hold an account), so the
+ * account gate always shows, and records, the adult documents.
+ */
 export interface OutstandingConsent {
   config: ConsentConfigDocument;
-  /** Passed to `<ConsentModal variant>` so the copy matches what gets recorded. */
+  /** Passed to `<ConsentModal variant>`; always `adult` for the account gate. */
   variant: ConsentVariant;
   pendingConsent: PendingGateConsent;
 }
@@ -108,10 +110,8 @@ export function buildOutstandingConsent(args: {
   /** Raw theme brand; `'standard'` means "no brand" and is stored as null. */
   brand: string | null;
   accepted: Record<GateCategory, number[]>;
-  /** Server-stamped; never client-chosen. */
-  variant?: ConsentVariant;
 }): OutstandingConsent | null {
-  const variant: ConsentVariant = args.variant ?? 'adult';
+  const variant: ConsentVariant = 'adult';
   const needed = outstandingGateCategories(args.config, variant, args.accepted);
   if (needed.length === 0) return null;
 
@@ -149,27 +149,47 @@ export async function loadOutstandingConsent(network: string, brand: string | nu
     network,
     brand: b,
     accepted: acceptedGateVersions(rows, network),
-    variant: recordedVariant(rows, network),
   });
 }
 
-/** `stale`: a document changed while it was on screen; show it again. */
-export type GateWriteResult = 'recorded' | 'stale';
+/**
+ * `stale`: a document changed while it was on screen. `currentVersion` is the
+ * version the server holds now (0 when it did not say), so the caller can
+ * check that what it reloads is that version before asking again.
+ */
+export type GateWriteResult =
+  | { kind: 'recorded' }
+  | { kind: 'stale'; category: GateCategory; currentVersion: number };
 
 /** Writes each accepted gate document as its own consent record. */
 export async function recordGateConsent(pending: PendingGateConsent): Promise<GateWriteResult> {
-  try {
-    for (const item of pending.items) {
+  for (const item of pending.items) {
+    try {
       await recordConsent({
         network: pending.network,
         ...(pending.brand ? { brand: pending.brand } : {}),
         category: LEDGER_CATEGORY[item.category],
         version: item.version,
       });
+    } catch (err) {
+      const current = staleConsentVersion(err);
+      if (current !== null) return { kind: 'stale', category: item.category, currentVersion: current };
+      throw err;
     }
-    return 'recorded';
-  } catch (err) {
-    if (staleConsentVersion(err) !== null) return 'stale';
-    throw err;
   }
+  return { kind: 'recorded' };
+}
+
+/**
+ * Whether reloaded documents carry the version the 409 named. False means the
+ * documents this app can read still differ from what the server checks
+ * against, so asking again would only loop.
+ */
+export function reloadMatchesStale(
+  reloaded: OutstandingConsent | null,
+  stale: { category: GateCategory; currentVersion: number },
+): boolean {
+  if (reloaded === null || stale.currentVersion === 0) return true;
+  const item = reloaded.pendingConsent.items.find((i) => i.category === stale.category);
+  return item === undefined || item.version === stale.currentVersion;
 }

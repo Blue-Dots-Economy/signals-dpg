@@ -96,7 +96,6 @@ import { useGeolocationPermission } from '@/hooks/use-geolocation-permission';
 import { EnableLocationBanner } from '@/components/location/enable-location-banner';
 import type { LatLng } from '@/lib/geo/types';
 import { nearestDistanceMeters } from '@/lib/geo/distance';
-import { getAccountAge } from '@/lib/account-api';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -118,7 +117,7 @@ import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
 import { MinorBulkNoteDialog } from '@/components/actions/minor-bulk-note-dialog';
 import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
 import { GuardianOtpPurpose } from '@/components/consent/u18/guardian-otp-purpose';
-import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
+import { useAccountGatePending } from '@/components/consent/account-gate-host';
 import { ChildHome } from './child-home';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 
@@ -367,28 +366,6 @@ function computeProfileConsentRequired(
   return Boolean(profileStatement) && domainNeedsProfileConsent(domains, itemDomain);
 }
 
-/** Whether the active profile's domain is guardian-gated (needs an authenticated user). */
-function computeRequiresGuardianGate(
-  user: unknown,
-  network: DotNetworkSchema | null | undefined,
-  wardDomain: string | null,
-): boolean {
-  return Boolean(user && network && wardDomain && isGuardianConsentRequiredDomain(network, wardDomain));
-}
-
-/**
- * Whether to ask the account holder's year of birth: on a guardian-gated
- * domain, once the stored status has loaded and has none. A failed status read
- * asks too; the server stays the control either way.
- */
-function computeAskAccountAge(p: {
-  requiresGate: boolean;
-  statusLoading: boolean;
-  hasBirthData: boolean | undefined;
-  dismissed: boolean;
-}): boolean {
-  return p.requiresGate && !p.statusLoading && !p.dismissed && p.hasBirthData !== true;
-}
 
 /** Pick the single-domain value on a specific domain tab, else the "All"-tab aggregate. */
 function resolveSingleDomainAnchor(
@@ -644,7 +621,8 @@ function BrowseHomePage() {
   // My profiles across domains and their profile-consent status.
   const { data: myItems, isFetched: myItemsFetched } = useMyItems(network);
   const consentQuery = useProfileConsentStatus(network);
-  const consentedProfileIds = consentQuery.data ?? new Set<string>();
+  // Absent = never answered (prompt); `withdrawn` is not prompted again unasked.
+  const profileDecisions = consentQuery.data ?? new Map<string, 'given' | 'withdrawn'>();
   // Settled = resolved either way (fail-open: an error yields an empty set, so
   // the gate can still prompt). Signed-out users resolve immediately.
   const profilesResolved = !user || myItemsFetched;
@@ -843,7 +821,7 @@ function BrowseHomePage() {
       !profileConsentRequired ||
       !activeProfileId ||
       pendingConsentProfileId !== null ||
-      consentedProfileIds.has(activeProfileId)
+      profileDecisions.has(activeProfileId)
     ) {
       return;
     }
@@ -855,44 +833,14 @@ function BrowseHomePage() {
     consentLoaded,
     profileConsentRequired,
     activeProfileId,
-    consentedProfileIds,
+    profileDecisions,
     pendingConsentProfileId,
   ]);
 
-  // Year-of-birth gate on a guardian-gated domain. The account holder must be
-  // a known adult to confirm for a child (`GUARDIAN_MUST_BE_ADULT`), and an
-  // account with no age stays draft. A minor cannot hold an account at all.
   const wardDomain = myItem?.item_domain ?? null;
-  const requiresGuardianGate = computeRequiresGuardianGate(user, network, wardDomain);
-  const [ageGateDismissed, setAgeGateDismissed] = React.useState(false);
-
-  // Re-evaluate when the network or profile domain changes.
-  React.useEffect(() => {
-    setAgeGateDismissed(false);
-  }, [network?.id, wardDomain]);
-
-  const [hasBirthData, setHasBirthData] = React.useState<boolean | undefined>(undefined);
-  const [u18StatusLoading, setU18StatusLoading] = React.useState(false);
-  React.useEffect(() => {
-    if (!user || !network) {
-      setHasBirthData(undefined);
-      return;
-    }
-    let cancelled = false;
-    setU18StatusLoading(true);
-    getAccountAge(user.id)
-      .then((s) => { if (!cancelled) setHasBirthData(s.ageKnown); })
-      .catch(() => { if (!cancelled) setHasBirthData(undefined); })
-      .finally(() => { if (!cancelled) setU18StatusLoading(false); });
-    return () => { cancelled = true; };
-  }, [user, network, network?.id]);
-
-  const askAccountAge = computeAskAccountAge({
-    requiresGate: requiresGuardianGate,
-    statusLoading: u18StatusLoading,
-    hasBirthData,
-    dismissed: ageGateDismissed,
-  });
+  // The year of birth and terms/privacy are the app shell's (`AccountGateHost`);
+  // the profile prompt waits until they are done.
+  const accountGatePending = useAccountGatePending();
 
   // The active profile is a child's, held by this account.
   const activeIsChild = myItem?.subject_is_minor === true;
@@ -1538,7 +1486,7 @@ function BrowseHomePage() {
   };
 
   const handleActiveProfileChange = (profileId: string) => {
-    if (profileConsentRequired && !consentedProfileIds.has(profileId)) {
+    if (profileConsentRequired && !profileDecisions.has(profileId)) {
       setPendingConsentProfileId(profileId);
       return;
     }
@@ -1597,23 +1545,11 @@ function BrowseHomePage() {
 
   // Render function rather than an element to keep HomePage's cognitive
   // complexity within bounds (Sonar S3776).
-  const renderAccountAgeGate = () =>
-    askAccountAge && network && user ? (
-      <AccountAgeGate
-        accountId={user.id}
-        onAdult={() => {
-          setAgeGateDismissed(true);
-          setHasBirthData(true);
-        }}
-        onSignOut={() => { void signOut(); }}
-      />
-    ) : null;
-
   const profileConsentModal = (
     <ProfileConsentModal
       // The year-of-birth gate takes priority, and `guardianActive` hides this
       // while a guardian dialog is open.
-      open={Boolean(pendingConsentProfileId) && !askAccountAge && !guardianActive}
+      open={Boolean(pendingConsentProfileId) && !accountGatePending && !guardianActive}
       statement={profileStatement}
       profileLabel={pendingProfileLabel}
       minor={myItems.find((p) => p.item_id === pendingConsentProfileId)?.subject_is_minor === true}
@@ -1769,7 +1705,6 @@ function BrowseHomePage() {
           </div>
         </div>
         </div>
-        {renderAccountAgeGate()}
         {profileConsentModal}
         {bulkGuardianConfirmModal}
         {bulkGuardianOtpModal}
@@ -2357,7 +2292,6 @@ function BrowseHomePage() {
         </ActionHandler>
       </div>
     </PageShell>
-    {renderAccountAgeGate()}
     {profileConsentModal}
         {bulkGuardianConfirmModal}
         {bulkGuardianOtpModal}

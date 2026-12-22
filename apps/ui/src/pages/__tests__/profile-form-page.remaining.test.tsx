@@ -736,7 +736,7 @@ describe('ProfileFormPage already-consented draft', () => {
     editItemResult = { data: liveItem('draft'), isSuccess: true, isError: false, error: null };
 
     await renderPage('/profile/item-1', (client) => {
-      client.setQueryData<Set<string>>(queryKeys.profileConsent('blue_dot'), new Set(['item-1']));
+      client.setQueryData(queryKeys.profileConsent('blue_dot'), new Map([['item-1', 'given']]));
     });
 
     // Consent already on file ⇒ plain "Update", no acknowledgement row.

@@ -8,13 +8,10 @@ import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
 import { useAuthConfig } from '@/hooks/use-auth-config';
+import { useLeaveAsMinor } from '@/hooks/use-leave-as-minor';
 import { endBffSession } from '@/lib/bff-session';
-import type { OutstandingConsent } from '@/lib/consent-gate';
 import { takePendingSignupExtras } from '@/lib/pending-signup-extras';
 import { setAccountAge } from '@/lib/account-api';
-import { needsAccountAge, outstandingAccountConsent } from '@/lib/post-login-gates';
-import { AccountConsentGate } from '@/components/consent/account-consent-gate';
-import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { getServedScope } from '@/lib/served-binding';
@@ -30,15 +27,15 @@ import { markSharedSignIn, whoIsUsingUrl } from '@/lib/who-is-using';
  * Redis for 30 minutes and swallows failures, so this authenticated write is
  * the backstop against landing with `domains = null` / `age = null` (a null
  * age is fail-closed server-side in a guardian-gated domain). Idempotent with
- * the server-side stash.
+ * the server-side stash. True when the parked age was refused as 18 or under.
  */
 async function flushPendingSignupExtras(
   accountId: string,
   network: string,
   persistErrorMessage: string,
-): Promise<void> {
+): Promise<boolean> {
   const signupExtras = takePendingSignupExtras();
-  if (!signupExtras) return;
+  if (!signupExtras) return false;
   // Also hand the domain to profile-form-page (one-shot).
   setStoredSignupDomain(network, signupExtras.domain);
   try {
@@ -48,11 +45,12 @@ async function flushPendingSignupExtras(
   }
   if (signupExtras.age !== undefined) {
     try {
-      await setAccountAge(accountId, signupExtras.age);
+      return (await setAccountAge(accountId, signupExtras.age)).isMinor;
     } catch {
       toast.error(persistErrorMessage);
     }
   }
+  return false;
 }
 
 /**
@@ -68,19 +66,10 @@ export function OidcCallbackPage() {
   const { t } = useTranslation();
   const { completeKeycloakLogin, signOut, endLocalSession } = useAuth();
   const { config: authCfg, isLoading: isConfigLoading } = useAuthConfig();
-  const { themeId, brand } = useNetworkTheme();
+  const leaveAsMinor = useLeaveAsMinor();
+  const { themeId } = useNetworkTheme();
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
-  /**
-   * Terms/privacy still outstanding, asked once the session exists. Without
-   * it a migrated user, or one who signed up before a version bump, is never
-   * re-prompted.
-   */
-  const [consentGate, setConsentGate] = useState<
-    (OutstandingConsent & { returnTo: string }) | null
-  >(null);
-  /** Held on the year-of-birth step after login and before landing. */
-  const [ageGate, setAgeGate] = useState<{ accountId: string; returnTo: string } | null>(null);
 
   // Runs once: StrictMode double-invokes effects in development, and the chain
   // below writes the parked signup domain/age.
@@ -132,14 +121,10 @@ export function OidcCallbackPage() {
         }
 
         // Per-domain gate: turn away a user who already holds a profile in a
-        // domain this deployment does not serve, before any write. The held
-        // domains are reused by the U18 gate below.
-        let heldDomains: string[] | null = null;
-
+        // domain this deployment does not serve, before any write.
         const scope = getServedScope();
         if (scope) {
           const held = await resolveHeldDomains(scope.network);
-          heldDomains = held;
           const gate = evaluateDomainGate(held, scope.domains);
           if (!gate.allow) {
             // Park the reason before signing out: signOut() hands the browser
@@ -160,25 +145,17 @@ export function OidcCallbackPage() {
         }
 
         // Durable write of the signup form's domain/age.
-        await flushPendingSignupExtras(me.id, themeId, t('auth.toast_consent_persist_error'));
+        // A parked age of 18 or under: the API refused it and, unless minor
+        // sessions are on, ended the session, so nothing below may run.
+        if (await flushPendingSignupExtras(me.id, themeId, t('auth.toast_consent_persist_error'))) {
+          leaveAsMinor();
+          return;
+        }
 
-        // First-login profile redirect. Resolved once so all three exits below
-        // share the landing; after the parked writes but before the gates, so
-        // a gated user clears the gate first and then lands on the form.
+        // First-login profile redirect. The year of birth and terms/privacy
+        // still owed are asked by the signed-in app shell (`AccountGateHost`)
+        // on whatever page this lands on, and again after any reload.
         const landing = await resolvePostLoginLanding(themeId, returnTo ?? '/');
-
-        // The year of birth comes before the terms/privacy gate: someone aged
-        // 18 or under is signed out at that step and must not accept terms.
-        if (await needsAccountAge(me.id, themeId, heldDomains)) {
-          setAgeGate({ accountId: me.id, returnTo: landing });
-          return;
-        }
-
-        const outstanding = await outstandingAccountConsent(themeId, brand);
-        if (outstanding) {
-          setConsentGate({ ...outstanding, returnTo: landing });
-          return;
-        }
 
         // Navigate regardless of `cancelled`: `completeKeycloakLogin` re-renders
         // this page and may run the effect cleanup, and gating on the flag
@@ -202,53 +179,9 @@ export function OidcCallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [authCfg, brand, completeKeycloakLogin, endLocalSession, isConfigLoading, navigate, signOut, t, themeId]);
+  }, [authCfg, completeKeycloakLogin, endLocalSession, isConfigLoading, leaveAsMinor, navigate, signOut, t, themeId]);
 
-  // Blocking year-of-birth step. An adult goes on to terms/privacy; someone
-  // aged 18 or under is asked to hand over to a parent or guardian.
-  if (ageGate) {
-    return (
-      <AuthShell>
-        <AccountAgeGate
-          inline
-          accountId={ageGate.accountId}
-          onAdult={() => {
-            const { returnTo } = ageGate;
-            setAgeGate(null);
-            void outstandingAccountConsent(themeId, brand).then((outstanding) => {
-              if (outstanding) setConsentGate({ ...outstanding, returnTo });
-              else void navigate(returnTo, { replace: true });
-            });
-          }}
-          onSignOut={() => {
-            void signOut();
-            void navigate('/auth/login', { replace: true });
-          }}
-        />
-      </AuthShell>
-    );
-  }
 
-  if (consentGate) {
-    return (
-      <>
-        <AccountConsentGate
-          outstanding={consentGate}
-          onDone={() => {
-            const { returnTo } = consentGate;
-            setConsentGate(null);
-            void navigate(returnTo, { replace: true });
-          }}
-        />
-        <AuthShell>
-          <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">{t('auth.oidc_signing_in')}</p>
-          </div>
-        </AuthShell>
-      </>
-    );
-  }
 
   if (!error) {
     return (
