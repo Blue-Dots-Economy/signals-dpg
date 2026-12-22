@@ -446,13 +446,14 @@ async function createFromToken(
 
   // A child's realm user from a minor sign-up whose link has gone: never an
   // ordinary account. The mark lives on the realm user, so it outlasts Redis.
+  // The ordinary sign-up (`selfSignup`) clears a mark nothing uses any more.
   try {
     if ((await readMinorSignupMark(identity.sub)) === 'marked') {
       log.warn({ sub: identity.sub }, 'provisioning: refused a minor sign-up realm user with no pending link');
       return {
         ok: false,
         code: 'MINOR_SIGNUP_EXPIRED',
-        message: 'This sign-up has expired. Please start again.',
+        message: 'This sign-up has expired. Sign up again to continue.',
       };
     }
   } catch (err) {

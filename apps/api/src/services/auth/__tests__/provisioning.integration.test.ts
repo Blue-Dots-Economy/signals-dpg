@@ -1,7 +1,8 @@
 /**
  * Minor-led sign-up, the callback step (`completeMinorSignup`), against
  * Postgres and Redis: the pending link plus the sign-up cookie create the
- * child row; the claim, the shared-contact rules and the ward cap.
+ * child row; the claim, the shared-contact rules and the ward cap. Also the
+ * ordinary sign-up taking over a realm user left by an expired sign-up.
  *
  *   MINOR_SESSIONS_ENABLED=true SELF_SIGNUP_MODE=allowed pnpm --filter api test:integration src/services/auth/__tests__/provisioning.integration.test.ts
  */
@@ -18,16 +19,37 @@ import { apiConfig } from '@/config';
 import { createAccount, findAccountBySubject, readContactKeys } from '@/services/accounts/account_store';
 import { completeMinorSignup } from '@/services/auth/minor_signup';
 import { provisionUserFromClaims } from '@/services/auth/provisioning';
+import { selfSignup } from '@/services/auth/self_signup';
 import { minorLinkKey } from '@/services/auth/minor_link';
 import { assignProfileToChild } from '@/services/items/assign_subject';
 import { countWards } from '@/services/minor_wards';
 
-// Keycloak is not reachable here: the realm-user mark is read from this set.
+// Keycloak is not reachable here: the realm-user mark is read from this set,
+// and the realm's users by phone from this map.
 const marked = vi.hoisted(() => new Set<string>());
+const realmByPhone = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/services/auth/participant_identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/auth/participant_identity')>()),
   readMinorSignupMark: async (sub: string) => (marked.has(sub) ? 'marked' : 'unmarked'),
+  setMinorSignupMark: async (sub: string, on: boolean) => void (on ? marked.add(sub) : marked.delete(sub)),
 }));
+vi.mock('@/services/auth/keycloak_admin', () => ({
+  KeycloakAdminClient: class {
+    findByEmail = async () => [];
+    findByPhone = async (phone: string) => {
+      const id = realmByPhone.get(phone);
+      return id ? [{ id }] : [];
+    };
+  },
+}));
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return {
+    ...actual,
+    authConfig: { ...actual.authConfig, keycloak_enabled: true },
+    keycloakConfig: { ...actual.keycloakConfig, internal_base_url: 'http://kc', api_client_secret: 'test' },
+  };
+});
 
 const NETWORK = 'minor_signup_net';
 const DOMAIN = 'student';
@@ -384,5 +406,41 @@ describeIf('minor-led sign-up callback (integration)', () => {
 
     expect(result).toMatchObject({ ok: true });
     expect((await findAccountBySubject(sub))?.id).toBe(sub);
+  });
+
+  it("the holder of a contact takes over a realm user left by an expired sign-up through the ordinary sign-up", async () => {
+    const straySub = randomUUID();
+    const phone = freshPhone();
+    marked.add(straySub);
+    realmByPhone.set(phone, straySub);
+    const loginClaims = {
+      sub: straySub,
+      iss: 'http://kc/realms/bluedots',
+      aud: ['signals-ui'],
+      azp: 'signals-ui',
+      exp: 9999999999,
+      phone_number: phone,
+      phone_number_verified: true,
+    } as Parameters<typeof provisionUserFromClaims>[0];
+    expect(await provisionUserFromClaims(loginClaims, log)).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_EXPIRED' });
+
+    const signup = await selfSignup({ name: 'Ravi', phoneNumber: phone, age: 30 }, log);
+
+    expect(signup).toEqual({ ok: true, alreadyRegistered: false });
+    expect(marked.has(straySub)).toBe(false);
+    expect(await provisionUserFromClaims(loginClaims, log)).toMatchObject({ ok: true });
+    expect((await findAccountBySubject(straySub))?.id).toBe(straySub);
+  });
+
+  it('keeps the mark while a sign-up is pending on that realm user', async () => {
+    const guardian = await seedGuardian();
+    const { sub, phone } = await ownPhoneSignup(guardian.id);
+    marked.add(sub);
+    realmByPhone.set(phone, sub);
+
+    const signup = await selfSignup({ name: 'Ravi', phoneNumber: phone, age: 30 }, log);
+
+    expect(signup).toEqual({ ok: true, alreadyRegistered: true });
+    expect(marked.has(sub)).toBe(true);
   });
 });

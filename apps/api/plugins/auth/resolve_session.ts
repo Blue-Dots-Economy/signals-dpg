@@ -120,7 +120,7 @@ const PROVISIONING_FAILURES: Record<ProvisioningErrorCode, AuthFailure> = {
     status: 409,
     code: 'MINOR_SIGNUP_EXPIRED',
     error: 'Conflict',
-    message: 'This sign-up has expired. Please start again',
+    message: 'This sign-up has expired. Sign up again to continue',
   },
   MINOR_SIGNUP_PENDING: {
     status: 409,

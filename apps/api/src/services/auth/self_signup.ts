@@ -19,6 +19,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { redis } from '@api/db/secondary/redis';
 import { apiConfig, authConfig, keycloakConfig } from '@/config';
+import { releaseStrayMinorSignupMark } from '@/services/auth/minor_link';
 import { stashSignupExtras } from '@/services/auth/signup_extras';
 import { KeycloakAdminClient } from '@/services/auth/keycloak_admin';
 import { mapUserToKeycloak } from '@/services/auth/user_to_keycloak';
@@ -255,12 +256,18 @@ async function findInRealm(
   ];
 }
 
-/** True when the identifier already belongs to a signals account or realm user. */
-async function identifierAlreadyKnown(
+/**
+ * Who already holds the identifier: a signals account or realm user
+ * (`registered`), only a realm user left by an expired minor sign-up
+ * (`released`, its mark now cleared), or nobody (`free`).
+ */
+type IdentifierHolder = { kind: 'free' } | { kind: 'registered' } | { kind: 'released'; userId: string };
+
+async function identifierHolder(
   client: KeycloakAdminClient,
   email: string | null,
   phoneNumber: string | null
-): Promise<boolean> {
+): Promise<IdentifierHolder> {
   // Already a signals account? Send them to sign in instead of minting a
   // second identity for the same person. The store normalises the phone, so
   // any typed form of a stored number matches.
@@ -268,12 +275,38 @@ async function identifierAlreadyKnown(
     email ? findAccountByEmail(email) : null,
     phoneNumber ? findAccountByPhone(phoneNumber) : null,
   ]);
-  if (byEmail || byPhone) return true;
+  if (byEmail || byPhone) return { kind: 'registered' };
 
   // Already in the realm (e.g. an aggregator user, or a previous signup that
   // never completed its first login)? Same answer — never create a duplicate.
-  const inRealm = await findInRealm(client, email, phoneNumber);
-  return inRealm.length > 0;
+  const inRealm = [...new Set((await findInRealm(client, email, phoneNumber)).map((user) => user.id))];
+  if (inRealm.length === 0) return { kind: 'free' };
+
+  // A minor sign-up someone else started on this contact and never finished
+  // leaves a marked realm user that would refuse every login. The holder of the
+  // contact takes it over as a normal sign-up.
+  const [only] = inRealm;
+  if (inRealm.length === 1 && only && (await releaseStrayMinorSignupMark(only))) {
+    return { kind: 'released', userId: only };
+  }
+  return { kind: 'registered' };
+}
+
+/**
+ * Parks the signals-only fields (domain, age) for provisioning to apply at first
+ * login; there is no local user row to write them to yet. Best-effort — losing
+ * them costs a re-selection, and must not fail the sign-up.
+ */
+async function parkSignupExtras(prepared: PreparedSignup, userId: string, log: FastifyBaseLogger): Promise<void> {
+  const { email, phoneNumber, domain, age } = prepared;
+  try {
+    await stashSignupExtras(
+      { email, phoneNumber },
+      { ...(domain ? { domain } : {}), ...(age !== null ? { age } : {}) }
+    );
+  } catch (err) {
+    log.error({ err, user_id: userId }, 'self-signup: could not stash signup extras');
+  }
 }
 
 /**
@@ -302,7 +335,7 @@ async function createRealmIdentity(
   name: string | undefined,
   log: FastifyBaseLogger
 ): Promise<SelfSignupResult> {
-  const { client, email, phoneNumber, domain, age } = prepared;
+  const { client, email, phoneNumber } = prepared;
 
   // The id minted here becomes the Keycloak `sub` and, at first login, the
   // local `user.id`.
@@ -332,17 +365,7 @@ async function createRealmIdentity(
 
   switch (outcome.kind) {
     case 'created':
-      // Park the signals-only fields for provisioning to apply at first login;
-      // there is no local user row to write them to yet. Best-effort — losing
-      // them costs a re-selection, and must not fail a created account.
-      try {
-        await stashSignupExtras(
-          { email, phoneNumber },
-          { ...(domain ? { domain } : {}), ...(age !== null ? { age } : {}) }
-        );
-      } catch (err) {
-        log.error({ err, user_id: id }, 'self-signup: could not stash signup extras');
-      }
+      await parkSignupExtras(prepared, id, log);
       log.info({ user_id: id }, 'self-signup: created a Keycloak identity');
       return { ok: true, alreadyRegistered: false };
     case 'already_exists':
@@ -376,8 +399,12 @@ export async function selfSignup(
   if (!prepared.ok) return prepared;
 
   try {
-    if (await identifierAlreadyKnown(prepared.client, prepared.email, prepared.phoneNumber)) {
-      return { ok: true, alreadyRegistered: true };
+    const holder = await identifierHolder(prepared.client, prepared.email, prepared.phoneNumber);
+    if (holder.kind === 'registered') return { ok: true, alreadyRegistered: true };
+    if (holder.kind === 'released') {
+      await parkSignupExtras(prepared, holder.userId, log);
+      log.info({ user_id: holder.userId }, 'self-signup: took over a realm user left by an expired minor sign-up');
+      return { ok: true, alreadyRegistered: false };
     }
 
     if (prepared.phoneNumber && !(await phoneAttributeWillPersist(prepared.client, log))) {

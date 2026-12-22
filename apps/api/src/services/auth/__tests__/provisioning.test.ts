@@ -312,7 +312,12 @@ describe("a minor sign-up's realm user", () => {
 
     const result = await provisionUserFromClaims(claims(), makeLog());
 
-    expect(result).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_EXPIRED' });
+    // The way out is the ordinary sign-up, which clears the stale mark.
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'MINOR_SIGNUP_EXPIRED',
+      message: 'This sign-up has expired. Sign up again to continue.',
+    });
     expect(readMinorSignupMark).toHaveBeenCalledWith(SUB);
     expect(store.createAccount).not.toHaveBeenCalled();
   });
