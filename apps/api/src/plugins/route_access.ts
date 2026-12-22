@@ -64,6 +64,14 @@ declare module 'fastify' {
      * The route also gets the guardian OTP gate (`scoped_write_gate`).
      */
     subject_scope_allowed?: true;
+    /**
+     * Checks a child session's request before the guardian code is sent, after
+     * the target check: a refusal here costs no code. Answers the refusal, or
+     * null to go on.
+     */
+    scoped_precheck?: (
+      request: FastifyRequest,
+    ) => Promise<{ status: number; error: string; message: string; current_version?: number } | null>;
   }
 }
 

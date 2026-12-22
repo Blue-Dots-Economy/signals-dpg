@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
   CreatedItemResponse,
@@ -86,6 +87,8 @@ async function patchItemHandler(request: PatchItemRequest, reply: FastifyReply) 
   if (!target) return reply;
   const precondition = expectedVersionFor(request, target.row.version);
   if (!precondition.ok) return sendRefusal(request, reply, precondition.refusal);
+  const withdrawn = await withdrawnConsentRefusal(target.row.created_by, target.row.item_network);
+  if (withdrawn) return sendRefusal(request, reply, withdrawn);
 
   try {
     // Access was decided above, so the write is not filtered to an owner again.

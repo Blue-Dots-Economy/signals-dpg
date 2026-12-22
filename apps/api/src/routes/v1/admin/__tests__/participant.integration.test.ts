@@ -1019,6 +1019,39 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       // An x-api-key caller is its service account.
       expect(row.actorAccountId).toBe(svc_user_id);
     }
+
+    // A withdrawal shows on the next fetch_profile, in the same shape.
+    const { recordConsent } = await import('@/services/consent/ledger');
+    const terms = rows.find((r) => r.consentCategory === 'terms');
+    const profile = rows.find((r) => r.consentCategory === 'profile_creation');
+    if (!terms || !profile) throw new Error('voice consent rows missing');
+    const { id: _t, seq: _ts, createdAt: _tc, ...termsRow } = terms;
+    const { id: _p, seq: _ps, createdAt: _pc, ...profileRow } = profile;
+    await recordConsent(
+      db,
+      [
+        { ...termsRow, decision: 'withdrawn' },
+        { ...profileRow, decision: 'withdrawn' },
+      ],
+      { actor: `account:${body.user_id}`, channel: 'self' },
+    );
+    const after = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}&network=${primary.network}`,
+      headers,
+    });
+    expect(after.statusCode, after.body).toBe(200);
+    const afterRead = after.json();
+    expect(Object.keys(afterRead).sort()).toEqual(Object.keys(read).sort());
+    const afterCompliance = Object.fromEntries(
+      (afterRead.compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
+    );
+    expect(afterCompliance).toMatchObject({ user_terms: false, user_privacy: true, has_age: true });
+    expect(
+      (afterRead.items as Array<{ item_id: string; profile_consent_accepted: boolean }>).find(
+        (i) => i.item_id === profile.itemId,
+      )?.profile_consent_accepted,
+    ).toBe(false);
   });
 
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {

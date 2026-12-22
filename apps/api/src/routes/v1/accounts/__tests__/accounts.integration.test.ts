@@ -695,6 +695,32 @@ describeIf('accounts resource (integration, #1097)', () => {
       const res = await send('PATCH', `/${id}`, { ...(await asService(aggA)), 'if-match': '"1"' }, { age: 12 });
       expect(res.statusCode).toBe(422);
       expect(res.json().error).toBe('U18_NOT_ALLOWED');
+      // An org's declaration is not stored.
+      expect((await findAccountById(id))?.age).toBeNull();
+    });
+
+    it("stores the owner's own under-18 age and ends the session, as POST /consent/u18/dob did", async () => {
+      const ownerId = randomUUID();
+      await seedAccount(ownerId, { accountType: 'participant' });
+      accountIds.push(ownerId);
+      const session = await ownerSession(ownerId);
+      const res = await send('PATCH', `/${ownerId}`, { ...session, 'if-match': '"1"' }, { age: 15 });
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json()).toMatchObject({ error: 'U18_NOT_ALLOWED', code: 'u18_not_allowed' });
+      expect((await findAccountById(ownerId))?.age).toBe(15);
+      expect(String(res.headers['set-cookie'])).toMatch(/sid=;/);
+      // A reload cannot put the minor back in: the session is gone.
+      expect((await send('GET', `/${ownerId}`, session)).statusCode).toBe(401);
+    });
+
+    it("never turns an owner's recorded adult age into a minor's", async () => {
+      const ownerId = randomUUID();
+      await seedAccount(ownerId, { accountType: 'participant', account: { age: 30 } });
+      accountIds.push(ownerId);
+      const res = await send('PATCH', `/${ownerId}`, { ...(await ownerSession(ownerId)), 'if-match': '"1"' }, { age: 15 });
+      expect(res.statusCode).toBe(422);
+      expect((await findAccountById(ownerId))?.age).toBe(30);
+      expect(res.headers['set-cookie']).toBeUndefined();
     });
 
     it('lets the owner update their own account', async () => {

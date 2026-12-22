@@ -19650,7 +19650,7 @@
         "tags": [
           "consent"
         ],
-        "description": "An object body records one consent (`201`, or a problem). An array of up to 100 answers `200` with a result per entry. A version other than the current one is refused with `409 consent_version_stale` and `current_version`. A withdrawal (`decision: withdrawn`) is a new record; withdrawing profile consent pauses the profile.",
+        "description": "An object body records one consent (`201`, or a problem). An array of up to 100 answers `200` with a result per entry. A version other than the current one is refused with `409 consent_version_stale` and `current_version`. A withdrawal (`decision: withdrawn`) is a new record; withdrawing profile consent pauses the profile. The same consent already current answers `200` with the held record and writes none.",
         "requestBody": {
           "required": true,
           "content": {
@@ -19776,244 +19776,384 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "results": {
-                      "type": "array",
-                      "items": {
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "index": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "status": {
-                                "type": "string",
-                                "enum": [
-                                  "success"
-                                ]
-                              },
-                              "consent_record_id": {
-                                "type": "string",
-                                "format": "uuid",
-                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                              },
-                              "account_id": {
-                                "type": "string",
-                                "format": "uuid",
-                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                              },
-                              "network": {
-                                "type": "string"
-                              },
-                              "brand": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "category": {
-                                "type": "string",
-                                "enum": [
-                                  "platform_terms",
-                                  "privacy",
-                                  "profile_creation",
-                                  "action",
-                                  "guardian_declaration",
-                                  "adult_declaration"
-                                ]
-                              },
-                              "item_id": {
-                                "nullable": true,
-                                "type": "string",
-                                "format": "uuid",
-                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                              },
-                              "action_id": {
-                                "nullable": true,
-                                "type": "string",
-                                "format": "uuid",
-                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                              },
-                              "action_type": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "stage": {
-                                "nullable": true,
-                                "type": "string",
-                                "enum": [
-                                  "initiate",
-                                  "accept"
-                                ]
-                              },
-                              "decision": {
-                                "type": "string",
-                                "enum": [
-                                  "given",
-                                  "withdrawn"
-                                ]
-                              },
-                              "version": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "variant": {
-                                "nullable": true,
-                                "type": "string",
-                                "enum": [
-                                  "adult",
-                                  "u18"
-                                ]
-                              },
-                              "given_by": {
-                                "type": "string",
-                                "enum": [
-                                  "self",
-                                  "guardian"
-                                ]
-                              },
-                              "actor": {
-                                "nullable": true,
-                                "description": "account:<uuid> or service:<client_id>; null on rows recorded before it was kept.",
-                                "type": "string"
-                              },
-                              "on_behalf_org_id": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "channel": {
-                                "nullable": true,
-                                "type": "string",
-                                "enum": [
-                                  "self",
-                                  "link",
-                                  "bulk",
-                                  "voice"
-                                ]
-                              },
-                              "is_current": {
-                                "type": "boolean",
-                                "description": "This row is the latest for its key, is given, and its version is today's current version."
-                              },
-                              "recorded_at": {
-                                "type": "string",
-                                "format": "date-time",
-                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                              },
-                              "message": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "index",
-                              "status",
-                              "consent_record_id",
-                              "account_id",
-                              "network",
-                              "brand",
-                              "category",
-                              "item_id",
-                              "action_id",
-                              "action_type",
-                              "stage",
-                              "decision",
-                              "version",
-                              "variant",
-                              "given_by",
-                              "actor",
-                              "on_behalf_org_id",
-                              "channel",
-                              "is_current",
-                              "recorded_at"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "index": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "status": {
-                                "type": "string",
-                                "enum": [
-                                  "error"
-                                ]
-                              },
-                              "error": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "message": {
-                                "type": "string"
-                              },
-                              "fields": {
-                                "type": "object",
-                                "additionalProperties": {
-                                  "type": "string"
-                                }
-                              },
-                              "sent_to": {
-                                "type": "string"
-                              },
-                              "code": {
-                                "type": "string"
-                              },
-                              "current_version": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              }
-                            },
-                            "required": [
-                              "index",
-                              "status",
-                              "error",
-                              "message",
-                              "code"
-                            ],
-                            "additionalProperties": false
-                          }
-                        ]
-                      }
-                    },
-                    "summary": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "total": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
+                        "results": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "success"
+                                    ]
+                                  },
+                                  "consent_record_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "account_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "network": {
+                                    "type": "string"
+                                  },
+                                  "brand": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "enum": [
+                                      "platform_terms",
+                                      "privacy",
+                                      "profile_creation",
+                                      "action",
+                                      "guardian_declaration",
+                                      "adult_declaration"
+                                    ]
+                                  },
+                                  "item_id": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "action_id": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "action_type": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "stage": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "initiate",
+                                      "accept"
+                                    ]
+                                  },
+                                  "decision": {
+                                    "type": "string",
+                                    "enum": [
+                                      "given",
+                                      "withdrawn"
+                                    ]
+                                  },
+                                  "version": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "variant": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "adult",
+                                      "u18"
+                                    ]
+                                  },
+                                  "given_by": {
+                                    "type": "string",
+                                    "enum": [
+                                      "self",
+                                      "guardian"
+                                    ]
+                                  },
+                                  "actor": {
+                                    "nullable": true,
+                                    "description": "account:<uuid> or service:<client_id>; null on rows recorded before it was kept.",
+                                    "type": "string"
+                                  },
+                                  "on_behalf_org_id": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "channel": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "self",
+                                      "link",
+                                      "bulk",
+                                      "voice"
+                                    ]
+                                  },
+                                  "is_current": {
+                                    "type": "boolean",
+                                    "description": "This row is the latest for its key, is given, and its version is today's current version."
+                                  },
+                                  "recorded_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "status",
+                                  "consent_record_id",
+                                  "account_id",
+                                  "network",
+                                  "brand",
+                                  "category",
+                                  "item_id",
+                                  "action_id",
+                                  "action_type",
+                                  "stage",
+                                  "decision",
+                                  "version",
+                                  "variant",
+                                  "given_by",
+                                  "actor",
+                                  "on_behalf_org_id",
+                                  "channel",
+                                  "is_current",
+                                  "recorded_at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "error"
+                                    ]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "fields": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "sent_to": {
+                                    "type": "string"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "current_version": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "status",
+                                  "error",
+                                  "message",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
                         },
-                        "succeeded": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "failed": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
+                        "summary": {
+                          "type": "object",
+                          "properties": {
+                            "total": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "succeeded": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "failed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "succeeded",
+                            "failed"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
-                        "total",
-                        "succeeded",
-                        "failed"
+                        "results",
+                        "summary"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "consent_record_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "account_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "network": {
+                          "type": "string"
+                        },
+                        "brand": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "category": {
+                          "type": "string",
+                          "enum": [
+                            "platform_terms",
+                            "privacy",
+                            "profile_creation",
+                            "action",
+                            "guardian_declaration",
+                            "adult_declaration"
+                          ]
+                        },
+                        "item_id": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "action_id": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "action_type": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "stage": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "initiate",
+                            "accept"
+                          ]
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "given",
+                            "withdrawn"
+                          ]
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "variant": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "adult",
+                            "u18"
+                          ]
+                        },
+                        "given_by": {
+                          "type": "string",
+                          "enum": [
+                            "self",
+                            "guardian"
+                          ]
+                        },
+                        "actor": {
+                          "nullable": true,
+                          "description": "account:<uuid> or service:<client_id>; null on rows recorded before it was kept.",
+                          "type": "string"
+                        },
+                        "on_behalf_org_id": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "channel": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "self",
+                            "link",
+                            "bulk",
+                            "voice"
+                          ]
+                        },
+                        "is_current": {
+                          "type": "boolean",
+                          "description": "This row is the latest for its key, is given, and its version is today's current version."
+                        },
+                        "recorded_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "consent_record_id",
+                        "account_id",
+                        "network",
+                        "brand",
+                        "category",
+                        "item_id",
+                        "action_id",
+                        "action_type",
+                        "stage",
+                        "decision",
+                        "version",
+                        "variant",
+                        "given_by",
+                        "actor",
+                        "on_behalf_org_id",
+                        "channel",
+                        "is_current",
+                        "recorded_at"
                       ],
                       "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "results",
-                    "summary"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               }
             }

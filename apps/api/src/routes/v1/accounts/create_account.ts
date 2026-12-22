@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
 import { requestLedgerContext } from '@/services/consent/request_ledger';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
@@ -183,6 +184,10 @@ async function findExisting(
       message: 'age and account consent can be written only by the org that onboarded this account',
     };
   }
+  // After the holder withdrew terms or privacy, only the holder gives it again
+  // (#1061 §2g); an org's write on the account waits until then.
+  const withdrawn = await withdrawnConsentRefusal(existing.id, body.network);
+  if (withdrawn) return withdrawn;
   const gate = await checkAgeGates({
     effectiveAge: body.age ?? existing.age,
     withConsent: (body.consents?.length ?? 0) > 0,

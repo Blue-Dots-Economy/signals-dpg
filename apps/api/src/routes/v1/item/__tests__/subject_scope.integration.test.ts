@@ -542,6 +542,24 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       expect(adult.statusCode, adult.body).toBe(422);
     });
 
+    it("a child's stale version is refused before any code is sent, with current_version", async () => {
+      const stale = { ...signOff(profileA), statements: [{ category: 'profile_creation', version: 99 }] };
+      const signOffRes = await refusedBeforeCode(headersA, stale);
+      expect(signOffRes.statusCode, signOffRes.body).toBe(409);
+      expect(signOffRes.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+
+      const before = (await redis.keys('guardian_otp:code:*')).length;
+      const record = await inject('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileA,
+        version: 99,
+      });
+      expect(record.statusCode, record.body).toBe(409);
+      expect(record.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+      expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+    });
+
     it("a child signs off their own profile with the gate's one code; a sibling's is hidden", async () => {
       const res = await approved('POST', '/api/v1/guardian-sign-offs', headersA, signOff(profileA));
       expect(res.statusCode, res.body).toBe(201);
