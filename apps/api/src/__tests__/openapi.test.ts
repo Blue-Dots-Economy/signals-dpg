@@ -113,12 +113,15 @@ describe('OpenAPI spec generation', () => {
     await app.ready();
     const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
     expect(paths).not.toContain('/api/v1/event/store');
+    expect(paths).not.toContain('/api/v1/admin/participant/decrypt');
     expect(paths.filter((p) => p.startsWith('/api/auth/'))).toEqual([]);
-    // The event read stays.
+    // The event read and the voice bot's participant route stay.
     expect(paths).toContain('/api/v1/event/fetch');
+    expect(paths).toContain('/api/v1/admin/participant');
 
     for (const [method, url] of [
       ['POST', '/api/v1/event/store'],
+      ['POST', '/api/v1/admin/participant/decrypt'],
       ['POST', '/api/auth/sign-in/email'],
     ] as const) {
       const res = await app.inject({ method, url, payload: {} });

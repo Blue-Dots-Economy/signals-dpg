@@ -47,3 +47,5 @@ GET /api/v1/action/{action_id}/contact-details API path removed without deprecat
 POST /api/v1/action/perform the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Retired endpoint (signals-dpg#1062): the peer event write. Its only caller was match-engine, which is not deployed; events come from the event platform.
 POST /api/v1/event/store API path removed without deprecation
+# Retired endpoint (signals-dpg#1062): its only caller, aggregator-dpg's writer, reads profiles with GET /api/v1/items?reveal=… from aggregator-dpg#1286, which ships in the same release.
+POST /api/v1/admin/participant/decrypt API path removed without deprecation

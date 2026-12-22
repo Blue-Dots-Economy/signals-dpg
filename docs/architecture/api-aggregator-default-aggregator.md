@@ -14,7 +14,7 @@ It is never system-generated: a system-minted org has no enabled Keycloak user, 
 
 `default_for_bindings` is per `<network>/<domain>`, and lookups are per binding. One aggregator may hold several bindings, and different aggregators may hold one binding each. Postgres cannot unique-index an array element, so per-binding exclusivity is the `organization_default_binding_exclusive` trigger.
 
-Several defaults coexist safely because custody is per profile: each profile's custodian is the aggregator that created it on the person's behalf, else the custodian of the person's newest non-retired profile in the same binding, else the default of that binding, never the account's onboarding org, so a person with profiles in two domains has each one under its own domain's aggregator. `participant_decrypt` additionally filters on the acting org's declared domains.
+Several defaults coexist safely because custody is per profile: each profile's custodian is the aggregator that created it on the person's behalf, else the custodian of the person's newest non-retired profile in the same binding, else the default of that binding, never the account's onboarding org, so a person with profiles in two domains has each one under its own domain's aggregator.
 
 ## Tagging is per account
 

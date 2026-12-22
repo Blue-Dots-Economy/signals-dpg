@@ -159,8 +159,8 @@ taking it on trust.
 
 `acting_org_preHandler` today validates that the asserted org exists and is an
 allowed type, and that the caller is a member of *some* org. It never checks
-membership of the **asserted** org. Since `POST /api/v1/admin/participant/decrypt`
-scopes decrypted participant PII by `items.custodian_org_id == acting_org.org_id`,
+membership of the **asserted** org. Since the org reads of participant profiles
+scope decrypted participant PII by `items.custodian_org_id == acting_org.org_id`,
 a caller asserting another aggregator's org id reads that aggregator's
 participants. That has been held together by the trusted-intermediary model; a
 bearer token lets signals verify it instead, because a claim cannot be forged by
@@ -583,21 +583,6 @@ or every entry was `false`/unrecognised).
 | new profile when the account is at its total profile limit | 409 | `PROFILE_LIMIT_REACHED` | body adds `limit_type: "total"`. The `message` ("This account has reached its profile limit. Retire any profile to add another.") carries no numbers (#927). Retired profiles do not count. |
 | a profile that would go live while the account is at its live limit | 200 | — | **additive (#927).** Only on a domain with `profile_limits` in `network.json`. The profile is saved as `draft` and the body gains a top-level `message` ("Live profile limit reached. This profile has been saved as a draft. Pause or retire any live profile to publish it."); it is absent otherwise. Re-sending the profile by `item_id` once a slot is free makes it live. |
 | update by `item_id` when another write retires, pauses or publishes the profile during the save | 409 | `ITEM_CHANGED` | **additive (#927).** The edit is not saved. `message`: "This profile changed while it was being saved. Reload it and try again." Re-read the participant and retry. |
-
-### `POST /api/v1/admin/participant/decrypt` — error matrix (additions)
-
-| Caller shape | HTTP | error | When |
-|---|---|---|---|
-| aggregator whose org declares no `metadata.domains` | 400 | `NO_DOMAINS_CONFIGURED` | **not additive.** Decrypt is now scoped to the acting org's declared domains and fails closed when there are none, matching `GET /aggregator/dashboard` and `/dashboard/export`. Affects only orgs mirrored before `domains` was sent; re-upsert with a non-empty `domains` array. The same requirement is now enforced when an org is nominated as a **default aggregator** (migration 0017), so the two cannot disagree. |
-| aggregator requesting an item outside its declared domains | 200 | — | the id lands in `skipped`, undifferentiated from not-found, so nothing leaks about its existence. |
-
-**Ordering.** In `user_id` mode `profiles` is ordered **newest first** by
-`created_at` (ties broken by `item_id`), the same ordering GET/POST
-`/admin/participant` use — the three share one `ORDER BY` in code, so they
-cannot drift. In `item_ids` mode there is **no ordering at all**: rows come back
-in whatever order Postgres produces, which is neither the requested id order nor
-`created_at`. Correlate by the `item_id` on each row rather than by position;
-every in-repo consumer already does.
 
 ### Migration from `/admin/onboard_participant`
 

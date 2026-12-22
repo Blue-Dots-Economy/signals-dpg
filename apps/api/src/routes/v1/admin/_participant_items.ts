@@ -8,8 +8,7 @@ import { notMinorProfile } from '@/services/minor_profile';
 /** Shared readers for the participant admin routes. */
 
 /**
- * The ordering every participant item list this API returns must use. Exported
- * so `participant_decrypt.ts`, which builds its own select, stays in step.
+ * The ordering every participant item list this API returns must use.
  *
  * Newest first is contractual: a participant accumulates profiles, and callers
  * read the list head-first (the voice bot keeps only the first 4000 characters
