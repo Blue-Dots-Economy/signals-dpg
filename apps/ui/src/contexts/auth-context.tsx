@@ -32,8 +32,8 @@ import { resetActionCursors } from '@/lib/action-pages';
 import { useAuthConfig } from '@/hooks/use-auth-config';
 import { clearPendingChildBirthYear } from '@/lib/pending-child-profile';
 import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
-import { clearSharedSignIn } from '@/lib/who-is-using';
-import { onMinorAccount } from '@/lib/auth-events';
+import { clearSharedSignIn, markSharedSignIn, WHO_IS_USING_PATH, whoIsUsingUrl } from '@/lib/who-is-using';
+import { onIdentityChoiceRequired, onMinorAccount, onMinorSessionsDisabled } from '@/lib/auth-events';
 import { readApiError } from '@/lib/api-error';
 
 interface AuthContextType {
@@ -197,6 +197,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [endLocalSession]);
 
   useEffect(() => onMinorAccount(refuseMinorAccount), [refuseMinorAccount]);
+
+  // #1111: a shared sign-in with no one chosen yet, or a child session while
+  // minor sessions are off. Both go to "Who is using the app?" (which lists
+  // only the account holder when they are off), and back to this page after.
+  // `window.location`: `AuthProvider` sits outside the router (`app.tsx`).
+  useEffect(() => {
+    const toChooser = (reason?: 'minor_sessions_disabled') => {
+      const { pathname, search } = window.location;
+      if (pathname === WHO_IS_USING_PATH) return;
+      markSharedSignIn();
+      window.location.href = whoIsUsingUrl(`${pathname}${search}`, reason);
+    };
+    const offChoice = onIdentityChoiceRequired(() => toChooser());
+    const offDisabled = onMinorSessionsDisabled(() => toChooser('minor_sessions_disabled'));
+    return () => {
+      offChoice();
+      offDisabled();
+    };
+  }, []);
 
   const fetchSession = useCallback(async () => {
     if (isConfigLoading) return;

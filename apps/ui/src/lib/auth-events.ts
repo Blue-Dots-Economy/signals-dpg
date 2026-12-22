@@ -60,3 +60,33 @@ export function onMinorAccount(handler: Handler): () => void {
 export function emitMinorAccount(): void {
   for (const handler of minorHandlers) handler();
 }
+
+const identityChoiceHandlers = new Set<Handler>();
+
+/** Subscribes to "choose who is using the app first" (409, #1111). */
+export function onIdentityChoiceRequired(handler: Handler): () => void {
+  identityChoiceHandlers.add(handler);
+  return () => {
+    identityChoiceHandlers.delete(handler);
+  };
+}
+
+/** Announces a 409 `IDENTITY_CHOICE_REQUIRED`. Handlers must be idempotent. */
+export function emitIdentityChoiceRequired(): void {
+  for (const handler of identityChoiceHandlers) handler();
+}
+
+const minorSessionsDisabledHandlers = new Set<Handler>();
+
+/** Subscribes to a child session refused because minor sessions are off. */
+export function onMinorSessionsDisabled(handler: Handler): () => void {
+  minorSessionsDisabledHandlers.add(handler);
+  return () => {
+    minorSessionsDisabledHandlers.delete(handler);
+  };
+}
+
+/** Announces a 403 `MINOR_SESSIONS_DISABLED`. Handlers must be idempotent. */
+export function emitMinorSessionsDisabled(): void {
+  for (const handler of minorSessionsDisabledHandlers) handler();
+}

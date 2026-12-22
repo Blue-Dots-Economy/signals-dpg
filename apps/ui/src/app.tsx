@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { RequireAuth } from '@/components/auth/require-auth';
 import { WrongPortalToast } from '@/components/auth/wrong-portal-toast';
+import { GuardianCodeHost } from '@/components/auth/guardian-code-host';
 import { AuthProvider } from '@/contexts/auth-context';
 import { NetworkThemeProvider } from '@/theme/theme-provider';
 import { ThemeModeProvider } from '@/theme/mode-provider';
@@ -35,6 +36,8 @@ export function App() {
               redirect. Mounted outside <Routes> so it does not depend on the
               post-logout landing route. */}
           <WrongPortalToast />
+          {/* Collects the guardian's code for a child's own session (#1111). */}
+          <GuardianCodeHost />
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/profile/new" element={<RequireAuth><ProfileFormPage /></RequireAuth>} />

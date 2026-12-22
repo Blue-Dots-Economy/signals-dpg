@@ -32,6 +32,14 @@ describe('createQueryClient', () => {
     }
   });
 
+  it('never retries a guardian-code challenge, which would send another code (#1111)', () => {
+    const retry = createQueryClient().getDefaultOptions().queries?.retry as (
+      n: number,
+      e: unknown,
+    ) => boolean;
+    expect(retry(0, { response: { status: 428 } })).toBe(false);
+  });
+
   it('still retries a 401-less failure and a bare error', () => {
     const retry = createQueryClient().getDefaultOptions().queries?.retry as (
       n: number,

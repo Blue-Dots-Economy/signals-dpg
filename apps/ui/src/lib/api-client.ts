@@ -1,7 +1,70 @@
-import axios from 'axios';
+import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 
 import { apiConfig } from './api-config';
-import { emitMinorAccount, emitSessionExpired } from './auth-events';
+import {
+  emitIdentityChoiceRequired,
+  emitMinorAccount,
+  emitMinorSessionsDisabled,
+  emitSessionExpired,
+} from './auth-events';
+import { askGuardianCode } from './guardian-code-prompt';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Already sent once with a guardian code: a second challenge is not asked again. */
+    guardianCodeRetry?: boolean;
+  }
+}
+
+interface FailureBody {
+  code?: unknown;
+  error?: unknown;
+  sent_to?: unknown;
+}
+
+interface FailedRequest {
+  config?: InternalAxiosRequestConfig;
+  response?: { status?: number; data?: FailureBody };
+}
+
+/**
+ * The machine code: a code-shaped `error`, else the problem body's `code`
+ * upper-cased (`resolve_session.ts` sends `{ code, error: 'Unauthorized' }`,
+ * a problem body sends `code` in snake_case).
+ */
+function failureCode(data: FailureBody | undefined): string | undefined {
+  if (typeof data?.error === 'string' && /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(data.error)) return data.error;
+  return typeof data?.code === 'string' ? data.code.toUpperCase() : undefined;
+}
+
+/**
+ * A child session's write or reveal (#1111): ask for the guardian's code, then
+ * send the IDENTICAL request again with it. The code is bound to the method,
+ * route, query and body, so nothing is rebuilt: `config.data` is already the
+ * serialised body and goes out byte for byte. Resolves with the retried
+ * response, or null when there is nothing to ask (no dialog mounted).
+ */
+async function retryWithGuardianCode(
+  client: AxiosInstance,
+  config: InternalAxiosRequestConfig,
+  sentTo: string | undefined,
+): Promise<{ response: unknown } | null> {
+  let response: unknown;
+  const asked = askGuardianCode({
+    sentTo,
+    reveal: (config.method ?? 'get').toLowerCase() === 'get',
+    send: async (otp) => {
+      response = await client.request({
+        ...config,
+        headers: { ...config.headers, 'x-guardian-otp': otp },
+        guardianCodeRetry: true,
+      });
+    },
+  });
+  if (!asked) return null;
+  await asked;
+  return { response };
+}
 import { currentBffSession, getCsrfToken } from './bff-session';
 
 /**
@@ -80,12 +143,14 @@ export function createApiClient() {
     (response) => response,
     (error: unknown) => {
       // Optional chaining: throwing here on a malformed rejection would hide the real failure.
-      const res = (error as { response?: { status?: number; data?: { code?: string } } } | undefined)
-        ?.response;
-      const code = res?.data?.code;
+      const failed = error as FailedRequest | undefined;
+      const res = failed?.response;
+      const code = failureCode(res?.data);
       const sessionIsGone =
         code === 'TOKEN_EXPIRED' ||
         code === 'NO_ACTIVE_SESSION' ||
+        // The person this session was bound to is no longer on the sign-in (#1111).
+        code === 'SESSION_IDENTITY_GONE' ||
         (code === 'UNAUTHORIZED' && getCsrfToken() !== null);
       if (res?.status === 401 && sessionIsGone) {
         emitSessionExpired();
@@ -94,6 +159,23 @@ export function createApiClient() {
       // refuses it on every request, so the app shows why instead of an error.
       if (res?.status === 403 && code === 'MINOR_ACCOUNT') {
         emitMinorAccount();
+      }
+      // Several people share this sign-in and none is chosen yet (#1111).
+      if (res?.status === 409 && code === 'IDENTITY_CHOICE_REQUIRED') {
+        emitIdentityChoiceRequired();
+      }
+      // A child session while minor sessions are turned off. Only for a signed-in
+      // browser: the public minor sign-up shows the same code on its own form.
+      if (res?.status === 403 && code === 'MINOR_SESSIONS_DISABLED' && getCsrfToken() !== null) {
+        emitMinorSessionsDisabled();
+      }
+      const config = failed?.config;
+      if (res?.status === 428 && code === 'GUARDIAN_OTP_REQUIRED' && config && !config.guardianCodeRetry) {
+        const sentTo = typeof res.data?.sent_to === 'string' ? res.data.sent_to : undefined;
+        return retryWithGuardianCode(client, config, sentTo).then(
+          (retried) => (retried ? retried.response : Promise.reject(error)),
+          () => Promise.reject(error),
+        );
       }
       logFailure(error);
       return Promise.reject(error);
