@@ -1,6 +1,7 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
 import z, { type ProblemError } from '@dpg/schemas';
-import { assertCustody, resolveCaller, type Caller } from '@/services/authz/caller';
+import { assertCustody, resolveCaller, type Caller, type CustodyCheck } from '@/services/authz/caller';
+import { checkOrgReach } from '@/services/authz/org_reach';
 import { readItemById, type ItemReadRow } from '@/services/items/item_list_query';
 import { serialiseItem } from '@/services/items/read_items';
 import { isMinorProfile } from '@/services/minor_profile';
@@ -16,7 +17,7 @@ export const IfMatchHeaders = z.looseObject({
   'if-match': z
     .string()
     .optional()
-    .meta({ description: 'The ETag from the last read of this item. Required.' }),
+    .meta({ description: 'One strong ETag from the last read of this item, or `*`. Required. A list of ETags is answered 412.' }),
 });
 
 const IF_MATCH_REQUIRED: Refusal = {
@@ -69,16 +70,18 @@ export type WritableItem = { caller: Caller; row: ItemReadRow };
  * Resolves the caller and the item they may write, or sends the refusal and
  * returns null. The owner reaches their own items (an `admin` user role any
  * item, until #1021 removes it, where `adminBypass` is set). An org reaches the
- * items in its custody, never a minor's profile, as on the reads; only a
- * `network_service` org on its own service token passes for a minor where
- * `networkServiceMinors` is set (today's lifecycle bypass). A miss is 404, so
- * the item's existence is not disclosed.
+ * items in its custody, never a minor's profile, as on the reads. A
+ * `network_service` org on its own service token reaches every item, minors
+ * included, only where `networkServiceBypass` is set (today's lifecycle
+ * bypass); elsewhere it is held to custody or the items its service account
+ * created, as `/item/update` and `DELETE /item/:id` hold it today. A miss is
+ * 404, so the item's existence is not disclosed.
  */
 export async function writableItem(
   request: FastifyRequest,
   reply: FastifyReply,
   itemId: string,
-  options: { adminBypass?: boolean; networkServiceMinors?: boolean } = {},
+  options: { adminBypass?: boolean; networkServiceBypass?: boolean } = {},
 ): Promise<WritableItem | null> {
   const caller = resolveCaller(request);
   if (caller.kind === 'none') {
@@ -96,18 +99,36 @@ export async function writableItem(
   }
   if (caller.kind === 'owner' && options.adminBypass && request.user?.role === 'admin') return { caller, row };
 
-  const custody = await assertCustody(caller, row, request.log);
+  const networkService = caller.kind === 'org' && caller.org_type === 'network_service' && caller.via === 'service';
+  const custody =
+    networkService && !options.networkServiceBypass
+      ? await serviceAccountCustody(caller, row, request.user?.id, request.log)
+      : await assertCustody(caller, row, request.log);
   if (custody === 'unavailable') {
     await sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
     return null;
   }
-  const networkService = caller.kind === 'org' && caller.org_type === 'network_service' && caller.via === 'service';
-  const minorRefused = caller.kind === 'org' && isMinorProfile(row) && !(options.networkServiceMinors && networkService);
+  const minorRefused = caller.kind === 'org' && isMinorProfile(row) && !(options.networkServiceBypass && networkService);
   if (custody === 'not_found' || minorRefused) {
     await sendRefusal(request, reply, ITEM_NOT_FOUND);
     return null;
   }
   return { caller, row };
+}
+
+/** A network_service org's custody without its network-wide scope. */
+async function serviceAccountCustody(
+  caller: Caller,
+  row: ItemReadRow,
+  serviceAccountId: string | undefined,
+  log: FastifyBaseLogger,
+): Promise<CustodyCheck> {
+  if (caller.kind !== 'org') return 'not_found';
+  if (serviceAccountId !== undefined && row.created_by === serviceAccountId) return 'ok';
+  if (row.custodian_org_id === null) return 'not_found';
+  const reach = await checkOrgReach({ callerOrgId: caller.org_id, custodianOrgId: row.custodian_org_id }, log);
+  if (reach.kind === 'reach') return 'ok';
+  return reach.kind === 'no_reach' ? 'not_found' : 'unavailable';
 }
 
 /**

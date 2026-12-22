@@ -8,11 +8,12 @@ import z, {
   ProblemResponse,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
-import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
+import { findStoredResponse, saveResponse, sendStored, type IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { LIVE_LIMIT_UNPAUSE_MESSAGE, WARD_LIMIT_MESSAGE } from '@/services/item_service';
-import { readItemById } from '@/services/items/item_list_query';
+import { eq } from 'drizzle-orm';
+import { items } from '@dpg/database';
 import { serialiseItem } from '@/services/items/read_items';
 import {
   changeItemLifecycle,
@@ -76,34 +77,44 @@ export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
     handler: withIdempotencyKey<LifecycleRequest>(
       (request) => `items.lifecycle:${request.params.item_id}`,
       (request, reply, scope) => lifecycleHandler(request, reply, scope),
-      {
-        refusal: (request, reply) => (status, error, message) =>
-          sendProblem(request, reply, status, error, message),
-      },
+      { refusal: refuse },
     ),
   });
 };
 
 async function lifecycleHandler(request: LifecycleRequest, reply: FastifyReply, scope: IdempotencyScope | null) {
-  const target = await writableItem(request, reply, request.params.item_id, { networkServiceMinors: true });
+  const target = await writableItem(request, reply, request.params.item_id, { networkServiceBypass: true });
   if (!target) return reply;
 
+  let body: ReturnType<typeof serialiseItem> | undefined;
   const result = await changeItemLifecycle({
     item_id: target.row.item_id,
     action: request.body.action,
     actor: requestActor(request),
     // Access was decided above.
     mayChange: () => true,
+    // Stored in the change's transaction: a retry after commit replays this
+    // 200, and a failed save undoes the change instead of answering 500 for it.
+    onChanged: async (tx, change) => {
+      const [row] = await tx.select().from(items).where(eq(items.item_id, change.item_id)).limit(1);
+      if (!row) throw new Error('changed item not found in its own transaction');
+      body = serialiseItem(row);
+      await saveResponse(tx, scope, 200, body);
+    },
     log: request.log,
   });
-  if (!('lifecycle_status' in result)) return sendRefusal(request, reply, lifecycleRefusal(result));
-
-  const row = await readItemById(target.row.item_id);
-  if (!row) return sendRefusal(request, reply, ITEM_NOT_FOUND);
-  const body = serialiseItem(row);
-  await saveResponse(db, scope, 200, body);
-  return reply.code(200).header('etag', etagFor(row.version)).send(body);
+  if (!('lifecycle_status' in result) || body === undefined) {
+    // A retry that raced the first request loses on the item, not on the key:
+    // answer it with the first one's stored 200 once that has committed.
+    const replayed = scope ? sendStored(reply, await findStoredResponse(db, scope), refuse(request, reply)) : undefined;
+    if (replayed) return replayed;
+    return sendRefusal(request, reply, 'lifecycle_status' in result ? ITEM_NOT_FOUND : lifecycleRefusal(result));
+  }
+  return reply.code(200).header('etag', etagFor(body.version)).send(body);
 }
+
+const refuse = (request: FastifyRequest, reply: FastifyReply) => (status: number, error: string, message: string) =>
+  sendProblem(request, reply, status, error, message);
 
 function lifecycleRefusal(result: LifecycleRefusal): Refusal {
   if ('liveLimitReached' in result) {

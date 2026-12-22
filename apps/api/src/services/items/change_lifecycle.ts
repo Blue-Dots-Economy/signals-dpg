@@ -144,16 +144,19 @@ export interface LifecycleChange {
  * `POST /items/{item_id}/lifecycle`. `mayChange` decides on the owner id read
  * inside the transaction. After commit it invalidates the fetch caches,
  * publishes the item event and sends the notices, so a route only maps the
- * outcome to a response.
+ * outcome to a response. `onChanged` runs inside the transaction after a
+ * change is written (an idempotent response is stored there), so its failure
+ * rolls the change back.
  */
 export async function changeItemLifecycle(input: {
   item_id: string;
   action: LifecycleAction;
   actor: string;
   mayChange: (createdBy: string) => boolean;
+  onChanged?: (tx: DbOrTx, change: LifecycleChange) => Promise<void>;
   log: FastifyBaseLogger;
 }): Promise<LifecycleRefusal | LifecycleChange> {
-  const { item_id, action, actor, mayChange, log } = input;
+  const { item_id, action, actor, mayChange, onChanged, log } = input;
 
   // The item owner, the pause/retire email recipient (a network_service caller
   // can transition another user's item). Kept off `result` so it never reaches
@@ -265,16 +268,18 @@ export async function changeItemLifecycle(input: {
       await invalidateActiveVerification(tx, item_id, 'retired', actor);
       await removeProfileContacts(tx, item_id);
 
-      return {
+      const retired: LifecycleChange = {
         item_id,
         item_network: existing.item_network,
         item_domain: existing.item_domain,
         item_type: existing.item_type,
         previous_status: current,
         lifecycle_status: next_status,
-        retired: true as const,
+        retired: true,
         counterparties: cancelledCounterparties,
       };
+      await onChanged?.(tx, retired);
+      return retired;
     }
 
     const next =
@@ -287,16 +292,18 @@ export async function changeItemLifecycle(input: {
     const conflict = await writePauseTransition(tx, item_id, from, next_status, actor);
     if (conflict) return { invalidAction: conflict } as const;
 
-    return {
+    const changed: LifecycleChange = {
       item_id,
       item_network: existing.item_network,
       item_domain: existing.item_domain,
       item_type: existing.item_type,
       previous_status: current,
       lifecycle_status: next_status,
-      retired: false as const,
-      counterparties: [] as RetireCancelledCounterparty[],
+      retired: false,
+      counterparties: [],
     };
+    await onChanged?.(tx, changed);
+    return changed;
   });
 
   if (!('lifecycle_status' in result)) return result;

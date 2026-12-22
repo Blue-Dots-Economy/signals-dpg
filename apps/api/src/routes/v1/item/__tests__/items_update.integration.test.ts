@@ -472,6 +472,33 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     });
   });
 
+  // The network-wide scope of a network_service token is for reads and the
+  // lifecycle bypass only; edits and deletes stay where they were.
+  describe('network_service service token on PATCH and DELETE', () => {
+    const asNetworkService = async (): Promise<Caller> => ({
+      authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+      'x-acting-org-id': serviceOrg,
+    });
+
+    it('cannot patch another account’s profile: 404', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const version = (await readRow(itemId))?.version;
+      const res = await patchItem(await asNetworkService(), itemId, { item_state: itemState }, { 'if-match': '*' });
+      expect(res.statusCode, res.body).toBe(404);
+      expect((await readRow(itemId))?.version).toBe(version);
+    });
+
+    it('cannot delete another account’s draft: 404', async () => {
+      const accountId = await accountVia(await asCoordinator(aggA));
+      const itemId = await createAsOrg(aggA, accountId);
+      expect((await readRow(itemId))?.lifecycle_status).toBe('draft');
+      const res = await deleteItem(await asNetworkService(), itemId, { 'if-match': '*' });
+      expect(res.statusCode, res.body).toBe(404);
+      expect(await readRow(itemId)).toBeDefined();
+    });
+  });
+
   describe('DELETE /items/{item_id} (I5)', () => {
     it('owner deletes their own draft: 204, row gone', async () => {
       const ownerId = await seededParticipant();
@@ -603,6 +630,19 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect(retry.headers['idempotent-replayed']).toBe('true');
       expect(retry.headers.etag).toBe(first.headers.etag);
       expect((await readRow(itemId))?.version).toBe(version);
+    });
+
+    it('a retry sent while the first is still running converges on the first 200', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const owner = await ownerSession(ownerId);
+      const key = { 'idempotency-key': `lc-${randomUUID()}` };
+      const [a, b] = await Promise.all([
+        changeLifecycle(owner, itemId, 'pause', key),
+        changeLifecycle(owner, itemId, 'pause', key),
+      ]);
+      expect([a.statusCode, b.statusCode], `${a.body} ${b.body}`).toEqual([200, 200]);
+      expect(a.json()).toEqual(b.json());
     });
 
     it('the same key on another item is not a replay of the first', async () => {
