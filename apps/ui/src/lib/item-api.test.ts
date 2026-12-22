@@ -126,6 +126,29 @@ describe('fetchAllItems', () => {
     expect(all.map((i) => i.item_id)).toEqual(['a']);
     expect(get).toHaveBeenCalledTimes(1);
   });
+
+  it('stops when the server hands back a cursor it already gave', async () => {
+    const { api, get } = await loadItemApi();
+    get
+      .mockResolvedValueOnce({ data: { data: [item('a')], next_cursor: 'c1' } })
+      .mockResolvedValueOnce({ data: { data: [item('b')], next_cursor: 'c2' } })
+      .mockResolvedValue({ data: { data: [item('b')], next_cursor: 'c1' } });
+
+    const all = await api.fetchAllItems({ item_network: 'blue_dot' });
+
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(all.map((i) => i.item_id)).toEqual(['a', 'b', 'b']);
+  });
+
+  it('stops after a fixed number of pages even if every cursor is new', async () => {
+    const { api, get } = await loadItemApi();
+    let n = 0;
+    get.mockImplementation(async () => ({ data: { data: [item(`i${n}`)], next_cursor: `c${++n}` } }));
+
+    await api.fetchAllItems({ item_network: 'blue_dot' });
+
+    expect(get).toHaveBeenCalledTimes(api.FETCH_ALL_MAX_PAGES);
+  });
 });
 
 describe('getItem', () => {

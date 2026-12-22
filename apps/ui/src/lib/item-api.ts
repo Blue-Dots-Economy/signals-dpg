@@ -160,19 +160,29 @@ export async function fetchItems(query: ListItemsQuery, signal?: AbortSignal): P
 // The list's maximum page size: 300 profiles (the provider total limit) is 3 requests.
 const FETCH_PAGE_SIZE = 100;
 
-/** Every item matching `query`, following `next_cursor` until the last page. */
+/** Pages `fetchAllItems` reads at most: 5,000 items, far above any owner's profile limit. */
+export const FETCH_ALL_MAX_PAGES = 50;
+
+/**
+ * Every item matching `query`, following `next_cursor` until the last page.
+ * A cursor seen before, or the page cap, also ends it, so a server that keeps
+ * handing back a cursor cannot loop the caller forever.
+ */
 export async function fetchAllItems(
   query: Omit<ListItemsQuery, 'limit' | 'cursor'>,
   signal?: AbortSignal,
 ): Promise<Item[]> {
   const all: Item[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
-  for (;;) {
+  for (let page = 0; page < FETCH_ALL_MAX_PAGES; page++) {
     const res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal);
     all.push(...res.data);
-    if (!res.next_cursor || res.data.length === 0) return all;
+    if (!res.next_cursor || res.data.length === 0 || seen.has(res.next_cursor)) return all;
+    seen.add(res.next_cursor);
     cursor = res.next_cursor;
   }
+  return all;
 }
 
 function isNotFound(err: unknown): boolean {
