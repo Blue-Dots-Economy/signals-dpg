@@ -108,6 +108,8 @@ export const authConfig = {
   service_narrowed_client_ids: parseKeycloakAcceptedClientIds(auth.SERVICE_NARROWED_CLIENT_IDS),
   /** Per-org requests per minute for a narrowed service client. */
   qr_rate_limit_per_minute: auth.QR_RATE_LIMIT_PER_MINUTE,
+  /** Service principals treated as voice bots; empty means none. */
+  voice_client_ids: parseKeycloakAcceptedClientIds(auth.VOICE_CLIENT_IDS),
 };
 
 /**

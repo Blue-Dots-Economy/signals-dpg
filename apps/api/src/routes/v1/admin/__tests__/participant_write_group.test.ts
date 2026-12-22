@@ -73,6 +73,7 @@ vi.mock('@/config', () => ({
     schema_registry_url: '',
   },
   authConfig: {
+    voice_client_ids: [],
     secret: 'test-secret',
     middleware_enabled: false,
     url: 'http://source.local/api/auth',
@@ -216,6 +217,7 @@ vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
   withdrawnConsentRefusal: async () => null,
 }));
+vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => null }));
 vi.mock('@/services/participant_consent', () => ({
   recordParticipantConsent: vi.fn(async (..._a: unknown[]) => {
     if (state.consentFail) throw state.consentFail;

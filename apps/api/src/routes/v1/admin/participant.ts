@@ -30,6 +30,8 @@ import {
 } from '@/services/participant_consent';
 import { getNetworkConfigById } from '@/network_configs';
 import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
+import { resolveServicePrincipal } from '@/utils/service_principal';
+import { authConfig } from '@/config';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { isMinorProfile } from '@/services/minor_profile';
 import { updateAccount, type AccountRow } from '@/services/accounts/account_store';
@@ -271,6 +273,13 @@ async function ensurePartitionOrFail(
 }
 
 /** The 200 shape every existing-user branch returns. */
+/** The verified service principal is a voice bot (`VOICE_CLIENT_IDS`). */
+async function isVoiceCaller(request: FastifyRequest): Promise<boolean> {
+  if (authConfig.voice_client_ids.length === 0) return false;
+  const principal = await resolveServicePrincipal(request);
+  return principal !== null && authConfig.voice_client_ids.includes(principal);
+}
+
 async function existingUserOk(
   ctx: ParticipantCtx,
   user_id: string,
@@ -836,9 +845,10 @@ export const participant_handler = async (
   if (gateFailure) return failureReply(reply, gateFailure);
 
   // Spec §2g: after the holder withdrew platform terms or privacy, an org's own
-  // write is refused until the holder gives it again. A voice call is the
-  // holder speaking on their own number, so it may give it again.
-  if (existing && body.channel !== 'voice') {
+  // write is refused until the holder gives it again. A voice bot's call is the
+  // holder speaking on their own number, so it may give it again; that is
+  // decided by the verified caller (`VOICE_CLIENT_IDS`), never by the body.
+  if (existing && !(await isVoiceCaller(request))) {
     const withdrawn = await withdrawnConsentRefusal(existing.id, body.network ?? 'blue_dot');
     if (withdrawn) return failureReply(reply, withdrawn);
   }

@@ -28,7 +28,10 @@ const mockAuthConfig = vi.hoisted(() => ({
   create_test_otp: false,
   keycloak_enabled: true,
   phone_countries: ['IN'],
+  voice_client_ids: ['voice-bot'],
 }));
+const servicePrincipal = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => servicePrincipal.value }));
 
 // --- mock @/config so loadEnv() never runs ---
 vi.mock('@/config', () => ({
@@ -517,6 +520,7 @@ const VALID_UUID_B = '22222222-2222-4222-8222-222222222222';
 
 /** Shared by both top-level describes; they must reset identically. */
 const resetDbState = () => {
+  servicePrincipal.value = null;
   consentGate.withdrawn = false;
   consentGate.calls = [];
     dbState.existingUserRows = [];
@@ -853,7 +857,7 @@ describe('POST /admin/participant', () => {
     expect(dbState.inserts).toHaveLength(0);
   });
 
-  it('after the holder withdrew terms or privacy, an org write is 422 CONSENT_REQUIRED and writes nothing; voice may give it again (#1061)', async () => {
+  it('after the holder withdrew terms or privacy, an org write is 422 CONSENT_REQUIRED and writes nothing; only the verified voice caller may give it again (#1061)', async () => {
     const user_id = 'usr_own_withdrawn';
     dbState.existingUserRows = [{ id: user_id, email: VALID_EMAIL, phoneNumber: null, onboardedByOrgId: 'org_agg_1' }];
     dbState.itemsByUser.set(user_id, []);
@@ -872,6 +876,17 @@ describe('POST /admin/participant', () => {
     expect(consentGate.calls[0]).toEqual([user_id, 'blue_dot']);
     expect(recordParticipantConsent).not.toHaveBeenCalled();
 
+    // channel 'voice' in the body is not the voice bot: the gate still applies.
+    const claimed = await app.inject({
+      method: 'POST',
+      url: '/participant',
+      payload: baseBody({ item_state: undefined, compliance, channel: 'voice' }),
+    });
+    expect(claimed.statusCode, claimed.body).toBe(422);
+    expect(claimed.json().error).toBe('CONSENT_REQUIRED');
+
+    // The verified voice principal is the holder on their own number.
+    servicePrincipal.value = 'voice-bot';
     const calls = consentGate.calls.length;
     vi.mocked(recordParticipantConsent).mockResolvedValueOnce({ recorded: 2, promoted: false, blockedByLiveLimit: false });
     const voice = await app.inject({
