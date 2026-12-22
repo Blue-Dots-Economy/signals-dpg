@@ -408,9 +408,13 @@ export interface ProfileCreateInput<B> {
    * How a `consent` block is recorded. `self` is the owner's own acceptance,
    * written beside the item. `participant` records it through the
    * `/admin/participant` ledger path (terms and privacy first, then the
-   * promotion), for an org acting for the person.
+   * promotion), for an org acting for the person. `none` records nothing,
+   * whatever the body sends: the profile stays draft until the person accepts.
    */
-  consent: { kind: 'self' } | { kind: 'participant'; channel: RecordParticipantConsentArgs['channel'] };
+  consent:
+    | { kind: 'self' }
+    | { kind: 'participant'; channel: RecordParticipantConsentArgs['channel'] }
+    | { kind: 'none' };
   idemScope: IdempotencyScope | null;
   /** Runs first inside the create transaction (a refusal throws and rolls back). */
   beforeInsert?: (tx: DbOrTx) => Promise<void>;
@@ -517,6 +521,7 @@ export async function createProfile<B>(
       });
 
       let blockedByConsentPromotion = false;
+      let promotedByConsent = false;
       if (body.consent && input.consent.kind === 'participant') {
         try {
           const recorded = await recordParticipantConsent(tx, {
@@ -524,16 +529,18 @@ export async function createProfile<B>(
             userId: ownerId,
             itemId: c.itemId,
             network: body.item_network,
-            brand: body.consent.brand ?? null,
+            // As `/admin/participant`: the default brand's version.
+            brand: null,
             channel: input.consent.channel,
             acceptedAt: new Date(),
             actor,
           });
           blockedByConsentPromotion = recorded.blockedByLiveLimit;
+          promotedByConsent = recorded.promoted;
         } catch (err) {
           throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
         }
-      } else if (body.consent) {
+      } else if (body.consent && input.consent.kind === 'self') {
         // Version is derived server-side from the loaded consent config, never
         // trusted from the client (the ledger stores only category + version).
         const profileVersion = await resolveConsentVersion({
@@ -563,7 +570,11 @@ export async function createProfile<B>(
         }
       }
 
-      const done = { ...c, blockedByLiveLimit: c.blockedByLiveLimit || blockedByConsentPromotion };
+      const done = {
+        ...c,
+        lifecycleStatus: promotedByConsent ? 'live' : c.lifecycleStatus,
+        blockedByLiveLimit: c.blockedByLiveLimit || blockedByConsentPromotion,
+      };
       const built = await input.response(tx, done);
       await saveResponse(tx, input.idemScope, 201, built);
       return { created: done, responseBody: built };

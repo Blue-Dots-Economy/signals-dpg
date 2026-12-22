@@ -82,24 +82,35 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
     .optional(),
 });
 
+/** The channel a consent was captured on, recorded in the consent ledger's metadata. */
+export const ConsentChannel = z.enum(['bulk', 'link', 'voice', 'self']);
+export type ConsentChannel = z.infer<typeof ConsentChannel>;
+
 /**
  * `POST /items` (signals-dpg#1060, I1). `created_by` is not taken (G8): the
  * owner is the signed-in account, and an org caller names the account with
- * `account_id`. `source_id` (the partner's batch id) is taken from org callers
+ * `account_id`. `source_id` (the partner's batch id) and `channel` (where the
+ * consent was captured; a QR form is always `link`) are taken from org callers
  * only. Unknown fields are refused rather than ignored.
  */
 export const CreateItemsBody = CreateItemBodySchema.omit({ created_by: true })
   .extend({
     account_id: z.string().min(1).optional(),
     source_id: z.string().min(1).max(200).optional(),
+    channel: ConsentChannel.optional(),
   })
   .strict();
 export type CreateItemsBody = z.infer<typeof CreateItemsBody>;
 
-/** The created item as `POST /items` answers it: private fields masked, timestamps as ISO strings. */
+/**
+ * The created item as `POST /items` answers it: private fields masked,
+ * timestamps as ISO strings, and `version` (the ETag), so an Idempotency-Key
+ * replay of the stored body can rebuild the header.
+ */
 export const CreatedItemResponse = ItemResponseSchema.extend({
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
+  version: z.number().int(),
 });
 export type CreatedItemResponse = z.infer<typeof CreatedItemResponse>;
 

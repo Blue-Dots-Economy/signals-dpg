@@ -6,7 +6,7 @@ import z, {
   CreateItemsBody,
   ProblemOrLegacyResponse,
   ProblemResponse,
-  ProblemOrLegacyWithErrors,
+  ProblemWithErrors,
   type ProblemError,
 } from '@dpg/schemas';
 import { items } from '@dpg/database';
@@ -22,6 +22,7 @@ import {
   ACCOUNT_NOT_FOUND,
   accountsErrorHandler,
   etagFor,
+  isOnboardingOrg,
   sendRefusal,
   type Refusal,
 } from '@/routes/v1/accounts/_account_access';
@@ -37,7 +38,7 @@ import {
 
 type PostItemsRequest = FastifyRequest<{ Body: CreateItemsBody }>;
 
-const ReplayedItem = z.object({ item_id: z.string() });
+const ReplayedItem = z.object({ item_id: z.string(), version: z.number().int() });
 
 /**
  * POST /api/v1/items (I1, signals-dpg#1060): create a profile.
@@ -65,8 +66,8 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
-        409: ProblemOrLegacyWithErrors,
-        422: ProblemOrLegacyWithErrors,
+        409: ProblemWithErrors,
+        422: ProblemWithErrors,
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
@@ -74,16 +75,25 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
     },
     errorHandler: accountsErrorHandler,
     // A replayed response (Idempotency-Key) carries the stored body only; its
-    // Location is rebuilt from the item id, as on the first response.
+    // Location and ETag are rebuilt from it, as on the first response.
     preSerialization: async (_request, reply, payload) => {
       if (reply.getHeader('idempotent-replayed') === 'true' && reply.statusCode < 300) {
         const replayed = ReplayedItem.safeParse(payload);
-        if (replayed.success) reply.header('location', `${base}/${replayed.data.item_id}`);
+        if (replayed.success) {
+          reply
+            .header('location', `${base}/${replayed.data.item_id}`)
+            .header('etag', etagFor(replayed.data.version));
+        }
       }
       return payload;
     },
-    handler: withIdempotencyKey<PostItemsRequest>('items.create', (request, reply, scope) =>
-      postItemsHandler(request, reply, scope, base),
+    handler: withIdempotencyKey<PostItemsRequest>(
+      'items.create',
+      (request, reply, scope) => postItemsHandler(request, reply, scope, base),
+      {
+        refusal: (request, reply) => (status, error, message) =>
+          sendProblem(request, reply, status, error, message),
+      },
     ),
   });
 };
@@ -108,7 +118,7 @@ async function postItemsHandler(
       message: 'x-acting-org-id header is required',
     });
   }
-  const { account_id, source_id, ...body } = request.body;
+  const { account_id, source_id, channel, ...body } = request.body;
 
   if (!isServedDomainBinding(body.item_network, body.item_domain)) {
     return sendRefusal(request, reply, {
@@ -120,12 +130,11 @@ async function postItemsHandler(
 
   const plan =
     caller.kind === 'owner'
-      ? await ownerPlan(request, caller.account_id, account_id, source_id, body)
-      : await orgPlan(caller, account_id, source_id, body);
+      ? await ownerPlan(request, caller.account_id, { account_id, source_id, channel }, body)
+      : await orgPlan(caller, { account_id, source_id, channel }, body);
   if ('status' in plan) return sendRefusal(request, reply, plan);
 
   const custodian = plan.custodianOrgId;
-  let version = 1;
   const outcome = await createProfile(request, {
     body,
     ...plan,
@@ -142,9 +151,7 @@ async function postItemsHandler(
               custodian_org_id: custodian,
             }),
     response: async (tx, created) => {
-      const row = await readCreated(tx, created);
-      version = row.version;
-      return row.body;
+      return readCreated(tx, created);
     },
   });
 
@@ -152,7 +159,7 @@ async function postItemsHandler(
     return reply
       .code(201)
       .header('location', `${base}/${outcome.created.itemId}`)
-      .header('etag', etagFor(version))
+      .header('etag', etagFor(outcome.body.version))
       .send(outcome.body);
   }
   if (outcome.reason === 'partition_failed') {
@@ -173,17 +180,21 @@ const FIELD_NOT_ALLOWED = (field: string): Refusal => ({
   message: `${field} is sent only by a caller acting for an org`,
 });
 
+/** The body fields that say who the profile is for and where it came from. */
+type Routing = Pick<CreateItemsBody, 'account_id' | 'source_id' | 'channel'>;
+type ProfileBody = Omit<CreateItemsBody, keyof Routing>;
+
 async function ownerPlan(
   request: FastifyRequest,
   self: string,
-  accountId: string | undefined,
-  sourceId: string | undefined,
-  body: Omit<CreateItemsBody, 'account_id' | 'source_id'>,
+  routing: Routing,
+  body: ProfileBody,
 ): Promise<Plan | Refusal> {
   // An owner creates only their own profile; naming anyone else's account is
   // answered as an account they cannot see.
-  if (accountId !== undefined && accountId !== self) return ACCOUNT_NOT_FOUND;
-  if (sourceId !== undefined) return FIELD_NOT_ALLOWED('source_id');
+  if (routing.account_id !== undefined && routing.account_id !== self) return ACCOUNT_NOT_FOUND;
+  if (routing.source_id !== undefined) return FIELD_NOT_ALLOWED('source_id');
+  if (routing.channel !== undefined) return FIELD_NOT_ALLOWED('channel');
 
   const subject = await subjectFieldsError(request, body, false);
   if (subject) return { status: subject.status, error: subject.body.error, message: subject.body.message };
@@ -201,10 +212,10 @@ async function ownerPlan(
 
 async function orgPlan(
   caller: Extract<Caller, { kind: 'org' }>,
-  accountId: string | undefined,
-  sourceId: string | undefined,
-  body: Omit<CreateItemsBody, 'account_id' | 'source_id'>,
+  routing: Routing,
+  body: ProfileBody,
 ): Promise<Plan | Refusal> {
+  const { account_id: accountId, source_id: sourceId } = routing;
   if (accountId === undefined) return ACCOUNT_NOT_FOUND;
   const account = z.uuid().safeParse(accountId).success ? await findAccountById(accountId) : null;
   if (!account || account.accountType !== 'participant') return ACCOUNT_NOT_FOUND;
@@ -219,7 +230,12 @@ async function orgPlan(
     consentUserId: account.id,
     custodianOrgId: caller.org_id,
     ...(sourceId === undefined ? {} : { sourceId }),
-    consent: { kind: 'participant', channel: caller.via === 'narrowed' ? 'link' : 'bulk' },
+    // Consent for the person is recorded only by the org that onboarded the
+    // account, or a network service (as account consent on `/accounts`). Any
+    // other org's profile is created draft, and the person accepts later.
+    consent: isOnboardingOrg(caller, account)
+      ? { kind: 'participant', channel: caller.via === 'narrowed' ? 'link' : (routing.channel ?? 'bulk') }
+      : { kind: 'none' },
   };
 }
 
@@ -239,12 +255,11 @@ async function readCreated(tx: DbOrTx, created: CreatedItem) {
   if (!row) throw new Error('created item not found in its own transaction');
   // `item_state` is stored with private fields already masked, and the
   // response schema drops the private blob and the internal columns.
-  const body = CreatedItemResponse.parse({
+  return CreatedItemResponse.parse({
     ...row,
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
   });
-  return { body, version: row.version };
 }
 
 /**

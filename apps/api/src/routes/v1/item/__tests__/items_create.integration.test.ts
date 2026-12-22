@@ -24,6 +24,13 @@ vi.mock('@/services/auth/participant_identity', () => ({
 
 vi.mock('@/utils/notificationClient', () => ({ getNotificationClient: () => undefined }));
 
+const lifecycleEvents: Array<{ itemId: string; lifecycleStatus: string }> = [];
+vi.mock('@/notifications/notify_item_lifecycle', () => ({
+  dispatchItemLifecycleNotification: async (event: { itemId: string; lifecycleStatus: string }) => {
+    lifecycleEvents.push({ itemId: event.itemId, lifecycleStatus: event.lifecycleStatus });
+  },
+}));
+
 // Per-test domain profile limits, layered over whatever network CI serves.
 let profileLimits: { live: number; total: number } | undefined;
 vi.mock('@/network_configs', async (importOriginal) => {
@@ -238,7 +245,12 @@ const readItem = async (itemId: string) => {
 
 const profileConsentRows = (itemId: string) =>
   db
-    .select({ id: consent_record.id, userId: consent_record.userId })
+    .select({
+      id: consent_record.id,
+      userId: consent_record.userId,
+      brand: consent_record.brand,
+      metadata: consent_record.metadata,
+    })
     .from(consent_record)
     .where(and(eq(consent_record.itemId, itemId), eq(consent_record.consentCategory, 'profile_creation')));
 
@@ -375,6 +387,8 @@ describeIf('POST /items (integration, #1098)', () => {
       expect(second.headers['idempotent-replayed']).toBe('true');
       expect(second.json().item_id).toBe(first.json().item_id);
       expect(second.headers.location).toBe(`/api/v1/items/${first.json().item_id}`);
+      expect(first.headers.etag).toBeDefined();
+      expect(second.headers.etag).toBe(first.headers.etag);
       const owned = await db.select({ id: items.item_id }).from(items).where(eq(items.created_by, ownerId));
       expect(owned).toHaveLength(1);
     });
@@ -385,7 +399,18 @@ describeIf('POST /items (integration, #1098)', () => {
       expect((await postItem(headers, itemBody({ consent }))).statusCode).toBe(201);
       const reused = await postItem(headers, itemBody({ consent, item_type: itemType, item_state: { ...itemState, workExperience: 'other' } }));
       expect(reused.statusCode, reused.body).toBe(422);
-      expect(reused.json().error).toBe('IDEMPOTENCY_KEY_REUSED');
+      expect(reused.headers['content-type']).toMatch(/application\/problem\+json/);
+      expect(reused.json()).toMatchObject({ error: 'IDEMPOTENCY_KEY_REUSED', code: 'idempotency_key_reused' });
+      expect(typeof reused.json().request_id).toBe('string');
+    });
+
+    it('answers a malformed Idempotency-Key with 400 problem+json', async () => {
+      const ownerId = await seededParticipant(30);
+      const headers = { ...(await ownerSession(ownerId)), 'idempotency-key': 'bad key with spaces' };
+      const res = await postItem(headers, itemBody({ consent }));
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.headers['content-type']).toMatch(/application\/problem\+json/);
+      expect(res.json()).toMatchObject({ error: 'INVALID_IDEMPOTENCY_KEY', code: 'invalid_idempotency_key' });
     });
   });
 
@@ -404,6 +429,67 @@ describeIf('POST /items (integration, #1098)', () => {
       expect(row?.source_id).toBe(`batch-${run}`);
       expect(row?.lifecycle_status).toBe('live');
       expect((await profileConsentRows(res.json().item_id)).map((r) => r.userId)).toEqual([accountId]);
+    });
+
+    it('records no consent when the caller org did not onboard the account: 201 draft', async () => {
+      const accountId = await accountVia(await asNarrowed());
+      const res = await postItem(await asService(aggA), itemBody({ account_id: accountId, consent }));
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().lifecycle_status).toBe('draft');
+      expect(await profileConsentRows(res.json().item_id)).toHaveLength(0);
+    });
+
+    it('lets a network service record consent for an account another org onboarded', async () => {
+      const accountId = await accountVia(await asNarrowed());
+      const res = await postItem(await asService(serviceOrg), itemBody({ account_id: accountId, consent }));
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().lifecycle_status).toBe('live');
+      expect((await profileConsentRows(res.json().item_id)).map((r) => r.userId)).toEqual([accountId]);
+    });
+
+    it('records the channel the org caller names, and null brand', async () => {
+      const accountId = await accountVia(await asService(aggA));
+      const res = await postItem(
+        await asService(aggA),
+        itemBody({ account_id: accountId, channel: 'voice', consent: { ...consent, brand: `brand-${run}` } }),
+      );
+      expect(res.statusCode, res.body).toBe(201);
+      const [row] = await profileConsentRows(res.json().item_id);
+      expect(row?.metadata).toMatchObject({ channel: 'voice' });
+      expect(row?.brand).toBeNull();
+    });
+
+    it('records bulk when an org caller names no channel', async () => {
+      const accountId = await accountVia(await asService(aggA));
+      const res = await postItem(await asService(aggA), itemBody({ account_id: accountId, consent }));
+      expect(res.statusCode, res.body).toBe(201);
+      const [row] = await profileConsentRows(res.json().item_id);
+      expect(row?.metadata).toMatchObject({ channel: 'bulk' });
+    });
+
+    it('always records link for the QR client, whatever channel it names', async () => {
+      const accountId = await accountVia(await asNarrowed());
+      const res = await postItem(await asNarrowed(), itemBody({ account_id: accountId, channel: 'voice', consent }));
+      expect(res.statusCode, res.body).toBe(201);
+      const [row] = await profileConsentRows(res.json().item_id);
+      expect(row?.metadata).toMatchObject({ channel: 'link' });
+    });
+
+    it('refuses channel from an owner with 400', async () => {
+      const ownerId = await seededParticipant(30);
+      const res = await postItem(await ownerSession(ownerId), itemBody({ consent, channel: 'voice' }));
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.json().error).toBe('FIELD_NOT_ALLOWED');
+    });
+
+    it('notifies with the status after the consent write (live, not draft)', async () => {
+      const accountId = await accountVia(await asService(serviceOrg));
+      const res = await postItem(await asService(serviceOrg), itemBody({ account_id: accountId, consent }));
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().lifecycle_status).toBe('live');
+      await vi.waitFor(() =>
+        expect(lifecycleEvents).toContainEqual({ itemId: res.json().item_id, lifecycleStatus: 'live' }),
+      );
     });
 
     it('refuses a coordinator without profiles.onboard with 403', async () => {
