@@ -94,6 +94,12 @@ export function encodeCursor(row: ItemReadRow, sort: ListSort): string {
   return Buffer.from(JSON.stringify(c)).toString('base64url');
 }
 
+/** Whether a cursor time names a real instant: it survives a round trip at millisecond precision. */
+function isRealInstant(t: string): boolean {
+  const d = new Date(t);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 23) === t.slice(0, 23);
+}
+
 /** The cursor's keyset condition, or null when the cursor is not one this route issued for `sort`. */
 export function cursorCondition(cursor: string, sort: ListSort): SQL | null {
   let parsed: unknown;
@@ -103,7 +109,7 @@ export function cursorCondition(cursor: string, sort: ListSort): SQL | null {
     return null;
   }
   const c = Cursor.safeParse(parsed);
-  if (!c.success || c.data.s !== sort || Number.isNaN(Date.parse(c.data.t))) return null;
+  if (!c.success || c.data.s !== sort || !isRealInstant(c.data.t)) return null;
   return sort === '-created_at'
     ? sql`(${items.created_at}, ${items.item_id}) < (${c.data.t}::timestamptz, ${c.data.i}::uuid)`
     : sql`(${items.created_at}, ${items.item_id}) > (${c.data.t}::timestamptz, ${c.data.i}::uuid)`;

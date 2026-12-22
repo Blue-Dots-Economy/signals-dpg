@@ -85,9 +85,20 @@ describe('checkOrgReach', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('reads an org unknown to the tree (missing result) as unavailable', async () => {
-    respond(200, {});
+  it('reads a custodian a loaded tree does not list as unavailable: org not in tree', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes(INPUT.custodianOrgId)
+        ? new Response(JSON.stringify({}), { status: 200 })
+        : new Response(JSON.stringify({ result: { parent: null, type: 'aggregator', ancestors: [] } }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
     expect(await checkOrgReach(INPUT, log)).toEqual({ kind: 'unavailable', reason: 'org not in tree' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads a tree that lists neither org as unavailable: tree not loaded', async () => {
+    respond(200, {});
+    expect(await checkOrgReach(INPUT, log)).toEqual({ kind: 'unavailable', reason: 'org tree not loaded' });
   });
 
   it('reads a malformed node as unavailable', async () => {

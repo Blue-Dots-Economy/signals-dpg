@@ -50,6 +50,8 @@ const deniedCapabilities = new Set<string>();
 const orgTree = new Map<string, { parent: string | null; type: string; ancestors: string[] }>();
 // When set, every org-tree read fails as an OPA outage would.
 let treeDown = false;
+// When set, OPA answers but has no org tree loaded: every node read is empty.
+let treeEmpty = false;
 const opaServer: Server = createServer((req, res) => {
   if (req.method === 'GET' && req.url?.startsWith('/v1/data/org_tree/') && treeDown) {
     res.writeHead(500);
@@ -57,7 +59,7 @@ const opaServer: Server = createServer((req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url?.startsWith('/v1/data/org_tree/')) {
-    const node = orgTree.get(decodeURIComponent(req.url.slice('/v1/data/org_tree/'.length)));
+    const node = treeEmpty ? undefined : orgTree.get(decodeURIComponent(req.url.slice('/v1/data/org_tree/'.length)));
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(node ? { result: node } : {}));
     return;
@@ -273,6 +275,7 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
   beforeEach(() => {
     deniedCapabilities.clear();
     treeDown = false;
+    treeEmpty = false;
     vi.restoreAllMocks();
   });
 
@@ -534,6 +537,8 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
         { t: '2026-12-22T10:00:00+05:30', i: randomUUID(), s: '-created_at' },
         { t: 'Tue, 22 Dec 2026 10:00:00 GMT', i: randomUUID(), s: '-created_at' },
         { t: '2026-12-22T10:00:00.000000Z', i: 'not-a-uuid', s: '-created_at' },
+        { t: '2020-13-45T99:00:00.000000Z', i: randomUUID(), s: '-created_at' },
+        { t: '2026-02-30T10:00:00.000000Z', i: randomUUID(), s: '-created_at' },
       ]) {
         const res = await listItems(headers, `?cursor=${encode(c)}`);
         expect(res.statusCode, res.body).toBe(400);
@@ -575,6 +580,15 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       treeDown = true;
       const res = await listItems(await asCoordinator(aggB), `?account_id=${accountId}`);
       expect(res.statusCode, res.body).toBe(503);
+    });
+
+    it('an org list is 503 when OPA has no org tree loaded at all', async () => {
+      const accountId = await accountVia(await asCoordinator(aggA));
+      await createAsOrg(aggA, accountId);
+      treeEmpty = true;
+      const res = await listItems(await asCoordinator(aggB), `?account_id=${accountId}`);
+      expect(res.statusCode, res.body).toBe(503);
+      expect(res.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
     });
 
     it('an item held by an org missing from the tree is out of reach, not an outage', async () => {
