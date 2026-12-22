@@ -461,7 +461,7 @@ const itemRef = {
   item_id: 'item-1',
 };
 
-const precreateRef = { network: 'blue_dot', brand: 'upsdm', item_domain: 'student' };
+const precreateRef = { network: 'blue_dot', brand: 'upsdm', item_domain: 'student', subject_birth_year: 2012 };
 
 describe('consent-api config and status reads', () => {
   it('fetchConsentConfigs keeps only consent_config entries and normalizes a missing brand', async () => {
@@ -511,7 +511,7 @@ describe('consent-api config and status reads', () => {
   });
 
   it('getU18Status reads the stored minor/guardian flags', async () => {
-    const status = { hasBirthData: true, isMinor: true, guardianVerified: false };
+    const status = { hasBirthData: true, isMinor: true };
     const { api, get } = await loadConsentApi(status);
 
     await expect(api.getU18Status('blue_dot')).resolves.toEqual(status);
@@ -542,42 +542,6 @@ describe('consent-api writes', () => {
       body: profileAcceptBody,
       data: { recorded: 1 },
       call: (api) => api.acceptProfileConsent(profileAcceptBody),
-    },
-    {
-      name: 'startSignupGuardian',
-      endpoint: '/api/v1/consent/u18/signup/guardian',
-      body: {
-        network: 'blue_dot',
-        domain: 'student',
-        email: 'ward@example.com',
-        age: 15,
-        guardianName: 'Asha Guardian',
-        guardianPhone: '+919876543210',
-        guardianDeclarationAccepted: true,
-      },
-      data: { otpSent: true },
-      call: (api) =>
-        api.startSignupGuardian({
-          network: 'blue_dot',
-          domain: 'student',
-          email: 'ward@example.com',
-          age: 15,
-          guardianName: 'Asha Guardian',
-          guardianPhone: '+919876543210',
-          guardianDeclarationAccepted: true,
-        }),
-    },
-    {
-      name: 'verifySignupGuardian',
-      endpoint: '/api/v1/consent/u18/signup/guardian/verify',
-      body: { network: 'blue_dot', email: 'ward@example.com', otp: '123456' },
-      data: { verified: true },
-      call: (api) =>
-        api.verifySignupGuardian({
-          network: 'blue_dot',
-          email: 'ward@example.com',
-          otp: '123456',
-        }),
     },
     {
       name: 'issueProfilePrecreateOtp',

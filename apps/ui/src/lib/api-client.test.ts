@@ -26,7 +26,11 @@ vi.mock('./bff-session', () => ({
 }));
 
 const emitSessionExpired = vi.fn();
-vi.mock('./auth-events', () => ({ emitSessionExpired: () => emitSessionExpired() }));
+const emitMinorAccount = vi.fn();
+vi.mock('./auth-events', () => ({
+  emitSessionExpired: () => emitSessionExpired(),
+  emitMinorAccount: () => emitMinorAccount(),
+}));
 
 import { createApiClient } from './api-client';
 
@@ -52,6 +56,17 @@ describe('api-client — response interceptor', () => {
     // forever: nothing ever told the app its credentials had stopped working.
     createApiClient();
     expect(responseUse).toHaveBeenCalledTimes(1);
+  });
+
+  it('signals a refused minor on 403 MINOR_ACCOUNT, not an expiry (#1095)', async () => {
+    await reject({ response: { status: 403, data: { code: 'MINOR_ACCOUNT', error: 'Forbidden' } } });
+    expect(emitMinorAccount).toHaveBeenCalledTimes(1);
+    expect(emitSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it('does not signal a refused minor on another 403', async () => {
+    await reject({ response: { status: 403, data: { code: 'FORBIDDEN' } } });
+    expect(emitMinorAccount).not.toHaveBeenCalled();
   });
 
   it('signals expiry on 401 TOKEN_EXPIRED', async () => {

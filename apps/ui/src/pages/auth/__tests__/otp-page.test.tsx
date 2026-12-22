@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const verifyOtp = vi.fn();
 const signOut = vi.fn();
-const getU18Status = vi.fn();
+const endLocalSession = vi.fn();
+const submitU18Dob = vi.fn();
 const navigateMock = vi.fn();
 const fetchMyProfilesLite = vi.fn();
 
@@ -14,7 +15,7 @@ const fetchMyProfilesLite = vi.fn();
 let currentState: Record<string, unknown> | null = null;
 
 vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ verifyOtp, signOut }),
+  useAuth: () => ({ verifyOtp, signOut, endLocalSession }),
 }));
 vi.mock('@/theme/theme-provider', async () => {
   const { resolveTheme } = await import('@/theme/network-themes');
@@ -24,8 +25,7 @@ vi.mock('@/theme/theme-provider', async () => {
 });
 vi.mock('@/lib/consent-api', () => ({
   acceptConsent: vi.fn().mockResolvedValue(undefined),
-  submitU18Dob: vi.fn().mockResolvedValue(undefined),
-  getU18Status: (...a: unknown[]) => getU18Status(...a),
+  submitU18Dob: (...a: unknown[]) => submitU18Dob(...a),
 }));
 vi.mock('@/lib/served-binding', () => ({ getServedScope: () => null }));
 vi.mock('@/lib/user-api', () => ({ setUserDomains: vi.fn().mockResolvedValue(undefined) }));
@@ -38,13 +38,6 @@ vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
   useNavigate: () => navigateMock,
   useLocation: () => ({ state: currentState }),
-}));
-// Stub the guardian flow — assert OtpPage's wiring (does it render it, with
-// which step, and does it hold back home?) without the child's internals.
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (p: { initialStep?: string }) => (
-    <div data-testid="u18-guardian-flow" data-step={p.initialStep} />
-  ),
 }));
 // Stub the OTP input to a single button that submits a code.
 vi.mock('@/components/auth/otp-input', () => ({
@@ -69,75 +62,61 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   verifyOtp.mockResolvedValue(undefined);
+  submitU18Dob.mockResolvedValue({ isMinor: false });
   // Default: user already has a completed (live) profile → no redirect, land home.
   fetchMyProfilesLite.mockResolvedValue([
     { item_id: 'p1', item_domain: 'seeker', lifecycle_status: 'live' },
   ]);
 });
 
-describe('OtpPage — existing-minor guardian gate (#453)', () => {
-  it('holds an existing unverified minor on the guardian flow instead of home', async () => {
+describe('OtpPage — someone aged 18 or under (#1095)', () => {
+  it('opens the refusal page when sign-in is refused with MINOR_ACCOUNT', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ hasBirthData: true, isMinor: true, guardianVerified: false });
+    verifyOtp.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 403, data: { code: 'MINOR_ACCOUNT', error: 'Forbidden' } },
+    });
 
     renderPage();
     await userEvent.click(screen.getByTestId('otp-submit'));
 
-    await waitFor(() => expect(screen.getByTestId('u18-guardian-flow')).toBeInTheDocument());
-    // Birth data already stored → skip the DOB step.
-    expect(screen.getByTestId('u18-guardian-flow').getAttribute('data-step')).toBe('guardian');
-    // Must NOT have navigated to home.
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/auth/minor', { replace: true }));
+    expect(endLocalSession).toHaveBeenCalled();
+    expect(signOut).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalledWith('/', { replace: true });
   });
 
-  it('starts the guardian flow at the DOB step when no birth data is stored', async () => {
-    currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: true, guardianVerified: false });
+  it('opens the refusal page when the stored signup age is a minor, and does not land', async () => {
+    currentState = {
+      userExists: false,
+      phoneNumber: '+911234',
+      name: 'New User',
+      signupExtras: { domain: 'seeker', age: 15 },
+    };
+    submitU18Dob.mockResolvedValueOnce({ isMinor: true });
 
     renderPage();
     await userEvent.click(screen.getByTestId('otp-submit'));
 
-    await waitFor(() => expect(screen.getByTestId('u18-guardian-flow')).toBeInTheDocument());
-    expect(screen.getByTestId('u18-guardian-flow').getAttribute('data-step')).toBe('dob');
+    // The API ended the session; the client forgets it without a sign-out call.
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/auth/minor', { replace: true }));
+    expect(endLocalSession).toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalledWith('/', { replace: true });
   });
 
-  it('sends an existing adult straight to home (no guardian flow)', async () => {
+  it('lands an existing adult on home', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ hasBirthData: true, isMinor: false, guardianVerified: false });
 
     renderPage();
     await userEvent.click(screen.getByTestId('otp-submit'));
 
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/', { replace: true }));
-    expect(screen.queryByTestId('u18-guardian-flow')).not.toBeInTheDocument();
-  });
-
-  it('does not gate an already guardian-verified minor', async () => {
-    currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ hasBirthData: true, isMinor: true, guardianVerified: true });
-
-    renderPage();
-    await userEvent.click(screen.getByTestId('otp-submit'));
-
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/', { replace: true }));
-    expect(screen.queryByTestId('u18-guardian-flow')).not.toBeInTheDocument();
-  });
-
-  it('does not run the u18 status check for a brand-new signup', async () => {
-    currentState = { userExists: false, phoneNumber: '+911234', name: 'New User' };
-
-    renderPage();
-    await userEvent.click(screen.getByTestId('otp-submit'));
-
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/', { replace: true }));
-    expect(getU18Status).not.toHaveBeenCalled();
   });
 });
 
 describe('OtpPage — first-time profile redirect (#376)', () => {
   it('sends a user with no completed profile to the create page', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ isMinor: false });
     fetchMyProfilesLite.mockResolvedValue([]); // no profiles
 
     renderPage();
@@ -149,7 +128,6 @@ describe('OtpPage — first-time profile redirect (#376)', () => {
 
   it('sends a user with only a draft profile to that draft\'s edit page', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ isMinor: false });
     fetchMyProfilesLite.mockResolvedValue([
       { item_id: 'draft1', item_domain: 'seeker', lifecycle_status: 'draft' },
     ]);
@@ -162,7 +140,6 @@ describe('OtpPage — first-time profile redirect (#376)', () => {
 
   it('a retired-only user stays on the map (retired counts as already set up)', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ isMinor: false });
     // fetchMyProfilesLite includes retired (every lifecycle_status), so a retired
     // profile is seen here and the user is NOT nudged to create a new one.
     fetchMyProfilesLite.mockResolvedValue([
@@ -178,7 +155,6 @@ describe('OtpPage — first-time profile redirect (#376)', () => {
 
   it('fails open: if the profile fetch rejects, lands normally (does not get stuck)', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    getU18Status.mockResolvedValue({ isMinor: false });
     fetchMyProfilesLite.mockRejectedValue(new Error('network down'));
 
     renderPage();
@@ -192,7 +168,6 @@ describe('OtpPage — first-time profile redirect (#376)', () => {
 
   it('the first-time redirect takes precedence over a stored redirectTo deep link', async () => {
     currentState = { userExists: true, phoneNumber: '+911234', redirectTo: '/some/deep/link' };
-    getU18Status.mockResolvedValue({ isMinor: false });
     fetchMyProfilesLite.mockResolvedValue([]); // no profiles → /profile/new
 
     renderPage();

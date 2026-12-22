@@ -1,3 +1,14 @@
+# Intended breaking changes, shipped in place in one release with apps/ui (signals-dpg#1095, #1108).
+# A minor's profile is owned by the guardian's account: the guardian sign-up routes go, the precreate consent binds the birth year.
+POST /api/v1/consent/u18/guardian API path removed without deprecation
+POST /api/v1/consent/u18/guardian/verify API path removed without deprecation
+POST /api/v1/consent/u18/profile-consent/precreate/issue added the new required request property `subject_birth_year`
+POST /api/v1/consent/u18/profile-consent/precreate/verify added the new required request property `subject_birth_year`
+POST /api/v1/consent/u18/signup/guardian API path removed without deprecation
+POST /api/v1/consent/u18/signup/guardian/verify API path removed without deprecation
+GET /api/v1/consent/u18/status removed the required property `guardianContactType` from the response with the `200` status
+GET /api/v1/consent/u18/status removed the required property `guardianVerified` from the response with the `200` status
+GET /api/v1/item/fetch added the required property `items/items/subject_is_minor` to the response with the `200` status
 # Intended changes for the minor's own session on the guardian's account (signals-dpg#1111).
 # A child's own session does not see the guardian's account flags, so they are absent for that caller only.
 GET /api/v1/accounts/{account_id} the response property `contact_verified` became optional for the status `200`

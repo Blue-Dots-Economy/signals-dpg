@@ -1235,7 +1235,7 @@ describe('ActionHandler guardian confirm step (minor ward)', () => {
     clickTrigger();
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Guardian confirmation needed')).toBeInTheDocument();
+    expect(within(dialog).getByText('Confirm for your child')).toBeInTheDocument();
     // The OTP must NOT be dispatched until the ward opts in.
     expect(onActionSubmit).not.toHaveBeenCalled();
 
@@ -1299,7 +1299,7 @@ describe('ActionHandler guardian OTP dialog wiring', () => {
     clickTrigger();
 
     expect(
-      await screen.findByText("This requires your guardian's confirmation via OTP"),
+      await screen.findByText("Enter the code to confirm for your child"),
     ).toBeInTheDocument();
     expect(screen.getByText('Applying to the organisation')).toBeInTheDocument();
   });
@@ -1311,14 +1311,14 @@ describe('ActionHandler guardian OTP dialog wiring', () => {
     renderActionHandler({ onActionSubmit: onActionSubmit as ActionSubmit });
 
     clickTrigger();
-    const title = await screen.findByText("This requires your guardian's confirmation via OTP");
+    const title = await screen.findByText("Enter the code to confirm for your child");
     expect(title).toBeInTheDocument();
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
     await waitFor(() =>
       expect(
-        screen.queryByText("This requires your guardian's confirmation via OTP"),
+        screen.queryByText("Enter the code to confirm for your child"),
       ).not.toBeInTheDocument(),
     );
   });
@@ -1330,7 +1330,7 @@ describe('ActionHandler guardian OTP dialog wiring', () => {
     renderActionHandler({ onActionSubmit: onActionSubmit as ActionSubmit });
 
     clickTrigger();
-    await screen.findByText("This requires your guardian's confirmation via OTP");
+    await screen.findByText("Enter the code to confirm for your child");
 
     fireEvent.click(screen.getByRole('button', { name: 'Not you? Log out' }));
 

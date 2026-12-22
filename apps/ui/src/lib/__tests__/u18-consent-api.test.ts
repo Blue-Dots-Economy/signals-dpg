@@ -13,34 +13,14 @@ describe('U18 consent-api methods', () => {
     expect(post).toHaveBeenCalledWith('/api/v1/consent/u18/dob', body);
   });
 
-  it('submitGuardian POSTs to /api/v1/consent/u18/guardian and returns the parsed data', async () => {
+  it('getU18Status reads only hasBirthData and isMinor from /api/v1/consent/u18/status', async () => {
     vi.resetModules();
-    const post = vi.fn().mockResolvedValue({ data: { otpSent: true } });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ post }) }));
-    const { submitGuardian } = await import('../consent-api');
+    const get = vi.fn().mockResolvedValue({ data: { hasBirthData: true, isMinor: false } });
+    vi.doMock('../api-client', () => ({ createApiClient: () => ({ get }) }));
+    const { getU18Status } = await import('../consent-api');
 
-    const body = {
-      network: 'blue_dot',
-      brand: 'standard',
-      guardianName: 'Asha Guardian',
-      guardianContact: '+919876543210',
-      guardianContactType: 'phone' as const,
-      guardianDeclarationAccepted: true as const,
-      sameContactAcknowledged: true,
-    };
-    await expect(submitGuardian(body)).resolves.toEqual({ otpSent: true });
-    expect(post).toHaveBeenCalledWith('/api/v1/consent/u18/guardian', body);
-  });
-
-  it('verifyGuardian POSTs to /api/v1/consent/u18/guardian/verify and returns the parsed data', async () => {
-    vi.resetModules();
-    const post = vi.fn().mockResolvedValue({ data: { verified: true } });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ post }) }));
-    const { verifyGuardian } = await import('../consent-api');
-
-    const body = { network: 'blue_dot', brand: null, otp: '123456' };
-    await expect(verifyGuardian(body)).resolves.toEqual({ verified: true });
-    expect(post).toHaveBeenCalledWith('/api/v1/consent/u18/guardian/verify', body);
+    await expect(getU18Status('blue_dot')).resolves.toEqual({ hasBirthData: true, isMinor: false });
+    expect(get).toHaveBeenCalledWith('/api/v1/consent/u18/status', { params: { network: 'blue_dot' } });
   });
 
   it('issueProfileConsentOtp POSTs to /api/v1/consent/u18/profile-consent/issue and returns the parsed data', async () => {

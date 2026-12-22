@@ -71,7 +71,7 @@ function messageForCode(
         title: t('actions.guardian_otp_error_generic_title', "Couldn't confirm the code"),
         description: t(
           'actions.guardian_otp_error_generic_desc',
-          'Something went wrong confirming with your guardian. Please try again.',
+          'Something went wrong confirming the code. Please try again.',
         ),
       };
   }
@@ -109,16 +109,16 @@ export function GuardianOtpDialog({ open, onOpenChange, onSubmitOtp, onLogout, p
 
   const title = t(
     'actions.guardian_otp_title',
-    "This requires your guardian's confirmation via OTP",
+    'Enter the code to confirm for your child',
   );
   const description = sentTo
     ? t('actions.guardian_otp_desc_sent_to', {
         sentTo,
-        defaultValue: 'We sent a code to your guardian at {{sentTo}}. Ask them for it and enter it below.',
+        defaultValue: 'We sent a code to {{sentTo}}. Enter it below.',
       })
     : t(
         'actions.guardian_otp_desc',
-        'We sent a code to your guardian. Ask them for it and enter it below.',
+        'We sent a code to your phone or email. Enter it below.',
       );
 
   const body = (
