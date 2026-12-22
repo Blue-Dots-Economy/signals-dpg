@@ -1,6 +1,6 @@
 import z from '@dpg/schemas';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { createHash } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { authConfig } from '@/config';
 import { findAccountByContact } from '@/services/accounts/onboard_account';
 import { resolveVoiceCallerNumber } from '@/services/authz/voice_caller_number';
@@ -165,7 +165,7 @@ async function overRateLimit(principal: string, request: FastifyRequest): Promis
 }
 
 /**
- * Adds the number (hashed, never in clear) to the principal's hourly
+ * Adds the number (as an HMAC, never in clear) to the principal's hourly
  * HyperLogLog and, for each new number past
  * `VOICE_NUMBERS_ALERT_PER_HOUR`, warns with the count: one key calling for many numbers is a
  * leaked key or a bot looping. Fails open.
@@ -175,7 +175,8 @@ async function countNumber(principal: string, phone: string, request: FastifyReq
     const { redis } = await import('@api/db/secondary/redis');
     const hour = Math.floor(Date.now() / (NUMBERS_WINDOW_SEC * 1000));
     const key = `voice:nums:${principal}:${hour}`;
-    const digest = createHash('sha256').update(phone).digest('base64url');
+    // Keyed with AUTH_SECRET: a plain hash of a phone number is reversible by trying every number.
+    const digest = createHmac('sha256', authConfig.secret).update(phone).digest('base64url');
     const added = await redis.pfadd(key, digest);
     if (added !== 1) return; // a number already counted this hour: no new alert
     await redis.expire(key, NUMBERS_WINDOW_SEC * 2);

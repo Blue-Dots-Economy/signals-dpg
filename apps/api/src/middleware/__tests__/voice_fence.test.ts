@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createHash, createHmac } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 const { cfg, st } = vi.hoisted(() => ({
@@ -7,6 +8,7 @@ const { cfg, st } = vi.hoisted(() => ({
     voice_client_ids: ['raya-voice-bot'],
     voice_rate_limit_per_minute: 10,
     voice_numbers_alert_per_hour: 2,
+    secret: 'test-auth-secret',
   },
   st: {
     count: 1,
@@ -171,6 +173,14 @@ describe('voice_fence_preHandler', () => {
     const call = request.log.warn.mock.calls.find((c) => c[1] === 'voice_many_numbers');
     expect(call?.[0]).toEqual({ principal: 'raya-voice-bot', count: 3, metric: 'voice_numbers_per_hour' });
     expect(JSON.stringify(call)).not.toContain('9876543210');
+  });
+
+  it('counts the number as an HMAC keyed with the server secret, not a plain hash', async () => {
+    const { redis } = await import('@api/db/secondary/redis');
+    await voice_fence_preHandler(makeRequest('GET', '/api/v1/admin/participant'), makeReply());
+    const member = vi.mocked(redis.pfadd).mock.calls.at(-1)?.[1];
+    expect(member).toBe(createHmac('sha256', 'test-auth-secret').update('+919876543210').digest('base64url'));
+    expect(member).not.toBe(createHash('sha256').update('+919876543210').digest('base64url'));
   });
 
   it('does not warn again for a number already counted this hour', async () => {
