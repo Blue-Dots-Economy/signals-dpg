@@ -237,8 +237,15 @@ jobs:
         #
         # API_DOMAIN must be a full URL here: the API builds item and instance
         # URLs from it (getCurrentApiBaseUrl).
+        #
+        # Item writes geocode their locations. With no geocoder set, the API
+        # calls the public Photon server, which takes about 10 s per call from
+        # a runner and pushes the onboarding suites past their hook timeouts.
+        # A closed local port fails at once, and the write goes on without it.
         env:
           API_DOMAIN: http://localhost:2742
+          MAP_PROVIDER: leaflet
+          MAP_GEOCODER_URL: http://127.0.0.1:9
         run: |
           purple_suites="consent_flow.integration get_action_contact_details.integration"
           status=0
