@@ -37,11 +37,6 @@ export interface OidcFlowState {
   nonce: string;
   /** Path within the app to return to. Validated before use — see `safeReturnTo`. */
   returnTo: string;
-  /**
-   * Opaque marker the UI uses to resume a consent the user was mid-way through
-   * when login interrupted it. Carried through the flow back to the callback page.
-   */
-  consentAttempt?: string;
   redirectUri: string;
   /** Browser origin to hand the user back to. See `safeAppOrigin`. */
   appOrigin: string;

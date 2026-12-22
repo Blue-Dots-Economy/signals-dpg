@@ -31,7 +31,6 @@ const {
   geocodeLocationsFromState,
   findLocationOutsideCountry,
   guardianConsentRequired,
-  guardianProfileConsentRow,
   apiConfig,
   geocodingConfig,
 } = vi.hoisted(() => ({
@@ -61,7 +60,6 @@ const {
   geocodeLocationsFromState: vi.fn(),
   findLocationOutsideCountry: vi.fn(),
   guardianConsentRequired: vi.fn(),
-  guardianProfileConsentRow: vi.fn(),
   apiConfig: { allow_extra_schema_data: false, max_profiles_per_user: 3, max_wards_per_guardian: 2 },
   geocodingConfig: { jitter_min_meters: 100, jitter_max_meters: 250, country: 'IN' },
 }));
@@ -185,14 +183,6 @@ vi.mock('@/utils/served_domain_guard', () => ({
   isServedDomainBinding: (...a: any[]) => isServedDomainBinding(...a),
 }));
 
-vi.mock('../guardian_consent_rows', async () => {
-  const actual = await vi.importActual<typeof import('../guardian_consent_rows')>('../guardian_consent_rows');
-  return {
-    guardianItemDocumentRow: actual.guardianItemDocumentRow,
-    guardianProfileConsentRow: (...a: any[]) => guardianProfileConsentRow(...a),
-  };
-});
-
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: (...a: any[]) => getNetworkConfigById(...a),
 }));
@@ -226,14 +216,12 @@ import {
   ItemServiceError,
   createItemInternal,
   guardianGateBlocksGoLive,
-  isItemOwnedBy,
   jitterPrivateLocations,
   liveLimitMessage,
   primaryLocation,
   promoteItemOnProfileConsent,
   sameLocations,
   updateItemInternal,
-  recordGuardianProfileConsentAndPromote,
   type DbOrTx,
   type ItemLocation,
 } from '../item_service';
@@ -371,11 +359,6 @@ function setDefaults() {
   jitterCoordinate.mockImplementation((loc: ItemLocation) => ({ ...loc, lat: loc.lat + 0.001 }));
   geocodeLocationsFromState.mockResolvedValue([]);
   guardianConsentRequired.mockReturnValue(false);
-  guardianProfileConsentRow.mockImplementation((args: { userId: string; itemId: string }) => ({
-    userId: args.userId,
-    itemId: args.itemId,
-    source: 'guardian',
-  }));
   apiConfig.allow_extra_schema_data = false;
   apiConfig.max_profiles_per_user = 3;
 }
@@ -458,25 +441,6 @@ describe('jitterPrivateLocations', () => {
     expect(jitterPrivateLocations([{ lat: 1, lng: 2 }], null)).toEqual([{ lat: 1, lng: 2 }]);
     expect(jitterPrivateLocations([{ lat: 1, lng: 2 }], undefined)).toEqual([{ lat: 1, lng: 2 }]);
     expect(jitterCoordinate).not.toHaveBeenCalled();
-  });
-});
-
-describe('isItemOwnedBy', () => {
-  const ref = { network: 'blue_dot', item_domain: 'student', item_type: 'profile_1.0', item_id: 'i1' };
-
-  it('is true when the ownership-scoped query returns a row', async () => {
-    const { exec, queue, rec } = makeExec();
-    queue.push([{ created_by: 'u1' }]);
-
-    await expect(isItemOwnedBy('u1', ref, exec)).resolves.toBe(true);
-    // Partition-pruning columns + created_by are all part of the filter.
-    expect(JSON.stringify(rec.selectWheres[0])).toContain('items.created_by');
-    expect(JSON.stringify(rec.selectWheres[0])).toContain('items.item_network');
-  });
-
-  it('is false when no row matches', async () => {
-    const { exec } = makeExec();
-    await expect(isItemOwnedBy('u2', ref, exec)).resolves.toBe(false);
   });
 });
 
@@ -1230,56 +1194,6 @@ describe('promoteItemOnProfileConsent — live limit', () => {
         live_slot_free: false,
       }),
     );
-  });
-});
-
-describe('recordGuardianProfileConsentAndPromote', () => {
-  const versions = { profile_creation: 2, terms: 3, privacy: 4, guardian_declaration: 5 };
-
-  it('writes the item-level u18 documents and the guardian profile_creation row, then promotes', async () => {
-    classify_item.mockReturnValue({ lifecycle_status: 'live' });
-    const { exec, queue, rec } = makeExec();
-    queue.push([]); // the ledger insert's returning()
-    queue.push([draftItem]);
-    queue.push([{ item_id: 'i1' }]); // the draft-only UPDATE flipped it
-
-    const promoted = await recordGuardianProfileConsentAndPromote(exec, {
-      actor: 'account:test',
-      userId: 'u1',
-      itemId: 'i1',
-      network: 'blue_dot',
-      versions,
-    });
-
-    expect(promoted).toEqual({ promoted: true, blockedByLiveLimit: false });
-    expect(rec.inserts).toHaveLength(1);
-    const rows = rec.inserts[0].values as unknown as Array<Record<string, unknown>>;
-    expect(rows.map((r) => [r.consentCategory, r.level, r.itemId, r.source, r.documentVersion])).toEqual([
-      ['terms', 'item', 'i1', 'guardian', 3],
-      ['privacy', 'item', 'i1', 'guardian', 4],
-      ['guardian_declaration', 'item', 'i1', 'guardian', 5],
-      [undefined, undefined, 'i1', 'guardian', undefined],
-    ]);
-    expect(rows.slice(0, 3).every((r) => JSON.stringify(r.metadata) === '{"variant":"u18"}')).toBe(true);
-    expect(rows.every((r) => r.givenBy === 'guardian' && r.actorAccountId === 'test' && r.decision === 'given')).toBe(true);
-    // A repeat guardian acceptance adds rows: nothing is updated in place.
-    expect(rec.conflicts).toHaveLength(0);
-    expect(rec.updates[0].set).toMatchObject({ lifecycle_status: 'live' });
-  });
-
-  it('returns false when the item cannot be promoted, without failing the writes', async () => {
-    const { exec, rec } = makeExec();
-
-    await expect(
-      recordGuardianProfileConsentAndPromote(exec, {
-        actor: 'account:test',
-        userId: 'u1',
-        itemId: 'gone',
-        network: 'blue_dot',
-        versions,
-      }),
-    ).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
-    expect(rec.inserts).toHaveLength(1);
   });
 });
 

@@ -81,10 +81,6 @@ export async function readGuardianFacts(
   return { age: account.age, createdBy: account.createdBy, hasAdultDeclaration: declared };
 }
 
-export async function isEligibleGuardianAccount(accountId: string, exec: DbOrTx = db): Promise<boolean> {
-  return isEligibleGuardian(await readGuardianFacts(await findAccountById(accountId, exec), exec));
-}
-
 export const GUARDIAN_MUST_BE_ADULT = {
   error: 'GUARDIAN_MUST_BE_ADULT',
   message: "A minor's profile needs a parent or guardian aged over 18 to confirm it.",

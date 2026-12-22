@@ -193,7 +193,6 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
       tags: ['auth'],
       querystring: z.object({
         returnTo: z.string().optional(),
-        consentAttempt: z.string().optional(),
         /** The UI's own `window.location.origin`; allowlisted, never trusted. */
         appOrigin: z.string().optional(),
       }),
@@ -215,7 +214,6 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
         verifier,
         nonce,
         returnTo: safeReturnTo(request.query.returnTo),
-        consentAttempt: request.query.consentAttempt,
         redirectUri,
         appOrigin: safeAppOrigin(request.query.appOrigin, self),
         browser,
@@ -339,12 +337,9 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
       clearFlowCookie(reply);
 
       // The UI's callback page owns everything after a session exists:
-      // consent resume, wrong-portal detection, first-login landing.
+      // consent, wrong-portal detection, first-login landing.
       const landing = new URL('/auth/callback', flow.appOrigin);
       landing.searchParams.set('returnTo', flow.returnTo);
-      if (flow.consentAttempt) {
-        landing.searchParams.set('consentAttempt', flow.consentAttempt);
-      }
       return reply.redirect(landing.toString());
     },
   });

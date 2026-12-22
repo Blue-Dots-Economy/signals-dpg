@@ -51,3 +51,24 @@ GET /api/v1/accounts/{account_id} added the optional property `consent` to the r
 GET /api/v1/accounts/{account_id} added the optional property `is_minor` to the response with the `200` status
 GET /api/v1/items added the optional property `data/items/consent/record` to the response with the `200` status
 GET /api/v1/items/{item_id} added the optional property `consent/record` to the response with the `200` status
+# The old consent routes are removed (signals-dpg#1061). The UI moved in #1141; aggregator-dpg never called them, and e2e moves in the same release.
+# Replaced by POST /api/v1/consent-records.
+POST /api/v1/consent/accept API path removed without deprecation
+POST /api/v1/consent/profile-accept API path removed without deprecation
+# Replaced by GET /api/v1/consent-records (latest=true).
+GET /api/v1/consent/status API path removed without deprecation
+GET /api/v1/consent/profile-status API path removed without deprecation
+# Public pre-login lookups retired, no replacement.
+GET /api/v1/consent/status-by-identifier API path removed without deprecation
+POST /api/v1/auth/u18-precheck API path removed without deprecation
+# Age on PATCH /api/v1/accounts/{account_id}; minor flag on GET /api/v1/accounts/{account_id}.
+POST /api/v1/consent/u18/dob API path removed without deprecation
+GET /api/v1/consent/u18/status API path removed without deprecation
+# Replaced by POST /api/v1/guardian-sign-offs.
+POST /api/v1/consent/u18/profile-consent/issue API path removed without deprecation
+POST /api/v1/consent/u18/profile-consent/verify API path removed without deprecation
+POST /api/v1/consent/u18/profile-consent/precreate/issue API path removed without deprecation
+POST /api/v1/consent/u18/profile-consent/precreate/verify API path removed without deprecation
+POST /api/v1/consent/u18/profile-consent/finalize API path removed without deprecation
+# Pre-login consent retired; consent is recorded after sign-in.
+GET /api/v1/auth/session/login removed the `query` request parameter `consentAttempt`

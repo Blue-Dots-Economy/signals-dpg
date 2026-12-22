@@ -348,7 +348,7 @@ export async function createProfile<B>(
         created_by: ownerId,
         // A consent block on create is the profile_creation acceptance (the
         // only create-time category), so classify with it now. Admin/bulk
-        // callers omit it and stay draft until /consent/profile-accept; a
+        // callers omit it and stay draft until /consent-records; a
         // gated minor is forced draft.
         consent_accepted: selfConsentPromotes,
         ...(body.subject_birth_year == null

@@ -56,7 +56,7 @@ Common:
   yellow_dot, use the `teamName` variable, from `INSTANCE_NAME`.
   `otp.generic` has no sign-off. The From address is NS deployment config.
 - An NS refusal or transport failure is logged (event type, status, NS error
-  code; never the OTP or the contact). The profile-consent routes answer `503`
+  code; never the OTP or the contact). The guardian sign-off route answers `503`
   `OTP_PROVIDER_UNAVAILABLE`. Action routes, single or bulk, report it
   per item as `OTP_PROVIDER_UNAVAILABLE` (`guardianGateFailure` in
   `apps/api/src/services/guardian_action_gate.ts`).

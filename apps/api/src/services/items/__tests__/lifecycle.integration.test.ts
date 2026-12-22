@@ -89,7 +89,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
 
   // Bring a freshly onboarded (draft) profile to live the way production does:
   // record terms + privacy (user) and profile_creation (item) consent, then run
-  // the same promotion the /consent/profile-accept endpoint runs. Profiles are
+  // the same promotion POST /consent-records runs. Profiles are
   // draft-until-consent now (aggregator-dpg#464), so any scenario that needs a
   // live profile must consent first.
   const makeLive = async (userId: string, itemId: string, network: string) => {

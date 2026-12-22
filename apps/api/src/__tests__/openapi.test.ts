@@ -104,6 +104,41 @@ describe('OpenAPI spec generation', () => {
     await app.close();
   }, 30_000);
 
+  // signals-dpg#1061: consent moved to /consent-records and /guardian-sign-offs;
+  // the old /consent/* routes and the pre-login lookups are gone.
+  const REMOVED_CONSENT_ROUTES = [
+    ['POST', '/api/v1/consent/accept'],
+    ['POST', '/api/v1/consent/profile-accept'],
+    ['GET', '/api/v1/consent/status'],
+    ['GET', '/api/v1/consent/status-by-identifier?network=blue_dot&email=a%40example.com'],
+    ['GET', '/api/v1/consent/profile-status'],
+    ['POST', '/api/v1/consent/u18/dob'],
+    ['GET', '/api/v1/consent/u18/status'],
+    ['POST', '/api/v1/consent/u18/profile-consent/issue'],
+    ['POST', '/api/v1/consent/u18/profile-consent/verify'],
+    ['POST', '/api/v1/consent/u18/profile-consent/precreate/issue'],
+    ['POST', '/api/v1/consent/u18/profile-consent/precreate/verify'],
+    ['POST', '/api/v1/consent/u18/profile-consent/finalize'],
+    ['POST', '/api/v1/auth/u18-precheck'],
+  ] as const;
+
+  it('serves /consent-records, not the old consent routes', async () => {
+    process.env.API_REFERENCE_ENABLED = 'true';
+    vi.resetModules();
+    const { buildApp } = await import('@/app');
+    const app = await buildApp();
+    await app.ready();
+    const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
+    expect(paths.filter((p) => p.startsWith('/api/v1/consent/') || p === '/api/v1/auth/u18-precheck')).toEqual([]);
+    expect(paths).toEqual(expect.arrayContaining(['/api/v1/consent-records', '/api/v1/guardian-sign-offs']));
+
+    for (const [method, url] of REMOVED_CONSENT_ROUTES) {
+      const res = await app.inject({ method, url, payload: method === 'GET' ? undefined : {} });
+      expect(res.statusCode, `${method} ${url}`).toBe(404);
+    }
+    await app.close();
+  }, 30_000);
+
   it('registers no docs surface when the reference is disabled', async () => {
     // Config is evaluated once at module import time, so exercising a
     // different env value requires resetModules() BEFORE a fresh dynamic

@@ -92,28 +92,6 @@ export async function readSubjectBirthYear(
   return row?.subject_birth_year ?? null;
 }
 
-/** The caller's own profile with its subject birth year, or null when the caller does not own it. */
-export async function readOwnedProfileSubject(
-  ownerUserId: string,
-  ref: ProfileRef & { item_type: string },
-  exec: DbOrTx = db,
-): Promise<{ subject_birth_year: number | null } | null> {
-  const [row] = await exec
-    .select({ subject_birth_year: items.subject_birth_year })
-    .from(items)
-    .where(
-      and(
-        eq(items.item_network, ref.network),
-        eq(items.item_domain, ref.item_domain),
-        eq(items.item_type, ref.item_type),
-        eq(items.item_id, ref.item_id),
-        eq(items.created_by, ownerUserId),
-      ),
-    )
-    .limit(1);
-  return row ?? null;
-}
-
 export interface WardTallyInput {
   /** The guardian account's own contact. */
   guardianContactId: string | null;

@@ -34,8 +34,6 @@ import { consent_record } from '@api/db/postgres/schema';
 import { findAccountById } from '@/services/accounts/account_store';
 import { db } from '@api/db/postgres/drizzle_config';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
-import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_consent_rows';
-import { recordConsent } from './consent/ledger';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { isMinorProfile, lockProfileOwner } from '@/services/minor_profile';
@@ -163,29 +161,6 @@ export async function assertSuppliedLocationsInCountry(
   );
 }
 
-/**
- * Whether `userId` is the creator of the item, queried on the full partition
- * key so Postgres can prune partitions.
- */
-export async function isItemOwnedBy(
-  userId: string,
-  ref: { network: string; item_domain: string; item_type: string; item_id: string },
-  exec: DbOrTx = db,
-): Promise<boolean> {
-  const [owner] = await exec
-    .select({ created_by: items.created_by })
-    .from(items)
-    .where(and(
-      eq(items.item_network, ref.network),
-      eq(items.item_domain, ref.item_domain),
-      eq(items.item_type, ref.item_type),
-      eq(items.item_id, ref.item_id),
-      eq(items.created_by, userId),
-    ))
-    .limit(1);
-  return Boolean(owner);
-}
-
 export interface CreateItemServiceParams {
   item_network: string;
   item_domain: string;
@@ -197,7 +172,7 @@ export interface CreateItemServiceParams {
    * Whether profile_creation consent is accepted as part of this create. When
    * true, a complete item can go `live` immediately; when false (admin/bulk
    * onboarding, or a gated minor), it stays `draft` until
-   * POST /consent/profile-accept promotes it. Defaults to false.
+   * POST /consent-records promotes it. Defaults to false.
    */
   consent_accepted?: boolean;
   /**
@@ -590,7 +565,7 @@ export async function createItemInternal(
       : encryptPiiBlob(JSON.stringify(itemState.privateState), getPiiKey());
 
   // A create carrying consent is the profile_creation acceptance, so it can go
-  // live now. Consent-less callers stay draft until POST /consent/profile-accept.
+  // live now. Consent-less callers stay draft until POST /consent-records.
   // For a gated minor create_item passes `consent_accepted=false` (self-consent
   // must not promote a minor); guardian consent promotes later via
   // promoteItemOnProfileConsent.
@@ -771,15 +746,14 @@ export async function resolveGoLiveGates(
 /**
  * Server-authoritative U18 go-live gate: true when an item must not go
  * `draft → live` because a guardian-gated domain lacks guardian consent. Used by
- * /consent/profile-accept promotion and item update; the create path applies
+ * /consent-records promotion and item update; the create path applies
  * the same rule in _item_create's `resolveSelfConsentPromotes`. Fails closed:
  *
  *  - A minor's profile (`isMinorProfile`) needs an owner who may act as its
  *    guardian (`isEligibleGuardian`) and a `source='guardian'`
  *    profile_creation row on the item.
  *  - Otherwise the owner's age decides: null on a gated domain blocks (age
- *    capture is client-side, u18_precheck is a hint, not a control), and a
- *    minor owner needs the same guardian row.
+ *    capture is client-side), and a minor owner needs the same guardian row.
  *
  * A proven adult's own profile, and any profile on a non-gated domain, is never blocked.
  */
@@ -950,45 +924,6 @@ export async function liveSlotForTransition(
     return { stale: true };
   }
   return { stale: false, liveSlotFree };
-}
-
-export interface GuardianConsentVersions {
-  profile_creation: number;
-  terms: number;
-  privacy: number;
-  guardian_declaration: number;
-}
-
-/**
- * Record the guardian's consent on a minor's profile (#1095) and promote it
- * live in one step: `profile_creation` plus item-level U18 `terms`, `privacy`
- * and `guardian_declaration`, all `source='guardian'`, keyed on the owner (the
- * guardian). Shared by the profile-consent verify and finalize handlers.
- */
-export async function recordGuardianProfileConsentAndPromote(
-  tx: DbOrTx,
-  args: {
-    userId: string;
-    itemId: string;
-    network: string;
-    brand?: string | null;
-    versions: GuardianConsentVersions;
-    actor: string;
-  },
-): Promise<PromotionResult> {
-  const acceptedAt = new Date();
-  // A repeat acceptance adds rows; the ledger is never updated in place.
-  await recordConsent(
-    tx,
-    [
-      ...(['terms', 'privacy', 'guardian_declaration'] as const).map((category) =>
-        guardianItemDocumentRow({ ...args, category, documentVersion: args.versions[category], acceptedAt }),
-      ),
-      guardianProfileConsentRow({ ...args, documentVersion: args.versions.profile_creation, acceptedAt }),
-    ],
-    { actor: args.actor, channel: 'self' },
-  );
-  return promoteItemOnProfileConsent(tx, args.itemId, args.actor);
 }
 
 /** The existing-item fields `updateItemInternal`'s state/location helpers read. */

@@ -54,8 +54,6 @@ const PUBLIC_OPERATION_URLS = new Set([
   '/health/live',
   '/health/ready',
   '/api/v1/auth/config',
-  '/api/v1/auth/u18-precheck',
-  '/api/v1/consent/status-by-identifier',
   '/api/v1/network/schemas',
   '/api/v1/network/item/fetch',
   // The BFF login flow: how a browser obtains a session.
@@ -80,13 +78,11 @@ const PEER_OPERATION_URLS = new Set([
 import { setBrowserAllowedOrigins } from '@/services/auth/oidc_flow_state';
 import { loadCountryBoundary } from '@/services/geocoding/country_boundary';
 
-// Public responses that must still not be cached. `status-by-identifier`
-// answers "is this identifier registered?", so a shared proxy would re-serve
-// that enumeration answer; `auth/config` describes the instance's auth wiring.
-// Every other public route keeps its own caching semantics.
+// Public responses that must still not be cached: `auth/config` describes the
+// instance's auth wiring. Every other public route keeps its own caching
+// semantics.
 const NO_STORE_PUBLIC_URLS = new Set([
   '/api/v1/auth/config',
-  '/api/v1/consent/status-by-identifier',
   // Carries the per-session CSRF token but resolves no `request.user` (it
   // reads the cookie itself), so the authenticated branch of the no-store hook
   // misses it; a shared proxy could otherwise hand one user's token to another.
