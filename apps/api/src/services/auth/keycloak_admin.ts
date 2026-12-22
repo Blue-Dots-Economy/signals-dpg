@@ -371,9 +371,15 @@ export class KeycloakAdminClient {
   /**
    * Sets one user attribute, or removes it when `values` is empty. Keycloak's
    * PUT replaces the whole attribute map and can clear omitted profile fields,
-   * so the full representation is read and written back.
+   * so the full representation is read and written back. `clearName` blanks
+   * the first and last name in the same write (an omitted name is kept).
    */
-  async setUserAttribute(id: string, name: string, values: string[]): Promise<void> {
+  async setUserAttribute(
+    id: string,
+    name: string,
+    values: string[],
+    options: { clearName?: boolean } = {}
+  ): Promise<void> {
     const path = `/users/${encodeURIComponent(id)}`;
     const read = await this.request(path, { method: 'GET' });
     if (!read.ok) {
@@ -382,7 +388,11 @@ export class KeycloakAdminClient {
     const user = UserRepresentationSchema.parse(await read.json());
     const { [name]: _previous, ...others } = user.attributes ?? {};
     const attributes = values.length > 0 ? { ...others, [name]: values } : others;
-    const write = await this.request(path, { method: 'PUT', body: JSON.stringify({ ...user, attributes }) });
+    const names = options.clearName ? { firstName: '', lastName: '' } : {};
+    const write = await this.request(path, {
+      method: 'PUT',
+      body: JSON.stringify({ ...user, ...names, attributes }),
+    });
     if (!write.ok) {
       throw new KeycloakAdminError(`Failed to update Keycloak user ${id}`, write.status, await safeText(write));
     }

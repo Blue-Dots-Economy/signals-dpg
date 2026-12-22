@@ -41,7 +41,7 @@ vi.mock('@/services/auth/keycloak_admin', () => ({
   },
 }));
 
-const { createParticipantKeycloakIdentity, resetParticipantIdentityState, readMinorSignupMark, setMinorSignupMark } =
+const { createParticipantKeycloakIdentity, resetParticipantIdentityState, readMinorSignupMark, releaseMinorSignupUser } =
   await import('../participant_identity.js');
 
 const makeLog = () =>
@@ -221,20 +221,8 @@ describe('the minor sign-up mark', () => {
     mockKeycloakConfig.api_client_secret = 'shh';
   });
 
-  it('sets the mark and confirms the realm kept it', async () => {
-    getUserById.mockResolvedValueOnce({ id: USER_ID, attributes: { signals_minor_signup: ['true'] } });
-    await setMinorSignupMark(USER_ID, true);
-    expect(setUserAttribute).toHaveBeenCalledWith(USER_ID, 'signals_minor_signup', ['true']);
-  });
-
-  it('throws when the realm drops the mark', async () => {
-    getUserById.mockResolvedValueOnce({ id: USER_ID, attributes: {} });
-    await expect(setMinorSignupMark(USER_ID, true)).rejects.toThrow(/did not keep/);
-  });
-
-  it('clears the mark', async () => {
-    await setMinorSignupMark(USER_ID, false);
-    expect(setUserAttribute).toHaveBeenCalledWith(USER_ID, 'signals_minor_signup', []);
-    expect(getUserById).not.toHaveBeenCalled();
+  it('releases a user: clears the mark and the typed name in one write', async () => {
+    await releaseMinorSignupUser(USER_ID);
+    expect(setUserAttribute).toHaveBeenCalledWith(USER_ID, 'signals_minor_signup', [], { clearName: true });
   });
 });

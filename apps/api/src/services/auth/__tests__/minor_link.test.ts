@@ -11,10 +11,10 @@ vi.mock('@/services/accounts/account_store', () => ({
 }));
 
 const readMinorSignupMark = vi.fn(async (_sub: string) => 'marked');
-const setMinorSignupMark = vi.fn(async (_sub: string, _on: boolean) => undefined);
+const releaseMinorSignupUser = vi.fn(async (_sub: string) => undefined);
 vi.mock('@/services/auth/participant_identity', () => ({
   readMinorSignupMark: (sub: string) => readMinorSignupMark(sub),
-  setMinorSignupMark: (sub: string, on: boolean) => setMinorSignupMark(sub, on),
+  releaseMinorSignupUser: (sub: string) => releaseMinorSignupUser(sub),
 }));
 
 const { releaseStrayMinorSignupMark } = await import('../minor_link.js');
@@ -23,32 +23,32 @@ beforeEach(() => {
   exists.mockReset().mockResolvedValue(0);
   findIdentitiesBySubject.mockReset().mockResolvedValue([]);
   readMinorSignupMark.mockReset().mockResolvedValue('marked');
-  setMinorSignupMark.mockReset().mockResolvedValue(undefined);
+  releaseMinorSignupUser.mockReset().mockResolvedValue(undefined);
 });
 
 describe('releaseStrayMinorSignupMark', () => {
-  it('clears the mark on a marked user with no child row and no pending link', async () => {
+  it('releases a marked user with no child row and no pending link (mark and typed name cleared)', async () => {
     expect(await releaseStrayMinorSignupMark('sub')).toBe(true);
-    expect(setMinorSignupMark).toHaveBeenCalledWith('sub', false);
+    expect(releaseMinorSignupUser).toHaveBeenCalledWith('sub');
   });
 
   it('keeps the mark while a pending link waits on the user', async () => {
     exists.mockResolvedValue(1);
     expect(await releaseStrayMinorSignupMark('sub')).toBe(false);
     expect(exists).toHaveBeenCalledWith('minorlink:sub');
-    expect(setMinorSignupMark).not.toHaveBeenCalled();
+    expect(releaseMinorSignupUser).not.toHaveBeenCalled();
   });
 
   it('keeps the mark when a child row is bound to the user', async () => {
     findIdentitiesBySubject.mockResolvedValue([{ id: 'child' }]);
     expect(await releaseStrayMinorSignupMark('sub')).toBe(false);
-    expect(setMinorSignupMark).not.toHaveBeenCalled();
+    expect(releaseMinorSignupUser).not.toHaveBeenCalled();
   });
 
   it('leaves an unmarked user alone', async () => {
     readMinorSignupMark.mockResolvedValue('unmarked');
     expect(await releaseStrayMinorSignupMark('sub')).toBe(false);
-    expect(setMinorSignupMark).not.toHaveBeenCalled();
+    expect(releaseMinorSignupUser).not.toHaveBeenCalled();
   });
 
   it('throws when Keycloak cannot be read', async () => {

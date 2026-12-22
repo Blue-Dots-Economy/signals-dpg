@@ -513,6 +513,23 @@ describe('setUserAttribute', () => {
     expect(puts[0]?.attributes).not.toHaveProperty('signals_minor_signup');
   });
 
+  it('blanks the first and last name in the same write when asked', async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return json({ id: USER_ID, firstName: 'Asha', lastName: 'Rao', attributes: { signals_minor_signup: ['true'] } });
+    };
+
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', [], { clearName: true });
+
+    // Keycloak keeps a name left out of the PUT, so it is sent empty.
+    expect(puts).toEqual([{ id: USER_ID, firstName: '', lastName: '', attributes: {} }]);
+  });
+
   it('throws when the user is missing or the write fails', async () => {
     handler = (url) => (url === TOKEN_URL ? json({ access_token: 'admin-token', expires_in: 300 }) : json({}, 404));
     await expect(makeClient().setUserAttribute(USER_ID, 'x', ['1'])).rejects.toThrow(KeycloakAdminError);

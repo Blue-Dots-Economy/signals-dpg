@@ -31,7 +31,7 @@ const realmByPhone = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/services/auth/participant_identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/auth/participant_identity')>()),
   readMinorSignupMark: async (sub: string) => (marked.has(sub) ? 'marked' : 'unmarked'),
-  setMinorSignupMark: async (sub: string, on: boolean) => void (on ? marked.add(sub) : marked.delete(sub)),
+  releaseMinorSignupUser: async (sub: string) => void marked.delete(sub),
 }));
 vi.mock('@/services/auth/keycloak_admin', () => ({
   KeycloakAdminClient: class {
