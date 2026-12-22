@@ -90,6 +90,6 @@ environment via a test script. Subsequent admin calls pick it up automatically.
   `examples/schemas/{blue_dot,purple_dot}/network.json` and the schemas the
   instance has fetched into Postgres before submitting richer payloads.
 - **`provider_item_id`** is left blank — populate it manually after creating
-  a provider item via `POST /api/v1/item/create` (or by running the existing
+  a provider item via `POST /api/v1/items` (or by running the existing
   `examples/schemas/blue_dot/postman/blue_dot.postman_collection.json` flow
   in parallel).

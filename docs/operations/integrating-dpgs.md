@@ -978,9 +978,9 @@ Two `acting_org.org_type` values may use `acting_as_user_id` on the alias:
 These are the only two. Every other `organization.type` — including the `voice`
 type retired by #518 — is rejected with `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
-`POST /api/v1/action/update-status` is **self-acted only** — the caller
-must be the target item's owner. There is no `acting_as_user_id` field
-on update-status.
+Status changes go to `POST /api/v1/actions/{action_id}/status` (see
+[Status changes](#status-changes)). They take no `acting_as_user_id`: an org
+changes the status of an action on a profile in its custody.
 
 ### Required headers + body (perform)
 

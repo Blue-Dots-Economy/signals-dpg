@@ -23,7 +23,8 @@
  *     per-record user (not the shared service account).
  *
  * Idempotent: short-circuits if any rows already exist for network=purple_dot.
- * Mirrors apps/api/src/routes/v1/item/create_item.ts for partition setup,
+ * Mirrors the profile create (routes/v1/item/_item_create.ts and createItemInternal
+ * in services/item_service.ts) for partition setup,
  * schema validation, and item_instance_url / item_schema_url construction.
  *
  * Invocation:
