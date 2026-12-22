@@ -139,11 +139,7 @@ describe('startBffLogin', () => {
     expect(target.searchParams.get('appOrigin')).toBe('http://localhost:3000');
   });
 
-  it('carries a consent attempt when one is in progress, and omits it otherwise', () => {
-    startBffLogin('/', 'attempt-1');
-    expect(new URL(window.location.href).searchParams.get('consentAttempt')).toBe('attempt-1');
-
-    setLocation('http://localhost:3000/home');
+  it('carries no consent attempt: consent is recorded after sign-in', () => {
     startBffLogin('/');
     expect(new URL(window.location.href).searchParams.has('consentAttempt')).toBe(false);
   });

@@ -394,15 +394,11 @@ vi.mock('@/contexts/auth-context', () => ({
   }),
 }));
 
-vi.mock('@/lib/consent-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/consent-api')>();
+vi.mock('@/lib/account-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/account-api')>();
   return {
     ...actual,
-    getU18Status: vi.fn().mockResolvedValue({
-      hasBirthData: true,
-      isMinor: false,
-      guardianVerified: false,
-    }),
+    getAccountAge: vi.fn().mockResolvedValue({ ageKnown: true, isMinor: false }),
   };
 });
 

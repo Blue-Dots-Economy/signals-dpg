@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
-import { pickBirthYear } from '@/test/pick-dob';
 import type { ConsentConfigDocument } from '@dpg/schemas';
 
 // Batch 2 companion to login-page.test.tsx / otp-page.test.tsx. Everything
@@ -21,14 +20,15 @@ const mocks = vi.hoisted(() => ({
   checkUser: vi.fn(),
   requestOtp: vi.fn(),
   fetchAuthConfig: vi.fn(),
-  u18Precheck: vi.fn(),
   // network-api / served-binding
   fetchNetworkConfig: vi.fn(),
   getServedScope: vi.fn(),
   // consent-api
   fetchConsentConfigs: vi.fn(),
-  getConsentStatusByIdentifier: vi.fn(),
-  acceptConsent: vi.fn(),
+  listConsent: vi.fn(),
+  recordConsent: vi.fn(),
+  // account-api
+  getAccountAge: vi.fn(),
   submitU18Dob: vi.fn(),
   // auth context / otp page collaborators
   verifyOtp: vi.fn(),
@@ -50,7 +50,6 @@ vi.mock('@/lib/auth-api', async (orig) => ({
   checkUser: (...a: unknown[]) => mocks.checkUser(...a),
   requestOtp: (...a: unknown[]) => mocks.requestOtp(...a),
   fetchAuthConfig: () => mocks.fetchAuthConfig(),
-  u18Precheck: (...a: unknown[]) => mocks.u18Precheck(...a),
 }));
 vi.mock('@/lib/network-api', () => ({
   fetchNetworkConfig: (...a: unknown[]) => mocks.fetchNetworkConfig(...a),
@@ -59,13 +58,15 @@ vi.mock('@/lib/served-binding', async (orig) => ({
   ...(await orig<typeof import('@/lib/served-binding')>()),
   getServedScope: () => mocks.getServedScope(),
 }));
-vi.mock('@/lib/consent-api', () => ({
+vi.mock('@/lib/consent-api', async (orig) => ({
+  ...(await orig<typeof import('@/lib/consent-api')>()),
   fetchConsentConfigs: (...a: unknown[]) => mocks.fetchConsentConfigs(...a),
-  getConsentStatusByIdentifier: (...a: unknown[]) => mocks.getConsentStatusByIdentifier(...a),
-  // The signed-in status the pre-login-consent check reads (#626): an adult.
-  getConsentStatus: async () => ({ statuses: { terms: [], privacy: [] }, variant: 'adult' }),
-  acceptConsent: (...a: unknown[]) => mocks.acceptConsent(...a),
-  submitU18Dob: (...a: unknown[]) => mocks.submitU18Dob(...a),
+  listConsent: (...a: unknown[]) => mocks.listConsent(...a),
+  recordConsent: (...a: unknown[]) => mocks.recordConsent(...a),
+}));
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: (...a: unknown[]) => mocks.getAccountAge(...a),
+  setAccountAge: (...a: unknown[]) => mocks.submitU18Dob(...a),
 }));
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ verifyOtp: mocks.verifyOtp, signOut: mocks.signOut }),
@@ -114,7 +115,6 @@ vi.mock('@/components/consent/consent-modal', () => ({
     </div>
   ),
 }));
-const CURRENT_YEAR = new Date().getFullYear();
 
 const UNGATED_DOMAINS = [
   { id: 'seeker', description: 'Job seeker' },
@@ -187,6 +187,11 @@ function submitOtpCode(code = '123456') {
 
 const cta = () => screen.getByRole('button', { name: /^continue$/i });
 
+/** A given consent record, as `GET /consent-records?latest=true` returns it. */
+function given(category: string, version: number) {
+  return { network: 'blue_dot', category, version, decision: 'given', variant: 'adult' };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.locationState = null;
@@ -201,11 +206,11 @@ beforeEach(() => {
   // Default: consent config exists and both current versions are already
   // accepted, so the T&C gate stays out of the way unless a test opts in.
   mocks.fetchConsentConfigs.mockResolvedValue([{ brand: null, schema: CONSENT_CONFIG }]);
-  mocks.getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [2], privacy: [1] } });
-  mocks.u18Precheck.mockResolvedValue({ requiresDob: false });
-  mocks.verifyOtp.mockResolvedValue(undefined);
+  mocks.listConsent.mockResolvedValue([given('platform_terms', 2), given('privacy', 1)]);
+  mocks.recordConsent.mockResolvedValue({});
+  mocks.getAccountAge.mockResolvedValue({ ageKnown: true, isMinor: false });
+  mocks.verifyOtp.mockResolvedValue({ id: 'acc-1' });
   mocks.resolveHeldDomains.mockResolvedValue([]);
-  mocks.acceptConsent.mockResolvedValue(undefined);
   mocks.submitU18Dob.mockResolvedValue({ isMinor: false });
   mocks.setUserDomains.mockResolvedValue(undefined);
   mocks.fetchMyProfilesLite.mockResolvedValue([
@@ -524,109 +529,7 @@ describe('LoginPage — signup step copy', () => {
   });
 });
 
-describe('LoginPage — terms/privacy gate before the OTP', () => {
-  beforeEach(() => {
-    mocks.fetchAuthConfig.mockResolvedValue({
-      selfSignupAllowed: true,
-      loginChannels: ['phone', 'email'],
-    });
-    mocks.checkUser.mockResolvedValue({ userExists: true });
-  });
-
-  async function submitReturningUser() {
-    await renderLogin();
-    await userEvent.type(screen.getByLabelText(/mobile number/i), '9876543210');
-    await userEvent.click(cta());
-  }
-
-  it('holds the OTP behind the consent gate, then sends it (with the pending consent) on accept', async () => {
-    mocks.getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
-    await submitReturningUser();
-
-    expect(await screen.findByTestId('consent-gate')).toBeInTheDocument();
-    expect(mocks.requestOtp).not.toHaveBeenCalled();
-    // Now that the user is known to exist the CTA promises the code directly.
-    expect(screen.getByRole('button', { name: /send otp/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
-    expect(screen.getByText(/enter your phone number to sign in/i)).toBeInTheDocument();
-    // Phone is normalized to E.164 for the status lookup, or a returning user
-    // would be re-prompted on every login.
-    expect(mocks.getConsentStatusByIdentifier).toHaveBeenCalledWith({
-      network: 'blue_dot',
-      phone: '+919876543210',
-    });
-
-    await userEvent.click(screen.getByRole('button', { name: 'accept-consent' }));
-
-    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalledWith({ phoneNumber: '+919876543210' }));
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      '/auth/otp',
-      expect.objectContaining({
-        state: expect.objectContaining({
-          userExists: true,
-          pendingConsent: {
-            network: 'blue_dot',
-            brand: null,
-            source: 'login',
-            items: [
-              { category: 'terms', version: 2 },
-              { category: 'privacy', version: 1 },
-            ],
-          },
-        }),
-      }),
-    );
-  });
-
-  it('only gates the documents whose current version is missing', async () => {
-    mocks.getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [2], privacy: [] } });
-    await submitReturningUser();
-
-    await screen.findByTestId('consent-gate');
-    await userEvent.click(screen.getByRole('button', { name: 'accept-consent' }));
-
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      '/auth/otp',
-      expect.objectContaining({
-        state: expect.objectContaining({
-          pendingConsent: expect.objectContaining({
-            items: [{ category: 'privacy', version: 1 }],
-          }),
-        }),
-      }),
-    );
-  });
-
-  it('skips the gate entirely when both current versions are already accepted', async () => {
-    await submitReturningUser();
-
-    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalled());
-    expect(screen.queryByTestId('consent-gate')).toBeNull();
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      '/auth/otp',
-      expect.objectContaining({ state: expect.objectContaining({ pendingConsent: null }) }),
-    );
-  });
-
-  it('fails open when the consent pre-check errors — the OTP still goes out, ungated', async () => {
-    mocks.getConsentStatusByIdentifier.mockRejectedValue(new Error('consent service down'));
-    await submitReturningUser();
-
-    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalled());
-    expect(screen.queryByTestId('consent-gate')).toBeNull();
-  });
-
-  it('surfaces a send failure instead of navigating to the OTP screen', async () => {
-    mocks.requestOtp.mockRejectedValue(new Error('sms gateway down'));
-    await submitReturningUser();
-
-    expect(await screen.findByText(/couldn't send verification code/i)).toBeInTheDocument();
-    expect(mocks.navigate).not.toHaveBeenCalledWith('/auth/otp', expect.anything());
-  });
-});
-
-describe('LoginPage — existing user missing a birth year (u18 pre-check)', () => {
+describe('LoginPage — nothing is looked up before sign-in (signals-dpg#1061)', () => {
   beforeEach(() => {
     mocks.fetchAuthConfig.mockResolvedValue({
       selfSignupAllowed: true,
@@ -636,72 +539,83 @@ describe('LoginPage — existing user missing a birth year (u18 pre-check)', () 
     mocks.fetchNetworkConfig.mockResolvedValue({ id: 'blue_dot', domains: GATED_DOMAINS });
   });
 
-  async function submitAndReachDobStep() {
+  it('sends a returning user the code straight away: no consent screen, no age step', async () => {
+    mocks.listConsent.mockResolvedValue([]);
     await renderLogin();
     await userEvent.type(screen.getByLabelText(/mobile number/i), '9876543210');
     await userEvent.click(cta());
-    expect(await screen.findByText(/please confirm your birth year/i)).toBeInTheDocument();
-    expect(mocks.requestOtp).not.toHaveBeenCalled();
-  }
 
-  it('shows the confirm-birth-year step (not the signup wording) and holds the OTP', async () => {
-    mocks.u18Precheck.mockResolvedValue({ requiresDob: true });
-    await submitAndReachDobStep();
-
-    expect(mocks.u18Precheck).toHaveBeenCalledWith('blue_dot', { phoneNumber: '+919876543210' });
-    // The signup variant of the copy must NOT be used for an existing user.
-    expect(screen.queryByText(/to create an account, please provide/i)).toBeNull();
-    // The login form is replaced by the step.
-    expect(screen.queryByLabelText(/mobile number/i)).toBeNull();
-  });
-
-  it('an existing MINOR is asked to hand over to a parent or guardian, and no code is sent', async () => {
-    mocks.u18Precheck.mockResolvedValue({ requiresDob: true });
-    await submitAndReachDobStep();
-
-    await pickBirthYear(2015);
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-
-    expect(
-      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
-    ).toBeInTheDocument();
-    expect(mocks.requestOtp).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    // Only a new signup parks the child's year for the guardian's profile form.
-    expect(sessionStorage.getItem('pendingChildBirthYear')).toBeNull();
-  });
-
-  it('an existing ADULT clears the step and continues through the ordinary consent path', async () => {
-    mocks.u18Precheck.mockResolvedValue({ requiresDob: true });
-    mocks.getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
-    await submitAndReachDobStep();
-
-    await pickBirthYear(1985);
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-
-    // Adults get the terms gate; minors never do.
-    expect(await screen.findByTestId('consent-gate')).toBeInTheDocument();
-    expect(mocks.requestOtp).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'accept-consent' }));
-
-    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalledWith({ phoneNumber: '+919876543210' }));
+    expect(screen.queryByTestId('consent-gate')).toBeNull();
+    expect(screen.queryByText(/please confirm your birth year/i)).toBeNull();
+    expect(mocks.listConsent).not.toHaveBeenCalled();
     expect(mocks.navigate).toHaveBeenCalledWith(
       '/auth/otp',
-      expect.objectContaining({
-        state: expect.objectContaining({ signupExtras: { domain: '', age: CURRENT_YEAR - 1985 } }),
-      }),
+      expect.objectContaining({ state: expect.not.objectContaining({ pendingConsent: expect.anything() }) }),
     );
   });
 
-  it('fails open when the pre-check errors: no birth-year step, straight to the OTP', async () => {
-    mocks.u18Precheck.mockRejectedValue(new Error('precheck down'));
+  it('surfaces a send failure instead of navigating to the OTP screen', async () => {
+    mocks.requestOtp.mockRejectedValue(new Error('sms gateway down'));
     await renderLogin();
-
     await userEvent.type(screen.getByLabelText(/mobile number/i), '9876543210');
     await userEvent.click(cta());
 
-    await waitFor(() => expect(mocks.requestOtp).toHaveBeenCalled());
-    expect(screen.queryByText(/please confirm your birth year/i)).toBeNull();
+    expect(await screen.findByText(/couldn't send verification code/i)).toBeInTheDocument();
+    expect(mocks.navigate).not.toHaveBeenCalledWith('/auth/otp', expect.anything());
+  });
+});
+
+describe('OtpPage — terms/privacy after sign-in (signals-dpg#1061)', () => {
+  beforeEach(() => {
+    mocks.locationState = { userExists: true, phoneNumber: '+919876543210' };
+  });
+
+  it('asks only the outstanding document and records it at the version shown', async () => {
+    mocks.listConsent.mockResolvedValue([given('platform_terms', 2)]);
+    await renderOtp();
+
+    submitOtpCode();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'accept-consent' }));
+    await waitFor(() =>
+      expect(mocks.recordConsent).toHaveBeenCalledWith({ network: 'blue_dot', category: 'privacy', version: 1 }),
+    );
+    expect(mocks.recordConsent).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
+  });
+
+  it('skips the gate when both current versions are already given', async () => {
+    await renderOtp();
+
+    submitOtpCode();
+
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
+    expect(screen.queryByTestId('consent-gate')).toBeNull();
+  });
+
+  it('warns but still signs in when the consent write fails', async () => {
+    mocks.listConsent.mockResolvedValue([]);
+    mocks.recordConsent.mockRejectedValue(new Error('consent write failed'));
+    await renderOtp();
+
+    submitOtpCode();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'accept-consent' }));
+    expect(await screen.findByText(/could not save your consent/i)).toBeInTheDocument();
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
+  });
+
+  it('asks an unknown-age owner of a gated profile for the year first', async () => {
+    mocks.getAccountAge.mockResolvedValue({ ageKnown: false, isMinor: false });
+    mocks.resolveHeldDomains.mockResolvedValue(['seeker']);
+    mocks.fetchNetworkConfig.mockResolvedValue({ id: 'blue_dot', domains: GATED_DOMAINS });
+    await renderOtp();
+
+    submitOtpCode();
+
+    expect(await screen.findByText(/what is your year of birth/i)).toBeInTheDocument();
+    expect(mocks.listConsent).not.toHaveBeenCalled();
   });
 });
 
@@ -908,7 +822,7 @@ describe('OtpPage — post-verify persistence', () => {
     submitOtpCode();
 
     await waitFor(() => expect(mocks.setUserDomains).toHaveBeenCalledWith(['seeker']));
-    expect(mocks.submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 25 });
+    expect(mocks.submitU18Dob).toHaveBeenCalledWith('acc-1', 25);
     expect(getStoredSignupDomain('blue_dot')).toBe('seeker');
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/profile/new', { replace: true }));
   });
@@ -938,23 +852,8 @@ describe('OtpPage — post-verify persistence', () => {
 
     submitOtpCode();
 
-    await waitFor(() => expect(mocks.submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 30 }));
+    await waitFor(() => expect(mocks.submitU18Dob).toHaveBeenCalledWith('acc-1', 30));
     expect(mocks.setUserDomains).not.toHaveBeenCalled();
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
-  });
-
-  it('warns but still signs in when the pending consent write fails', async () => {
-    mocks.locationState = {
-      userExists: true,
-      phoneNumber: '+919876543210',
-      pendingConsent: { network: 'blue_dot', brand: null, source: 'login', items: [] },
-    };
-    mocks.acceptConsent.mockRejectedValue(new Error('consent write failed'));
-    await renderOtp();
-
-    submitOtpCode();
-
-    expect(await screen.findByText(/could not save your consent/i)).toBeInTheDocument();
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
   });
 

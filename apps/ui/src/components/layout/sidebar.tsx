@@ -52,6 +52,15 @@ function findTitleField(schema: RJSFSchema): string | null {
   return Object.keys(schema.properties)[0] ?? null;
 }
 
+/** Whether the domain gates go-live on profile consent; absent config requires it. */
+function domainGatesOnConsent(
+  network: { domains?: ReadonlyArray<{ id: string; go_live_required?: readonly string[] }> } | undefined,
+  domainId: string,
+): boolean {
+  const gates = network?.domains?.find((d) => d.id === domainId)?.go_live_required;
+  return gates ? gates.includes('consent_required') : true;
+}
+
 function PendingActionsBadge() {
   const { data: count = 0 } = usePendingActionsCount();
   if (count === 0) return null;
@@ -332,6 +341,10 @@ export function AppSidebar({
                                       }
                                       onEdit={() => navigate(`/profile/${profile.item_id}/edit?network=${encodeURIComponent(profile.item_network)}`)}
                                       onChanged={() => onProfilesChanged?.()}
+                                      consentWithdrawable={domainGatesOnConsent(
+                                        networks?.find((n) => n.id === profile.item_network),
+                                        profile.item_domain,
+                                      )}
                                     />
                                   </SidebarMenuItem>
                                 );

@@ -1,43 +1,22 @@
 import * as React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, render, act, waitFor } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { toast } from 'sonner';
 import type { DotNetworkSchema } from '@/engine/types';
 import { queryKeys } from '@/lib/query-keys';
-import {
-  useProfileConsentAccept,
-  type ProfileConsentAcceptArgs,
-  type UseProfileConsentAcceptResult,
-} from '../use-profile-consent-accept';
+import { useProfileConsentAccept, type ProfileConsentAcceptArgs } from '../use-profile-consent-accept';
 
-// Capture the mocked dialog props so tests can invoke the success callback the
-// same way the real component would.
-const captured = vi.hoisted(() => ({
-  otp: null as null | { onSubmitOtp: (otp: string) => Promise<void> },
+vi.mock('@/lib/consent-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/consent-api')>()),
+  recordConsent: vi.fn(),
+  guardianSignOff: vi.fn(),
 }));
-
-vi.mock('@/lib/consent-api', () => ({
-  acceptProfileConsent: vi.fn(),
-  issueProfileConsentOtp: vi.fn(),
-  verifyProfileConsentOtp: vi.fn(),
-}));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signOut: vi.fn() }) }));
-vi.mock('@/components/actions/guardian-otp-dialog', () => ({
-  GuardianOtpDialog: (props: { open: boolean; onSubmitOtp: (otp: string) => Promise<void> }) => {
-    captured.otp = { onSubmitOtp: props.onSubmitOtp };
-    return props.open ? <div data-testid="guardian-otp-dialog" /> : null;
-  },
-}));
-import {
-  acceptProfileConsent,
-  issueProfileConsentOtp,
-  verifyProfileConsentOtp,
-} from '@/lib/consent-api';
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+import { guardianSignOff, recordConsent } from '@/lib/consent-api';
 
 const network = 'blue_dot';
-// Raw network config (as cached by useNetworkConfig): `guardian_consent_required`
-// is a plain domain field, no $ref, so the hook can read it straight from cache.
 const rawConfig = {
   id: 'blue_dot',
   domains: [
@@ -51,141 +30,140 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-// Harness that both exposes the hook result and renders its `dialogs` node, so
-// the mocked GuardianOtpDialog actually mounts and their props
-// get captured. renderHook alone never renders `dialogs`.
-let hookResult: UseProfileConsentAcceptResult;
-function Harness() {
-  hookResult = useProfileConsentAccept();
-  return <>{hookResult.dialogs}</>;
+function httpError(status: number, data: unknown): AxiosError {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('x', String(status), config, null, { status, statusText: '', headers: {}, config, data });
+}
+
+function args(over: Partial<ProfileConsentAcceptArgs> = {}): ProfileConsentAcceptArgs {
+  return {
+    network,
+    brand: null,
+    item: { item_id: 'item-1', item_domain: 'seeker', item_type: 'profile_1.0' },
+    version: 2,
+    isMinor: false,
+    onDone: vi.fn(),
+    ...over,
+  };
 }
 
 describe('useProfileConsentAccept', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    captured.otp = null;
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(queryKeys.networkConfig(network), rawConfig);
   });
 
-  it('adult accept records consent and calls onDone', async () => {
-    vi.mocked(acceptProfileConsent).mockResolvedValue({ recorded: 1 });
-    const onDone = vi.fn();
+  it("records the owner's own profile consent and promotes it", async () => {
+    vi.mocked(recordConsent).mockResolvedValue({} as never);
     const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
+    const a = args({ brand: 'acme' });
 
-    await act(async () => {
-      await result.current.accept({
-        network,
-        brand: null,
-        item: { item_id: 'p1', item_domain: 'seeker', item_type: 'profile_1.0' },
-        version: 1,
-        isMinor: false,
-        onDone,
-      });
+    await act(() => result.current.accept(a));
+
+    expect(recordConsent).toHaveBeenCalledWith({
+      network,
+      brand: 'acme',
+      category: 'profile_creation',
+      item_id: 'item-1',
+      version: 2,
     });
-
-    expect(acceptProfileConsent).toHaveBeenCalledWith(
-      expect.objectContaining({ item_id: 'p1', version: 1 }),
-    );
-    expect(onDone).toHaveBeenCalled();
-    // Cache update: the accepted profile id is added to the profile-consent set.
-    expect(client.getQueryData(queryKeys.profileConsent(network))).toEqual(new Set(['p1']));
+    expect(guardianSignOff).not.toHaveBeenCalled();
+    expect(a.onDone).toHaveBeenCalled();
+    expect(client.getQueryData<Set<string>>(queryKeys.profileConsent(network))?.has('item-1')).toBe(true);
+    expect(toast.success).toHaveBeenCalled();
   });
 
   it('says "saved as draft", not "now live", when the live profile limit held it', async () => {
-    const { toast } = await import('sonner');
-    vi.mocked(acceptProfileConsent).mockResolvedValue({
-      recorded: 1,
-      message: 'Live profile limit reached. Saved as a draft.',
-    });
-    const onDone = vi.fn();
+    vi.mocked(recordConsent).mockResolvedValue({ message: 'Live limit reached' } as never);
     const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
 
-    await act(async () => {
-      await result.current.accept({
-        network,
-        brand: null,
-        item: { item_id: 'p1', item_domain: 'seeker', item_type: 'profile_1.0' },
-        version: 1,
-        isMinor: false,
-        onDone,
-      });
-    });
+    await act(() => result.current.accept(args()));
 
-    expect(toast.warning).toHaveBeenCalledWith('Saved as draft', {
-      description: 'Live profile limit reached. Saved as a draft.',
-    });
+    expect(toast.warning).toHaveBeenCalledWith(expect.any(String), { description: 'Live limit reached' });
     expect(toast.success).not.toHaveBeenCalled();
-    expect(onDone).toHaveBeenCalled();
   });
 
-  it('minor on gated domain issues guardian OTP and does not self-accept', async () => {
-    vi.mocked(issueProfileConsentOtp).mockResolvedValue({ otpSent: true });
-    const onDone = vi.fn();
+  it("signs off a child's profile on a guardian-gated domain with POST /guardian-sign-offs", async () => {
+    let release: (v: unknown) => void = () => {};
+    vi.mocked(guardianSignOff).mockReturnValue(new Promise((r) => { release = r; }) as never);
+    const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
+    const a = args({ isMinor: true });
+
+    let done: Promise<void> = Promise.resolve();
+    act(() => {
+      done = result.current.accept(a);
+    });
+    // While the guardian code is asked, the caller hides its own prompt.
+    await waitFor(() => expect(result.current.guardianActive).toBe(true));
+    expect(guardianSignOff).toHaveBeenCalledWith({
+      item_id: 'item-1',
+      network,
+      statements: [{ category: 'profile_creation', version: 2 }],
+    });
+    expect(recordConsent).not.toHaveBeenCalled();
+
+    await act(async () => {
+      release({ records: [] });
+      await done;
+    });
+    expect(result.current.guardianActive).toBe(false);
+    expect(a.onDone).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/child/i));
+  });
+
+  it("records a child's profile consent directly when the domain is not guardian-gated", async () => {
+    vi.mocked(recordConsent).mockResolvedValue({} as never);
     const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
 
-    await act(async () => {
-      await result.current.accept({
-        network,
-        brand: null,
-        item: { item_id: 'p2', item_domain: 'seeker', item_type: 'profile_1.0' },
-        version: 1,
-        isMinor: true,
-        onDone,
-      });
-    });
+    await act(() => result.current.accept(args({ isMinor: true, item: { item_id: 'i', item_domain: 'browse', item_type: 't' } })));
 
-    expect(issueProfileConsentOtp).toHaveBeenCalledWith(
-      expect.objectContaining({ item_id: 'p2', item_domain: 'seeker' }),
-    );
-    // Ward self-accept must NEVER promote a minor.
-    expect(acceptProfileConsent).not.toHaveBeenCalled();
-    // onDone only fires after the guardian OTP is verified, not on issue.
-    expect(onDone).not.toHaveBeenCalled();
+    expect(recordConsent).toHaveBeenCalled();
+    expect(guardianSignOff).not.toHaveBeenCalled();
   });
 
-  it('guardian OTP success promotes the minor: updates caches and calls onDone', async () => {
-    vi.mocked(issueProfileConsentOtp).mockResolvedValue({ otpSent: true });
-    vi.mocked(verifyProfileConsentOtp).mockResolvedValue({ verified: true, promoted: true });
-    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-    const onDone = vi.fn();
-    const acceptArgs: ProfileConsentAcceptArgs = {
-      network,
-      brand: null,
-      item: { item_id: 'p3', item_domain: 'seeker', item_type: 'profile_1.0' },
-      version: 1,
-      isMinor: true,
-      onDone,
-    };
+  it('fails closed to the sign-off when the network config is not cached', async () => {
+    client.removeQueries({ queryKey: queryKeys.networkConfig(network) });
+    vi.mocked(guardianSignOff).mockResolvedValue({ records: [] } as never);
+    const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
 
-    render(<Harness />, { wrapper });
+    await act(() => result.current.accept(args({ isMinor: true, item: { item_id: 'i', item_domain: 'browse', item_type: 't' } })));
 
-    // Minor on gated domain → guardian OTP issued → GuardianOtpDialog opens.
-    await act(async () => {
-      await hookResult.accept(acceptArgs);
-    });
-    await waitFor(() => expect(captured.otp).not.toBeNull());
-    expect(acceptProfileConsent).not.toHaveBeenCalled();
-    // A guardian dialog is open → guardianActive is true (consumers gate their
-    // own blocking modal on !guardianActive so they don't stack).
-    expect(hookResult.guardianActive).toBe(true);
+    expect(guardianSignOff).toHaveBeenCalled();
+  });
 
-    // Guardian enters a valid code → the dialog's submit handler resolves.
-    await act(async () => {
-      await captured.otp!.onSubmitOtp('123456');
-    });
+  it('on 409 CONSENT_VERSION_STALE refetches the statement and keeps the prompt open', async () => {
+    vi.mocked(recordConsent).mockRejectedValue(httpError(409, { error: 'CONSENT_VERSION_STALE', current_version: 3 }));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
+    const a = args();
 
-    expect(verifyProfileConsentOtp).toHaveBeenCalledWith(
-      expect.objectContaining({ item_id: 'p3', otp: '123456' }),
-    );
-    // The promotion cache updates run: profile-consent set gains the id and
-    // my-items is invalidated (draft → live promotion leaves the list stale).
-    expect(client.getQueryData(queryKeys.profileConsent(network))).toEqual(new Set(['p3']));
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.myItems(network) });
-    // Guardian consent (not a ward self-accept) is what promotes the minor.
-    expect(acceptProfileConsent).not.toHaveBeenCalled();
-    expect(onDone).toHaveBeenCalled();
-    // Dialog closed after success → guardianActive returns to false.
-    await waitFor(() => expect(hookResult.guardianActive).toBe(false));
+    await act(() => result.current.accept(a));
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['consent-config'] });
+    expect(toast.info).toHaveBeenCalled();
+    expect(a.onDone).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet when the guardian closes the code dialog', async () => {
+    vi.mocked(guardianSignOff).mockRejectedValue(httpError(428, { error: 'GUARDIAN_OTP_REQUIRED' }));
+    const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
+
+    await act(() => result.current.accept(args({ isMinor: true })));
+
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('shows the error for any other failure and keeps the prompt open', async () => {
+    vi.mocked(recordConsent).mockRejectedValue(httpError(422, { error: 'CONSENT_REQUIRED', message: 'Accept the terms first.' }));
+    const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
+    const a = args();
+
+    await act(() => result.current.accept(a));
+
+    expect(toast.error).toHaveBeenCalled();
+    expect(a.onDone).not.toHaveBeenCalled();
+    expect(result.current.isPending).toBe(false);
   });
 });

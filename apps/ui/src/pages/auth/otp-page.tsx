@@ -12,23 +12,23 @@ import { getServedScope } from '@/lib/served-binding';
 import { evaluateDomainGate, resolveHeldDomains } from '@/lib/domain-gate';
 import { toast } from 'sonner';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
-import { acceptConsent, submitU18Dob } from '@/lib/consent-api';
-import type { ConsentAcceptBody } from '@dpg/schemas';
+import { setAccountAge } from '@/lib/account-api';
+import { needsAccountAge, outstandingAccountConsent } from '@/lib/post-login-gates';
+import type { OutstandingConsent } from '@/lib/consent-gate';
+import { AccountConsentGate } from '@/components/consent/account-consent-gate';
+import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { setStoredSignupDomain, type SignupExtras } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
 import { resolvePostLoginLanding } from '@/lib/post-login-landing';
-import { preLoginConsentApplies } from './pre-login-consent';
 
 interface AuthState extends AuthIdentifier {
   userExists: boolean;
   name?: string;
   redirectTo?: string;
-  pendingConsent?: ConsentAcceptBody | null;
   /** The age (and, for a new signup, the chosen domain) captured before this
-   * OTP: set for a new signup and for an existing minor who picked a birth
-   * year pre-OTP (see login-page.tsx). Null otherwise. */
+   * OTP: set for a new signup (see login-page.tsx). Null otherwise. */
   signupExtras?: SignupExtras | null;
 }
 
@@ -41,8 +41,12 @@ export function OtpPage() {
   const location = useLocation();
   const { verifyOtp, signOut, endLocalSession } = useAuth();
   const { t } = useTranslation();
-  const { themeId } = useNetworkTheme();
+  const { themeId, brand } = useNetworkTheme();
   const [isLoading, setIsLoading] = useState(false);
+  /** Year of birth still unknown on a guardian-gated domain: asked before landing. */
+  const [ageGate, setAgeGate] = useState<{ accountId: string } | null>(null);
+  /** Terms/privacy still owed: asked after sign-in (signals-dpg#1061). */
+  const [consentGate, setConsentGate] = useState<OutstandingConsent | null>(null);
   const { countdown, restart: restartCountdown } = useResendCountdown(60);
   const [inlineError, setInlineError] = useState<{ title: string; description: string } | null>(null);
   // Someone aged 18 or under: the API holds no session for them. Forget it
@@ -74,12 +78,23 @@ export function OtpPage() {
     void navigate(landing, { replace: true });
   };
 
+  // Terms/privacy after the age: someone aged 18 or under never reaches them.
+  const askConsentThenFinish = async () => {
+    const outstanding = await outstandingAccountConsent(themeId, brand);
+    if (outstanding) {
+      setConsentGate(outstanding);
+      return;
+    }
+    await finishSignIn();
+  };
+
   const handleOtpComplete = async (otp: string) => {
     if (!state || !identifierLabel) return;
     setIsLoading(true);
     setInlineError(null);
+    let accountId: string;
     try {
-      await verifyOtp(getAuthIdentifier(state), otp, state.userExists ? undefined : state.name);
+      ({ id: accountId } = await verifyOtp(getAuthIdentifier(state), otp, state.userExists ? undefined : state.name));
     } catch (err) {
       // Only a rejected code is "incorrect"; network, server and rate-limit failures say so.
       const { status, code } = readApiError(err);
@@ -110,20 +125,6 @@ export function OtpPage() {
         }
       }
 
-      // Persist consent accepted pre-OTP. Best-effort: on failure toast but
-      // still navigate; the user is re-prompted next login. A known minor saw
-      // the adult copy and is asked again with the U18 documents after sign-in.
-      if (
-        state.pendingConsent &&
-        (await preLoginConsentApplies(state.pendingConsent.network, state.pendingConsent.brand ?? null))
-      ) {
-        try {
-          await acceptConsent(state.pendingConsent);
-        } catch {
-          toast.error(t('auth.toast_consent_persist_error', 'Could not save your consent. You may be asked again next time.'));
-        }
-      }
-
       // Persist the age/domain collected before this OTP, now that the session
       // exists. Best-effort; never blocks sign-in.
       if (state.signupExtras) {
@@ -138,11 +139,11 @@ export function OtpPage() {
             // Best-effort: profile-form falls back to held items if unset.
           }
         }
-        // Age exists only for guardian-gated flows. A minor's age ends the
-        // session server-side: open the refusal page instead of landing.
+        // Age exists only for guardian-gated flows. The API keeps no minor's
+        // age on an account: open the refusal page instead of landing.
         if (age !== undefined) {
           try {
-            const { isMinor } = await submitU18Dob({ network: themeId, age });
+            const { isMinor } = await setAccountAge(accountId, age);
             if (isMinor) {
               refuseMinor();
               return;
@@ -153,7 +154,11 @@ export function OtpPage() {
         }
       }
 
-      await finishSignIn();
+      if (await needsAccountAge(accountId, themeId, null)) {
+        setAgeGate({ accountId });
+        return;
+      }
+      await askConsentThenFinish();
     } catch (err) {
       setInlineError({
         title: t('auth.post_verify_failed_title', "Couldn't finish signing in"),
@@ -186,8 +191,36 @@ export function OtpPage() {
 
   if (!identifierLabel) return null;
 
+  if (ageGate) {
+    return (
+      <AuthShell>
+        <AccountAgeGate
+          inline
+          accountId={ageGate.accountId}
+          onAdult={() => {
+            setAgeGate(null);
+            void askConsentThenFinish();
+          }}
+          onSignOut={() => {
+            void signOut();
+            void navigate('/auth/login', { replace: true });
+          }}
+        />
+      </AuthShell>
+    );
+  }
+
   return (
     <>
+    {consentGate && (
+      <AccountConsentGate
+        outstanding={consentGate}
+        onDone={() => {
+          setConsentGate(null);
+          void finishSignIn();
+        }}
+      />
+    )}
     <AuthShell>
       {/* Back */}
       <button

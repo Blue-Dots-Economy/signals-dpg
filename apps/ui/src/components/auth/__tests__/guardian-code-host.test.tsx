@@ -52,6 +52,25 @@ describe('GuardianCodeHost (#1111)', () => {
   });
 });
 
+describe('GuardianCodeHost — a guardian signing off a child profile (signals-dpg#1061)', () => {
+  it('shows the guardian copy, not the "ask your parent" copy, and sends the code', async () => {
+    render(<GuardianCodeHost />);
+    const send = vi.fn().mockResolvedValue(undefined);
+    let asked: Promise<void> | null = null;
+    act(() => {
+      asked = askGuardianCode({ sentTo: 'g***@example.org', reveal: false, signOff: true, send });
+    });
+
+    expect(await screen.findByText(/enter the code to confirm for your child/i)).toBeTruthy();
+    expect(screen.getByText(/we sent a code to g\*\*\*@example\.org/i)).toBeTruthy();
+    expect(screen.queryByText(/your parent or guardian needs to approve this/i)).toBeNull();
+    await typeCode('654321');
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith('654321'));
+    await expect(asked).resolves.toBeUndefined();
+  });
+});
+
 describe('GuardianCodeHost — giving up rejects the caller (#1111)', () => {
   const ask = () => askGuardianCode({ reveal: false, send: vi.fn() });
 

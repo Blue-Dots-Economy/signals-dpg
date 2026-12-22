@@ -11,7 +11,7 @@ import type { DotActionSchema, DotNetworkDomain, DotNetworkSchema } from '@/engi
 import type { BulkEnvelope } from '@/lib/bulk';
 import type { Item } from '@/lib/item-api';
 import type { PerformActionPayload, PerformActionResponse } from '@/lib/action-api';
-import type { U18StatusResponse } from '@/lib/consent-api';
+import type { AccountAge } from '@/lib/account-api';
 import type { ProfileConsentAcceptArgs } from '@/hooks/use-profile-consent-accept';
 import { ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
 import { HomePage } from '../home-page';
@@ -203,14 +203,8 @@ const consentConfigFixture: ConsentConfigDocument = {
   },
 };
 
-const ADULT_STATUS: U18StatusResponse = {
-  hasBirthData: true,
-  isMinor: false,
-};
-const NO_BIRTH_DATA_STATUS: U18StatusResponse = {
-  hasBirthData: false,
-  isMinor: false,
-};
+const ADULT_STATUS: AccountAge = { ageKnown: true, isMinor: false };
+const NO_BIRTH_DATA_STATUS: AccountAge = { ageKnown: false, isMinor: false };
 
 // ─── mutable mock state (only read from inside mock function bodies) ──────────
 
@@ -234,7 +228,7 @@ const state = {
   browse: {} as Record<string, BrowseEntry>,
   consentConfig: null as ConsentConfigDocument | null,
   consentedProfileIds: new Set<string>(),
-  u18Status: ADULT_STATUS as U18StatusResponse | null,
+  u18Status: ADULT_STATUS as AccountAge | null,
   minorBulkActionsEnabled: undefined as boolean | undefined,
 };
 
@@ -503,11 +497,11 @@ vi.mock('@/hooks/use-auth-config', () => ({
   }),
 }));
 
-vi.mock('@/lib/consent-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/consent-api')>();
+vi.mock('@/lib/account-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/account-api')>();
   return {
     ...actual,
-    getU18Status: async (): Promise<U18StatusResponse> => {
+    getAccountAge: async (): Promise<AccountAge> => {
       if (!state.u18Status) throw new Error('u18 status unavailable');
       return state.u18Status;
     },
@@ -584,14 +578,14 @@ vi.mock('@/components/actions/action-modal', () => ({
 // AccountAgeGate has its own suite; here we only care that home-page mounts it
 // (blocking the consent prompt) and honours its adult exit.
 interface AgeGateStubProps {
-  network: string;
+  accountId: string;
   onAdult: () => void;
   onSignOut: () => void;
 }
 
-function AgeGateStub({ network, onAdult }: AgeGateStubProps) {
+function AgeGateStub({ accountId, onAdult }: AgeGateStubProps) {
   return (
-    <div data-testid="account-age-gate" data-network={network}>
+    <div data-testid="account-age-gate" data-account={accountId}>
       <button type="button" onClick={onAdult}>
         resolved as adult
       </button>
@@ -1140,7 +1134,7 @@ describe('HomePage — year-of-birth gate vs the profile consent prompt', () => 
     renderHome('/?view=list&domain=provider');
 
     const flow = await screen.findByTestId('account-age-gate');
-    expect(flow).toHaveAttribute('data-network', 'blue_dot');
+    expect(flow).toHaveAttribute('data-account', 'u1');
     // The ordinary consent prompt must not stack on top of the gate.
     expect(screen.queryByText('Confirm your profile consent')).not.toBeInTheDocument();
   });

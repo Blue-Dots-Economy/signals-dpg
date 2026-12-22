@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ConsentConfigDocument } from '@dpg/schemas';
-import { getConsentStatus } from '@/lib/consent-api';
+import { listConsent } from '@/lib/consent-api';
 import {
+  acceptedGateVersions,
   currentGateVersions,
   outstandingGateCategories,
+  recordedVariant,
   type ConsentVariant,
 } from '@/lib/consent-gate';
 import { useConsentConfig } from './use-consent-config';
@@ -22,8 +24,8 @@ interface UseConsentGateResult {
   config: ConsentConfigDocument | null;
   currentVersions: CurrentVersions | null;
   /**
-   * Which document set applies. The status endpoint derives it from the user's
-   * recorded age; the client has no access to the age and must not decide it.
+   * Which document set applies: the variant the server stamped on the
+   * account's terms record. The client must not decide it.
    */
   variant: ConsentVariant;
   isLoading: boolean;
@@ -36,19 +38,19 @@ export function useConsentGate(): UseConsentGateResult {
   const { config, isLoading: configLoading } = useConsentConfig();
 
   const {
-    data: status,
+    data: rows,
     isLoading: statusLoading,
     refetch,
   } = useQuery({
     queryKey: ['consent-status', themeId],
-    queryFn: () => getConsentStatus(themeId),
+    queryFn: () => listConsent({ network: themeId, categories: ['platform_terms', 'privacy'], latest: true }),
     enabled: !!themeId && isAuthenticated,
     staleTime: 0,
   });
 
   const isLoading = configLoading || statusLoading;
 
-  if (!config || !status) {
+  if (!config || !rows) {
     return {
       needed: [],
       config,
@@ -59,9 +61,9 @@ export function useConsentGate(): UseConsentGateResult {
     };
   }
 
-  const variant: ConsentVariant = status.variant ?? 'adult';
+  const variant: ConsentVariant = recordedVariant(rows, themeId);
   const currentVersions: CurrentVersions = currentGateVersions(config, variant);
-  const needed: ConsentCategory[] = outstandingGateCategories(config, variant, status.statuses);
+  const needed: ConsentCategory[] = outstandingGateCategories(config, variant, acceptedGateVersions(rows, themeId));
 
   return {
     needed,

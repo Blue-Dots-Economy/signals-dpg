@@ -5,9 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useConsentGate } from '../use-consent-gate';
 
 const state = vi.hoisted(() => ({ signedIn: false }));
-const { getConsentStatus } = vi.hoisted(() => ({ getConsentStatus: vi.fn() }));
+const { listConsent } = vi.hoisted(() => ({ listConsent: vi.fn() }));
 
-vi.mock('@/lib/consent-api', () => ({ getConsentStatus }));
+vi.mock('@/lib/consent-api', () => ({ listConsent }));
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ isAuthenticated: state.signedIn }),
 }));
@@ -24,7 +24,7 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
-  getConsentStatus.mockReset().mockResolvedValue({ accepted: [] });
+  listConsent.mockReset().mockResolvedValue([]);
 });
 
 describe('useConsentGate', () => {
@@ -32,7 +32,7 @@ describe('useConsentGate', () => {
     state.signedIn = false;
     const { result } = renderHook(() => useConsentGate(), { wrapper });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(getConsentStatus).not.toHaveBeenCalled();
+    expect(listConsent).not.toHaveBeenCalled();
     expect(result.current.isLoading).toBe(false);
     expect(result.current.needed).toEqual([]);
   });
@@ -40,6 +40,8 @@ describe('useConsentGate', () => {
   it('asks for a signed-in user', async () => {
     state.signedIn = true;
     renderHook(() => useConsentGate(), { wrapper });
-    await waitFor(() => expect(getConsentStatus).toHaveBeenCalledWith('blue_dot'));
+    await waitFor(() =>
+      expect(listConsent).toHaveBeenCalledWith({ network: 'blue_dot', categories: ['platform_terms', 'privacy'], latest: true }),
+    );
   });
 });

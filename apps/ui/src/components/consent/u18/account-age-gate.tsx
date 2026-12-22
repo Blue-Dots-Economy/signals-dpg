@@ -8,7 +8,8 @@ import { useAuthConfig } from '@/hooks/use-auth-config';
 import { leaveForMinorSignup, MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 
 export interface AccountAgeGateProps {
-  network: string;
+  /** The signed-in account the age is recorded on. */
+  accountId: string;
   /** The year saved and the account holder is an adult. */
   onAdult: () => void;
   /**
@@ -27,7 +28,7 @@ export interface AccountAgeGateProps {
  * they sign up as themselves on a parent or guardian's account. Where minor
  * sign-up is off they see the notice asking a parent or guardian to sign in.
  */
-export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: Readonly<AccountAgeGateProps>) {
+export function AccountAgeGate({ accountId, onAdult, onSignOut, inline = false }: Readonly<AccountAgeGateProps>) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { endLocalSession } = useAuth();
@@ -47,7 +48,7 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
   const body = (
     <>
       <DobStep
-        network={network}
+        accountId={accountId}
         onResolved={(isMinor) => {
           if (!isMinor) {
             onAdult();
@@ -55,8 +56,8 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
           }
           // Forget the session here with no "session expired" redirect. With
           // minor sign-up on, end it on the server and at Keycloak and open
-          // minor sign-up; otherwise the API has ended it, and a page that
-          // needs no session keeps the reason on screen.
+          // minor sign-up; otherwise a page that needs no session keeps the
+          // reason on screen and offers the sign-out.
           endLocalSession();
           // A sign-out that did not finish lands on the notice, which retries.
           if (!minorSignup) void navigate(MINOR_ACCOUNT_PATH, { replace: true });

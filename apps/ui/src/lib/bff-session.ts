@@ -93,7 +93,7 @@ async function requestBffSession(): Promise<BffSession> {
  * Sends the browser to the API to start a login. A full navigation, not a
  * fetch: the flow ends in a Keycloak redirect and a `Set-Cookie` on the way back.
  */
-export function startBffLogin(returnTo: string, consentAttempt?: string): void {
+export function startBffLogin(returnTo: string): void {
   // `apiConfig.getUrl()` is '' when the API is served under the UI's origin, so
   // `url()` may be relative and needs `window.location.origin` as the base; the
   // base is ignored when the configured URL is absolute (local dev).
@@ -102,8 +102,6 @@ export function startBffLogin(returnTo: string, consentAttempt?: string): void {
   // The API may be on another origin (locally :2742 vs :3000), so it needs to be
   // told where to return. It checks this against its CORS allowlist.
   target.searchParams.set('appOrigin', window.location.origin);
-  // Handed back on the callback redirect so a part-way consent survives the login.
-  if (consentAttempt) target.searchParams.set('consentAttempt', consentAttempt);
   window.location.href = target.toString();
 }
 

@@ -31,8 +31,8 @@ vi.mock('@/lib/match-score-api', async () => {
   );
   return { ...actual, calculateMatchScore: vi.fn() };
 });
-vi.mock('@/lib/consent-api', () => ({
-  submitU18Dob: vi.fn(),
+vi.mock('@/lib/account-api', () => ({
+  setAccountAge: vi.fn(),
 }));
 // The guardian form only opens its T&C / privacy popup when a consent doc is
 // configured; a null config keeps these tests off the consent-gate path (and
@@ -44,7 +44,7 @@ vi.mock('@/hooks/use-consent-config', () => ({
 import { useAuth } from '@/contexts/auth-context';
 import { usePendingActionsCount } from '@/hooks/use-actions';
 import { calculateMatchScore } from '@/lib/match-score-api';
-import { submitU18Dob } from '@/lib/consent-api';
+import { setAccountAge } from '@/lib/account-api';
 import type { User } from '@/lib/auth-api';
 import type { Item } from '@/lib/item-api';
 import type { MapMarker } from '@/engine/types';
@@ -83,7 +83,7 @@ function authValue(
     isAuthenticated: !!user,
     checkUser: async () => false,
     requestOtp: async () => {},
-    verifyOtp: async () => {},
+    verifyOtp: async () => ada,
     signOut,
     isKeycloakLogin: false,
     startKeycloakLogin: async () => {},
@@ -617,7 +617,7 @@ function LocationProbe() {
 function renderAgeGate(props: Partial<React.ComponentProps<typeof AccountAgeGate>> = {}) {
   return render(
     <MemoryRouter initialEntries={['/']}>
-      <AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} {...props} />
+      <AccountAgeGate accountId="acc-1" inline onAdult={() => {}} onSignOut={() => {}} {...props} />
       <LocationProbe />
     </MemoryRouter>,
   );
@@ -625,7 +625,7 @@ function renderAgeGate(props: Partial<React.ComponentProps<typeof AccountAgeGate
 
 describe('AccountAgeGate', () => {
   it('asks for the account holder\'s own year of birth, in place, and lets an adult through', async () => {
-    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: false });
+    vi.mocked(setAccountAge).mockResolvedValue({ isMinor: false });
     const onAdult = vi.fn();
     renderAgeGate({ onAdult });
 
@@ -637,11 +637,11 @@ describe('AccountAgeGate', () => {
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
     await waitFor(() => expect(onAdult).toHaveBeenCalledTimes(1));
-    expect(submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 30 });
+    expect(setAccountAge).toHaveBeenCalledWith('acc-1', 30);
   });
 
   it('as a dialog, has one title and a description, never the refusal inside it', async () => {
-    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
+    vi.mocked(setAccountAge).mockResolvedValue({ isMinor: true });
     vi.mocked(useAuth).mockReturnValue(authValue(ada));
     renderAgeGate({ inline: false });
 
@@ -668,15 +668,15 @@ describe('AccountAgeGate', () => {
         "You entered a year that makes you 18 or under. People aged 18 or under can't have their own account. Is this your own year of birth?",
       ),
     ).toBeInTheDocument();
-    expect(submitU18Dob).not.toHaveBeenCalled();
+    expect(setAccountAge).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: 'No, change it' }));
-    expect(submitU18Dob).not.toHaveBeenCalled();
+    expect(setAccountAge).not.toHaveBeenCalled();
     expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
   });
 
   it('on a confirmed minor year, forgets the session on this device and opens minor sign-up', async () => {
-    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
+    vi.mocked(setAccountAge).mockResolvedValue({ isMinor: true });
     const endLocalSession = vi.fn();
     vi.mocked(useAuth).mockReturnValue({ ...authValue(ada), endLocalSession });
     const onAdult = vi.fn();

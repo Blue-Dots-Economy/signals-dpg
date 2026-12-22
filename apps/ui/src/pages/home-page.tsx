@@ -96,9 +96,7 @@ import { useGeolocationPermission } from '@/hooks/use-geolocation-permission';
 import { EnableLocationBanner } from '@/components/location/enable-location-banner';
 import type { LatLng } from '@/lib/geo/types';
 import { nearestDistanceMeters } from '@/lib/geo/distance';
-import {
-  getU18Status,
-} from '@/lib/consent-api';
+import { getAccountAge } from '@/lib/account-api';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -828,14 +826,10 @@ function BrowseHomePage() {
     myItem?.item_domain,
   );
 
-  // Shared profile_creation consent accept flow (adult self-accept or minor
-  // guardian OTP). `dialogs` hosts the guardian dialogs; `guardianActive` hides
-  // the ProfileConsentModal below while one is open.
-  const {
-    accept: acceptProfileConsentFlow,
-    dialogs: consentAcceptDialogs,
-    guardianActive,
-  } = useProfileConsentAccept();
+  // Shared profile_creation consent accept flow (consent record, or a
+  // guardian sign-off for a child's profile). `guardianActive` hides the
+  // ProfileConsentModal below while the guardian code dialog is open.
+  const { accept: acceptProfileConsentFlow, guardianActive } = useProfileConsentAccept();
 
   // Prompt when the auto-selected profile lacks profile_creation consent.
   React.useEffect(() => {
@@ -886,8 +880,8 @@ function BrowseHomePage() {
     }
     let cancelled = false;
     setU18StatusLoading(true);
-    getU18Status(network.id)
-      .then((s) => { if (!cancelled) setHasBirthData(s.hasBirthData); })
+    getAccountAge(user.id)
+      .then((s) => { if (!cancelled) setHasBirthData(s.ageKnown); })
       .catch(() => { if (!cancelled) setHasBirthData(undefined); })
       .finally(() => { if (!cancelled) setU18StatusLoading(false); });
     return () => { cancelled = true; };
@@ -1604,9 +1598,9 @@ function BrowseHomePage() {
   // Render function rather than an element to keep HomePage's cognitive
   // complexity within bounds (Sonar S3776).
   const renderAccountAgeGate = () =>
-    askAccountAge && network ? (
+    askAccountAge && network && user ? (
       <AccountAgeGate
-        network={network.id}
+        accountId={user.id}
         onAdult={() => {
           setAgeGateDismissed(true);
           setHasBirthData(true);
@@ -1631,10 +1625,10 @@ function BrowseHomePage() {
           setPendingConsentProfileId(null);
           return;
         }
-        // The shared hook handles adult self-accept or a minor's guardian OTP,
-        // records consent, promotes draft→live, updates caches and toasts.
-        // `onDone` runs only on success (for a minor, after the guardian OTP
-        // verifies), so a failed attempt leaves the prompt open.
+        // The shared hook records the consent (a guardian sign-off for a
+        // child's profile), which promotes draft→live, and updates caches and
+        // toasts. `onDone` runs only on success, so a failed attempt leaves
+        // the prompt open.
         await acceptProfileConsentFlow({
           network: network.id,
           brand: brand === 'standard' ? null : brand,
@@ -1777,7 +1771,6 @@ function BrowseHomePage() {
         </div>
         {renderAccountAgeGate()}
         {profileConsentModal}
-        {consentAcceptDialogs}
         {bulkGuardianConfirmModal}
         {bulkGuardianOtpModal}
         {minorBulkNoteModal}
@@ -2366,7 +2359,6 @@ function BrowseHomePage() {
     </PageShell>
     {renderAccountAgeGate()}
     {profileConsentModal}
-    {consentAcceptDialogs}
         {bulkGuardianConfirmModal}
         {bulkGuardianOtpModal}
         {minorBulkNoteModal}

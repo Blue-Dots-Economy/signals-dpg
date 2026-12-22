@@ -12,6 +12,8 @@ export interface GuardianCodeAsk {
   sentTo?: string;
   /** A read asking to reveal private details, not a change. */
   reveal: boolean;
+  /** The signed-in guardian signs off their child's profile (signals-dpg#1061). */
+  signOff?: boolean;
   /**
    * Sends the original request again, unchanged, with this code. Rejects with
    * the API's answer (for example 403 `GUARDIAN_OTP_INVALID`) so the dialog

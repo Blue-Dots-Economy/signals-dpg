@@ -18,7 +18,7 @@ import type {
 import type { Item } from '@/lib/item-api';
 import type { PerformActionPayload, PerformActionResponse } from '@/lib/action-api';
 import type { DiscoverFacetFilter, Marker as NetworkMarker } from '@/lib/network-api';
-import type { U18StatusResponse } from '@/lib/consent-api';
+import type { AccountAge } from '@/lib/account-api';
 import { ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
 import { apiConfig } from '@/lib/api-config';
 import { HomePage } from '../home-page';
@@ -255,14 +255,8 @@ const consentConfigFixture: ConsentConfigDocument = {
   },
 };
 
-const ADULT_STATUS: U18StatusResponse = {
-  hasBirthData: true,
-  isMinor: false,
-};
-const NO_BIRTH_DATA_STATUS: U18StatusResponse = {
-  hasBirthData: false,
-  isMinor: false,
-};
+const ADULT_STATUS: AccountAge = { ageKnown: true, isMinor: false };
+const NO_BIRTH_DATA_STATUS: AccountAge = { ageKnown: false, isMinor: false };
 
 // ─── mutable mock state (only dereferenced from inside mock function bodies) ──
 
@@ -296,7 +290,7 @@ const state = {
   labelData: {} as Record<string, Record<string, unknown>>,
   consentConfig: null as ConsentConfigDocument | null,
   consentedProfileIds: new Set<string>(),
-  u18Status: ADULT_STATUS as U18StatusResponse | null,
+  u18Status: ADULT_STATUS as AccountAge | null,
   browserSupported: false,
   browserStatus: 'idle' as 'idle' | 'loading' | 'error' | 'success',
   // Settable so a test can resolve a centre — `nearest` and the Location
@@ -452,12 +446,12 @@ vi.mock('@/contexts/auth-context', () => ({
   }),
 }));
 
-vi.mock('@/lib/consent-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/consent-api')>();
+vi.mock('@/lib/account-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/account-api')>();
   return {
     ...actual,
-    getU18Status: async (network: string): Promise<U18StatusResponse> => {
-      u18StatusFetches.push(network);
+    getAccountAge: async (accountId: string): Promise<AccountAge> => {
+      u18StatusFetches.push(accountId);
       if (!state.u18Status) throw new Error('u18 status unavailable');
       return state.u18Status;
     },
@@ -632,14 +626,14 @@ vi.mock('@/components/actions/action-modal', () => ({
 // AccountAgeGate has its own suite; here we only drive home-page's handling of
 // its exits (adult / sign out).
 interface AgeGateStubProps {
-  network: string;
+  accountId: string;
   onAdult: () => void;
   onSignOut: () => void;
 }
 
-function AgeGateStub({ network, onAdult, onSignOut }: AgeGateStubProps) {
+function AgeGateStub({ accountId, onAdult, onSignOut }: AgeGateStubProps) {
   return (
-    <div data-testid="account-age-gate" data-network={network}>
+    <div data-testid="account-age-gate" data-account={accountId}>
       <button type="button" onClick={onAdult}>
         resolved as adult
       </button>
@@ -1045,7 +1039,7 @@ describe('HomePage — year-of-birth gate exits', () => {
     renderHome('/?view=list&domain=provider');
 
     expect(await screen.findByTestId('account-age-gate')).toBeInTheDocument();
-    expect(u18StatusFetches).toContain('blue_dot');
+    expect(u18StatusFetches).toContain('u1');
   });
 });
 

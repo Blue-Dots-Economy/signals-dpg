@@ -8,23 +8,13 @@ import { AuthShell } from '@/components/layout/auth-shell';
 import { formatDomainLabel } from '@/lib/domain-icons';
 import {
   checkUser,
-  consentStatusIdentifier,
   isValidPhoneNumber,
   requestOtp,
-  u18Precheck,
   type AuthConfigResponse,
   type AuthIdentifier,
   type LoginChannel,
 } from '@/lib/auth-api';
-import {
-  fetchConsentConfigs,
-  getConsentStatusByIdentifier,
-} from '@/lib/consent-api';
-import { mergeConsentConfig } from '@/hooks/use-consent-config';
-import { ConsentModal } from '@/components/consent/consent-modal';
 import { useNetworkTheme } from '@/theme/theme-provider';
-import type { ConsentAcceptBody } from '@dpg/schemas';
-import { buildOutstandingConsent, type OutstandingConsent } from '@/lib/consent-gate';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api-error';
 import { InlineFieldError, fieldErrorAria } from '@/components/forms/inline-field-error';
@@ -43,10 +33,6 @@ import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
 
 type AuthMode = 'phone' | 'email';
 
-type PendingConsent = ConsentAcceptBody;
-
-/** The gate state is the shared shape — see `lib/consent-gate`. */
-type ConsentGateState = OutstandingConsent;
 
 function domainLabel(domain: DotNetworkDomain): string {
   return formatDomainLabel(domain.id, [domain]);
@@ -111,7 +97,7 @@ function OtpLoginPage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const { t } = useTranslation();
-  const { themeId, brand } = useNetworkTheme();
+  const { themeId } = useNetworkTheme();
 
   useEffect(() => {
     const wrongPortalDomain = (location.state as { wrongPortalDomain?: string } | null)?.wrongPortalDomain;
@@ -134,7 +120,6 @@ function OtpLoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [contactTouched, setContactTouched] = useState(false);
-  const [consentGate, setConsentGate] = useState<ConsentGateState | null>(null);
   // Shared with the wrapper via React Query. The fail-safe default (gated,
   // both channels) keeps the API authoritative if the request fails.
   const { config: fetchedAuthCfg } = useAuthConfig();
@@ -144,10 +129,6 @@ function OtpLoginPage() {
   const [networkDomains, setNetworkDomains] = useState<DotNetworkDomain[]>([]);
   // The identifier captured at submission, so the consent accept and the OTP
   // request use the same normalized values.
-  const [pendingIdentifier, setPendingIdentifier] = useState<AuthIdentifier | null>(null);
-  const [pendingUserExists, setPendingUserExists] = useState<boolean>(false);
-  const [pendingName, setPendingName] = useState<string>('');
-  const [pendingSignupExtras, setPendingSignupExtras] = useState<SignupExtras | null>(null);
   // Someone aged 18 or under picked their birth year: shows the notice asking
   // a parent or guardian to sign in instead. No account is created.
   const [minorNotice, setMinorNotice] = useState(false);
@@ -213,7 +194,6 @@ function OtpLoginPage() {
     resolvedUserExists: boolean,
     resolvedName: string,
     resolvedSignupExtras: SignupExtras | null,
-    pendingConsent?: PendingConsent,
   ) => {
     await requestOtp(resolvedIdentifier);
     void navigate('/auth/otp', {
@@ -222,7 +202,6 @@ function OtpLoginPage() {
         userExists: resolvedUserExists,
         name: resolvedName,
         redirectTo,
-        pendingConsent: pendingConsent ?? null,
         // A new signup's domain + age, or an existing minor's pre-OTP age.
         // otp-page persists it.
         signupExtras: resolvedSignupExtras,
@@ -230,81 +209,8 @@ function OtpLoginPage() {
     });
   };
 
-  const handleConsentAccept = async () => {
-    if (!consentGate || !pendingIdentifier) return;
-    // Close the modal first so a double-click cannot re-enter.
-    const gate = consentGate;
-    const ident = pendingIdentifier;
-    const userEx = pendingUserExists;
-    const uname = pendingName;
-    const extras = pendingSignupExtras;
-    setConsentGate(null);
-    try {
-      await proceedToOtp(ident, userEx, uname, extras, gate.pendingConsent);
-    } catch (err) {
-      toast.error(t('auth.toast_send_code_error'), {
-        description: apiErrorMessage(err, t, t('auth.toast_send_code_error_desc')),
-      });
-    }
-  };
-
-  // Evaluate consent, then send the OTP (or hold for the consent modal).
-  // Fails open: on a pre-check error the OTP is sent and the user is
-  // re-prompted on their next login. Minors never reach this; the guardian
-  // flow records their consent.
-  const runConsentThenOtp = async (
-    ident: AuthIdentifier,
-    exists: boolean,
-    resolvedName: string,
-    resolvedSignupExtras: SignupExtras | null,
-  ) => {
-    try {
-      // Canonical E.164, or the exact-match lookup misses a returning user.
-      const identifierParam = consentStatusIdentifier(ident);
-
-      const [consentStatus, configEntries] = await Promise.all([
-        getConsentStatusByIdentifier({ network: themeId, ...identifierParam }),
-        fetchConsentConfigs(themeId),
-      ]);
-
-      const networkDefault = configEntries.find((e) => e.brand === null);
-      if (networkDefault) {
-        const brandEntry = brand && brand !== 'standard'
-          ? configEntries.find((e) => e.brand === brand)
-          : undefined;
-        const mergedConfig = mergeConsentConfig(networkDefault.schema, brandEntry?.schema);
-
-        const outstanding = buildOutstandingConsent({
-          config: mergedConfig,
-          network: themeId,
-          brand,
-          source: exists ? 'login' : 'signup',
-          accepted: consentStatus.statuses,
-          // No variant: `status-by-identifier` is unauthenticated and does not
-          // report one, so this is always the adult set. A minor never reaches
-          // it: they are asked to hand over to a parent or guardian.
-        });
-
-        if (outstanding) {
-          setPendingIdentifier(ident);
-          setPendingUserExists(exists);
-          setPendingName(resolvedName);
-          setPendingSignupExtras(resolvedSignupExtras);
-          setConsentGate(outstanding);
-          // Wait for accept before sending the OTP.
-          setIsLoading(false);
-          return;
-        }
-      }
-    } catch {
-      // Fail open.
-    }
-
-    await proceedToOtp(ident, exists, resolvedName, resolvedSignupExtras);
-  };
-
-  // Birth-year step: a minor sees the hand-over notice, an adult goes to
-  // consent + OTP. Age rides in signupExtras for otp-page to persist.
+  // Birth-year step: a minor sees the hand-over notice, an adult goes on to
+  // the OTP; terms and privacy are asked after sign-in. Age rides in signupExtras for otp-page to persist.
   const handleSignupDob = async (age: number) => {
     const gate = signupDobGate;
     if (!gate) return;
@@ -322,7 +228,7 @@ function OtpLoginPage() {
 
     setIsLoading(true);
     try {
-      await runConsentThenOtp(gate.identifier, gate.exists, gate.resolvedName, extras);
+      await proceedToOtp(gate.identifier, gate.exists, gate.resolvedName, extras);
     } catch (err) {
       toast.error(t('auth.toast_send_code_error'), {
         description: apiErrorMessage(err, t, t('auth.toast_send_code_error_desc')),
@@ -390,33 +296,6 @@ function OtpLoginPage() {
     return false;
   };
 
-  /**
-   * Existing-user U18 pre-check: opens the DOB step and returns true when a
-   * year of birth is required. Fails open; the post-login gate still catches a
-   * minor.
-   */
-  const resolveExistingDobGate = async (): Promise<boolean> => {
-    try {
-      const pre = await u18Precheck(themeId, identifier);
-      if (pre.requiresDob) {
-        setSignupDobGate({ identifier, domain: '', resolvedName: '', exists: true });
-        return true;
-      }
-    } catch {
-    }
-    return false;
-  };
-
-  /**
-   * Whether a new signup's domain goes live without `consent_required`, in
-   * which case the terms/privacy pre-check is skipped. Absent config requires
-   * consent.
-   */
-  const domainSkipsConsent = (): boolean => {
-    const domGates = networkDomains.find((d) => d.id === domain)?.go_live_required;
-    return domGates ? !domGates.includes('consent_required') : false;
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoading) return;
@@ -448,21 +327,10 @@ function OtpLoginPage() {
         return;
       }
 
-      // Existing user missing DOB on a gated domain: collect the year before
-      // the OTP. A minor then logs in first, because the guardian APIs are
-      // session-scoped and must not be public for an existing account.
-      if (exists && (await resolveExistingDobGate())) return;
-
+      // An existing user's missing age is asked after sign-in, from the
+      // account's `age_known` (signals-dpg#1061).
       const resolvedSignupExtras: SignupExtras | null = exists ? null : { domain };
-
-      // A new signup on a domain without `consent_required` skips the consent
-      // pre-check. Returning users keep it.
-      if (!exists && domainSkipsConsent()) {
-        await proceedToOtp(identifier, exists, resolvedName, resolvedSignupExtras);
-        return;
-      }
-
-      await runConsentThenOtp(identifier, exists, resolvedName, resolvedSignupExtras);
+      await proceedToOtp(identifier, exists, resolvedName, resolvedSignupExtras);
     } catch (err) {
       toast.error(t('auth.toast_send_code_error'), {
         description: apiErrorMessage(err, t, t('auth.toast_send_code_error_desc')),
@@ -499,16 +367,6 @@ function OtpLoginPage() {
 
   return (
     <>
-      {consentGate && (
-        <ConsentModal
-          open={true}
-          mode="gate"
-          initialTab="privacy"
-          config={consentGate.config}
-          variant={consentGate.variant}
-          onAccept={() => { void handleConsentAccept(); }}
-        />
-      )}
       <AuthShell>
         {gateStep ?? (showSignupForm && (
         <>

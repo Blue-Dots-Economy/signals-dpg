@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
-import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -71,26 +71,6 @@ const CONSENT_CONFIG = {
   },
 };
 
-interface PrecreateRef {
-  network: string;
-  brand: string | null;
-  item_domain: string;
-  subject_birth_year: number;
-}
-
-interface FinalizeRef extends Omit<PrecreateRef, 'subject_birth_year'> {
-  item_type: string;
-  item_id: string;
-}
-
-/** A plain axios-shaped rejection: `axios.isAxiosError` only checks the flag. */
-function axiosError(status: number, data: Record<string, unknown>): Error {
-  return Object.assign(new Error(`HTTP ${status}`), {
-    isAxiosError: true,
-    response: { status, data },
-  });
-}
-
 /** A non-axios rejection carrying a `response` — what the page's submit reads. */
 function httpError(status: number, data: Record<string, unknown>): Error {
   return Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
@@ -140,24 +120,18 @@ const updateItemMock = vi.fn(
   (_itemId: string, _payload: UpdateItemPayload, _ifMatch: string): Promise<unknown> => Promise.resolve({}),
 );
 const getU18StatusMock = vi.fn(
-  (_network: string): Promise<{ hasBirthData: boolean; isMinor: boolean }> =>
-    Promise.resolve({ hasBirthData: true, isMinor: false }),
+  (_accountId: string): Promise<{ ageKnown: boolean; isMinor: boolean }> =>
+    Promise.resolve({ ageKnown: true, isMinor: false }),
 );
-const submitU18DobMock = vi.fn(
-  (_body: { network: string; age: number }): Promise<{ isMinor: boolean }> =>
-    Promise.resolve({ isMinor: false }),
-);
-const issueOtpMock = vi.fn(
-  (_ref: PrecreateRef): Promise<{ otpSent: boolean }> => Promise.resolve({ otpSent: true }),
-);
-const verifyOtpMock = vi.fn(
-  (_ref: PrecreateRef & { otp: string }): Promise<{ verified: boolean }> =>
-    Promise.resolve({ verified: true }),
-);
-const finalizeMock = vi.fn(
-  (_ref: FinalizeRef): Promise<{ promoted: boolean; message?: string }> =>
-    Promise.resolve({ promoted: true }),
-);
+type AcceptArgs = {
+  network: string;
+  brand: string | null;
+  item: { item_id: string; item_domain: string; item_type: string };
+  version: number;
+  isMinor: boolean;
+  onDone: () => void;
+};
+const acceptMock = vi.fn((_args: AcceptArgs): Promise<void> => Promise.resolve());
 
 // ---- Mocks ----------------------------------------------------------------
 
@@ -225,9 +199,9 @@ vi.mock('@/hooks/use-consent-config', () => ({
 
 vi.mock('@/hooks/use-profile-consent-accept', () => ({
   useProfileConsentAccept: () => ({
-    accept: () => Promise.resolve(),
-    dialogs: <div data-testid="consent-accept-dialogs" />,
+    accept: (args: AcceptArgs) => acceptMock(args),
     isPending: false,
+    guardianActive: false,
   }),
 }));
 
@@ -267,7 +241,7 @@ vi.mock('@/theme/theme-provider', async () => {
 let sessionScope: { kind: 'child'; identity_id: string; label: string } | null = null;
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    user: { email: 'a@example.com', phoneNumber: null, name: 'Asha', sessionScope },
+    user: { id: 'acc-1', email: 'a@example.com', phoneNumber: null, name: 'Asha', sessionScope },
     signOut: () => signOutMock(),
   }),
 }));
@@ -281,12 +255,9 @@ vi.mock('@/lib/user-api', () => ({
   getUserDomains: () => getUserDomainsMock(),
 }));
 
-vi.mock('@/lib/consent-api', () => ({
-  getU18Status: (network: string) => getU18StatusMock(network),
-  submitU18Dob: (body: { network: string; age: number }) => submitU18DobMock(body),
-  issueProfilePrecreateOtp: (ref: PrecreateRef) => issueOtpMock(ref),
-  verifyProfilePrecreateOtp: (ref: PrecreateRef & { otp: string }) => verifyOtpMock(ref),
-  finalizeProfileConsent: (ref: FinalizeRef) => finalizeMock(ref),
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: (accountId: string) => getU18StatusMock(accountId),
+  setAccountAge: async () => ({ isMinor: false }),
 }));
 
 vi.mock('react-router-dom', async (orig) => ({
@@ -344,10 +315,8 @@ beforeEach(() => {
   getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
   createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0' });
   updateItemMock.mockResolvedValue({});
-  getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
-  issueOtpMock.mockResolvedValue({ otpSent: true });
-  verifyOtpMock.mockResolvedValue({ verified: true });
-  finalizeMock.mockResolvedValue({ promoted: true });
+  getU18StatusMock.mockResolvedValue({ ageKnown: true, isMinor: false });
+  acceptMock.mockResolvedValue(undefined);
   // The page logs load/save failures via console.error — keep the output clean
   // while still asserting it happened where that's the documented behaviour.
   errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -755,16 +724,14 @@ describe('ProfileFormPage submit failures', () => {
 
 // ---- Pre-create guardian OTP (a child's profile on a gated domain) --------
 
-describe('ProfileFormPage pre-create guardian OTP', () => {
-  const OTP_TITLE = /enter the code to confirm for your child/i;
+describe("ProfileFormPage — a child's profile is signed off after it is created (signals-dpg#1061)", () => {
   const CHILD_YEAR = new Date().getFullYear() - 12;
-  const SEND = /send me the code/i;
 
   beforeEach(() => {
     useNetwork(buildNetwork([GATED_SEEKER]));
     getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
-    getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
+    getU18StatusMock.mockResolvedValue({ ageKnown: true, isMinor: false });
     // The child's year parked at sign-up opens the form on "My child".
     sessionStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
   });
@@ -773,81 +740,38 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     sessionStorage.removeItem('pendingChildBirthYear');
   });
 
-  /** Tick the consent box once the form has opened on "My child". */
   async function tickConsent() {
     expect(await screen.findByRole('radio', { name: /my child/i })).toBeChecked();
     await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
   }
 
-  /** Tick consent, then confirm the interstitial so the OTP is issued. */
-  async function tickAndSendCode() {
-    await tickConsent();
-    const notice = await screen.findByRole('dialog');
-    fireEvent.click(within(notice).getByRole('button', { name: SEND }));
-  }
-
-  function typeOtp(digits: string) {
-    const inputs = screen.getAllByRole('textbox');
-    digits.split('').forEach((d, i) => {
-      fireEvent.change(inputs[i], { target: { value: d } });
-    });
-  }
-
-  const ref = { network: 'blue_dot', brand: null, item_domain: 'seeker', subject_birth_year: CHILD_YEAR };
-
-  it('blocks creation until the guardian verifies, then creates the child profile and finalizes the consent', async () => {
+  it('creates the draft with no inline consent, then asks for the guardian sign-off', async () => {
     await renderPage();
-
-    const submit = await screen.findByRole('button', { name: 'Save & publish' });
-    expect(submit).toBeEnabled();
-
     await tickConsent();
 
-    // Ticking explains what is about to happen — no code has been sent yet.
-    const notice = await screen.findByRole('dialog');
-    expect(notice).toHaveTextContent('Confirm you are the parent or guardian');
-    expect(notice).toHaveTextContent(/your own phone or email/i);
-    expect(issueOtpMock).not.toHaveBeenCalled();
-    expect(screen.getByText(/confirm with the code we send to your phone or email/i)).toBeInTheDocument();
+    // Ticking sends nothing: it explains the code comes after creating.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText(/we will send a one-time code to your own phone or email/i)).toBeInTheDocument();
 
-    fireEvent.click(within(notice).getByRole('button', { name: SEND }));
-
-    await waitFor(() => expect(issueOtpMock).toHaveBeenCalledWith(ref));
-    expect(await screen.findByText(OTP_TITLE)).toBeInTheDocument();
-
-    typeOtp('123456');
-
-    await waitFor(() => expect(verifyOtpMock).toHaveBeenCalledWith({ ...ref, otp: '123456' }));
-    expect(
-      await screen.findByText("Confirmed. You can now create your child's profile."),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
-
-    const publish = screen.getByRole('button', { name: 'Save & publish' });
-    await waitFor(() => expect(publish).toBeEnabled());
-    await ui().click(publish);
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
     expect(createItemMock.mock.calls[0][0]).toMatchObject({
       item_network: 'blue_dot',
       item_domain: 'seeker',
-      item_type: 'profile_1.0',
-      consent: { category: 'profile_creation', version: 1, brand: null },
       subject_birth_year: CHILD_YEAR,
     });
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('consent');
     expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_contact');
-    // The pre-create token is consumed AFTER the draft exists, to promote it.
-    await waitFor(() =>
-      expect(finalizeMock).toHaveBeenCalledWith({
-        network: 'blue_dot',
-        brand: null,
-        item_domain: 'seeker',
-        item_type: 'profile_1.0',
-        item_id: 'new-1',
-      }),
-    );
+    await waitFor(() => expect(acceptMock).toHaveBeenCalledTimes(1));
+    expect(acceptMock.mock.calls[0][0]).toMatchObject({
+      network: 'blue_dot',
+      brand: null,
+      item: { item_id: 'new-1', item_domain: 'seeker', item_type: 'profile_1.0' },
+      version: 1,
+      isMinor: true,
+    });
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/?network=blue_dot'));
-    expect(await screen.findByText('Profile created!')).toBeInTheDocument();
   });
 
   it("names the child's year field for screen readers", async () => {
@@ -857,37 +781,11 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     ).toBeInTheDocument();
   });
 
-  it('a different year after confirming needs a new code, issued for the new year', async () => {
-    await renderPage();
-    await tickAndSendCode();
-    await screen.findByText(OTP_TITLE);
-    typeOtp('123456');
-    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
-    expect(issueOtpMock).toHaveBeenCalledTimes(1);
-
-    const newYear = CHILD_YEAR - 1;
-    await ui().click(screen.getByRole('combobox', { name: "Child's year of birth" }));
-    await ui().click(await screen.findByRole('option', { name: String(newYear) }));
-
-    // The old confirmation no longer counts: consent is unticked and create is held.
-    expect(screen.getByRole('checkbox', { name: /agree/i })).not.toBeChecked();
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
-    expect(createItemMock).not.toHaveBeenCalled();
-
-    await tickAndSendCode();
-    await waitFor(() => expect(issueOtpMock).toHaveBeenCalledTimes(2));
-    expect(issueOtpMock).toHaveBeenLastCalledWith({ ...ref, subject_birth_year: newYear });
-  });
-
   it("sends the child's own contact when one is given", async () => {
     await renderPage();
     await screen.findByRole('radio', { name: /my child/i });
     await ui().type(screen.getByLabelText(/child's email/i), 'kid@example.org');
-
-    await tickAndSendCode();
-    await screen.findByText(OTP_TITLE);
-    typeOtp('123456');
-    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
+    await tickConsent();
     await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
@@ -897,144 +795,37 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     });
   });
 
-  it('a profile for "Me" sends no child fields and needs no code', async () => {
+  it('a profile for "Me" records consent inline and asks for no sign-off', async () => {
     await renderPage();
     await ui().click(await screen.findByRole('radio', { name: /^me$/i }));
     await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
     expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_birth_year');
-    expect(issueOtpMock).not.toHaveBeenCalled();
-    expect(finalizeMock).not.toHaveBeenCalled();
+    expect(createItemMock.mock.calls[0][0]).toMatchObject({
+      consent: { category: 'profile_creation', version: 1, brand: null },
+    });
+    expect(acceptMock).not.toHaveBeenCalled();
   });
 
   it('asks the account holder their own year of birth first when none is stored', async () => {
-    getU18StatusMock.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18StatusMock.mockResolvedValue({ ageKnown: false, isMinor: false });
     await renderPage();
 
     expect(await screen.findByRole('heading', { name: 'What is your year of birth?' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
-    await waitFor(() => expect(getU18StatusMock).toHaveBeenCalledWith('blue_dot'));
+    await waitFor(() => expect(getU18StatusMock).toHaveBeenCalledWith('acc-1'));
   });
 
-  it('a child\u2019s profile held back by the live limit at finalize says "Saved as draft", not "visible"', async () => {
-    finalizeMock.mockResolvedValue({
-      promoted: false,
-      message: 'Live profile limit reached. Saved as a draft.',
-    });
+  it('a child with no year yet cannot be ticked: the year comes first', async () => {
+    sessionStorage.removeItem('pendingChildBirthYear');
     await renderPage();
+    await ui().click(await screen.findByRole('radio', { name: /my child/i }));
+    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
 
-    await tickAndSendCode();
-    expect(await screen.findByText(OTP_TITLE)).toBeInTheDocument();
-    typeOtp('123456');
-    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
-    const publish = screen.getByRole('button', { name: 'Save & publish' });
-    await waitFor(() => expect(publish).toBeEnabled());
-    await ui().click(publish);
-
-    await waitFor(() => expect(finalizeMock).toHaveBeenCalled());
-    expect(await screen.findByText('Saved as draft')).toBeInTheDocument();
-    expect(screen.getByText('Live profile limit reached. Saved as a draft.')).toBeInTheDocument();
-    expect(screen.queryByText('Profile created!')).toBeNull();
-  });
-
-  it('backing out of the interstitial sends no code and unticks consent', async () => {
-    await renderPage();
-    await tickConsent();
-
-    const notice = await screen.findByRole('dialog');
-    fireEvent.click(within(notice).getByRole('button', { name: 'Cancel' }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(issueOtpMock).not.toHaveBeenCalled();
-    expect(await screen.findByRole('checkbox', { name: /agree/i })).not.toBeChecked();
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
-    expect(createItemMock).not.toHaveBeenCalled();
-  });
-
-  it('closing the OTP dialog unverified unticks consent so re-ticking re-issues the code', async () => {
-    await renderPage();
-    await tickAndSendCode();
-    await screen.findByText(OTP_TITLE);
-
-    const otpDialog = screen.getByRole('dialog');
-    fireEvent.click(within(otpDialog).getByRole('button', { name: /close/i }));
-
-    await waitFor(() => expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument());
-    expect(verifyOtpMock).not.toHaveBeenCalled();
-    expect(await screen.findByRole('checkbox', { name: /agree/i })).not.toBeChecked();
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
-    expect(createItemMock).not.toHaveBeenCalled();
-  });
-
-  it('offers a sign-out escape from the OTP challenge', async () => {
-    await renderPage();
-    await tickAndSendCode();
-    await screen.findByText(OTP_TITLE);
-
-    fireEvent.click(screen.getByRole('button', { name: /not you\?/i }));
-
-    expect(signOutMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('an owner with no verified contact (409 OWNER_CONTACT_UNVERIFIED) is told plainly and gets no challenge', async () => {
-    issueOtpMock.mockRejectedValueOnce(axiosError(409, { error: 'OWNER_CONTACT_UNVERIFIED' }));
-
-    await renderPage();
-    await tickAndSendCode();
-
-    expect(
-      await screen.findByText(/need a verified phone number or email on your account/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
-    expect(await screen.findByRole('checkbox', { name: /agree/i })).not.toBeChecked();
-  });
-
-  it('a rate-limited OTP issue (429) is reported and opens no challenge', async () => {
-    issueOtpMock.mockRejectedValueOnce(axiosError(429, { error: 'RATE_LIMITED' }));
-
-    await renderPage();
-    await tickAndSendCode();
-
-    expect(await screen.findByText('Too many attempts. Please try again shortly.')).toBeInTheDocument();
-    expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
-    expect(createItemMock).not.toHaveBeenCalled();
-  });
-
-  it('an unavailable OTP provider (503) is reported and opens no challenge', async () => {
-    issueOtpMock.mockRejectedValueOnce(axiosError(503, { error: 'OTP_PROVIDER_UNAVAILABLE' }));
-
-    await renderPage();
-    await tickAndSendCode();
-
-    expect(await screen.findByText(/available on this instance right now/i)).toBeInTheDocument();
-    expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
-  });
-
-  it('a non-HTTP failure falls back to the generic error copy', async () => {
-    issueOtpMock.mockRejectedValueOnce(new Error('network down'));
-
-    await renderPage();
-    await tickAndSendCode();
-
-    expect(await screen.findByText(/An unexpected error occurred/)).toBeInTheDocument();
-    expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
-  });
-
-  it('does not open the challenge when the server reports no code was sent', async () => {
-    issueOtpMock.mockResolvedValueOnce({ otpSent: false });
-
-    await renderPage();
-    await tickAndSendCode();
-
-    await waitFor(() => expect(issueOtpMock).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
-    expect(createItemMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: /agree/i })).not.toBeChecked();
   });
 });
 
@@ -1069,8 +860,7 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
     expect(createItemMock.mock.calls[0][0]).toMatchObject({ subject_birth_year: CHILD_YEAR });
     expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('consent');
     expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_contact');
-    expect(issueOtpMock).not.toHaveBeenCalled();
-    expect(finalizeMock).not.toHaveBeenCalled();
+    expect(acceptMock).not.toHaveBeenCalled();
     // Routes a child session cannot call are not asked.
     expect(getU18StatusMock).not.toHaveBeenCalled();
     expect(getUserDomainsMock).not.toHaveBeenCalled();
@@ -1082,7 +872,7 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
     await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
 
     expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
-    expect(finalizeMock).not.toHaveBeenCalled();
+    expect(acceptMock).not.toHaveBeenCalled();
   });
 
   it('editing a draft saves it with no consent step (closed to this session) and says the guardian confirms it', async () => {
@@ -1100,7 +890,7 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
 
     await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
-    expect(issueOtpMock).not.toHaveBeenCalled();
+    expect(acceptMock).not.toHaveBeenCalled();
     expect(navigateMock).toHaveBeenCalled();
   });
 

@@ -91,10 +91,6 @@ vi.mock('@/lib/pending-signup-extras', () => ({
   takePendingSignupExtras: () => takePendingSignupExtras(),
 }));
 
-const takePendingConsent = vi.fn<() => unknown>(() => null);
-vi.mock('@/lib/pending-consent', () => ({
-  takePendingConsent: () => takePendingConsent(),
-}));
 
 const setUserDomains = vi.fn(async (_domains: string[]) => ['seeker']);
 vi.mock('@/lib/user-api', () => ({ setUserDomains: (d: string[]) => setUserDomains(d) }));
@@ -104,20 +100,16 @@ vi.mock('@/lib/signup-domain', () => ({
   setStoredSignupDomain: (n: string, d: string) => setStoredSignupDomain(n, d),
 }));
 
-const submitU18Dob = vi.fn(async (_body: { network: string; age: number }) => ({ ok: true }));
-const getU18Status = vi.fn(async () => ({
-  hasBirthData: false,
-  isMinor: false,
+const submitU18Dob = vi.fn(async (_accountId: string, _age: number) => ({ isMinor: false }));
+const getU18Status = vi.fn(async () => ({ ageKnown: false, isMinor: false }));
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: () => getU18Status(),
+  setAccountAge: (id: string, age: number) => submitU18Dob(id, age),
 }));
-const acceptConsent = vi.fn(async (_body: unknown) => ({ ok: true }));
-const fetchConsentConfigs = vi.fn(async () => [] as unknown[]);
-const getConsentStatus = vi.fn(async () => ({ statuses: { terms: [], privacy: [] } }));
-vi.mock('@/lib/consent-api', () => ({
-  acceptConsent: (b: unknown) => acceptConsent(b),
-  fetchConsentConfigs: () => fetchConsentConfigs(),
-  getConsentStatus: () => getConsentStatus(),
-  getU18Status: () => getU18Status(),
-  submitU18Dob: (b: { network: string; age: number }) => submitU18Dob(b),
+const getConsentStatus = vi.fn(async (): Promise<unknown> => null);
+vi.mock('@/lib/consent-gate', async (orig) => ({
+  ...(await orig<typeof import('@/lib/consent-gate')>()),
+  loadOutstandingConsent: () => getConsentStatus(),
 }));
 
 vi.mock('@/components/consent/u18/account-age-gate', () => ({
@@ -133,8 +125,12 @@ vi.mock('@/components/consent/u18/account-age-gate', () => ({
   ),
 }));
 
-vi.mock('@/components/consent/consent-modal', () => ({
-  ConsentModal: () => <div data-testid="consent-modal" />,
+vi.mock('@/components/consent/account-consent-gate', () => ({
+  AccountConsentGate: (props: { onDone: () => void }) => (
+    <button type="button" data-testid="consent-modal" onClick={props.onDone}>
+      accept
+    </button>
+  ),
 }));
 
 vi.mock('@/components/layout/auth-shell', () => ({
@@ -179,18 +175,13 @@ beforeEach(() => {
   servedScope = null;
   resolveHeldDomains.mockResolvedValue([]);
   takePendingSignupExtras.mockReturnValue(null);
-  takePendingConsent.mockReturnValue(null);
   setUserDomains.mockResolvedValue(['seeker']);
-  submitU18Dob.mockResolvedValue({ ok: true });
+  submitU18Dob.mockResolvedValue({ isMinor: false });
   // Default: a resolved ADULT, so tests that are not about the age gate never
-  // trip it. `hasBirthData: false` is a gating condition (an unknown age must
+  // trip it. `ageKnown: false` is a gating condition (an unknown age must
   // be captured), so leaving it as the default would hold every test there.
-  getU18Status.mockResolvedValue({
-    hasBirthData: true,
-    isMinor: false,
-  });
-  getConsentStatus.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
-  fetchConsentConfigs.mockResolvedValue([]);
+  getU18Status.mockResolvedValue({ ageKnown: true, isMinor: false });
+  getConsentStatus.mockResolvedValue(null);
   setCallbackUrl('?returnTo=%2Fdashboard');
   // A completed profile → no #376 redirect, so existing expectations hold.
   fetchMyProfilesLite.mockResolvedValue([
@@ -278,7 +269,7 @@ describe('G3 — durable domains/age write', () => {
     renderPage();
 
     await waitFor(() =>
-      expect(submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 15 })
+      expect(submitU18Dob).toHaveBeenCalledWith('user-1', 15)
     );
   });
 
@@ -335,7 +326,7 @@ describe('G4 — year-of-birth gate after sign-in', () => {
   it('asks a user with no stored age for their year of birth BEFORE navigating anywhere', async () => {
     // The Keycloak chooser has no pre-login step to collect it, so the
     // callback asks here. Aggregator-onboarded users often have no age.
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 
@@ -344,16 +335,16 @@ describe('G4 — year-of-birth gate after sign-in', () => {
   });
 
   it('lands an adult once the year is given', async () => {
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'adult' }));
-    expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true }));
   });
 
   it('signing out of the step returns to the login page', async () => {
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 
@@ -366,7 +357,7 @@ describe('G4 — year-of-birth gate after sign-in', () => {
     // `provider` has guardian_consent_required: false, so an unknown age is not
     // a reason to hold them.
     resolveHeldDomains.mockResolvedValue(['provider']);
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 
@@ -379,7 +370,7 @@ describe('G4 — year-of-birth gate after sign-in', () => {
   it('does not gate a user with no profile yet — there is no domain to judge', async () => {
     // Asked later, at profile creation, once they pick a domain.
     resolveHeldDomains.mockResolvedValue([]);
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 
@@ -410,13 +401,44 @@ describe('G4 — year-of-birth gate after sign-in', () => {
   });
 
   it('asks the year before the terms and privacy screens', async () => {
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 
     await screen.findByTestId('account-age-gate');
     expect(screen.queryByTestId('consent-modal')).toBeNull();
     expect(getConsentStatus).not.toHaveBeenCalled();
+  });
+
+  it('asks terms and privacy after an adult gives the year, then lands', async () => {
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
+    getConsentStatus.mockResolvedValue({ config: {}, variant: 'adult', pendingConsent: { network: 'blue_dot', brand: null, items: [] } });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'adult' }));
+    fireEvent.click(await screen.findByTestId('consent-modal'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true }));
+  });
+});
+
+describe('terms and privacy after sign-in (signals-dpg#1061)', () => {
+  it('shows the gate when documents are owed, and lands once it is done', async () => {
+    getConsentStatus.mockResolvedValue({ config: {}, variant: 'adult', pendingConsent: { network: 'blue_dot', brand: null, items: [] } });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('consent-modal'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true }));
+  });
+
+  it('lands when the read of what is owed fails', async () => {
+    getConsentStatus.mockRejectedValue(new Error('down'));
+
+    renderPage();
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true }));
+    expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 });
 
@@ -445,11 +467,11 @@ describe('ordering', () => {
     takePendingSignupExtras.mockReturnValue({ domain: 'seeker', age: 15 });
     submitU18Dob.mockImplementation(async () => {
       order.push('submitU18Dob');
-      return { ok: true };
+      return { isMinor: false };
     });
     getU18Status.mockImplementation(async () => {
       order.push('getU18Status');
-      return { hasBirthData: true, isMinor: false };
+      return { ageKnown: true, isMinor: false };
     });
 
     renderPage();
@@ -538,7 +560,7 @@ describe('#558 — first-time-login profile redirect', () => {
     // the G4 block above.
     resolveHeldDomains.mockResolvedValue(['seeker']);
     fetchMyProfilesLite.mockResolvedValue([]);
-    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+    getU18Status.mockResolvedValue({ ageKnown: false, isMinor: false });
 
     renderPage();
 

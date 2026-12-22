@@ -842,11 +842,7 @@
   "u18.minor_signup_notice_desc": "If you are 18 or under, you cannot have your own account. Sign up again as yourself with the help of a parent or guardian: they confirm it with a code.",
   "u18.minor_account_restart": "Sign in as a parent or guardian",
   "u18.minor_signup_notice_restart": "Sign up with a parent or guardian",
-  "u18.child_verified_for_create": "Confirmed. You can now create your child's profile.",
-  "u18.child_pending_for_create": "Confirm with the code we send to your phone or email before you create your child's profile.",
-  "profile.child_confirm_title": "Confirm you are the parent or guardian",
   "profile.child_confirm_desc": "We will send a one-time code to your own phone or email. Enter it to confirm you agree to this profile for your child.",
-  "profile.child_confirm_proceed": "Send me the code",
   "profile.subject_legend": "Who is this profile for?",
   "profile.subject_self": "Me",
   "profile.subject_child": "My child (18 or under)",
@@ -931,5 +927,12 @@
   "who.sub": "This sign-in is shared. Choose who you are, so you see only your own profiles.",
   "who.switch_person": "Switch person",
   "u18.child_code_desc_sent_to": "We sent a code to your parent or guardian at {{sentTo}}. Enter it below.",
-  "auth.sign_out_unfinished": "Sign-out didn't finish. Try again."
+  "auth.sign_out_unfinished": "Sign-out didn't finish. Try again.",
+  "consent.version_changed": "This document was just updated. Please read it again.",
+  "consent.withdraw_btn": "Withdraw consent",
+  "consent.withdraw_title": "Withdraw consent for this profile?",
+  "consent.withdraw_desc": "The profile is paused: it is hidden from the network and nothing is deleted. To show it again, give consent again.",
+  "consent.withdraw_confirm": "Withdraw consent",
+  "consent.withdraw_done": "Consent withdrawn — your profile is paused and hidden from the network.",
+  "consent.withdraw_failed": "Could not withdraw consent. Try again."
 }
