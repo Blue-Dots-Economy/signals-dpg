@@ -3,7 +3,9 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 // An in-memory OTP store keyed by scope, so the tests see how the gate binds a
 // code to the session, method, route and target.
-const { codes, issued, contactFor, throttled, providerName, actionRow } = vi.hoisted(() => ({
+const { codes, issued, contactFor, throttled, providerName, actionRow, targetCheck, holds } = vi.hoisted(() => ({
+  targetCheck: vi.fn(),
+  holds: vi.fn(),
   throttled: { on: false },
   providerName: vi.fn(),
   actionRow: vi.fn(),
@@ -36,6 +38,10 @@ vi.mock('@/notifications/resolve_owner', () => ({
   resolveProviderServiceName: (itemId: string, network: string) => providerName(itemId, network),
 }));
 vi.mock('@/services/actions/action_sides', () => ({ readActionSides: (ids: string[]) => actionRow(ids) }));
+vi.mock('../scoped_target', () => ({
+  checkScopedTarget: (req: unknown) => targetCheck(req),
+  childHoldsAction: (...a: unknown[]) => holds(...a),
+}));
 
 import { scoped_write_gate } from '../scoped_write_gate';
 
@@ -71,6 +77,8 @@ function makeReply(): FakeReply & FastifyReply {
 
 const ITEM_X = '0190a000-0000-7000-8000-00000000000a';
 const ITEM_Y = '0190a000-0000-7000-8000-00000000000b';
+const ACTION_A = '0190a000-0000-7000-8000-0000000000a1';
+const ACTION_B = '0190a000-0000-7000-8000-0000000000b2';
 
 function request(over: {
   method?: string;
@@ -118,6 +126,10 @@ beforeEach(() => {
   providerName.mockResolvedValue('Acme Works');
   actionRow.mockReset();
   actionRow.mockResolvedValue([]);
+  targetCheck.mockReset();
+  targetCheck.mockResolvedValue(null);
+  holds.mockReset();
+  holds.mockResolvedValue(true);
 });
 
 describe('scoped_write_gate', () => {
@@ -339,6 +351,92 @@ describe('scoped_write_gate', () => {
       makeReply(),
     );
 
+    expect(issued[0]).toMatchObject({ scenario: { kind: 'scoped_write' } });
+  });
+
+  it('an OTP for action A does not approve a status change on action B, and stays usable on A', async () => {
+    const url = '/api/v1/actions/:action_id/status';
+    const body = { action_status: 'accepted' };
+    const otp = await challenge({ url, params: { action_id: ACTION_A }, body });
+
+    const other = makeReply();
+    await scoped_write_gate(request({ url, params: { action_id: ACTION_B }, body, otp }), other);
+    expect(other.statusCode).toBe(403);
+    expect(codeOf(other)).toBe('GUARDIAN_OTP_INVALID');
+
+    const same = request({ url, params: { action_id: ACTION_A }, body, otp });
+    await scoped_write_gate(same, makeReply());
+    expect(same.guardian_approved).toBe(true);
+  });
+
+  it("an OTP for action A's contact does not reveal action B's", async () => {
+    const url = '/api/v1/actions/:action_id';
+    const query = { reveal: ['contact'] };
+    const otp = await challenge({ method: 'GET', url, params: { action_id: ACTION_A }, query });
+
+    const other = makeReply();
+    await scoped_write_gate(request({ method: 'GET', url, params: { action_id: ACTION_B }, query, otp }), other);
+    expect(other.statusCode).toBe(403);
+
+    const same = request({ method: 'GET', url, params: { action_id: ACTION_A }, query, otp });
+    await scoped_write_gate(same, makeReply());
+    expect(same.guardian_approved).toBe(true);
+  });
+
+  it('an OTP for one reveal kind does not approve another on the same item', async () => {
+    const url = '/api/v1/items/:item_id';
+    const params = { item_id: ITEM_X };
+    const otp = await challenge({ method: 'GET', url, params, query: { reveal: ['private_state'] } });
+
+    const other = makeReply();
+    await scoped_write_gate(request({ method: 'GET', url, params, query: { reveal: ['contact'] }, otp }), other);
+    expect(other.statusCode).toBe(403);
+
+    const same = request({ method: 'GET', url, params, query: { reveal: ['private_state'] }, otp });
+    await scoped_write_gate(same, makeReply());
+    expect(same.guardian_approved).toBe(true);
+  });
+
+  it('binds every path param, not a named few', async () => {
+    const url = '/api/v1/things/:thing_id/parts/:part_id';
+    const otp = await challenge({ url, params: { thing_id: 't1', part_id: 'p1' }, body: {} });
+
+    const other = makeReply();
+    await scoped_write_gate(request({ url, params: { thing_id: 't1', part_id: 'p2' }, body: {}, otp }), other);
+    expect(other.statusCode).toBe(403);
+  });
+
+  it('answers the route\'s 404 and sends no code when the child does not hold the target', async () => {
+    targetCheck.mockResolvedValue({ status: 404, error: 'ACTION_NOT_FOUND', message: 'Action does not exist on this instance' });
+    const reply = makeReply();
+
+    await scoped_write_gate(
+      request({ url: '/api/v1/actions/:action_id/status', params: { action_id: ACTION_B }, body: { action_status: 'accepted' } }),
+      reply,
+    );
+
+    expect(reply.statusCode).toBe(404);
+    expect(codeOf(reply)).toBe('ACTION_NOT_FOUND');
+    expect(issued).toEqual([]);
+    expect(contactFor).not.toHaveBeenCalled();
+  });
+
+  it("never names another profile's action in the guardian's message", async () => {
+    actionRow.mockResolvedValue([
+      {
+        action_id: 'act-1',
+        action_type: 'connect',
+        source: { item_id: ITEM_Y, network: 'blue_dot', owner: 'usr_other' },
+        target: { item_id: ITEM_X, network: 'blue_dot', owner: 'usr_guardian' },
+      },
+    ]);
+    holds.mockResolvedValue(false);
+    await scoped_write_gate(
+      request({ url: '/api/v1/actions/status-changes', body: [{ action_id: 'act-1', action_status: 'accepted' }] }),
+      makeReply(),
+    );
+
+    expect(providerName).not.toHaveBeenCalled();
     expect(issued[0]).toMatchObject({ scenario: { kind: 'scoped_write' } });
   });
 });

@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import z from '@dpg/schemas';
 import { resolveProviderServiceName } from '@/notifications/resolve_owner';
 import { readActionSides } from '@/services/actions/action_sides';
+import { childHoldsAction } from './scoped_target';
 import type { GuardianOtpScenario, GuardianOtpVariables } from '@/services/guardian_otp';
 
 /**
@@ -61,6 +62,11 @@ async function describeActions(request: FastifyRequest, guardianId: string): Pro
   if (ids.length === 0) return null;
   const rows = await readActionSides(ids);
   if (rows.length !== new Set(ids).size) return null;
+  // Only the child's own actions are described; anything else gets the code-only message.
+  const identityId = request.subject_scope?.identity_id;
+  if (identityId === undefined) return null;
+  const held = await Promise.all(rows.map((r) => childHoldsAction(r, guardianId, identityId)));
+  if (held.includes(false)) return null;
   // The other side is the one the guardian's account does not own.
   return rows.map((r) => ({
     actionType: r.action_type,

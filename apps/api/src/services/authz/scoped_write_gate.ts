@@ -11,35 +11,20 @@ import {
 } from '@/services/guardian_otp';
 import { getOwnerOtpContact } from '@/services/owner_contact';
 import { sendProblem } from '@/utils/problem';
+import { checkScopedTarget } from './scoped_target';
 import { scopedWriteMessage } from './scoped_write_action';
 
 export const GUARDIAN_OTP_HEADER = 'x-guardian-otp';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-const RevealQuery = z.looseObject({
-  reveal: z.union([z.string(), z.array(z.string())]).optional(),
-  item_id: z.union([z.string(), z.array(z.string())]).optional(),
-  account_id: z.string().optional(),
-});
-const TargetParams = z.looseObject({ item_id: z.string().optional(), account_id: z.string().optional() });
+const RevealQuery = z.looseObject({ reveal: z.union([z.string(), z.array(z.string())]).optional() });
 
-const asList = (v: string | string[] | undefined): string[] => (v === undefined ? [] : [v].flat());
-
-/**
- * What the request does that needs the guardian, or null. Every unsafe method
- * does; a read does only when it asks to reveal private fields.
- */
-function gatedTarget(request: FastifyRequest): string | null {
-  const params = TargetParams.safeParse(request.params);
-  const target = params.success ? (params.data.item_id ?? params.data.account_id ?? '') : '';
-  if (!SAFE_METHODS.has(request.method)) return target;
+/** Every unsafe method needs the guardian; a read does only when it asks to reveal private fields. */
+function isGated(request: FastifyRequest): boolean {
+  if (!SAFE_METHODS.has(request.method)) return true;
   const query = RevealQuery.safeParse(request.query);
-  if (!query.success || asList(query.data.reveal).length === 0) return null;
-  if (target !== '') return target;
-  // A list reveal names its records in the query; the code is bound to them.
-  const ids = [...asList(query.data.item_id)].sort((a, b) => (a < b ? -1 : Number(a > b)));
-  return `${ids.join(',')}|${query.data.account_id ?? ''}`;
+  return query.success && [query.data.reveal ?? []].flat().length > 0;
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -60,8 +45,10 @@ export function canonicalJson(value: unknown): string {
  * A child session's writes need the guardian (R-O12). The first request gets
  * 428 `GUARDIAN_OTP_REQUIRED` and a code sent to the guardian account's own
  * verified contact; the repeat carries it in `x-guardian-otp`. A code is bound
- * to the session, method, route, target and (for a write) the body, so it
- * approves exactly the request the guardian was asked about, and is used once. On success
+ * to the session, the method, the route and every path parameter, query
+ * parameter and body field, so it approves exactly the request the guardian
+ * was asked about, and is used once. A target the child does not hold is
+ * refused as the route would refuse it, before any code is sent. On success
  * `request.guardian_approved` is set, which the action gate takes as the
  * guardian's answer, so no second code is asked for.
  *
@@ -72,18 +59,22 @@ export function canonicalJson(value: unknown): string {
 export async function scoped_write_gate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (!request.subject_scope) return;
   if (request.routeOptions?.config?.identity_choice_allowed === true) return;
-  const target = gatedTarget(request);
-  if (target === null) return;
+  if (!isGated(request)) return;
 
   const route = request.routeOptions?.url ?? request.url;
   const session = sha256(request.cookies?.[SESSION_COOKIE] ?? '');
-  const body = SAFE_METHODS.has(request.method) ? '-' : sha256(canonicalJson(request.body));
-  const scope = `sw:${session}:${request.method}:${route}:${target === '' ? '-' : sha256(target)}:${body}`;
+  const content = sha256(canonicalJson({ params: request.params, query: request.query, body: request.body }));
+  const scope = `sw:${session}:${request.method}:${route}:${content}`;
 
   const header = request.headers[GUARDIAN_OTP_HEADER];
   const otp = typeof header === 'string' && header.trim() !== '' ? header.trim() : null;
   try {
     if (otp === null) {
+      const refusal = await checkScopedTarget(request);
+      if (refusal) {
+        await sendProblem(request, reply, refusal.status, refusal.error, refusal.message);
+        return;
+      }
       await challenge(request, reply, scope);
       return;
     }
