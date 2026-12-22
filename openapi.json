@@ -22211,7 +22211,8 @@
                     }
                   },
                   "required": [
-                    "shared"
+                    "shared",
+                    "guardian_sent_to"
                   ],
                   "additionalProperties": false
                 }
