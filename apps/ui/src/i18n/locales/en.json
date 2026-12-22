@@ -403,6 +403,8 @@
   "profile.error_already_exists_desc": "You already have a profile for this role. Return to the home page to view or edit your existing profile.",
   "profile.error_create_failed": "Couldn't create your profile",
   "profile.error_role_unavailable": "Role not available on this instance",
+  "profile.error_changed_elsewhere": "This profile was changed elsewhere",
+  "profile.error_changed_elsewhere_desc": "We loaded the latest version. Your changes are still here: check them and save again.",
   "profile.error_update_failed": "Couldn't update your profile",
   "profile.error_fields_not_in_form": "Some saved details cannot be changed in this form ({{fields}}). Please contact support.",
   "profile.fill_details": "Fill in your profile details",

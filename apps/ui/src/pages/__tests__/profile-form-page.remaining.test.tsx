@@ -595,6 +595,31 @@ describe('ProfileFormPage successful live edit', () => {
     expect(screen.queryByText('Profile updated!')).toBeNull();
   });
 
+  it('on 412 reloads the profile, says it changed elsewhere, keeps the input and saves on the new version', async () => {
+    const fresh = { ...liveItem('live'), item_state: { 'Full Name': 'Asha K' }, etag: '"2-bb"' } as unknown as Item;
+    const refetch = vi.fn(() => Promise.resolve({ data: fresh }));
+    editItemResult = { ...editItemResult, refetch };
+    updateItemMock.mockRejectedValueOnce(
+      httpError(412, { code: 'version_mismatch', error: 'VERSION_MISMATCH', message: 'stale' }),
+    );
+    await renderPage('/profile/item-1');
+    const seeded = screen.getByTestId('schema-form').getAttribute('data-form-data');
+
+    await submitForm(/^update$/i);
+
+    expect(await screen.findByText('This profile was changed elsewhere')).toBeInTheDocument();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
+    // The form is not re-seeded from the reloaded copy: what the user typed stays.
+    expect(screen.getByTestId('schema-form').getAttribute('data-form-data')).toBe(seeded);
+
+    await submitForm(/^update$/i);
+
+    await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(2));
+    expect(updateItemMock.mock.calls[1][1]).toEqual(updateItemMock.mock.calls[0][1]);
+    expect(updateItemMock.mock.calls[1][2]).toBe('"2-bb"');
+  });
+
   it('surfaces the server message on a guardian-code 428 and does not reload', async () => {
     const refetch = vi.fn(() => Promise.resolve({ data: liveItem('live') }));
     editItemResult = { ...editItemResult, refetch };

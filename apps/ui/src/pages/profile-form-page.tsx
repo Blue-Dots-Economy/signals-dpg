@@ -697,6 +697,16 @@ export function ProfileFormPage() {
           description: t('profile.toast_sign_in_desc'),
         });
         void navigate(`/auth/login?redirect=${encodeURIComponent(redirectTo)}`);
+      } else if (status === 412 && isEdit && existingItem) {
+        // Saved elsewhere since this form was read. Take the new version so the
+        // next save lands on it, and keep what the user typed: the form is not
+        // re-seeded from the reloaded copy.
+        const fresh = await editItem.refetch();
+        if (fresh.data) setExistingItem(fresh.data);
+        setFormError({
+          title: t('profile.error_changed_elsewhere'),
+          description: t('profile.error_changed_elsewhere_desc'),
+        });
       } else if (info.code === 'PROFILE_LIMIT_REACHED') {
         // A toast, not the banner: the banner sits at the top of a long form,
         // out of sight of the Save button that triggered it.
