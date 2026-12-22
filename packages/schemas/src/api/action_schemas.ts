@@ -400,7 +400,10 @@ export const GetActionQuerySchema = z.object({
 export type GetActionQuery = z.infer<typeof GetActionQuerySchema>;
 
 export const ActionReadResponseSchema = OwnedItemActionSchema.extend({
-  events: ActionEventSelectSchema.array().optional(),
+  // Org and service callers get no location snapshots on events.
+  events: ActionEventSelectSchema.partial({ source_item_locations: true, target_item_locations: true })
+    .array()
+    .optional(),
   contact: z
     .object({
       // true: `item` carries the counterparty's private fields; false: the masked view.

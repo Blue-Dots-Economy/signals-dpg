@@ -502,9 +502,8 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       expect(missing.statusCode).toBe(404);
     });
 
-    it('include=events returns the action\'s events', async () => {
-      const app1 = await application();
-      await db.insert(database.action_events).values({
+    const seedEvent = (app1: { actionId: string; sourceId: string; targetId: string; seeker: string; employer: string }) =>
+      db.insert(database.action_events).values({
         action_type: ACTION_TYPE,
         partition_network: NETWORK,
         origin_instance_domain: instanceUrl,
@@ -517,17 +516,48 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
         source_item_id: app1.sourceId,
         source_item_instance_url: instanceUrl,
         source_item_owner: app1.seeker,
+        source_item_locations: [{ lat: 12.97, lng: 77.59 }],
         target_item_network: NETWORK,
         target_item_domain: PROVIDER.domain,
         target_item_type: PROVIDER.type,
         target_item_id: app1.targetId,
         target_item_instance_url: instanceUrl,
         target_item_owner: app1.employer,
+        target_item_locations: [{ lat: 12.98, lng: 77.6 }],
         event_payload: {},
       });
+
+    it('include=events returns the action\'s events, with locations, to an owner', async () => {
+      const app1 = await application();
+      await seedEvent(app1);
       const res = await get(await ownerSession(app1.employer), `/api/v1/actions/${app1.actionId}?include=events`);
       expect(res.statusCode, res.body).toBe(200);
-      expect(res.json().events).toMatchObject([{ action_id: app1.actionId, action_status: 'created', update_count: 0 }]);
+      expect(res.json().events).toMatchObject([
+        {
+          action_id: app1.actionId,
+          action_status: 'created',
+          update_count: 0,
+          source_item_locations: [{ lat: 12.97, lng: 77.59 }],
+          target_item_locations: [{ lat: 12.98, lng: 77.6 }],
+        },
+      ]);
+    });
+
+    it('an org holding the posting lists and reads a minor\'s application; its events carry no locations', async () => {
+      const org = await seedOrg(`axr-h-${run}`, 'aggregator');
+      const minorApp = await application({ custodian: org, seeker: { birthYear: new Date().getUTCFullYear() - 12 } });
+      await seedEvent(minorApp);
+      const coordinator = await asCoordinator(org);
+      const list = await get(coordinator, '/api/v1/actions');
+      expect(list.statusCode, list.body).toBe(200);
+      expect(list.json().data).toMatchObject([{ action_id: minorApp.actionId, ownership_roles: ['received'], source_item_name: 'S***' }]);
+      const res = await get(coordinator, `/api/v1/actions/${minorApp.actionId}?include=events`);
+      expect(res.statusCode, res.body).toBe(200);
+      const events = res.json().events;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ action_id: minorApp.actionId, action_status: 'created' });
+      expect(events[0]).not.toHaveProperty('source_item_locations');
+      expect(events[0]).not.toHaveProperty('target_item_locations');
     });
 
     it('an org reads an action on a profile in its custody; outside reach is 404; tree down is 503', async () => {

@@ -110,7 +110,7 @@ async function getActionHandler(request: GetActionRequest, reply: FastifyReply) 
   await view.resolveRevealStatuses([action]);
   const [counterparty, events] = await Promise.all([
     include.includes('counterparty') ? view.counterpartyFor(action) : Promise.resolve(undefined),
-    include.includes('events') ? actionEvents(action) : Promise.resolve(undefined),
+    include.includes('events') ? actionEvents(action, caller) : Promise.resolve(undefined),
   ]);
   const body = {
     ...action,
@@ -243,8 +243,13 @@ async function isMinorItem(action: ActionViewRow, side: 'source' | 'target'): Pr
   return row !== undefined && isMinorProfile(row);
 }
 
-function actionEvents(action: ActionViewRow) {
-  return db
+/**
+ * The action's events. An org or service caller never gets the location
+ * snapshots: no reveal on this route unlocks them, and a side may be a minor's
+ * profile. Owners get them, as on `/event/fetch`.
+ */
+async function actionEvents(action: ActionViewRow, caller: Caller) {
+  const rows = await db
     .select()
     .from(action_events)
     .where(
@@ -255,6 +260,8 @@ function actionEvents(action: ActionViewRow) {
       ),
     )
     .orderBy(asc(action_events.update_count));
+  if (caller.kind === 'owner') return rows;
+  return rows.map(({ source_item_locations: _source, target_item_locations: _target, ...event }) => event);
 }
 
 /** Weak comparison (RFC 9110 13.1.2): any listed tag, `W/` or not, or `*`. */
