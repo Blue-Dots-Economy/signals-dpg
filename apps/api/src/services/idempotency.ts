@@ -117,21 +117,27 @@ export function isIdempotencyConflict(err: unknown): boolean {
   return [direct, cause].some((e) => e?.code === '23505' && e.constraint === 'idempotency_key_pkey');
 }
 
-export function sendInvalidKey(reply: FastifyReply) {
-  return reply.code(400).send({
-    error: 'INVALID_IDEMPOTENCY_KEY',
-    message: 'Idempotency-Key must be 1-255 visible ASCII characters',
-  });
+/** Sends a refusal; the default is the older `{ error, message }` body. */
+export type IdempotencyRefusal = (status: number, error: string, message: string) => FastifyReply;
+
+const legacyRefusal =
+  (reply: FastifyReply): IdempotencyRefusal =>
+  (status, error, message) =>
+    reply.code(status).send({ error, message });
+
+export function sendInvalidKey(reply: FastifyReply, refuse: IdempotencyRefusal = legacyRefusal(reply)) {
+  return refuse(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key must be 1-255 visible ASCII characters');
 }
 
 /** Sends a stored outcome; returns undefined when nothing is stored, so the route runs. */
-export function sendStored(reply: FastifyReply, stored: StoredResponse) {
+export function sendStored(
+  reply: FastifyReply,
+  stored: StoredResponse,
+  refuse: IdempotencyRefusal = legacyRefusal(reply),
+) {
   if (stored.kind === 'none') return undefined;
   if (stored.kind === 'mismatch') {
-    return reply.code(422).send({
-      error: 'IDEMPOTENCY_KEY_REUSED',
-      message: 'This Idempotency-Key was already used with a different request body',
-    });
+    return refuse(422, 'IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request body');
   }
   return reply.header('idempotent-replayed', 'true').code(stored.status).send(stored.body);
 }
