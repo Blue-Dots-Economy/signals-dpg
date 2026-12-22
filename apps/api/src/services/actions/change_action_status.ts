@@ -3,7 +3,7 @@ import { getActionInteraction, UpdateActionStatusBodySchema } from '@dpg/schemas
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureActionEventPartition, item_actions } from '@dpg/database';
-import { consent_record } from '@api/db/postgres/schema';
+import { recordConsent, type LedgerContext } from '@/services/consent/ledger';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { getCurrentApiBaseUrl, apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
@@ -57,6 +57,8 @@ export type StatusChangeOptions = {
   channel: 'self' | 'external';
   /** `updated_by` of the change. */
   actor: string;
+  /** Who records the accept consent in the ledger (`requestLedgerContext`). */
+  consentContext?: LedgerContext;
   log: FastifyBaseLogger;
   /** Refuse unknown keys in an entry (`acting_as_user_id` on `/actions/status-changes`) as `INVALID_PAYLOAD`. */
   strictEntries?: boolean;
@@ -470,17 +472,23 @@ export async function changeActionStatuses(
               );
             }
             try {
-              await tx.insert(consent_record).values(actionConsentRow({
-                actionType: row.action_type,
-                actionStage: 'accept',
-                userId: partyUserId,
-                itemId: row.target_item_id,
-                actionId: body.action_id,
-                network: row.target_item_network,
-                brand: body.consent.brand ?? null,
-                documentVersion: acceptVersion,
-                source: 'action',
-              }));
+              await recordConsent(
+                tx,
+                [
+                  actionConsentRow({
+                    actionType: row.action_type,
+                    actionStage: 'accept',
+                    userId: partyUserId,
+                    itemId: row.target_item_id,
+                    actionId: body.action_id,
+                    network: row.target_item_network,
+                    brand: body.consent.brand ?? null,
+                    documentVersion: acceptVersion,
+                    source: 'action',
+                  }),
+                ],
+                options.consentContext,
+              );
             } catch (err) {
               throw new ConsentWriteError(
                 err instanceof Error ? err.message : 'consent write failed',
@@ -506,16 +514,22 @@ export async function changeActionStatuses(
               );
             }
             try {
-              await tx.insert(consent_record).values(guardianActionConsentRow({
-                actionType: row.action_type,
-                actionStage: 'accept',
-                userId: partyUserId,
-                itemId: row.target_item_id,
-                actionId: body.action_id,
-                network: row.target_item_network,
-                brand: body.consent?.brand ?? null,
-                documentVersion: guardianVersion,
-              }));
+              await recordConsent(
+                tx,
+                [
+                  guardianActionConsentRow({
+                    actionType: row.action_type,
+                    actionStage: 'accept',
+                    userId: partyUserId,
+                    itemId: row.target_item_id,
+                    actionId: body.action_id,
+                    network: row.target_item_network,
+                    brand: body.consent?.brand ?? null,
+                    documentVersion: guardianVersion,
+                  }),
+                ],
+                options.consentContext,
+              );
             } catch (err) {
               throw new ConsentWriteError(
                 err instanceof Error ? err.message : 'guardian consent write failed',

@@ -16,7 +16,7 @@ const { createConsentRecord } = await import('@/services/consent/create_consent_
 const { publishItemEvent } = await import('@/utils/publish_item_event');
 const { invalidateItemFetchCache } = await import('@/utils/item_fetch_cache_invalidate');
 const { saveResponse } = await import('@/services/idempotency');
-const { create_consent_records, ledgerActor } = await import('../create_consent_records.js');
+const { create_consent_records } = await import('../create_consent_records.js');
 
 const ACCOUNT = '0b4396c3-1dd2-4fb8-ad20-28364249871a';
 const RECORD = '2d4396c3-1dd2-4fb8-ad20-28364249871c';
@@ -155,9 +155,3 @@ describe('POST /consent-records', () => {
   });
 });
 
-describe('ledgerActor', () => {
-  it('is the service for a service token, else the account', () => {
-    expect(ledgerActor({ user: { id: 'a' }, service_client_id: 'svc' } as never)).toBe('service:svc');
-    expect(ledgerActor({ user: { id: 'a' } } as never)).toBe('account:a');
-  });
-});

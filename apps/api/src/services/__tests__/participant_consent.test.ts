@@ -76,6 +76,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       userId: 'u1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
     expect(res).toEqual({ recorded: 0, promoted: false, blockedByLiveLimit: false });
@@ -87,6 +88,7 @@ describe('recordParticipantConsent', () => {
     const acceptedAt = new Date('2026-07-22T00:00:00.000Z');
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -107,6 +109,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: false },
         { key: 'something_else', value: true },
@@ -122,6 +125,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [{ key: 'user_terms', value: true }],
       userId: 'u1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -134,6 +138,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [{ key: 'profile_creation', value: true }],
       userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -147,6 +152,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -168,6 +174,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -186,6 +193,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [{ key: 'profile_creation', value: true }],
       userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -200,6 +208,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [{ key: 'profile_creation', value: true }],
       userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
     });
@@ -214,6 +223,7 @@ describe('recordParticipantConsent', () => {
     const { tx } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -232,6 +242,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },
@@ -255,6 +266,7 @@ describe('recordParticipantConsent', () => {
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
+      ledger: { actor: 'account:test' },
       compliance: [
         { key: 'user_terms', value: true },
         { key: 'user_privacy', value: true },

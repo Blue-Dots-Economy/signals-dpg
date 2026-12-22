@@ -14,7 +14,6 @@ import {
   normalizeInstanceUrl,
 } from '@/utils/action_event_runtime';
 import { db } from '@api/db/postgres/drizzle_config';
-import { consent_record } from '@api/db/postgres/schema';
 import { getNetworkConfigById } from '@/network_configs';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { runBulk, BulkItemFailure, type BulkOutcome } from '@/utils/bulk_runner';
@@ -26,6 +25,7 @@ import {
   type GateResult,
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow } from '@/services/guardian_consent_rows';
+import { recordConsent } from '@/services/consent/ledger';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { buildPeerHeaders } from '@/utils/instance_token';
 
@@ -355,16 +355,23 @@ export async function performActions<B extends CreateActionBody>(
           );
         }
         try {
-          await db.insert(consent_record).values(guardianActionConsentRow({
-            actionType: body.action_type,
-            actionStage: 'initiate',
-            userId: actor.effective_user_id,
-            itemId: body.source_item.item_id,
-            actionId: result.action_id,
-            network: body.source_item.item_network,
-            brand: body.consent?.brand ?? null,
-            documentVersion: guardianVersion,
-          }));
+          // Minors act in-app only, so the guardian signed in is the actor.
+          await recordConsent(
+            db,
+            [
+              guardianActionConsentRow({
+                actionType: body.action_type,
+                actionStage: 'initiate',
+                userId: actor.effective_user_id,
+                itemId: body.source_item.item_id,
+                actionId: result.action_id,
+                network: body.source_item.item_network,
+                brand: body.consent?.brand ?? null,
+                documentVersion: guardianVersion,
+              }),
+            ],
+            { actor: `account:${actor.effective_user_id}`, channel: 'self' },
+          );
         } catch (err) {
           // The action already committed at the target instance; throwing would
           // invite a double-submitting retry. Logged for reconciliation instead.

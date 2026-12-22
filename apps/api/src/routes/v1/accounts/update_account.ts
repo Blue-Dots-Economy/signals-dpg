@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
   AccountParams,
@@ -133,6 +134,7 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
       network: '',
       channel: 'self',
       actor: requestActor(request),
+      ledger: requestLedgerContext(request),
       expectedVersion: account.version,
     });
   } catch (err) {

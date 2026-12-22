@@ -13,6 +13,7 @@ import {
   publishItemEvents,
   type ItemEventKey,
 } from '@/utils/publish_item_event';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { requestActor } from '@/utils/audit_actor';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
@@ -335,6 +336,7 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
         channel: body.channel,
         acceptedAt: now,
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
     },
@@ -384,6 +386,7 @@ async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: Exis
       network: body.network ?? 'blue_dot',
       channel: body.channel,
       actor: requestActor(request),
+      ledger: requestLedgerContext(request),
     });
   } catch (err) {
     // Never surface the raw error message: a DB error's text can include the
@@ -525,6 +528,7 @@ async function handleUpdateItem(
         channel: body.channel,
         acceptedAt: new Date(),
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
       // A consent-only activation sends no fields, and recordParticipantConsent
@@ -615,6 +619,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         channel: body.channel,
         acceptedAt: new Date(),
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
       blockedByLiveLimit ||= consent.blockedByLiveLimit;
@@ -713,6 +718,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         channel: body.channel,
         acceptedAt: now,
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
     },

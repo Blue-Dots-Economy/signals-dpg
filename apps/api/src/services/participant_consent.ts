@@ -8,7 +8,7 @@ import {
 import { promoteItemOnProfileConsent } from '@/services/item_service';
 import type { ItemEventKey as PromotedItemKey } from '@/utils/publish_item_event';
 import type { DbOrTx } from '@/services/item_service';
-import { latestConsent, recordConsent } from '@/services/consent/ledger';
+import { latestConsent, recordConsent, type LedgerContext } from '@/services/consent/ledger';
 
 /** One entry of the participant API `compliance` array. */
 export interface ComplianceEntry {
@@ -27,6 +27,8 @@ export interface RecordParticipantConsentArgs {
   acceptedAt: Date;
   /** `updated_by` identity for a promotion this consent causes. */
   actor: string;
+  /** Who records the rows in the ledger (`requestLedgerContext`); `channel` comes from above. */
+  ledger: LedgerContext;
 }
 
 /** External compliance keys → user-level ledger categories. */
@@ -61,7 +63,7 @@ export async function recordParticipantConsent(
   tx: DbOrTx,
   args: RecordParticipantConsentArgs,
 ): Promise<{ recorded: number; promoted: boolean; blockedByLiveLimit: boolean }> {
-  const { compliance, userId, itemId, network, channel, acceptedAt, actor } = args;
+  const { compliance, userId, itemId, network, channel, acceptedAt, actor, ledger } = args;
   const brand = args.brand ?? null;
 
   if (!compliance || compliance.length === 0) {
@@ -99,7 +101,7 @@ export async function recordParticipantConsent(
         acceptedAt,
         metadata: { channel, via: 'admin_participant', key },
       }],
-      { actor, channel },
+      { ...ledger, channel },
     );
     recorded += 1;
   }
@@ -136,7 +138,7 @@ export async function recordParticipantConsent(
               acceptedAt,
               metadata: { channel, via: 'admin_participant', key: PROFILE_CREATION_KEY },
             }],
-            { actor, channel },
+            { ...ledger, channel },
           );
           recorded += 1;
           profileConsentPresent = true;

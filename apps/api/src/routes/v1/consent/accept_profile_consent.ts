@@ -6,7 +6,8 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { consent_record } from '@api/db/postgres/schema';
+import { latestConsent, recordConsent } from '@/services/consent/ledger';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
 import { resolveConsentVersion } from '@/services/consent_version';
@@ -106,23 +107,11 @@ export const accept_profile_consent_handler = async (
     });
   }
 
-  // Idempotency: return recorded:0 if a row already exists for this
-  // (userId, item_id, profile_creation).
+  // Idempotency: return recorded:0 while the latest profile consent for this
+  // item is given; after a withdrawal it is recorded again.
   try {
-    const existing = await db
-      .select({ id: consent_record.id })
-      .from(consent_record)
-      .where(
-        and(
-          eq(consent_record.userId, userId),
-          eq(consent_record.level, 'item'),
-          eq(consent_record.consentCategory, 'profile_creation'),
-          eq(consent_record.itemId, body.item_id),
-        ),
-      )
-      .limit(1);
-
-    if (existing.length > 0) {
+    const latest = await latestConsent(db, { accountId: userId, itemId: body.item_id, category: 'profile_creation' });
+    if (latest?.decision === 'given') {
       return reply.code(200).send({ recorded: 0 });
     }
   } catch (err) {
@@ -150,17 +139,23 @@ export const accept_profile_consent_handler = async (
   let promotion: PromotionResult = { promoted: false, blockedByLiveLimit: false };
   try {
     await db.transaction(async (tx) => {
-      await tx.insert(consent_record).values({
-        level: 'item',
-        consentCategory: 'profile_creation',
-        userId,
-        itemId: body.item_id,
-        network: body.network,
-        brand: body.brand ?? null,
-        documentVersion: profileVersion,
-        source: 'profile',
-        acceptedAt: new Date(),
-      });
+      await recordConsent(
+        tx,
+        [
+          {
+            level: 'item',
+            consentCategory: 'profile_creation',
+            userId,
+            itemId: body.item_id,
+            network: body.network,
+            brand: body.brand ?? null,
+            documentVersion: profileVersion,
+            source: 'profile',
+            acceptedAt: new Date(),
+          },
+        ],
+        requestLedgerContext(request),
+      );
       // Profile consent can make a complete draft live. Promote in the same
       // transaction so the ledger write and lifecycle flip are atomic.
       promotion = await promoteItemOnProfileConsent(tx, body.item_id, requestActor(request));

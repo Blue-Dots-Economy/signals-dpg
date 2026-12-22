@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
   CreateAccountBody,
@@ -200,6 +201,7 @@ async function findExisting(
       network: body.network,
       channel: body.channel,
       actor: requestActor(request),
+      ledger: requestLedgerContext(request),
     });
   } catch (err) {
     request.log.error({ err }, 'account age/consent update failed');
@@ -271,6 +273,7 @@ async function createNew(
         channel: body.channel,
         acceptedAt: now,
         actor,
+        ledger: requestLedgerContext(request),
       });
     },
   });

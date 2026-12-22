@@ -959,6 +959,68 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     });
   });
 
+  // Voice bot contract (ai-diffusion-dpg action_gateway.yaml, #1061): save_profile
+  // posts this body, fetch_profile reads compliance user_terms/user_privacy/has_age
+  // and items[lifecycle_status=live].profile_consent_accepted. The shapes stay;
+  // the rows now carry the ledger's actor columns.
+  it('voice contract: save_profile then fetch_profile keep their shapes; the ledger names the service and org', async () => {
+    const phone = `+9198${String(randomInt(10_000_000, 99_999_999))}`;
+    const headers = { 'x-api-key': ns.raw_key, 'x-acting-org-id': ns.org_id, 'content-type': 'application/json' };
+    const saved = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: {
+        name: 'Voice Caller',
+        phone_number: phone,
+        age: 25,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
+        channel: 'voice',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const body = saved.json();
+    onboarded_user_ids.push(body.user_id);
+    expect(Object.keys(body).sort()).toEqual(
+      expect.arrayContaining(['user_id', 'user_existed', 'consent_recorded', 'items']),
+    );
+    expect(body.consent_recorded).toBe(3);
+    expect(body.items[0]).toMatchObject({ lifecycle_status: 'live' });
+
+    const fetched = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}&network=${primary.network}`,
+      headers,
+    });
+    expect(fetched.statusCode, fetched.body).toBe(200);
+    const read = fetched.json();
+    const compliance = Object.fromEntries(
+      (read.compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
+    );
+    expect(compliance).toMatchObject({ user_terms: true, user_privacy: true, has_age: true });
+    const live = (read.items as Array<{ lifecycle_status: string; profile_consent_accepted: boolean }>).filter(
+      (i) => i.lifecycle_status === 'live',
+    );
+    expect(live).toHaveLength(1);
+    expect(live[0]?.profile_consent_accepted).toBe(true);
+
+    const rows = await db.select().from(consentRecordTable).where(eq(consentRecordTable.userId, body.user_id));
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row).toMatchObject({ decision: 'given', givenBy: 'self', onBehalfOrgId: ns.org_id, channel: 'voice' });
+      // An x-api-key caller is its service account.
+      expect(row.actorAccountId).toBe(svc_user_id);
+    }
+  });
+
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {
     const email = `int_c_legacy_${randomUUID().slice(0, 6)}@a.test`;
     const fixture = generateMinimalItemState(primary.schema);

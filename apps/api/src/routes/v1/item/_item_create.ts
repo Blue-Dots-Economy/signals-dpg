@@ -1,11 +1,12 @@
 import z, {
   CreateItemBodySchema,
 } from '@dpg/schemas';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import type { FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError, ensureItemPartition } from '@dpg/database';
-import { consent_record } from '@api/db/postgres/schema';
+import { recordConsent } from '@/services/consent/ledger';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
@@ -377,6 +378,7 @@ export async function createProfile<B>(
             channel: input.consent.channel,
             acceptedAt: new Date(),
             actor,
+            ledger: requestLedgerContext(request),
           });
           blockedByConsentPromotion = recorded.blockedByLiveLimit;
           promotedByConsent = recorded.promoted;
@@ -397,17 +399,23 @@ export async function createProfile<B>(
           );
         }
         try {
-          await tx.insert(consent_record).values({
-            level: 'item',
-            consentCategory: 'profile_creation',
-            userId: input.consentUserId,
-            itemId: c.itemId,
-            network: body.item_network,
-            brand: body.consent.brand ?? null,
-            documentVersion: profileVersion,
-            source: 'profile',
-            acceptedAt: new Date(),
-          });
+          await recordConsent(
+            tx,
+            [
+              {
+                level: 'item',
+                consentCategory: 'profile_creation',
+                userId: input.consentUserId,
+                itemId: c.itemId,
+                network: body.item_network,
+                brand: body.consent.brand ?? null,
+                documentVersion: profileVersion,
+                source: 'profile',
+                acceptedAt: new Date(),
+              },
+            ],
+            requestLedgerContext(request),
+          );
         } catch (err) {
           throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
         }

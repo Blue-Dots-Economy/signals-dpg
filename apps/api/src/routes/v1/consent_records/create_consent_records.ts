@@ -25,6 +25,7 @@ import { publishItemEvent } from '@/utils/publish_item_event';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { sendProblem } from '@/utils/problem';
 import { accountsErrorHandler } from '../accounts/_account_access';
+import { ledgerActor } from '@/services/consent/request_ledger';
 import { sendConsentProblem } from './_consent_problem';
 
 type CreateRequest = FastifyRequest<{ Body: CreateConsentRecordsBody }>;
@@ -114,14 +115,6 @@ const created = (outcome: ConsentRecorded): CreatedConsentRecord => ({
   ...serialiseConsentRecord(outcome.row, false),
   ...(outcome.message === undefined ? {} : { message: outcome.message }),
 });
-
-/**
- * The ledger's actor: the service for any service token, including a forwarded
- * coordinator's (the coordinator is not a Signals account; their id is in the
- * request log), else the signed-in account.
- */
-export const ledgerActor = (request: Pick<FastifyRequest, 'user' | 'service_client_id'>): string =>
-  request.service_client_id === undefined ? `account:${request.user.id}` : `service:${request.service_client_id}`;
 
 async function createHandler(request: CreateRequest, reply: FastifyReply, scope: IdempotencyScope | null) {
   const caller = resolveCaller(request);

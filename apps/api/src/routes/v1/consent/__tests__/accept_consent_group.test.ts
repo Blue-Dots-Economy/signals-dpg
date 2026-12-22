@@ -46,6 +46,27 @@ function nextRows() {
   return Promise.resolve(selectQueue.shift() ?? []);
 }
 
+
+// The ledger, passed through to the mocked insert as one batch; the latest row
+// read is the mocked select.
+vi.mock('@/services/consent/ledger', async () => {
+  const { consent_record } = await import('@api/db/postgres/schema');
+  type Exec = {
+    insert: (t: unknown) => { values: (v: unknown) => Promise<unknown> };
+    select: () => { from: (t: unknown) => { where: () => { limit: (n: number) => Promise<unknown[]> } } };
+  };
+  return {
+    recordConsent: async (exec: Exec, rows: unknown[]) => {
+      await exec.insert(consent_record).values(rows.length === 1 && (rows[0] as { level?: string }).level === 'item' ? rows[0] : rows);
+      return rows;
+    },
+    latestConsent: async (exec: Exec) => {
+      const [row] = await exec.select().from(consent_record).where().limit(1);
+      return row === undefined ? null : { decision: 'given', ...(row as object) };
+    },
+  };
+});
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     select: () => ({
