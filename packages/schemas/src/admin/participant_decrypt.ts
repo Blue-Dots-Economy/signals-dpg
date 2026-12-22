@@ -51,6 +51,9 @@ export const ProfileVerificationBlock = z.object({
   missing_required: z.array(z.string()),
   changed_fields: z.array(z.string()),
   fields_to_check_again: z.array(z.string()),
+  verified_fields: z
+    .array(z.string())
+    .describe('Fields the verifier signed that still stand: not due a re-check, shown and filled in.'),
   verified_by: z.string().nullable(),
   verified_at: z.iso.datetime().nullable(),
   to_sign: z.object({ attributes: z.record(z.string(), VerifiedAttributeSchema) }).nullable(),

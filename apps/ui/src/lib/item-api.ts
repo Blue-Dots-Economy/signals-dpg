@@ -104,26 +104,16 @@ export interface ApiError {
 /** The verification block the read routes send; the field detail comes only with `reveal=private_state`. */
 interface WireVerification {
   status: 'pending' | 'verified' | 'not_applicable';
-  fields_to_check_again?: string[];
-  to_sign?: { attributes: Record<string, unknown> } | null;
+  /** What the verifier signed that still stands. */
+  verified_fields?: string[];
 }
 
 type WireItem = Omit<Item, 'verification'> & { verification?: WireVerification };
 
-/**
- * The owner's view of verification: the status and the ticked fields only, so
- * who verified and when stay off the page. A field marked for a re-check is
- * not ticked.
- */
+/** The owner's view of verification: the status and the ticked fields only, so who verified and when stay off the page. */
 function toItem({ verification, ...rest }: WireItem): Item {
   if (!verification) return rest;
-  const recheck = new Set(verification.fields_to_check_again ?? []);
-  const verified_fields =
-    verification.status === 'verified'
-      ? Object.keys(verification.to_sign?.attributes ?? {})
-          .filter((field) => !recheck.has(field))
-          .sort()
-      : [];
+  const verified_fields = verification.status === 'verified' ? (verification.verified_fields ?? []) : [];
   return { ...rest, verification: { status: verification.status, verified_fields } };
 }
 

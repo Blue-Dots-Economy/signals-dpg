@@ -236,22 +236,28 @@ describe('setItemLifecycle', () => {
 });
 
 describe('owner verification view', () => {
-  it('derives the verified fields from the revealed verification block', async () => {
+  const verifiedBlock = (extra: Record<string, unknown>) => ({
+    status: 'verified',
+    verified_by: 'org-1',
+    verified_at: '2026-12-01T00:00:00.000Z',
+    required: ['name'],
+    optional: ['skill', 'phone'],
+    missing_required: [],
+    changed_fields: [],
+    fields_to_check_again: [],
+    ...extra,
+  });
+
+  it('ticks what was signed, not what the current settings would sign', async () => {
     const { api, get } = await loadItemApi();
     get.mockResolvedValue({
       data: {
         ...item('i-1'),
-        verification: {
-          status: 'verified',
-          verified_by: 'org-1',
-          verified_at: '2026-12-01T00:00:00.000Z',
-          required: ['name'],
-          optional: ['skill'],
-          missing_required: [],
-          changed_fields: [],
-          fields_to_check_again: ['skill'],
-          to_sign: { attributes: { name: { hash: 'h1', required: true }, skill: { hash: 'h2', required: false } } },
-        },
+        verification: verifiedBlock({
+          verified_fields: ['name'],
+          // `phone` was added to the settings after the signature: not verified.
+          to_sign: { attributes: { name: { hash: 'h1', required: true }, phone: { hash: 'h2', required: false } } },
+        }),
       },
       headers: {},
     });
@@ -261,6 +267,18 @@ describe('owner verification view', () => {
     // Who verified and when stay off the owner view, as on the old owner read.
     expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name'] });
     expect(get.mock.calls[0]![1]?.params?.get('reveal')).toBe('private_state');
+  });
+
+  it('keeps the signed ticks on a verified profile with nothing to sign now', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({
+      data: { ...item('i-1'), verification: verifiedBlock({ verified_fields: ['name', 'skill'], to_sign: null }) },
+      headers: {},
+    });
+
+    const res = await api.getItem('i-1', { include: ['verification'], reveal: ['private_state'] });
+
+    expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name', 'skill'] });
   });
 
   it('keeps only the status when the block carries no field detail', async () => {
