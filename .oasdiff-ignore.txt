@@ -45,3 +45,5 @@ GET /api/v1/action/{action_id}/contact-details API path removed without deprecat
 # POST /api/v1/action/perform/bulk (replaced by POST /api/v1/actions with an array) and POST /api/v1/action/update-status (replaced by POST /api/v1/actions/{action_id}/status and POST /api/v1/actions/status-changes) were already marked deprecated, so oasdiff reports no break for them.
 # The alias is for service callers only (decision 11): a browser session is refused 403 service_caller_required and uses POST /api/v1/actions.
 POST /api/v1/action/perform the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
+# Retired endpoint (signals-dpg#1062): the peer event write. Its only caller was match-engine, which is not deployed; events come from the event platform.
+POST /api/v1/event/store API path removed without deprecation

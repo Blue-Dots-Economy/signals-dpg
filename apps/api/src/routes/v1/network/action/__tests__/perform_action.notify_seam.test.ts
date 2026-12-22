@@ -109,7 +109,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
     buildActionEventPayload: vi.fn(() => ({})),
     validateActionEventPayload: vi.fn(),
     insertActionEvent: insertActionEventSpy,
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
   };
 });
 

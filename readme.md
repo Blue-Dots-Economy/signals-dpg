@@ -37,7 +37,7 @@ Main route groups:
 - `/api/v1/accounts`
 - `/api/v1/items` (plus `POST /api/v1/item/custodian`)
 - `/api/v1/actions` (plus `POST /api/v1/action/export` and the deprecated `POST /api/v1/action/perform`)
-- `/api/v1/event`
+- `/api/v1/event` (read only: `GET /api/v1/event/fetch`)
 - `/api/v1/network`
 - `/api/v1/match-score`
 - `/api/v1/consent` — user- and item-level consent capture (terms/privacy, profile creation, per-action)
