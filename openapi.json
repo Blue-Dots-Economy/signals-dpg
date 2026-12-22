@@ -8152,6 +8152,7 @@
         "tags": [
           "actions"
         ],
+        "description": "An object body creates one action (`201`, or a problem). An array body answers `200` with a result per entry. A batch answer is stored under its Idempotency-Key even when entries failed. When entries answer `guardian_otp_required`, send the follow-up that carries `guardian_otp` with a new Idempotency-Key: the same key with the new body is refused as `idempotency_key_reused`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -8267,7 +8268,8 @@
                       "action_type",
                       "source_item",
                       "target_item"
-                    ]
+                    ],
+                    "additionalProperties": false
                   },
                   {
                     "type": "array",
@@ -9870,6 +9872,7 @@
         "tags": [
           "actions"
         ],
+        "description": "A batch answer is stored under its Idempotency-Key even when entries failed. When entries answer `guardian_otp_required`, send the follow-up that carries `guardian_otp` with a new Idempotency-Key: the same key with the new body is refused as `idempotency_key_reused`.",
         "requestBody": {
           "required": true,
           "content": {
