@@ -44,7 +44,7 @@
  * both), beforeAll throws a descriptive error.
  */
 
-import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -62,6 +62,13 @@ import {
   consentAck,
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
+
+// Keycloak is outside this suite: the realm identity is stubbed so onboarding
+// reaches the database.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
