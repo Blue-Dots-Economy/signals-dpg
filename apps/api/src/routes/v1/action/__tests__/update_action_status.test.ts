@@ -160,6 +160,14 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
   return { db: dbMock };
 });
 
+const findAccountById = vi.fn();
+vi.mock('@/services/accounts/account_store', async () => {
+  const actual = await vi.importActual<typeof import('@/services/accounts/account_store')>(
+    '@/services/accounts/account_store',
+  );
+  return { ...actual, findAccountById: (id: string) => findAccountById(id) };
+});
+
 vi.mock('@dpg/database', async () => {
   const actual =
     await vi.importActual<typeof import('@dpg/database')>('@dpg/database');
@@ -256,7 +264,7 @@ const buildApp = (
   return app;
 };
 
-describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
+describe('POST /api/v1/action/update-status (bulk)', () => {
   beforeEach(() => {
     dbState.userRows = [];
     dbState.existingAction = { ...EXISTING_ACTION };
@@ -626,10 +634,7 @@ describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
     });
   });
 
-  // U18 guardian gate is self-acted only here (#395): on-behalf was removed, so
-  // the gate must always be called with channel 'self' and the external block
-  // can never fire — a minor acceptor still gets the guardian-OTP flow.
-  describe('U18 guardian gate — always self channel (#395)', () => {
+  describe('U18 guardian gate — self-acted (#395)', () => {
     // A prior cancellation test sets a persistent `paused` snapshot via
     // mockResolvedValue; restore the live default so the accept path proceeds.
     const restoreLiveSnapshot = async () => {
@@ -698,6 +703,105 @@ describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
       expect(vi.mocked(guardianActionGate)).toHaveBeenCalledWith(
         expect.objectContaining({ channel: 'self' }),
       );
+    });
+  });
+  describe('on behalf of a participant (acting_as_user_id)', () => {
+    const SERVICE_ORG = { org_id: 'org_ns', org_type: 'network_service', service_user_id: 'usr_bot' };
+    const ACCEPT_ON_BEHALF = {
+      action_id: EXISTING_ACTION.action_id,
+      action_status: 'accepted',
+      consent: { acknowledged: true, version: 1 },
+      acting_as_user_id: 'usr_agg_owned',
+    };
+
+    beforeEach(async () => {
+      findAccountById.mockReset();
+      const { fetchLocalItemSnapshot } = await import('@/utils/action_event_runtime');
+      (fetchLocalItemSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue({
+        created_by: 'usr_agg_owned',
+        item_id: 'target_item_1',
+        item_locations: [],
+        private_state: {},
+        lifecycle_status: 'live',
+      });
+    });
+
+    it('accepts for an adult participant, gates on the external channel and records consent for them', async () => {
+      findAccountById.mockResolvedValueOnce({ age: 30 });
+      const { getActionInteraction } = await import('@dpg/schemas');
+      (getActionInteraction as ReturnType<typeof vi.fn>).mockReturnValueOnce({
+        event_schema: {},
+        reveals_pii_on_status: ['accepted'],
+      });
+      const { db } = await import('@api/db/postgres/drizzle_config');
+      const insertValues = vi.fn(() => Promise.resolve(undefined));
+      vi.mocked(db.insert).mockReturnValueOnce({ values: insertValues } as never);
+
+      const res = await buildApp(SERVICE_ORG, { id: 'usr_bot' }).inject({
+        method: 'POST',
+        url: '/update-status',
+        payload: [ACCEPT_ON_BEHALF],
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(dbState.updates).toHaveLength(1);
+      expect(vi.mocked(guardianActionGate)).toHaveBeenCalledWith(
+        expect.objectContaining({ channel: 'external', ownerUserId: 'usr_agg_owned' }),
+      );
+      expect(insertValues).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: { via: 'action_update_on_behalf', acting_org_id: 'org_ns' },
+        }),
+      );
+    });
+
+    it('checks ownership against the participant, not the calling service user', async () => {
+      findAccountById.mockResolvedValueOnce({ age: 30 });
+
+      const res = await buildApp(SERVICE_ORG, { id: 'usr_agg_owned' }).inject({
+        method: 'POST',
+        url: '/update-status',
+        payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_someone_else' }],
+      });
+
+      expect(res.statusCode).toBe(422);
+      expect(res.json().results[0].error).toBe('NOT_TARGET_ITEM_OWNER');
+      expect(dbState.updates).toHaveLength(0);
+    });
+
+    it('refuses a minor participant with MINOR_ACTION_CHANNEL_BLOCKED', async () => {
+      findAccountById.mockResolvedValueOnce({ age: 15 });
+      vi.mocked(guardianGateFailure).mockReturnValueOnce(
+        new BulkItemFailure('MINOR_ACTION_CHANNEL_BLOCKED', 'blocked'),
+      );
+
+      const res = await buildApp(SERVICE_ORG, { id: 'usr_bot' }).inject({
+        method: 'POST',
+        url: '/update-status',
+        payload: [ACCEPT_ON_BEHALF],
+      });
+
+      expect(res.statusCode).toBe(422);
+      expect(res.json().results[0].error).toBe('MINOR_ACTION_CHANNEL_BLOCKED');
+      expect(vi.mocked(guardianGateFailure)).toHaveBeenCalledWith({
+        status: 'external_minor_blocked',
+        reason: 'minor',
+      });
+      expect(dbState.updates).toHaveLength(0);
+    });
+
+    it('refuses an unknown participant with USER_NOT_FOUND', async () => {
+      findAccountById.mockResolvedValueOnce(null);
+
+      const res = await buildApp(SERVICE_ORG, { id: 'usr_bot' }).inject({
+        method: 'POST',
+        url: '/update-status',
+        payload: [ACCEPT_ON_BEHALF],
+      });
+
+      expect(res.statusCode).toBe(422);
+      expect(res.json().results[0].error).toBe('USER_NOT_FOUND');
+      expect(dbState.updates).toHaveLength(0);
     });
   });
 });
