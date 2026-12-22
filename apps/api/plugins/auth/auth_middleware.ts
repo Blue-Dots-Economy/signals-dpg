@@ -6,7 +6,7 @@ import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
 import { routeRule, type Capability } from '../../src/plugins/route_access';
 import { checkForwardedCapability } from '../../src/services/authz/opa_decision';
-import { callerChannel } from '../../src/services/authz/caller';
+import { callerChannel } from '../../src/services/authz/caller_channel';
 
 /**
  * Populates `request.user` from whichever credential the caller presented,
