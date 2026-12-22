@@ -101,34 +101,6 @@ export interface SubmitU18DobResponse {
   isMinor: boolean;
 }
 
-export type GuardianContactType = 'phone' | 'email';
-
-export interface SubmitGuardianBody {
-  network: string;
-  brand?: string | null;
-  guardianName: string;
-  /** At least one contact. The server picks the OTP channel (phone preferred)
-   * and stores whatever is provided. */
-  guardianEmail?: string;
-  guardianPhone?: string;
-  guardianDeclarationAccepted: true;
-  sameContactAcknowledged?: boolean;
-}
-
-export interface SubmitGuardianResponse {
-  otpSent: boolean;
-}
-
-export interface VerifyGuardianBody {
-  network: string;
-  brand?: string | null;
-  otp: string;
-}
-
-export interface VerifyGuardianResponse {
-  verified: boolean;
-}
-
 export interface ProfileConsentOtpItemRef {
   network: string;
   brand?: string | null;
@@ -164,81 +136,16 @@ export interface U18StatusResponse {
   hasBirthData: boolean;
   /** Derived server-side from the stored age. */
   isMinor: boolean;
-  /** A guardian has already been OTP-verified for this user. */
-  guardianVerified: boolean;
-  /** How the guardian gets OTPs; null before a guardian is on file. Absent on older APIs. */
-  guardianContactType?: 'phone' | 'email' | null;
 }
 
 /**
- * The authenticated ward's U18 status from stored data. Decides whether the
- * guardian flow, and the DOB step, are needed.
+ * The signed-in account's own age status from stored data. Decides whether the
+ * birth-year step is needed.
  */
 export async function getU18Status(network: string): Promise<U18StatusResponse> {
   const response = await apiClient.get<U18StatusResponse>('/api/v1/consent/u18/status', {
     params: { network },
   });
-  return response.data;
-}
-
-export async function submitGuardian(body: SubmitGuardianBody): Promise<SubmitGuardianResponse> {
-  const response = await apiClient.post<SubmitGuardianResponse>(
-    '/api/v1/consent/u18/guardian',
-    body,
-  );
-  return response.data;
-}
-
-export async function verifyGuardian(body: VerifyGuardianBody): Promise<VerifyGuardianResponse> {
-  const response = await apiClient.post<VerifyGuardianResponse>(
-    '/api/v1/consent/u18/guardian/verify',
-    body,
-  );
-  return response.data;
-}
-
-// Pre-auth guardian consent at signup (no account yet): the body carries the
-// ward's signup identifier (email or phone), network/domain and age so the
-// server can confirm a gated minor. Public routes POST /u18/signup/guardian
-// and /u18/signup/guardian/verify.
-
-export interface StartSignupGuardianBody {
-  network: string;
-  domain: string;
-  email?: string;
-  phoneNumber?: string;
-  age: number;
-  guardianName: string;
-  guardianEmail?: string;
-  guardianPhone?: string;
-  guardianDeclarationAccepted: true;
-  sameContactAcknowledged?: boolean;
-}
-
-export interface VerifySignupGuardianBody {
-  network?: string;
-  email?: string;
-  phoneNumber?: string;
-  otp: string;
-}
-
-export async function startSignupGuardian(
-  body: StartSignupGuardianBody,
-): Promise<SubmitGuardianResponse> {
-  const response = await apiClient.post<SubmitGuardianResponse>(
-    '/api/v1/consent/u18/signup/guardian',
-    body,
-  );
-  return response.data;
-}
-
-export async function verifySignupGuardian(
-  body: VerifySignupGuardianBody,
-): Promise<VerifyGuardianResponse> {
-  const response = await apiClient.post<VerifyGuardianResponse>(
-    '/api/v1/consent/u18/signup/guardian/verify',
-    body,
-  );
   return response.data;
 }
 
@@ -263,11 +170,14 @@ export async function verifyProfileConsentOtp(
 }
 
 // Pre-create guardian consent: verified before the item exists, so a minor's
-// profile row is not written until the guardian approves.
+// profile row is not written until the guardian approves. The code goes to the
+// signed-in guardian's own verified phone or email. `subject_birth_year` is the
+// child's, the same value later sent on create.
 export interface ProfilePrecreateRef {
   network: string;
   brand?: string | null;
   item_domain: string;
+  subject_birth_year: number;
 }
 
 export async function issueProfilePrecreateOtp(

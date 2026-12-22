@@ -32,8 +32,8 @@ import { HomePage } from '../home-page';
 //    instance-URL routing, the draft-profile abort, and the map-popup target
 //    that only exists in the popup's own detail fetch;
 //  - marker-popup edge states (details unavailable) and label resolution;
-//  - the U18 guardian flow's completion / log-out exits and the stored-status
-//    fetch failing (fall back to DOB capture);
+//  - the year-of-birth gate's exits and the stored-status fetch failing
+//    (fall back to asking);
 //  - the active-profile switcher (re-anchor vs consent-gated);
 //  - a stale `?domain=` tab that the viewer can't browse;
 //  - `VITE_DEFAULT_VIEW_MODE`, facet-param replacement, self-edge filter scope.
@@ -109,8 +109,8 @@ const blueDot: DotNetworkSchema = {
   },
 };
 
-// Same network, but a minor whose own profile is a `seeker` is routed through
-// the U18 guardian flow.
+// Same network, but `seeker` is guardian-gated: an account with no stored age
+// is asked its year of birth.
 const blueDotGuarded: DotNetworkSchema = {
   ...blueDot,
   domains: blueDot.domains.map((domain) =>
@@ -258,12 +258,10 @@ const consentConfigFixture: ConsentConfigDocument = {
 const ADULT_STATUS: U18StatusResponse = {
   hasBirthData: true,
   isMinor: false,
-  guardianVerified: false,
 };
-const MINOR_UNVERIFIED_STATUS: U18StatusResponse = {
-  hasBirthData: true,
-  isMinor: true,
-  guardianVerified: false,
+const NO_BIRTH_DATA_STATUS: U18StatusResponse = {
+  hasBirthData: false,
+  isMinor: false,
 };
 
 // ─── mutable mock state (only dereferenced from inside mock function bodies) ──
@@ -317,7 +315,6 @@ const browseCalls: BrowseCall[] = [];
 const actionCalls: ActionCall[] = [];
 const u18StatusFetches: string[] = [];
 const requestBrowserLocation = vi.fn();
-const refetchU18Gate = vi.fn();
 const signOut = vi.fn();
 const preferredSources: string[] = [];
 
@@ -356,9 +353,6 @@ vi.mock('@/hooks/use-consent-config', () => ({
   useConsentConfig: () => ({ config: state.consentConfig, isLoading: false }),
 }));
 
-vi.mock('@/hooks/use-consent-gate', () => ({
-  useConsentGate: () => ({ needed: [], isLoading: false, refetch: refetchU18Gate }),
-}));
 
 vi.mock('@/hooks/use-profile-consent-accept', () => ({
   useProfileConsentAccept: () => ({
@@ -635,36 +629,29 @@ vi.mock('@/components/actions/action-modal', () => ({
   ActionModal: (props: ActionModalStubProps) => <ActionModalStub {...props} />,
 }));
 
-// U18GuardianFlow has its own suite; here we only drive home-page's handling of
-// its exits (complete / not-a-minor / log out) and the step it is opened on.
-interface U18FlowStubProps {
+// AccountAgeGate has its own suite; here we only drive home-page's handling of
+// its exits (adult / sign out).
+interface AgeGateStubProps {
   network: string;
-  initialStep?: 'dob' | 'guardian' | 'otp';
-  onComplete: () => void;
-  onNotMinor: () => void;
-  onLogout?: () => void;
+  onAdult: () => void;
+  onSignOut: () => void;
 }
 
-function U18FlowStub({ network, initialStep, onComplete, onNotMinor, onLogout }: U18FlowStubProps) {
+function AgeGateStub({ network, onAdult, onSignOut }: AgeGateStubProps) {
   return (
-    <div data-testid="u18-guardian-flow" data-network={network} data-initial-step={initialStep}>
-      <button type="button" onClick={onComplete}>
-        guardian verified
-      </button>
-      <button type="button" onClick={onNotMinor}>
+    <div data-testid="account-age-gate" data-network={network}>
+      <button type="button" onClick={onAdult}>
         resolved as adult
       </button>
-      {onLogout && (
-        <button type="button" onClick={onLogout}>
-          flow log out
-        </button>
-      )}
+      <button type="button" onClick={onSignOut}>
+        gate log out
+      </button>
     </div>
   );
 }
 
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (props: U18FlowStubProps) => <U18FlowStub {...props} />,
+vi.mock('@/components/consent/u18/account-age-gate', () => ({
+  AccountAgeGate: (props: AgeGateStubProps) => <AgeGateStub {...props} />,
 }));
 
 // ─── harness ─────────────────────────────────────────────────────────────────
@@ -1008,59 +995,56 @@ describe('HomePage — active profile switching', () => {
   });
 });
 
-describe('HomePage — U18 guardian gate exits', () => {
-  function guardedMinor(): void {
+describe('HomePage — year-of-birth gate exits', () => {
+  function guardedNoAge(): void {
     state.networks = [blueDotGuarded];
     state.resolved = { blue_dot: blueDotGuarded };
-    state.u18Status = MINOR_UNVERIFIED_STATUS;
+    state.u18Status = NO_BIRTH_DATA_STATUS;
     state.myItems = [myProfile];
     state.browse = { provider: { items: [remoteProvider], total: 1 } };
   }
 
-  it('gates an unverified minor and re-reads the stored status once verified', async () => {
+  it('asks an account with no stored age on a guardian-gated domain, then lets an adult through', async () => {
     const user = userEvent.setup();
-    guardedMinor();
+    guardedNoAge();
     renderHome('/?view=list&domain=provider');
 
-    const flow = await screen.findByTestId('u18-guardian-flow');
-    // Birth data is already stored, so the DOB step is skipped.
-    expect(flow).toHaveAttribute('data-initial-step', 'guardian');
-    const fetchesBefore = u18StatusFetches.length;
+    const gate = await screen.findByTestId('account-age-gate');
+    await user.click(within(gate).getByRole('button', { name: 'resolved as adult' }));
 
-    await user.click(within(flow).getByRole('button', { name: 'guardian verified' }));
-
-    await waitFor(() =>
-      expect(screen.queryByTestId('u18-guardian-flow')).not.toBeInTheDocument(),
-    );
-    // The gate is re-evaluated and the stored status re-read, so a later profile
-    // creation doesn't re-ask for the date of birth.
-    expect(refetchU18Gate).toHaveBeenCalled();
-    await waitFor(() => expect(u18StatusFetches.length).toBeGreaterThan(fetchesBefore));
+    await waitFor(() => expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument());
     expect(await findCard('Acme Welding')).toBeInTheDocument();
   });
 
-  it('lets a ward who cannot finish the flow sign out of it', async () => {
-    const user = userEvent.setup();
-    guardedMinor();
+  it('does not ask once an age is stored', async () => {
+    guardedNoAge();
+    state.u18Status = ADULT_STATUS;
     renderHome('/?view=list&domain=provider');
 
-    const flow = await screen.findByTestId('u18-guardian-flow');
-    await user.click(within(flow).getByRole('button', { name: 'flow log out' }));
+    expect(await findCard('Acme Welding')).toBeInTheDocument();
+    expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument();
+  });
+
+  it('lets someone who cannot finish the step sign out of it', async () => {
+    const user = userEvent.setup();
+    guardedNoAge();
+    renderHome('/?view=list&domain=provider');
+
+    const gate = await screen.findByTestId('account-age-gate');
+    await user.click(within(gate).getByRole('button', { name: 'gate log out' }));
 
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to capturing the date of birth when the stored status cannot be read', async () => {
-    // Fail-closed: an unreadable U18 status must not leave a possible minor
-    // ungated — the flow still runs, starting from DOB capture.
+  it('still asks when the stored status cannot be read', async () => {
+    // Fail-closed: an unreadable status still asks; the API is the control.
     state.networks = [blueDotGuarded];
     state.resolved = { blue_dot: blueDotGuarded };
     state.u18Status = null;
     state.myItems = [myProfile];
     renderHome('/?view=list&domain=provider');
 
-    const flow = await screen.findByTestId('u18-guardian-flow');
-    expect(flow).toHaveAttribute('data-initial-step', 'dob');
+    expect(await screen.findByTestId('account-age-gate')).toBeInTheDocument();
     expect(u18StatusFetches).toContain('blue_dot');
   });
 });

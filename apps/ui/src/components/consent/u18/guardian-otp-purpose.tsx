@@ -6,8 +6,6 @@ import { ShieldCheck } from 'lucide-react';
  * guardian OTP form.
  */
 export type GuardianPurpose =
-  | { kind: 'account' }
-  | { kind: 'login' }
   | { kind: 'profile'; name?: string }
   | { kind: 'apply'; provider?: string }
   | { kind: 'connect'; provider?: string }
@@ -27,10 +25,6 @@ function describe(purpose: GuardianPurpose, t: TFn): { value: string; shares?: s
     });
 
   switch (purpose.kind) {
-    case 'account':
-      return { value: t('u18.otp_purpose_account', 'Creating your account') };
-    case 'login':
-      return { value: t('u18.otp_purpose_login', 'Confirming your account') };
     case 'profile':
       return {
         value: purpose.name
