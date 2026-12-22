@@ -1,10 +1,11 @@
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlert } from 'lucide-react';
 import { AuthShell } from '@/components/layout/auth-shell';
 import { Button } from '@/components/ui/button';
 import { codeMessage } from '@/lib/api-error';
 import { leaveForGuardianSignIn } from '@/lib/minor-account';
+import { useLeaveSignIn } from '@/hooks/use-leave-sign-in';
+import { SignOutFailed } from '@/components/auth/sign-out-failed';
 
 /**
  * A child signed in as themselves after minor sessions were turned off
@@ -14,7 +15,7 @@ import { leaveForGuardianSignIn } from '@/lib/minor-account';
  */
 export function MinorSessionsOffPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const leave = useLeaveSignIn(leaveForGuardianSignIn);
   return (
     <AuthShell>
       <div className="mx-auto flex max-w-md flex-col gap-5 py-16">
@@ -27,11 +28,8 @@ export function MinorSessionsOffPage() {
             <p className="mt-2 text-sm text-muted-foreground">{codeMessage('MINOR_SESSIONS_DISABLED', t)}</p>
           </div>
         </div>
-        <Button
-          type="button"
-          className="w-full"
-          onClick={() => void leaveForGuardianSignIn((to, opts) => void navigate(to, opts))}
-        >
+        {leave.failed && <SignOutFailed />}
+        <Button type="button" className="w-full" disabled={leave.busy} onClick={leave.run}>
           {t('u18.guardian_sign_in', 'Sign in as a parent or guardian')}
         </Button>
       </div>

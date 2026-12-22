@@ -58,8 +58,12 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
           // minor sign-up; otherwise the API has ended it, and a page that
           // needs no session keeps the reason on screen.
           endLocalSession();
-          if (minorSignup) void leaveForMinorSignup((to, opts) => void navigate(to, opts));
-          else void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+          // A sign-out that did not finish lands on the notice, which retries.
+          if (!minorSignup) void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+          else
+            void leaveForMinorSignup().then((ok) => {
+              if (!ok) void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+            });
         }}
       />
       <div className="text-center">

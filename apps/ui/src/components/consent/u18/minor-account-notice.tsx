@@ -15,13 +15,15 @@ export interface MinorAccountNoticeProps {
    * ends the session first.
    */
   onRestart: () => void;
+  /** A sign-out is under way: the button waits. */
+  busy?: boolean;
 }
 
 /**
  * Shown when someone aged 18 or under would hold an account of their own,
  * which they cannot (`MINOR_ACCOUNT`, or their year of birth).
  */
-export function MinorAccountNotice({ minorSignup, onRestart }: Readonly<MinorAccountNoticeProps>) {
+export function MinorAccountNotice({ minorSignup, onRestart, busy = false }: Readonly<MinorAccountNoticeProps>) {
   const { t } = useTranslation();
   const title = minorSignup
     ? t('u18.minor_signup_notice_title', 'Sign up with a parent or guardian')
@@ -47,7 +49,7 @@ export function MinorAccountNotice({ minorSignup, onRestart }: Readonly<MinorAcc
           <p className="mt-2 text-sm text-muted-foreground">{desc}</p>
         </div>
       </div>
-      <Button type="button" onClick={onRestart} className="w-full">
+      <Button type="button" onClick={onRestart} disabled={busy} className="w-full">
         {action}
       </Button>
     </div>

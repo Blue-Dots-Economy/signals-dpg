@@ -25,8 +25,6 @@ export function showMinorSessionsOff(): void {
   window.location.href = MINOR_SESSIONS_OFF_PATH;
 }
 
-export const MINOR_SIGNUP_LOGIN_PATH = '/auth/login?signup=minor';
-
 const MINOR_SIGNUP_KEY = 'openMinorSignup';
 
 /**
@@ -58,29 +56,30 @@ export function takeMinorSignupRequest(): boolean {
  * cannot keep. They sign up again as themselves with a parent or guardian
  * (minor sign-up), so the current sign-in ends first, including at Keycloak:
  * otherwise the next sign-in would carry straight on as this account.
+ * Keycloak's end-session page then brings the browser to the sign-in screen,
+ * which opens minor sign-up. False when the sign-out did not finish: the
+ * caller stays put and offers a retry, because the old session is still live.
  */
-export async function leaveForMinorSignup(navigate: (to: string, opts: { replace: boolean }) => void): Promise<void> {
+export async function leaveForMinorSignup(): Promise<boolean> {
   requestMinorSignup();
-  await leaveForSignIn(navigate, MINOR_SIGNUP_LOGIN_PATH);
+  if (await endSignIn()) return true;
+  takeMinorSignupRequest();
+  return false;
 }
 
 /**
  * Where minor sign-up is off: ends the sign-in, including at Keycloak, so a
- * parent or guardian can sign in with their own phone or email.
+ * parent or guardian can sign in with their own phone or email. False as above.
  */
-export async function leaveForGuardianSignIn(navigate: (to: string, opts: { replace: boolean }) => void): Promise<void> {
-  await leaveForSignIn(navigate, '/auth/login');
+export function leaveForGuardianSignIn(): Promise<boolean> {
+  return endSignIn();
 }
 
-async function leaveForSignIn(
-  navigate: (to: string, opts: { replace: boolean }) => void,
-  fallback: string,
-): Promise<void> {
+/** Navigates to Keycloak's end-session page itself when the server ended the session. */
+async function endSignIn(): Promise<boolean> {
   try {
-    // Navigates to Keycloak's end-session page itself when it can.
-    if (await endBffSession()) return;
+    return await endBffSession();
   } catch {
-    // Fall through to the sign-in screen.
+    return false;
   }
-  navigate(fallback, { replace: true });
 }

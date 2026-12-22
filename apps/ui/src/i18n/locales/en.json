@@ -930,5 +930,6 @@
   "who.signed_in_as": "Signed in as {{name}}",
   "who.sub": "This sign-in is shared. Choose who you are, so you see only your own profiles.",
   "who.switch_person": "Switch person",
-  "u18.child_code_desc_sent_to": "We sent a code to your parent or guardian at {{sentTo}}. Enter it below."
+  "u18.child_code_desc_sent_to": "We sent a code to your parent or guardian at {{sentTo}}. Enter it below.",
+  "auth.sign_out_unfinished": "Sign-out didn't finish. Try again."
 }

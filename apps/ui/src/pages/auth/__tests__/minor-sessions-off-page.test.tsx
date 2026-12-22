@@ -41,11 +41,13 @@ describe('Minor sessions turned off on a signed-in child session (#1111)', () =>
     expect(screen.queryByText('login page')).toBeNull();
   });
 
-  it('with no Keycloak redirect, it starts the sign-in', async () => {
+  it('a sign-out that did not finish stays on the notice with a retry', async () => {
     endBffSession.mockResolvedValue(false);
     renderPage();
     await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
-    expect(await screen.findByText('login page')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent("Sign-out didn't finish. Try again.");
+    expect(screen.queryByText('login page')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sign in as a parent or guardian' })).toBeEnabled();
   });
 });
 

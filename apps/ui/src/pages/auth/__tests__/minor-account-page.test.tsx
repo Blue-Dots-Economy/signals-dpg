@@ -37,13 +37,27 @@ describe('MinorAccountPage (#1095)', () => {
     ).toBeInTheDocument();
   });
 
-  it('ends any sign-in left over, then goes to the login page when nothing else navigates', async () => {
-    endBffSession.mockResolvedValue(false);
+  it('ends any sign-in left over; Keycloak then takes the browser to sign-in', async () => {
+    endBffSession.mockResolvedValue(true);
     renderPage();
 
     await userEvent.click(screen.getByRole('button', { name: 'Sign up with a parent or guardian' }));
 
     await waitFor(() => expect(endBffSession).toHaveBeenCalled());
-    expect(await screen.findByText('login page')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it("a sign-out that did not finish stays here with a retry, never on the login page", async () => {
+    endBffSession.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    renderPage();
+    const button = screen.getByRole('button', { name: 'Sign up with a parent or guardian' });
+
+    await userEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent("Sign-out didn't finish. Try again.");
+    expect(screen.queryByText('login page')).toBeNull();
+
+    await userEvent.click(button);
+    await waitFor(() => expect(endBffSession).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 });

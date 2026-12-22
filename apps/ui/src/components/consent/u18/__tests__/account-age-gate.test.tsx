@@ -30,7 +30,7 @@ function Where() {
 beforeEach(() => {
   submitU18Dob.mockReset();
   endLocalSession.mockReset();
-  endBffSession.mockReset().mockResolvedValue(false);
+  endBffSession.mockReset().mockResolvedValue(true);
   sessionStorage.clear();
   minorSessions = true;
 });
@@ -48,12 +48,27 @@ describe('Retiring the "guardian signs in" gate (#1111)', () => {
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
     await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
 
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/auth/login?signup=minor'));
+    // Sign-out first: the person's own sign-in would otherwise carry on at
+    // Keycloak, whose end-session page then brings them to minor sign-up.
+    await waitFor(() => expect(endBffSession).toHaveBeenCalled());
     expect(endLocalSession).toHaveBeenCalled();
-    // Sign-out first: the person's own sign-in would otherwise carry on at Keycloak.
-    expect(endBffSession).toHaveBeenCalled();
     expect(takeMinorSignupRequest()).toBe(true);
     expect(screen.getByTestId('where')).not.toHaveTextContent('/auth/minor');
+  });
+
+  it('a sign-out that did not finish lands on the notice, which offers a retry', async () => {
+    endBffSession.mockResolvedValue(false);
+    submitU18Dob.mockResolvedValue({ isMinor: true });
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} />
+        <Where />
+      </MemoryRouter>,
+    );
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+    await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/auth\/minor$/));
   });
 
   it('MINOR_ACCOUNT from the API still shows the notice', async () => {
@@ -70,7 +85,7 @@ describe('Retiring the "guardian signs in" gate (#1111)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /sign up with a parent or guardian/i }));
     await waitFor(() => expect(endBffSession).toHaveBeenCalled());
-    expect(await screen.findByTestId('where')).toHaveTextContent('/auth/login?signup=minor');
+    expect(takeMinorSignupRequest()).toBe(true);
   });
 
   it('minor sessions off: a minor answer keeps the guardian sign-in notice, with no sign-up entry', async () => {
@@ -97,7 +112,6 @@ describe('Retiring the "guardian signs in" gate (#1111)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
     await waitFor(() => expect(endBffSession).toHaveBeenCalled());
-    expect(await screen.findByTestId('where')).toHaveTextContent(/^\/auth\/login$/);
     expect(takeMinorSignupRequest()).toBe(false);
   });
 });
