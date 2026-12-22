@@ -2741,6 +2741,7 @@
                             "additionalProperties": false
                           },
                           "verification": {
+                            "description": "Status only, unless `reveal=private_state`: the field detail is derived from private values.",
                             "type": "object",
                             "properties": {
                               "status": {
@@ -2823,14 +2824,8 @@
                             },
                             "required": [
                               "status",
-                              "required",
-                              "optional",
-                              "missing_required",
-                              "changed_fields",
-                              "fields_to_check_again",
                               "verified_by",
-                              "verified_at",
-                              "to_sign"
+                              "verified_at"
                             ],
                             "additionalProperties": false
                           },
@@ -3398,6 +3393,7 @@
                       "additionalProperties": false
                     },
                     "verification": {
+                      "description": "Status only, unless `reveal=private_state`: the field detail is derived from private values.",
                       "type": "object",
                       "properties": {
                         "status": {
@@ -3480,14 +3476,8 @@
                       },
                       "required": [
                         "status",
-                        "required",
-                        "optional",
-                        "missing_required",
-                        "changed_fields",
-                        "fields_to_check_again",
                         "verified_by",
-                        "verified_at",
-                        "to_sign"
+                        "verified_at"
                       ],
                       "additionalProperties": false
                     },
