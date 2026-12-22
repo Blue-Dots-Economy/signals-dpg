@@ -276,6 +276,45 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       expect(res.json().error).toBe('SUBJECT_SCOPE_MISMATCH');
     });
 
+    const consentRows = async () =>
+      (await db.select({ id: consent_record.id }).from(consent_record).where(eq(consent_record.userId, guardianId))).length;
+    const statusOf = async (itemId: string) =>
+      (await db.select({ s: items.lifecycle_status }).from(items).where(eq(items.item_id, itemId)))[0]?.s;
+    // Removed after the check so the list tests below keep their fixed profiles.
+    const drop = async (itemId: string) => {
+      await db.delete(profile_contact).where(eq(profile_contact.itemId, itemId));
+      await db.delete(items).where(eq(items.item_id, itemId));
+    };
+
+    it('a child create on a consent-required domain is 201 draft without consent, and writes no consent row', async () => {
+      const before = await consentRows();
+      const res = await approved('POST', '/api/v1/items', headersA, minorBody({ consent: undefined }));
+      expect(res.statusCode, res.body).toBe(201);
+      expect(await statusOf(res.json().item_id)).toBe('draft');
+      expect(await consentRows()).toBe(before);
+      await drop(res.json().item_id);
+    });
+
+    it('a consent block sent from a child session is accepted and ignored', async () => {
+      const before = await consentRows();
+      const res = await approved('POST', '/api/v1/items', headersA, minorBody());
+      expect(res.statusCode, res.body).toBe(201);
+      expect(await statusOf(res.json().item_id)).toBe('draft');
+      expect(await consentRows()).toBe(before);
+      await drop(res.json().item_id);
+    });
+
+    it("the guardian's own create still needs consent", async () => {
+      const res = await inject('POST', '/api/v1/items', guardianHeaders, {
+        item_network: network,
+        item_domain: domain,
+        item_type: itemType,
+        item_state: itemState,
+      });
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().error).toBe('CONSENT_REQUIRED');
+    });
+
     it("scoped create without subject_birth_year is 422", async () => {
       const res = await approved('POST', '/api/v1/items', headersA, minorBody({ subject_birth_year: undefined }));
       expect(res.statusCode, res.body).toBe(422);
