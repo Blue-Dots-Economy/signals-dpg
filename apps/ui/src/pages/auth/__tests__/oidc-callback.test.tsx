@@ -50,8 +50,9 @@ vi.mock('@/lib/bff-session', async (orig) => ({
 
 const completeKeycloakLogin = vi.fn(async () => {});
 const signOut = vi.fn(async () => {});
+const endLocalSession = vi.fn();
 vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ completeKeycloakLogin, signOut }),
+  useAuth: () => ({ completeKeycloakLogin, signOut, endLocalSession }),
 }));
 
 vi.mock('@/theme/theme-provider', () => ({
@@ -107,7 +108,6 @@ const submitU18Dob = vi.fn(async (_body: { network: string; age: number }) => ({
 const getU18Status = vi.fn(async () => ({
   hasBirthData: false,
   isMinor: false,
-  guardianVerified: false,
 }));
 const acceptConsent = vi.fn(async (_body: unknown) => ({ ok: true }));
 const fetchConsentConfigs = vi.fn(async () => [] as unknown[]);
@@ -120,14 +120,14 @@ vi.mock('@/lib/consent-api', () => ({
   submitU18Dob: (b: { network: string; age: number }) => submitU18Dob(b),
 }));
 
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (props: { initialStep: string; onComplete: () => void; onLogout: () => void }) => (
-    <div data-testid="u18-guardian-flow" data-initial-step={props.initialStep}>
-      <button type="button" onClick={props.onComplete}>
-        guardian done
+vi.mock('@/components/consent/u18/account-age-gate', () => ({
+  AccountAgeGate: (props: { onAdult: () => void; onSignOut: () => void }) => (
+    <div data-testid="account-age-gate">
+      <button type="button" onClick={props.onAdult}>
+        adult
       </button>
-      <button type="button" onClick={props.onLogout}>
-        guardian logout
+      <button type="button" onClick={props.onSignOut}>
+        age gate logout
       </button>
     </div>
   ),
@@ -182,14 +182,12 @@ beforeEach(() => {
   takePendingConsent.mockReturnValue(null);
   setUserDomains.mockResolvedValue(['seeker']);
   submitU18Dob.mockResolvedValue({ ok: true });
-  // Default: a resolved ADULT, so tests that are not about the U18 gate never
-  // trip it. `hasBirthData: false` is now itself a gating condition (an unknown
-  // age must be captured), so leaving it as the default would hold every test
-  // on the guardian flow.
+  // Default: a resolved ADULT, so tests that are not about the age gate never
+  // trip it. `hasBirthData: false` is a gating condition (an unknown age must
+  // be captured), so leaving it as the default would hold every test there.
   getU18Status.mockResolvedValue({
     hasBirthData: true,
     isMinor: false,
-    guardianVerified: false,
   });
   getConsentStatus.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
   fetchConsentConfigs.mockResolvedValue([]);
@@ -327,119 +325,61 @@ describe('G3 — durable domains/age write', () => {
   });
 });
 
-describe('G4 — authenticated U18 guardian gate', () => {
+describe('G4 — year-of-birth gate after sign-in', () => {
   // The gate keys on the domain of a profile the user already holds, mirroring
-  // how home-page derives `wardDomain` from `myItem.item_domain`.
+  // how home-page derives the domain from the active profile.
   beforeEach(() => {
     resolveHeldDomains.mockResolvedValue(['seeker']);
   });
 
-  it('holds an unverified minor on the guardian flow instead of landing them', async () => {
-    getU18Status.mockResolvedValue({
-      hasBirthData: true,
-      isMinor: true,
-      guardianVerified: false,
-    });
+  it('asks a user with no stored age for their year of birth BEFORE navigating anywhere', async () => {
+    // The Keycloak chooser has no pre-login step to collect it, so the
+    // callback asks here. Aggregator-onboarded users often have no age.
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
 
     renderPage();
 
-    const flow = await screen.findByTestId('u18-guardian-flow');
-    // Birth data already stored → skip straight to the guardian step.
-    expect(flow.getAttribute('data-initial-step')).toBe('guardian');
-    expect(navigate).not.toHaveBeenCalledWith('/dashboard', { replace: true });
+    await screen.findByTestId('account-age-gate');
+    expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('logging out of the guardian flow signs out and returns to the login page', async () => {
-    getU18Status.mockResolvedValue({
-      hasBirthData: true,
-      isMinor: true,
-      guardianVerified: false,
-    });
+  it('lands an adult once the year is given', async () => {
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
 
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'guardian logout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'adult' }));
+    expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true });
+  });
+
+  it('signing out of the step returns to the login page', async () => {
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'age gate logout' }));
     expect(signOut).toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith('/auth/login', { replace: true });
   });
 
-  it('starts at the DOB step when no birth data is stored', async () => {
-    // The Keycloak chooser has no pre-login step to collect it, unlike the OTP
-    // flow's u18Precheck — so the callback must be able to ask here.
-    getU18Status.mockResolvedValue({
-      hasBirthData: false,
-      isMinor: true,
-      guardianVerified: false,
-    });
-
-    renderPage();
-
-    const flow = await screen.findByTestId('u18-guardian-flow');
-    expect(flow.getAttribute('data-initial-step')).toBe('dob');
-  });
-
-  it('holds the user BEFORE navigating anywhere — the whole point of gating here', async () => {
-    // The defect this guards: the gate used to miss an unknown age, the user
-    // landed, and home-page's backstop then rendered the DOB step ON TOP OF the
-    // map. Asserting "the flow renders" is not enough — it has to render
-    // instead of a navigation, not after one.
-    getU18Status.mockResolvedValue({
-      hasBirthData: false,
-      isMinor: false,
-      guardianVerified: false,
-    });
-
-    renderPage();
-
-    await screen.findByTestId('u18-guardian-flow');
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
-  it('gates a user whose age is UNKNOWN, even though isMinor is false', async () => {
-    // The regression this guard exists for: `isMinor` is `age !== null &&
-    // isMinor(age)` server-side, so an aggregator-onboarded user (bulk upload /
-    // form link never captures an age) reports isMinor:false. Gating on isMinor
-    // alone let them land, and home-page's backstop then rendered the DOB step
-    // on top of the map view.
-    getU18Status.mockResolvedValue({
-      hasBirthData: false,
-      isMinor: false,
-      guardianVerified: false,
-    });
-
-    renderPage();
-
-    const flow = await screen.findByTestId('u18-guardian-flow');
-    expect(flow.getAttribute('data-initial-step')).toBe('dob');
-    expect(navigate).not.toHaveBeenCalledWith('/dashboard', { replace: true });
-  });
-
   it('never asks a provider for a date of birth', async () => {
-    // `provider` has guardian_consent_required: false — no U18 flow applies, so
-    // an unknown age is not a reason to hold them.
+    // `provider` has guardian_consent_required: false, so an unknown age is not
+    // a reason to hold them.
     resolveHeldDomains.mockResolvedValue(['provider']);
-    getU18Status.mockResolvedValue({
-      hasBirthData: false,
-      isMinor: false,
-      guardianVerified: false,
-    });
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
 
     renderPage();
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true })
     );
-    expect(screen.queryByTestId('u18-guardian-flow')).toBeNull();
+    expect(screen.queryByTestId('account-age-gate')).toBeNull();
   });
 
   it('does not gate a user with no profile yet — there is no domain to judge', async () => {
-    // Gated later, at profile creation, once they pick a domain.
+    // Asked later, at profile creation, once they pick a domain.
     resolveHeldDomains.mockResolvedValue([]);
-    getU18Status.mockResolvedValue({
-      hasBirthData: false,
-      isMinor: false,
-      guardianVerified: false,
-    });
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
 
     renderPage();
 
@@ -449,19 +389,13 @@ describe('G4 — authenticated U18 guardian gate', () => {
     expect(fetchNetworkConfig).not.toHaveBeenCalled();
   });
 
-  it('does not gate a minor whose guardian is already verified', async () => {
-    getU18Status.mockResolvedValue({
-      hasBirthData: true,
-      isMinor: true,
-      guardianVerified: true,
-    });
-
+  it('does not ask once an age is stored', async () => {
     renderPage();
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true })
     );
-    expect(screen.queryByTestId('u18-guardian-flow')).toBeNull();
+    expect(screen.queryByTestId('account-age-gate')).toBeNull();
   });
 
   it('falls through and lands the user when the status lookup fails', async () => {
@@ -475,20 +409,31 @@ describe('G4 — authenticated U18 guardian gate', () => {
     );
   });
 
-  it('skips the adult consent gate for a gated minor', async () => {
-    // #453: the guardian flow records their consent guardian-sourced, so the
-    // adult terms/privacy screens must not also be shown.
-    getU18Status.mockResolvedValue({
-      hasBirthData: true,
-      isMinor: true,
-      guardianVerified: false,
-    });
+  it('asks the year before the terms and privacy screens', async () => {
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
 
     renderPage();
 
-    await screen.findByTestId('u18-guardian-flow');
+    await screen.findByTestId('account-age-gate');
     expect(screen.queryByTestId('consent-modal')).toBeNull();
     expect(getConsentStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('MINOR_ACCOUNT — someone aged 18 or under signs in', () => {
+  it('opens the refusal page, not an error, and forgets the session here', async () => {
+    completeKeycloakLogin.mockRejectedValueOnce({
+      response: {
+        status: 403,
+        data: { code: 'MINOR_ACCOUNT', error: 'Forbidden', message: 'RAW-API-ENGLISH' },
+      },
+    });
+    renderPage();
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/minor', { replace: true }));
+    expect(endLocalSession).toHaveBeenCalled();
+    expect(screen.queryByText(/RAW-API-ENGLISH/)).toBeNull();
+    expect(startBffLogin).not.toHaveBeenCalled();
   });
 });
 
@@ -504,7 +449,7 @@ describe('ordering', () => {
     });
     getU18Status.mockImplementation(async () => {
       order.push('getU18Status');
-      return { hasBirthData: true, isMinor: false, guardianVerified: false };
+      return { hasBirthData: true, isMinor: false };
     });
 
     renderPage();
@@ -588,20 +533,16 @@ describe('#558 — first-time-login profile redirect', () => {
     );
   });
 
-  it('holds a gated minor on the guardian flow FIRST, rather than the profile form', async () => {
+  it('asks a missing year of birth FIRST, rather than the profile form', async () => {
     // The gate keys on a domain the user already holds, so it needs one — as in
     // the G4 block above.
     resolveHeldDomains.mockResolvedValue(['seeker']);
     fetchMyProfilesLite.mockResolvedValue([]);
-    getU18Status.mockResolvedValue({
-      hasBirthData: true,
-      isMinor: true,
-      guardianVerified: false,
-    });
+    getU18Status.mockResolvedValue({ hasBirthData: false, isMinor: false });
 
     renderPage();
 
-    await screen.findByTestId('u18-guardian-flow');
+    await screen.findByTestId('account-age-gate');
     expect(navigate).not.toHaveBeenCalledWith('/profile/new', { replace: true });
   });
 

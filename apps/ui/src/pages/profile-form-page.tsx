@@ -40,9 +40,9 @@ import {
 import { queryKeys } from '@/lib/query-keys';
 import { getStoredSignupDomain, clearStoredSignupDomain } from '@/lib/signup-domain';
 import { getUserDomains } from '@/lib/user-api';
-import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
+import { isGuardianConsentRequiredDomain, toastGuardianSendError } from '@/lib/guardian-consent';
 import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
+import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import {
   getU18Status,
@@ -50,7 +50,15 @@ import {
   verifyProfilePrecreateOtp,
   finalizeProfileConsent,
 } from '@/lib/consent-api';
-import axios from 'axios';
+import { takePendingChildBirthYear } from '@/lib/pending-child-profile';
+import {
+  ProfileSubjectFields,
+  SELF_SUBJECT,
+  childSubject,
+  subjectErrors,
+  subjectPayload,
+  type ProfileSubject,
+} from '@/components/forms/profile-subject-fields';
 import { apiErrorMessage, isReadableServerMessage, readApiError } from '@/lib/api-error';
 import { schemaNodeAt, splitServerFieldErrors } from '@/components/forms/field-error-message';
 
@@ -93,9 +101,9 @@ export function ProfileFormPage() {
   const queryClient = useQueryClient();
   const { theme, brand } = useNetworkTheme();
   const { config: consentConfig, isLoading: consentLoading } = useConsentConfig();
-  // Shared profile_creation consent accept flow (adult self-accept or minor
-  // guardian OTP), used by the edit-of-draft submit path. Create has its own
-  // pre-create guardian flow.
+  // Shared profile_creation consent accept flow (own profile, or a child's
+  // profile with the guardian code), used by the edit-of-draft submit path.
+  // Create has its own pre-create guardian code.
   const { accept: acceptProfileConsentFlow, dialogs: consentAcceptDialogs } =
     useProfileConsentAccept();
   const isEdit = !!id;
@@ -131,17 +139,24 @@ export function ProfileFormPage() {
   const [invalidValueCount, setInvalidValueCount] = React.useState(0);
   const [consentChecked, setConsentChecked] = React.useState(false);
 
-  // U18 guardian gate at the consent tick, before the profile is created. Null
-  // until the stored status loads; a minor's guardian must OTP-verify a
-  // pre-create token before "Create profile" is allowed.
-  const [u18IsMinor, setU18IsMinor] = React.useState<boolean | null>(null);
-  // Interstitial at the consent tick, before any OTP is sent, telling a minor
-  // that a code goes to their guardian.
+  // Who a new profile is for. A child's year parked at sign-up (the child was
+  // asked to hand over to a parent or guardian in this tab) opens a new
+  // profile on "My child" with the year filled in. Read once, and only when
+  // creating: an edit leaves it for the next create.
+  const [subject, setSubject] = React.useState<ProfileSubject>(() => {
+    const parked = isEdit ? null : takePendingChildBirthYear();
+    return parked === null ? SELF_SUBJECT : childSubject(parked);
+  });
+  // Whether the signed-in account has a stored age. Confirming for a child
+  // needs a known adult (`GUARDIAN_MUST_BE_ADULT`), so the year is asked first.
+  const [ownerHasAge, setOwnerHasAge] = React.useState<boolean | null>(null);
+  // Interstitial at the consent tick, before any OTP is sent, saying the code
+  // goes to the parent's or guardian's own phone or email.
   const [guardianConfirmOpen, setGuardianConfirmOpen] = React.useState(false);
   const [guardianOtpOpen, setGuardianOtpOpen] = React.useState(false);
   const [guardianSentTo, setGuardianSentTo] = React.useState<string | undefined>(undefined);
-  const [guardianSetupOpen, setGuardianSetupOpen] = React.useState(false);
-  const [guardianVerifiedForCreate, setGuardianVerifiedForCreate] = React.useState(false);
+  // The birth year the guardian confirmed for; a different year needs a new code.
+  const [guardianVerifiedYear, setGuardianVerifiedYear] = React.useState<number | null>(null);
 
   // Reset the consent checkbox when the form becomes invalid.
   React.useEffect(() => {
@@ -329,68 +344,61 @@ export function ProfileFormPage() {
   const needsConsent =
     !!statement && isDraft && !(existingItem && alreadyConsented?.has(existingItem.item_id));
 
-  // Stored U18 status, fetched whenever consent may be captured, so the
-  // accept flow routes a minor through guardian verification. Null on a live
-  // edit.
+  // A child's profile is offered only on a create on a guardian-gated domain.
+  const subjectChoiceShown = Boolean(
+    !isEdit && network && selectedDomain && isGuardianConsentRequiredDomain(network, selectedDomain),
+  );
+  const childSelected = subjectChoiceShown && subject.kind === 'child';
+  const childBirthYear = childSelected && subject.kind === 'child' ? subject.birthYear : undefined;
+
+  // The account's stored age, read when a child's profile is chosen.
   React.useEffect(() => {
-    if (!isDraft || !user || !network) { setU18IsMinor(null); return; }
+    if (!childSelected || !user || !network) return;
     let cancelled = false;
     getU18Status(network.id)
-      .then((s) => { if (!cancelled) setU18IsMinor(s.isMinor); })
-      // Leave it null on failure; the server re-checks on finalize, so a
-      // transient error cannot let a minor go live ungated.
-      .catch(() => { if (!cancelled) setU18IsMinor(null); });
+      .then((s) => { if (!cancelled) setOwnerHasAge(s.hasBirthData); })
+      // Unknown on failure: the API refuses the code if no age is stored.
+      .catch(() => { if (!cancelled) setOwnerHasAge(null); });
     return () => { cancelled = true; };
-  }, [isDraft, user, network]);
+  }, [childSelected, user, network]);
 
-  // A minor on a guardian-gated domain: the consent tick triggers the guardian
-  // OTP and "Create profile" stays blocked until it is verified.
-  const minorGatedCreate = Boolean(
-    !isEdit && u18IsMinor === true && network && selectedDomain &&
-    isGuardianConsentRequiredDomain(network, selectedDomain),
-  );
+  // A child's profile: the consent tick triggers the guardian OTP and "Create
+  // profile" stays blocked until it is verified for this birth year.
+  const minorGatedCreate = childSelected;
+  const guardianVerifiedForCreate =
+    childBirthYear !== undefined && guardianVerifiedYear === childBirthYear;
 
   // Re-arm the guardian gate when the target domain changes.
   React.useEffect(() => {
-    setGuardianVerifiedForCreate(false);
+    setGuardianVerifiedYear(null);
     setGuardianOtpOpen(false);
-    setGuardianSetupOpen(false);
   }, [selectedDomain]);
 
   const precreateRef = React.useCallback(
-    () => ({
+    (birthYear: number) => ({
       network: network?.id ?? '',
       brand: brand === 'standard' ? null : brand,
       item_domain: selectedDomain ?? '',
+      subject_birth_year: birthYear,
     }),
     [network?.id, brand, selectedDomain],
   );
 
-  // Issue the pre-create guardian OTP and open its dialog. With no guardian on
-  // file (409 GUARDIAN_REQUIRED), run the capture flow first, then retry.
+  // Issue the pre-create guardian OTP to the signed-in account's own verified
+  // phone or email and open its dialog.
   const beginGuardianPrecreate = React.useCallback(async () => {
+    if (childBirthYear === undefined) return;
     try {
-      const { otpSent, sent_to } = await issueProfilePrecreateOtp(precreateRef());
+      const { otpSent, sent_to } = await issueProfilePrecreateOtp(precreateRef(childBirthYear));
       if (otpSent) {
         setGuardianSentTo(sent_to);
         setGuardianOtpOpen(true);
       }
     } catch (err) {
-      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-      const code = axios.isAxiosError(err)
-        ? (err.response?.data as { error?: string } | undefined)?.error
-        : undefined;
-      if (status === 409 && code === 'GUARDIAN_REQUIRED') {
-        setGuardianSetupOpen(true);
-      } else if (status === 429) {
-        toast.error(t('u18.guardian_error_rate_limited', 'Too many attempts. Please try again shortly.'));
-      } else if (status === 503) {
-        toast.error(t('u18.guardian_error_otp_unavailable', "Guardian confirmation isn't available on this instance right now."));
-      } else {
-        toast.error(apiErrorMessage(err, t, t('profile.error_generic_desc')));
-      }
+      setConsentChecked(false);
+      toastGuardianSendError(err, t, { key: 'profile.error_generic_desc', def: 'Please try again.' });
     }
-  }, [precreateRef, t]);
+  }, [childBirthYear, precreateRef, t]);
 
   const selectedDomainInfo = domains.find((d) => d.id === selectedDomain);
   const DomainIcon = getDomainIcon(selectedDomain, network?.id);
@@ -577,14 +585,7 @@ export function ProfileFormPage() {
               item_type: existingItem.item_type,
             },
             version: profileDoc.current_version,
-            isMinor: u18IsMinor === true,
-            // The guardian flow may reclassify the ward; re-sync U18 status so
-            // a not-minor outcome does not dead-end and a retry is correct.
-            onGuardianStatusChanged: () => {
-              getU18Status(network.id)
-                .then((s) => setU18IsMinor(s.isMinor))
-                .catch(() => setU18IsMinor(null));
-            },
+            isMinor: existingItem.subject_is_minor === true,
             onDone: () => {
               refreshLists();
               void navigate(`/?network=${resolvedNetwork?.id ?? ''}`);
@@ -611,6 +612,7 @@ export function ProfileFormPage() {
         };
 
         createPayload.item_locations = item_locations;
+        if (childSelected) Object.assign(createPayload, subjectPayload(subject));
 
         if (consentRequired && profileDoc) {
           createPayload.consent = {
@@ -636,9 +638,9 @@ export function ProfileFormPage() {
             (prev) => new Set([...(prev ?? []), created.item_id]),
           );
         }
-        // Minor on a gated domain: consume the pre-create token the guardian
-        // verified to record guardian profile_creation consent and promote the
-        // fresh draft to live.
+        // A child's profile: consume the pre-create token the guardian verified
+        // to record guardian profile_creation consent and promote the fresh
+        // draft to live.
         // A profile that came back as a draft stayed one: say so instead of "you're visible".
         let keptDraft = created.lifecycle_status === 'draft';
         let draftNote: string | undefined;
@@ -840,7 +842,8 @@ export function ProfileFormPage() {
   const gateBlocked =
     consentPending ||
     (needsConsent && !consentChecked) ||
-    (!isEdit && minorGatedCreate && !guardianVerifiedForCreate);
+    (!isEdit && minorGatedCreate && !guardianVerifiedForCreate) ||
+    (childSelected && Object.keys(subjectErrors(subject)).length > 0);
   // Only a request in flight disables Submit; a click otherwise shows what is missing.
   const submitDisabled = isSubmitting || consentPending;
   const consentError =
@@ -855,8 +858,8 @@ export function ProfileFormPage() {
   const actionBar = (
     <div data-testid="profile-action-bar" className="mx-auto max-w-[1040px] space-y-3 px-4 py-3 sm:px-6">
       {/* Consent gets its own full-width row above the buttons. Shown for
-          create and edit-of-draft; an edit-of-draft minor is routed through the
-          guardian flow by the accept hook. */}
+          create and edit-of-draft; an edit-of-draft child's profile gets the
+          guardian code from the accept hook. */}
       {formValid && needsConsent && (
         <div className="space-y-2">
           <ConsentCheckbox
@@ -866,6 +869,13 @@ export function ProfileFormPage() {
             onCheckedChange={(v) => {
               setConsentChecked(v);
               if (v && minorGatedCreate && !guardianVerifiedForCreate) {
+                // The year comes first: the code is for this child's year.
+                if (childBirthYear === undefined) {
+                  setConsentChecked(false);
+                  setGateAttempted(true);
+                  document.getElementById('child-birth-year')?.focus();
+                  return;
+                }
                 setGuardianConfirmOpen(true);
               }
             }}
@@ -876,8 +886,8 @@ export function ProfileFormPage() {
               role={gateAttempted && !guardianVerifiedForCreate ? 'alert' : undefined}
             >
               {guardianVerifiedForCreate
-                ? t('u18.guardian_verified_for_create', 'Guardian verified. You can now create your profile.')
-                : t('u18.guardian_pending_for_create', "You're under 18 — your guardian must verify with a one-time code before you can create this profile.")}
+                ? t('u18.child_verified_for_create', "Confirmed. You can now create your child's profile.")
+                : t('u18.child_pending_for_create', "Confirm with the code we send to your phone or email before you create your child's profile.")}
             </p>
           )}
         </div>
@@ -971,6 +981,21 @@ export function ProfileFormPage() {
               </Alert>
             )}
 
+            {subjectChoiceShown && (
+              <ProfileSubjectFields
+                value={subject}
+                showErrors={gateAttempted}
+                disabled={isSubmitting}
+                onChange={(next) => {
+                  // A new year or a switch to "Me" needs consent ticked again,
+                  // so the code is asked for the profile actually sent.
+                  const nextYear = next.kind === 'child' ? next.birthYear : undefined;
+                  if (next.kind !== subject.kind || nextYear !== childBirthYear) setConsentChecked(false);
+                  setSubject(next);
+                }}
+              />
+            )}
+
             {profileSchema && (
               <SchemaForm
                 id="profile-form"
@@ -1007,8 +1032,8 @@ export function ProfileFormPage() {
           </CardContent>
         </Card>
 
-        {/* Interstitial: tells the minor what happens before any code is
-            sent. Confirming issues the guardian OTP. */}
+        {/* Interstitial: says where the code goes before it is sent.
+            Confirming issues the guardian OTP. */}
         <Dialog
           open={guardianConfirmOpen}
           onOpenChange={(open) => {
@@ -1021,12 +1046,12 @@ export function ProfileFormPage() {
           <DialogContent className="max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>
-                {t('profile.guardian_confirm_title', 'Guardian confirmation needed')}
+                {t('profile.child_confirm_title', 'Confirm you are the parent or guardian')}
               </DialogTitle>
               <DialogDescription>
                 {t(
-                  'profile.guardian_confirm_desc',
-                  "You're under 18, so a one-time code will be sent to your guardian. Once they verify it, you can create your profile.",
+                  'profile.child_confirm_desc',
+                  "We will send a one-time code to your own phone or email. Enter it to confirm you agree to this profile for your child.",
                 )}
               </DialogDescription>
             </DialogHeader>
@@ -1046,7 +1071,7 @@ export function ProfileFormPage() {
                   void beginGuardianPrecreate();
                 }}
               >
-                {t('profile.guardian_confirm_proceed', 'Send code to guardian')}
+                {t('profile.child_confirm_proceed', 'Send me the code')}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1068,29 +1093,23 @@ export function ProfileFormPage() {
           onSubmitOtp={async (otp) => {
             // Throws on an invalid/expired code; the dialog shows the error
             // inline and stays open.
-            await verifyProfilePrecreateOtp({ ...precreateRef(), otp });
-            setGuardianVerifiedForCreate(true);
+            if (childBirthYear === undefined) return;
+            await verifyProfilePrecreateOtp({ ...precreateRef(childBirthYear), otp });
+            setGuardianVerifiedYear(childBirthYear);
             setGuardianOtpOpen(false);
           }}
         />
 
-        {/* No guardian on file: capture (details + setup OTP), then retry. */}
-        {guardianSetupOpen && network && selectedDomain && (
-          <U18GuardianFlow
+        {/* Confirming for a child needs the account holder's own year of birth. */}
+        {childSelected && ownerHasAge === false && network && (
+          <AccountAgeGate
             network={network.id}
-            brand={brand === 'standard' ? null : brand}
-            purpose={{ kind: 'profile' }}
-            initialStep="guardian"
-            onComplete={() => {
-              setGuardianSetupOpen(false);
-              void beginGuardianPrecreate();
-            }}
-            onNotMinor={() => { setGuardianSetupOpen(false); }}
-            onLogout={() => { void signOut(); }}
+            onAdult={() => setOwnerHasAge(true)}
+            onSignOut={() => { void signOut(); }}
           />
         )}
 
-        {/* Guardian OTP and capture dialogs for the edit-of-draft consent path. */}
+        {/* Guardian OTP dialog for the edit-of-draft consent path. */}
         {consentAcceptDialogs}
       </div>
     </PageShell>

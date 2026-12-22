@@ -206,17 +206,10 @@ const consentConfigFixture: ConsentConfigDocument = {
 const ADULT_STATUS: U18StatusResponse = {
   hasBirthData: true,
   isMinor: false,
-  guardianVerified: false,
-};
-const MINOR_VERIFIED_STATUS: U18StatusResponse = {
-  hasBirthData: true,
-  isMinor: true,
-  guardianVerified: true,
 };
 const NO_BIRTH_DATA_STATUS: U18StatusResponse = {
   hasBirthData: false,
   isMinor: false,
-  guardianVerified: false,
 };
 
 // ─── mutable mock state (only read from inside mock function bodies) ──────────
@@ -231,7 +224,12 @@ interface BrowseEntry {
 const state = {
   networks: [blueDot] as DotNetworkSchema[],
   resolved: { blue_dot: blueDot } as Record<string, DotNetworkSchema>,
-  user: { id: 'u1', name: 'Seeker One' } as { id: string; name: string } | null,
+  user: { id: 'u1', name: 'Seeker One' } as {
+    id: string;
+    name: string;
+    phoneNumber?: string | null;
+    phoneNumberVerified?: boolean;
+  } | null,
   myItems: [] as Item[],
   browse: {} as Record<string, BrowseEntry>,
   consentConfig: null as ConsentConfigDocument | null,
@@ -583,36 +581,26 @@ vi.mock('@/components/actions/action-modal', () => ({
   ActionModal: (props: ActionModalStubProps) => <ActionModalStub {...props} />,
 }));
 
-// U18GuardianFlow has its own suite; here we only care that home-page mounts it
-// (blocking the consent prompt) and honours its two exits.
-interface U18FlowStubProps {
+// AccountAgeGate has its own suite; here we only care that home-page mounts it
+// (blocking the consent prompt) and honours its adult exit.
+interface AgeGateStubProps {
   network: string;
-  initialStep?: 'dob' | 'guardian' | 'otp';
-  onComplete: () => void;
-  onNotMinor: () => void;
-  onLogout?: () => void;
+  onAdult: () => void;
+  onSignOut: () => void;
 }
 
-function U18FlowStub({ network, initialStep, onComplete, onNotMinor, onLogout }: U18FlowStubProps) {
+function AgeGateStub({ network, onAdult }: AgeGateStubProps) {
   return (
-    <div data-testid="u18-guardian-flow" data-network={network} data-initial-step={initialStep}>
-      <button type="button" onClick={onComplete}>
-        guardian verified
-      </button>
-      <button type="button" onClick={onNotMinor}>
+    <div data-testid="account-age-gate" data-network={network}>
+      <button type="button" onClick={onAdult}>
         resolved as adult
       </button>
-      {onLogout && (
-        <button type="button" onClick={onLogout}>
-          flow log out
-        </button>
-      )}
     </div>
   );
 }
 
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (props: U18FlowStubProps) => <U18FlowStub {...props} />,
+vi.mock('@/components/consent/u18/account-age-gate', () => ({
+  AccountAgeGate: (props: AgeGateStubProps) => <AgeGateStub {...props} />,
 }));
 
 // ─── harness ─────────────────────────────────────────────────────────────────
@@ -714,12 +702,12 @@ function signedInSeeker(): void {
   };
 }
 
-/** Same, but the ward is a verified minor on a guardian-gated domain. */
+/** Same, but the active profile is the signed-in guardian's child's, on a guardian-gated domain. */
 function signedInMinorSeeker(): void {
   state.networks = [blueDotGuarded];
   state.resolved = { blue_dot: blueDotGuarded };
-  state.u18Status = MINOR_VERIFIED_STATUS;
   signedInSeeker();
+  state.myItems = [{ ...myProfile, subject_is_minor: true }];
 }
 
 beforeEach(() => {
@@ -904,8 +892,8 @@ describe('HomePage — batch guardian OTP for a minor ward', () => {
     await submitBulkConnect(user, 2);
 
     const confirm = await screen.findByRole('dialog');
-    expect(within(confirm).getByText('Guardian confirmation needed')).toBeInTheDocument();
-    expect(within(confirm).getByText(/a one-time code will be sent to your guardian/i)).toBeInTheDocument();
+    expect(within(confirm).getByText('Confirm for your child')).toBeInTheDocument();
+    expect(within(confirm).getByText(/send a one-time code to your own phone or email/i)).toBeInTheDocument();
     // The purpose panel names the batch the code would authorise.
     expect(within(confirm).getByText('Connecting with 2 profiles')).toBeInTheDocument();
     // Nothing has been dispatched yet — that's the point of the confirm step.
@@ -940,7 +928,7 @@ describe('HomePage — batch guardian OTP for a minor ward', () => {
     const otpDialog = await screen.findByRole('dialog');
     await waitFor(() =>
       expect(
-        within(otpDialog).getByText("This requires your guardian's confirmation via OTP"),
+        within(otpDialog).getByText("Enter the code to confirm for your child"),
       ).toBeInTheDocument(),
     );
     expect(within(otpDialog).getByText('Connecting with 2 profiles')).toBeInTheDocument();
@@ -979,7 +967,7 @@ describe('HomePage — batch guardian OTP for a minor ward', () => {
     const otpDialog = await screen.findByRole('dialog');
     await waitFor(() =>
       expect(
-        within(otpDialog).getByText("This requires your guardian's confirmation via OTP"),
+        within(otpDialog).getByText("Enter the code to confirm for your child"),
       ).toBeInTheDocument(),
     );
     // Only the gated item rides on the code — the other failure is not re-sent.
@@ -1019,7 +1007,7 @@ describe('HomePage — batch guardian OTP for a minor ward', () => {
     await waitFor(() => expect(within(otpDialog).getByText('Incorrect code')).toBeInTheDocument());
     // Still open for a retry, and no success toast was shown.
     expect(
-      within(otpDialog).getByText("This requires your guardian's confirmation via OTP"),
+      within(otpDialog).getByText("Enter the code to confirm for your child"),
     ).toBeInTheDocument();
     expect(screen.queryByText('Connected 2 requests')).not.toBeInTheDocument();
     expect(bulk.calls).toHaveLength(2);
@@ -1046,10 +1034,10 @@ describe('HomePage — batch guardian OTP for a minor ward', () => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
-  it('does not gate an adult ward on a guardian-gated domain', async () => {
+  it("does not gate the owner's own profile on a guardian-gated domain", async () => {
     const user = userEvent.setup();
     signedInMinorSeeker();
-    state.u18Status = ADULT_STATUS;
+    state.myItems = [myProfile];
     bulk.respond = async () => envelopeOf(['ok', 'ok']);
     renderHome('/?view=list&domain=provider');
     await findCard('Acme Welding');
@@ -1059,7 +1047,7 @@ describe('HomePage — batch guardian OTP for a minor ward', () => {
     await submitBulkConnect(user, 2);
 
     expect(await screen.findByText('Connected 2 requests')).toBeInTheDocument();
-    expect(screen.queryByText('Guardian confirmation needed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Confirm for your child')).not.toBeInTheDocument();
     expect(bulk.calls).toHaveLength(1);
     expect(bulk.calls[0].otp).toBeUndefined();
   });
@@ -1069,7 +1057,7 @@ describe('HomePage — bulk turned off for minors (#917)', () => {
   it('shows the one-at-a-time note instead of sending, and keeps the selection', async () => {
     const user = userEvent.setup();
     signedInMinorSeeker();
-    state.u18Status = { ...MINOR_VERIFIED_STATUS, guardianContactType: 'phone' };
+    state.user = { id: 'u1', name: 'Seeker One', phoneNumber: '+919000000000', phoneNumberVerified: true };
     state.minorBulkActionsEnabled = false;
     renderHome('/?view=list&domain=provider');
     await findCard('Acme Welding');
@@ -1088,10 +1076,10 @@ describe('HomePage — bulk turned off for minors (#917)', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument();
   });
 
-  it('keeps bulk for a minor whose guardian is on email', async () => {
+  it('keeps bulk for a child whose guardian gets codes by email', async () => {
     const user = userEvent.setup();
     signedInMinorSeeker();
-    state.u18Status = { ...MINOR_VERIFIED_STATUS, guardianContactType: 'email' };
+    state.user = { id: 'u1', name: 'Seeker One', phoneNumber: null, phoneNumberVerified: false };
     state.minorBulkActionsEnabled = false;
     renderHome('/?view=list&domain=provider');
     await findCard('Acme Welding');
@@ -1100,14 +1088,14 @@ describe('HomePage — bulk turned off for minors (#917)', () => {
     await pickCards(user, 'Acme Welding', 'Globex Foundry');
     await submitBulkConnect(user, 2);
 
-    expect(await screen.findByText('Guardian confirmation needed')).toBeInTheDocument();
+    expect(await screen.findByText('Confirm for your child')).toBeInTheDocument();
     expect(screen.queryByText('One request at a time')).not.toBeInTheDocument();
   });
 
   it('still opens the normal form for a single request', async () => {
     const user = userEvent.setup();
     signedInMinorSeeker();
-    state.u18Status = { ...MINOR_VERIFIED_STATUS, guardianContactType: 'phone' };
+    state.user = { id: 'u1', name: 'Seeker One', phoneNumber: '+919000000000', phoneNumberVerified: true };
     state.minorBulkActionsEnabled = false;
     renderHome('/?view=list&domain=provider');
     await findCard('Acme Welding');
@@ -1136,7 +1124,7 @@ describe('HomePage — bulk turned off for minors (#917)', () => {
   });
 });
 
-describe('HomePage — U18 first-login gate vs the profile consent prompt', () => {
+describe('HomePage — year-of-birth gate vs the profile consent prompt', () => {
   /** Guarded domain + un-consented profile + no stored birth data. */
   function guardedWardWithUnconsentedProfile(): void {
     state.networks = [blueDotGuarded];
@@ -1147,27 +1135,25 @@ describe('HomePage — U18 first-login gate vs the profile consent prompt', () =
     state.browse = { provider: { pages: [[provider1]], total: 1 } };
   }
 
-  it('runs the guardian flow (DOB first) and suppresses the consent prompt while it is up', async () => {
+  it('asks the year of birth and suppresses the consent prompt while it is up', async () => {
     guardedWardWithUnconsentedProfile();
     renderHome('/?view=list&domain=provider');
 
-    const flow = await screen.findByTestId('u18-guardian-flow');
+    const flow = await screen.findByTestId('account-age-gate');
     expect(flow).toHaveAttribute('data-network', 'blue_dot');
-    // Nothing is stored yet, so the flow starts by capturing the date of birth.
-    expect(flow).toHaveAttribute('data-initial-step', 'dob');
     // The ordinary consent prompt must not stack on top of the gate.
     expect(screen.queryByText('Confirm your profile consent')).not.toBeInTheDocument();
   });
 
-  it('reveals the consent prompt once the flow resolves the ward as an adult', async () => {
+  it('reveals the consent prompt once the step resolves the account holder as an adult', async () => {
     guardedWardWithUnconsentedProfile();
     renderHome('/?view=list&domain=provider');
 
-    const flow = await screen.findByTestId('u18-guardian-flow');
+    const flow = await screen.findByTestId('account-age-gate');
     fireEvent.click(within(flow).getByRole('button', { name: 'resolved as adult' }));
 
     await waitFor(() =>
-      expect(screen.queryByTestId('u18-guardian-flow')).not.toBeInTheDocument(),
+      expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument(),
     );
     expect(await screen.findByText('Confirm your profile consent')).toBeInTheDocument();
   });
