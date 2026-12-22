@@ -543,7 +543,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect((await actionRow(actionId))?.action_status).not.toBe('rejected');
     });
 
-    it("an org may not change any status on a minor's action, on either side", async () => {
+    it("an org may not act for a minor's side, but the posting side still answers a minor's application", async () => {
       const guardian = await participant(40);
       const minorItem = await liveItem(SEEKER, guardian, {
         custodian: aggA,
@@ -557,15 +557,15 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect(made.statusCode, made.body).toBe(201);
       const actionId: string = made.json().action_id;
       const org = await asCoordinator(aggA);
-      // The org answers for the job posting; the applicant is a minor.
-      const reject = await changeStatus(org, actionId, { action_status: 'rejected' });
-      expect(reject.statusCode, reject.body).toBe(422);
-      expect(reject.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
-      // The org withdrawing for the minor.
+      // The org withdrawing for the minor: refused, nothing changed.
       const cancel = await changeStatus(org, actionId, { action_status: 'cancelled' });
       expect(cancel.statusCode, cancel.body).toBe(422);
       expect(cancel.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
       expect((await actionRow(actionId))?.update_count).toBe(0);
+      // The org answering for the job posting the minor applied to: allowed.
+      const reject = await changeStatus(org, actionId, { action_status: 'rejected' });
+      expect(reject.statusCode, reject.body).toBe(200);
+      expect((await actionRow(actionId))?.action_status).toBe('rejected');
     });
 
     it('target owner accepts with consent: 200, status changed', async () => {

@@ -234,10 +234,10 @@ export async function changeActionStatuses(
       if (!party.ok) throw party.failure;
       const partyUserId = party.userId;
 
-      // An org may not act for a minor, nor on an action a minor's profile is
-      // party to, at any status: the external-channel gate on both sides. The
-      // side the org acts for is also refused for an owner of unknown age, as
-      // on create; the other side only for a minor's profile.
+      // An org may not act FOR a minor, at any status: the external-channel
+      // gate on the side the org acts for (a minor's profile, or an owner of
+      // unknown age, as on create). The other side may be a minor's profile:
+      // an org holding a job posting still answers a minor's application.
       if (options.channel === 'external') {
         const blocked = await externalSideBlocked(existingAction, partySide, options.log);
         if (blocked) throw blocked;
@@ -645,7 +645,7 @@ async function externalSideBlocked(
     { side: 'target' as const, owner: action.target_item_owner, domain: action.target_item_domain, network: action.target_item_network, item: action.target_item_id, other: action.source_item_id },
   ];
   for (const s of sides) {
-    if (s.owner === null) continue;
+    if (s.owner === null || s.side !== partySide) continue;
     const gate = await guardianActionGate({
       ownerUserId: s.owner,
       network: s.network,
@@ -657,7 +657,7 @@ async function externalSideBlocked(
       log,
     });
     if (gate.status !== 'external_minor_blocked') continue;
-    if (s.side === partySide || gate.reason === 'minor') return guardianGateFailure(gate);
+    return guardianGateFailure(gate);
   }
   return null;
 }
