@@ -1,7 +1,7 @@
 import z from '@dpg/schemas';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { Capability } from '@/plugins/route_access';
-import { callerChannel } from './caller';
+import { callerChannel } from './caller_channel';
 import { queryOpa } from './opa_client';
 
 export type CapabilityDecision =
