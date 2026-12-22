@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import z from '@dpg/schemas';
 import { resolveProviderServiceName } from '@/notifications/resolve_owner';
 import { readActionSides } from '@/services/actions/action_sides';
+import { readItemById } from '@/services/items/item_list_query';
 import { childHoldsAction } from './scoped_target';
 import type { GuardianOtpScenario, GuardianOtpVariables } from '@/services/guardian_otp';
 
@@ -17,6 +18,8 @@ export interface ScopedWriteMessage {
 }
 
 const ACTIONS_ROUTE = '/api/v1/actions';
+const SIGN_OFF_ROUTE = '/api/v1/guardian-sign-offs';
+const SignOffTarget = z.looseObject({ item_id: z.string().min(1) });
 
 const NewAction = z.looseObject({
   action_type: z.string().min(1),
@@ -81,6 +84,16 @@ export async function scopedWriteMessage(
   parentName: string | null,
 ): Promise<ScopedWriteMessage> {
   const generic: ScopedWriteMessage = { scenario: { kind: 'scoped_write' }, variables: {} };
+  const parentVars: GuardianOtpVariables = parentName ? { parentName } : {};
+  // A profile sign-off is the "your ward wants to create a profile" message,
+  // as the precreate route sent it.
+  if (request.method === 'POST' && request.routeOptions?.url === SIGN_OFF_ROUTE) {
+    const target = SignOffTarget.safeParse(request.body);
+    const item = target.success ? await readItemById(target.data.item_id) : null;
+    return item?.created_by === guardianId
+      ? { scenario: { kind: 'profile' }, variables: { ...parentVars, domain: item.item_domain } }
+      : generic;
+  }
   const described = await describeActions(request, guardianId);
   const first = described?.[0];
   if (!described || !first) return generic;

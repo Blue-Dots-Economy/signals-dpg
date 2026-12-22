@@ -361,6 +361,32 @@ It sets each existing user's single role from their earliest item; users with no
 items are left empty (role assigned on first create). Idempotent — only NULL/empty
 rows are touched.
 
+### `0050`/`0051` insert-only consent ledger (#1061) — roll forward only
+
+`0050` adds the consent ledger's actor columns and drops
+`consent_record_profile_creation_unique`; `0051` adds the trigger that refuses
+`UPDATE`, `DELETE` and `TRUNCATE` on `consent_record` for every role.
+
+**Do not roll the image back past this release once these have run.** The
+older code writes profile consent with `ON CONFLICT` on the dropped index and
+updates a guardian's row in place: after `0050`/`0051` both fail, so guardian
+and `/admin/participant` profile consent stop working. Re-creating the unique
+index fails as soon as the ledger holds a second row for a profile (a
+withdrawal, or a version bump), and it would block re-consent again.
+
+If the release has to be backed out, fix forward instead:
+
+1. Keep the database as it is and ship a fix on the new code.
+2. Only if the old image must run for a short time: drop the trigger
+   (`DROP TRIGGER consent_record_no_update_delete ON consent_record;`), accept
+   that the old profile-consent writes fail, and re-apply `0051`'s trigger
+   before the fixed image goes out. Never recreate the unique index.
+
+A consent row is evidence: nothing removes one, so an organisation that
+recorded consent (`on_behalf_org_id`) or an account that holds consent rows
+cannot be hard-deleted (the foreign keys are `ON DELETE no action`). Retire or
+deactivate them instead.
+
 ### `0005_age_location` (#331) — DOB → age snapshot
 
 Custom SQL in the Drizzle ledger (`drizzle/0005_age_location.sql`): adds

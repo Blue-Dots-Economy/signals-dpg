@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureActionEventPartition, item_actions } from '@dpg/database';
 import { recordConsent, type LedgerContext } from '@/services/consent/ledger';
+import { accountConsentWithdrawn, CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { getCurrentApiBaseUrl, apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
@@ -264,6 +265,11 @@ export async function changeActionStatuses(
           );
         }
       } else {
+        // Withdrawn terms or privacy stop responses until given again (#1061
+        // §2g); cancelling a request stays possible.
+        if (await accountConsentWithdrawn(partyUserId, existingAction.target_item_network)) {
+          throw new BulkItemFailure('CONSENT_REQUIRED', CONSENT_WITHDRAWN.message);
+        }
         const targetSnapshot = await fetchLocalItemSnapshot(db, {
           item_network: existingAction.target_item_network,
           item_domain: existingAction.target_item_domain,

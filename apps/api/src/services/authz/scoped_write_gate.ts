@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { STATUS_CODES } from 'node:http';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import z, { PROBLEM_TYPE_BASE } from '@dpg/schemas';
 import { SESSION_COOKIE } from '@api/plugins/auth/resolve_browser_session';
@@ -72,7 +73,9 @@ export async function scoped_write_gate(request: FastifyRequest, reply: FastifyR
   if (!request.subject_scope) return;
   if (request.routeOptions?.config?.identity_choice_allowed === true) return;
   if (!isGated(request)) return;
-  if (await guardianCodeApproves(request, reply, { precheck: checkScopedTarget })) request.guardian_approved = true;
+  const routeCheck = request.routeOptions?.config?.scoped_precheck;
+  const precheck = async (req: FastifyRequest) => (await checkScopedTarget(req)) ?? (routeCheck ? await routeCheck(req) : null);
+  if (await guardianCodeApproves(request, reply, { precheck })) request.guardian_approved = true;
 }
 
 /**
@@ -86,7 +89,7 @@ export async function scoped_write_gate(request: FastifyRequest, reply: FastifyR
 export async function guardianCodeApproves(
   request: FastifyRequest,
   reply: FastifyReply,
-  opts: { precheck?: (request: FastifyRequest) => Promise<{ status: number; error: string; message: string } | null> } = {},
+  opts: { precheck?: (request: FastifyRequest) => Promise<GateRefusal | null> } = {},
 ): Promise<boolean> {
   const route = request.routeOptions?.url ?? request.url;
   const session = sha256(request.cookies?.[SESSION_COOKIE] ?? '');
@@ -96,12 +99,13 @@ export async function guardianCodeApproves(
   const header = request.headers[GUARDIAN_OTP_HEADER];
   const otp = typeof header === 'string' && header.trim() !== '' ? header.trim() : null;
   try {
+    // Before a code is sent, and again before one is used: a refusal costs no code.
+    const refusal = opts.precheck ? await opts.precheck(request) : null;
+    if (refusal) {
+      await sendRefusal(request, reply, refusal);
+      return false;
+    }
     if (otp === null) {
-      const refusal = opts.precheck ? await opts.precheck(request) : null;
-      if (refusal) {
-        await sendProblem(request, reply, refusal.status, refusal.error, refusal.message);
-        return false;
-      }
       await challenge(request, reply, scope);
       return false;
     }
@@ -117,6 +121,36 @@ export async function guardianCodeApproves(
     return false;
   }
   return true;
+}
+
+/** A refusal answered before the code; `current_version` rides along on a stale consent version. */
+export interface GateRefusal {
+  status: number;
+  error: string;
+  message: string;
+  current_version?: number;
+}
+
+async function sendRefusal(request: FastifyRequest, reply: FastifyReply, refusal: GateRefusal): Promise<void> {
+  if (refusal.current_version === undefined) {
+    await sendProblem(request, reply, refusal.status, refusal.error, refusal.message);
+    return;
+  }
+  const code = refusal.error.toLowerCase();
+  await reply
+    .code(refusal.status)
+    .type('application/problem+json')
+    .send({
+      type: `${PROBLEM_TYPE_BASE}${code}`,
+      title: STATUS_CODES[refusal.status] ?? 'Error',
+      status: refusal.status,
+      detail: refusal.message,
+      code,
+      request_id: request.id,
+      error: refusal.error,
+      message: refusal.message,
+      current_version: refusal.current_version,
+    });
 }
 
 async function challenge(request: FastifyRequest, reply: FastifyReply, scope: string): Promise<void> {

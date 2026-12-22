@@ -23,6 +23,13 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 vi.mock('@dpg/database', () => ({ item_actions: { action_id: 'a.id' } }));
+const networkConfig = vi.fn();
+const consentWithdrawn = vi.fn();
+vi.mock('../account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../account_consent_gate')>()),
+  accountConsentWithdrawn: (...a: unknown[]) => consentWithdrawn(...a),
+}));
+vi.mock('@/network_configs', () => ({ getNetworkConfigById: (...a: unknown[]) => networkConfig(...a) }));
 vi.mock('@/services/accounts/account_store', () => ({ findAccountById: (...a: unknown[]) => findAccountById(...a) }));
 vi.mock('@/routes/v1/accounts/_account_access', () => ({ accountAccess: () => ({ canSee }) }));
 vi.mock('@/services/items/item_list_query', () => ({ readItemById: (...a: unknown[]) => readItemById(...a) }));
@@ -55,12 +62,13 @@ const ACTION = '33333333-3333-4333-8333-333333333333';
 const owner = { kind: 'owner' as const, account_id: ACCOUNT };
 const child = { kind: 'owner' as const, account_id: ACCOUNT, subject_identity_id: 'idn-1' };
 const org = { kind: 'org' as const, org_id: 'org-a', org_type: 'aggregator' as const, via: 'service' as const };
-const ctx = (caller: unknown = owner, guardianApproved = false) => ({
+const ctx = (caller: unknown = owner, guardianApproved = false, exec?: unknown) => ({
   caller,
   actor: `account:${ACCOUNT}`,
   guardianApproved,
   idempotencyKey: null,
   log,
+  ...(exec === undefined ? {} : { exec }),
 }) as never;
 
 const body = (over: Partial<CreateConsentRecordBody> = {}): CreateConsentRecordBody => ({
@@ -97,6 +105,7 @@ beforeEach(() => {
   writePauseTransition.mockResolvedValue(null);
   checkConsentVersion.mockResolvedValue({ ok: true, version: 1 });
   latestConsent.mockResolvedValue({ decision: 'given', documentVersion: 4 });
+  consentWithdrawn.mockResolvedValue(false);
   recordConsent.mockImplementation(async (_tx: unknown, rows: unknown[]) => rows.map((r) => ({ ...(r as object), id: 'cr-1' })));
 });
 
@@ -127,10 +136,56 @@ describe('createConsentRecord: account consent', () => {
     expect(meta).toMatchObject({ channel: 'self', onBehalfOrgId: null });
   });
 
-  it('uses the u18 variant for a minor account', async () => {
+  it('answers the held row and writes none when the same consent is already current (§2f)', async () => {
+    const held = { id: 'held', decision: 'given', documentVersion: 1, brand: null };
+    latestConsent.mockResolvedValueOnce(held);
+    const out = await createConsentRecord(body(), ctx());
+    expect(out).toEqual({ ok: true, row: held, existing: true });
+    expect(recordConsent).not.toHaveBeenCalled();
+    // Another brand, or another version, is a new record.
+    latestConsent.mockResolvedValueOnce({ ...held, brand: 'alimco' });
+    expect(await createConsentRecord(body(), ctx())).not.toHaveProperty('existing');
+  });
+
+  it('writes in the transaction it is given', async () => {
+    const transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn('outer-tx'));
+    await createConsentRecord(body(), ctx(owner, false, { transaction }));
+    expect(transaction).toHaveBeenCalled();
+    expect(recordConsent.mock.calls[0]?.[0]).toBe('outer-tx');
+  });
+
+  it("refuses a minor's account consent for any caller, as /accounts does; a withdrawal is not gated", async () => {
     findAccountById.mockResolvedValue({ id: ACCOUNT, age: 15 });
-    await createConsentRecord(body(), ctx());
+    expect(await createConsentRecord(body(), ctx())).toMatchObject({ status: 422, error: 'U18_NOT_ALLOWED' });
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ error: 'U18_NOT_ALLOWED' });
+    latestConsent.mockResolvedValueOnce({ decision: 'given', documentVersion: 1 });
+    await createConsentRecord(body({ decision: 'withdrawn', version: undefined }), ctx());
     expect(checkConsentVersion).toHaveBeenCalledWith(expect.objectContaining({ variant: 'u18', category: 'terms' }));
+  });
+
+  it('an org cannot give account consent again after the holder withdrew it; the holder can', async () => {
+    findAccountById.mockResolvedValue({ id: ACCOUNT, age: 30, onboardedByOrgId: 'org-a' });
+    consentWithdrawn.mockResolvedValue(true);
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({
+      status: 422,
+      error: 'CONSENT_REQUIRED',
+    });
+    expect(consentWithdrawn).toHaveBeenCalledWith(ACCOUNT, 'blue_dot', expect.anything());
+    expect(recordConsent).not.toHaveBeenCalled();
+    expect(await createConsentRecord(body(), ctx())).toMatchObject({ ok: true });
+  });
+
+  it('an org needs a known age on a network with a guardian-gated domain', async () => {
+    findAccountById.mockResolvedValue({ id: ACCOUNT, age: null, onboardedByOrgId: 'org-a' });
+    networkConfig.mockResolvedValue({ domains: [{ id: 'seeker', guardian_consent_required: true }] });
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ error: 'AGE_REQUIRED' });
+    networkConfig.mockResolvedValue({ domains: [{ id: 'seeker' }] });
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ ok: true });
+    networkConfig.mockRejectedValueOnce(new Error('config'));
+    expect(await createConsentRecord(body({ account_id: ACCOUNT }), ctx(org))).toMatchObject({ ok: true });
+    // The owner of an unknown age is not gated.
+    networkConfig.mockResolvedValue({ domains: [{ id: 'seeker', guardian_consent_required: true }] });
+    expect(await createConsentRecord(body(), ctx())).toMatchObject({ ok: true });
   });
 
   it("hides another account from an owner, and a missing account", async () => {

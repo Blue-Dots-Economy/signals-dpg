@@ -10,6 +10,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { CreateGuardianSignOffBody, GuardianStatement } from '@dpg/schemas';
 import { item_actions } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
+import type { DbOrTx } from '@/services/db_types';
 import { findAccountById, type AccountRow } from '@/services/accounts/account_store';
 import { readItemById, type ItemReadRow } from '@/services/items/item_list_query';
 import { isMinorProfile } from '@/services/minor_profile';
@@ -163,7 +164,12 @@ export interface SignedOff {
 export async function writeSignOff(
   body: CreateGuardianSignOffBody,
   plan: SignOffPlan,
-  ctx: { idempotencyKey: string | null; log: FastifyBaseLogger },
+  ctx: {
+    idempotencyKey: string | null;
+    log: FastifyBaseLogger;
+    /** Runs in the write's transaction, after the rows: stores the idempotent answer with them. */
+    inTransaction?: (tx: DbOrTx, signed: SignedOff) => Promise<void>;
+  },
 ): Promise<SignedOff> {
   const { account, item } = plan;
   const actor = `account:${account.id}`;
@@ -201,6 +207,12 @@ export async function writeSignOff(
   }
 
   return db.transaction(async (tx): Promise<SignedOff> => {
+    const signed = await writeRows(tx);
+    await ctx.inTransaction?.(tx, signed);
+    return signed;
+  });
+
+  async function writeRows(tx: DbOrTx): Promise<SignedOff> {
     const written = await recordConsent(tx, rows, {
       actor,
       channel: 'self',
@@ -220,5 +232,5 @@ export async function writeSignOff(
       ...(promotion.promoted ? { changed } : {}),
       ...(promotion.blockedByLiveLimit ? { message: LIVE_LIMIT_MESSAGE } : {}),
     };
-  });
+  }
 }

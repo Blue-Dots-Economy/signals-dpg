@@ -12,6 +12,15 @@ import {
  */
 
 // --- mock @/config so the env-validating loadEnv() never runs in tests ---
+
+// The §2g withdrawal gate (#1061) reads the ledger; these tests cover the action
+// paths, so no account here has withdrawn consent unless a test says so.
+vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
+  accountConsentWithdrawn: async () => consentGate.withdrawn,
+}));
+const consentGate = vi.hoisted(() => ({ withdrawn: false }));
+
 vi.mock('@/config', () => ({
   apiConfig: {
     domain: 'http://source.local',
@@ -299,6 +308,21 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
       performed_by_org_id: null,
       performed_by_service_user_id: null,
     });
+  });
+
+  it('422 CONSENT_REQUIRED while the actor has withdrawn terms or privacy; nothing is sent (#1061)', async () => {
+    consentGate.withdrawn = true;
+    try {
+      const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
+        method: 'POST',
+        url: '/perform',
+        payload: VALID_BODY,
+      });
+      expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'CONSENT_REQUIRED' });
+      expect(fetchCalls).toHaveLength(0);
+    } finally {
+      consentGate.withdrawn = false;
+    }
   });
 
   it('422 CANNOT_OVERRIDE_SELF when body field present but no acting_org', async () => {

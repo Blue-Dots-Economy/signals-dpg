@@ -534,12 +534,49 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       expect(again.statusCode, again.body).toBe(403);
     });
 
+    it("the guardian creates a ward's draft with no inline consent, then the sign-off takes it live (J22)", async () => {
+      const { consent: _inline, ...noConsent } = minorBody({ subject_contact: { email: `ward2-${run}@signals.local` } });
+      const created = await inject('POST', '/api/v1/items', guardianHeaders, noConsent);
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json().lifecycle_status).toBe('draft');
+      const wardId = created.json().item_id as string;
+      const res = await approved('POST', '/api/v1/guardian-sign-offs', guardianHeaders, signOff(wardId));
+      expect(res.statusCode, res.body).toBe(201);
+      const [row] = await db.select({ s: items.lifecycle_status }).from(items).where(eq(items.item_id, wardId));
+      expect(row?.s).toBe('live');
+    });
+
+    it('an adult profile from the guardian still needs inline consent', async () => {
+      const { consent: _inline, subject_birth_year: _y, ...adult } = minorBody();
+      const res = await inject('POST', '/api/v1/items', guardianHeaders, adult);
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().code).toBe('consent_required');
+    });
+
     it("refuses a stale version before any code, and an adult's profile", async () => {
       const stale = await refusedBeforeCode(guardianHeaders, { ...signOff(unlinkedWard), statements: [{ category: 'profile_creation', version: 99 }] });
       expect(stale.statusCode, stale.body).toBe(409);
       expect(stale.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
       const adult = await refusedBeforeCode(guardianHeaders, signOff(guardianProfile));
       expect(adult.statusCode, adult.body).toBe(422);
+    });
+
+    it("a child's stale version is refused before any code is sent, with current_version", async () => {
+      const stale = { ...signOff(profileA), statements: [{ category: 'profile_creation', version: 99 }] };
+      const signOffRes = await refusedBeforeCode(headersA, stale);
+      expect(signOffRes.statusCode, signOffRes.body).toBe(409);
+      expect(signOffRes.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+
+      const before = (await redis.keys('guardian_otp:code:*')).length;
+      const record = await inject('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileA,
+        version: 99,
+      });
+      expect(record.statusCode, record.body).toBe(409);
+      expect(record.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+      expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
     });
 
     it("a child signs off their own profile with the gate's one code; a sibling's is hidden", async () => {

@@ -74,6 +74,9 @@ export const AuthSecretsSchema = z.object({
   SERVICE_NARROWED_CLIENT_IDS: z.string().default(''),
   // Requests per minute per acting org for those clients, counted in Redis.
   QR_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  // Comma-separated service principals that are voice bots: a Keycloak client
+  // id, or for an x-api-key caller the slug of the key owner's service org.
+  VOICE_CLIENT_IDS: z.string().default(''),
 });
 
 /**

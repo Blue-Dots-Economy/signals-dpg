@@ -26,6 +26,7 @@ import {
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow } from '@/services/guardian_consent_rows';
 import { recordConsent } from '@/services/consent/ledger';
+import { accountConsentWithdrawn, CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { buildPeerHeaders } from '@/utils/instance_token';
 
@@ -156,6 +157,11 @@ export async function performActions<B extends CreateActionBody>(
           'SOURCE_ITEM_NOT_OWNED_BY_ACTOR',
           'source_item must be owned by the effective actor (request.user or acting_as_user_id)',
         );
+      }
+
+      // Withdrawn terms or privacy stop new actions until given again (#1061 §2g).
+      if (await accountConsentWithdrawn(actor.effective_user_id, body.source_item.item_network)) {
+        throw new BulkItemFailure('CONSENT_REQUIRED', CONSENT_WITHDRAWN.message);
       }
 
       // Aggregate response code is set by runBulk (207/422); the per-entry error carries the machine-readable code.
