@@ -47,6 +47,8 @@ describeIf(`GET /api/v1/admin/participant (integration)${
   let authSchema: typeof import('../../../../../db/postgres/schema/auth.js');
   let itemsTable: typeof import('@dpg/database').items;
   let consentTable: typeof import('@api/db/postgres/schema').consent_record;
+  let actionsTable: typeof import('@dpg/database').item_actions;
+  const seeded_action_ids: string[] = [];
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const ts = Date.now();
@@ -88,6 +90,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     db = drizzle_mod.db;
     authSchema = auth_mod;
     itemsTable = database_pkg.items;
+    actionsTable = database_pkg.item_actions;
     consentTable = (await import('@api/db/postgres/schema')).consent_record;
 
     const resolved = await resolveBindings();
@@ -196,6 +199,9 @@ describeIf(`GET /api/v1/admin/participant (integration)${
   afterAll(async () => {
     const { user, organization, apikey } = authSchema;
     try {
+      if (seeded_action_ids.length > 0) {
+        await db.delete(actionsTable).where(inArray(actionsTable.action_id, seeded_action_ids));
+      }
       if (onboarded_user_ids.length > 0) {
         await db
           .delete(itemsTable)
@@ -332,6 +338,176 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     const body = res.json();
     expect(body.user_id).toBe(agg_a_user_id);
     expect(body.items).toEqual([]);
+  });
+
+  const actor = {
+    user_id: `usr_${randomUUID()}`,
+    email: `int_actions_${randomUUID().slice(0, 6)}@a.test`,
+    item_id: randomUUID(),
+    counterparty_user_id: `usr_${randomUUID()}`,
+  };
+
+  const seedActor = async () => {
+    const { user } = authSchema;
+    const { ensureItemPartition } = await import('@dpg/database');
+    const now = new Date();
+    await db.insert(user).values({
+      id: actor.user_id,
+      email: actor.email,
+      name: 'Actions Participant',
+      emailVerified: true,
+      age: 30,
+      onboardedByOrgId: agg_a.org_id,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(user).values({
+      id: actor.counterparty_user_id,
+      email: `int_actions_other_${randomUUID().slice(0, 6)}@a.test`,
+      name: 'Counterparty',
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    onboarded_user_ids.push(actor.user_id, actor.counterparty_user_id);
+    await ensureItemPartition(db, primary.network, primary.domain);
+    await db.insert(itemsTable).values({
+      item_network: primary.network,
+      item_domain: primary.domain,
+      item_type: primary.item_type,
+      item_id: actor.item_id,
+      item_instance_url: 'http://source.local',
+      item_schema_url: 'http://source.local/schema',
+      item_state: generateMinimalItemState(primary.schema),
+      item_locations: [],
+      created_by: actor.user_id,
+      lifecycle_status: 'live',
+    });
+  };
+
+  const seedAction = async (opts: {
+    direction: 'sent' | 'received';
+    status: string;
+    updatedAt: Date;
+  }) => {
+    const { ensureActionPartition } = await import('@dpg/database');
+    await ensureActionPartition(db, primary.network, 'connect');
+    const action_id = randomUUID();
+    const own = {
+      network: primary.network,
+      domain: primary.domain,
+      type: primary.item_type,
+      id: actor.item_id,
+      url: 'http://source.local',
+      owner: actor.user_id,
+    };
+    const other = {
+      network: primary.network,
+      domain: primary.domain,
+      type: primary.item_type,
+      id: randomUUID(),
+      url: 'http://peer.local',
+      owner: actor.counterparty_user_id,
+    };
+    await db.insert(itemsTable).values({
+      item_network: other.network,
+      item_domain: other.domain,
+      item_type: other.type,
+      item_id: other.id,
+      item_instance_url: other.url,
+      item_schema_url: 'http://peer.local/schema',
+      item_state: generateMinimalItemState(primary.schema),
+      item_locations: [],
+      created_by: other.owner,
+      lifecycle_status: 'live',
+    });
+    const [src, tgt] = opts.direction === 'sent' ? [own, other] : [other, own];
+    await db.insert(actionsTable).values({
+      action_id,
+      action_type: 'connect',
+      partition_network: primary.network,
+      action_status: opts.status,
+      source_item_network: src.network,
+      source_item_domain: src.domain,
+      source_item_type: src.type,
+      source_item_id: src.id,
+      source_item_instance_url: src.url,
+      source_item_owner: src.owner,
+      target_item_network: tgt.network,
+      target_item_domain: tgt.domain,
+      target_item_type: tgt.type,
+      target_item_id: tgt.id,
+      target_item_instance_url: tgt.url,
+      target_item_owner: tgt.owner,
+      created_at: opts.updatedAt,
+      updated_at: opts.updatedAt,
+    });
+    seeded_action_ids.push(action_id);
+    return { action_id, counterparty_id: other.id };
+  };
+
+  const lookupAsService = (query: string) =>
+    app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?email=${encodeURIComponent(actor.email)}${query}`,
+      headers: { 'x-api-key': ns.raw_key, 'x-acting-org-id': ns.org_id },
+    });
+
+  it('without include_actions the items carry no actions', async () => {
+    await seedActor();
+    const res = await lookupAsService('');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0]).not.toHaveProperty('actions');
+  });
+
+  it('include_actions=true with no actions returns an empty list per item', async () => {
+    const res = await lookupAsService('&include_actions=true');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0].actions).toEqual([]);
+    expect(res.json().items[0]).not.toHaveProperty('actions_truncated');
+  });
+
+  it('include_actions=true returns sent and received actions of every status, newest first', async () => {
+    const older = await seedAction({ direction: 'received', status: 'cancelled', updatedAt: new Date('2026-01-01T00:00:00Z') });
+    const newer = await seedAction({ direction: 'sent', status: 'accepted', updatedAt: new Date('2026-02-01T00:00:00Z') });
+
+    const res = await lookupAsService('&include_actions=true');
+    expect(res.statusCode).toBe(200);
+    const actions = res.json().items[0].actions;
+    expect(actions.map((a: { action_id: string }) => a.action_id)).toEqual([newer.action_id, older.action_id]);
+    expect(actions[0]).toEqual({
+      action_id: newer.action_id,
+      action_type: 'connect',
+      action_status: 'accepted',
+      direction: 'sent',
+      counterparty_item: {
+        item_network: primary.network,
+        item_domain: primary.domain,
+        item_type: primary.item_type,
+        item_id: newer.counterparty_id,
+        item_instance_url: 'http://peer.local',
+      },
+      remarks: null,
+      created_at: '2026-02-01T00:00:00.000Z',
+      updated_at: '2026-02-01T00:00:00.000Z',
+    });
+    expect(actions[1]).toMatchObject({ direction: 'received', action_status: 'cancelled' });
+  });
+
+  it('include_actions=true caps each item at 100 actions and flags the cut', async () => {
+    for (let i = 0; i < 100; i++) {
+      await seedAction({
+        direction: i % 2 === 0 ? 'sent' : 'received',
+        status: 'created',
+        updatedAt: new Date(Date.UTC(2026, 5, 1, 0, 0, i)),
+      });
+    }
+    const res = await lookupAsService('&include_actions=true');
+    expect(res.statusCode).toBe(200);
+    const item = res.json().items[0];
+    expect(item.actions).toHaveLength(100);
+    expect(item.actions_truncated).toBe(true);
+    expect(item.actions[0].updated_at).toBe('2026-06-01T00:01:39.000Z');
   });
 
   it('lookup of non-existent user returns user_id: null', async () => {
