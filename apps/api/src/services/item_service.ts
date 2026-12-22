@@ -771,7 +771,7 @@ export async function resolveGoLiveGates(
  * Server-authoritative U18 go-live gate: true when an item must not go
  * `draft → live` because a guardian-gated domain lacks guardian consent. Used by
  * /consent/profile-accept promotion and item update; the create path applies
- * the same rule in create_item's `resolveSelfConsentPromotes`. Fails closed:
+ * the same rule in _item_create's `resolveSelfConsentPromotes`. Fails closed:
  *
  *  - A minor's profile (`isMinorProfile`) needs an owner who may act as its
  *    guardian (`isEligibleGuardian`) and a `source='guardian'`

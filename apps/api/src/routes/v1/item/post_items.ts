@@ -36,7 +36,7 @@ import {
   subjectValuesError,
   type CreatedItem,
   type ProfileCreateInput,
-} from './create_item';
+} from './_item_create';
 
 type PostItemsRequest = FastifyRequest<{ Body: CreateItemsBody }>;
 

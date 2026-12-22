@@ -68,7 +68,7 @@ describe('routes open to a child-scoped session', () => {
     expect(allowed.filter((name) => LEGACY_PREFIXES.some((p) => name.split(' ')[1]?.startsWith(p)))).toEqual([]);
 
     const names = routes.flatMap((r) => [r.method].flat().map((m) => `${m} ${r.url}`));
-    expect(names).toContain('GET /api/v1/item/fetch');
+    expect(names).toContain('POST /api/v1/action/perform');
     expect(names).toContain('PATCH /api/v1/accounts/:account_id');
     expect(names).toContain('POST /api/v1/items/:item_id/subject');
 

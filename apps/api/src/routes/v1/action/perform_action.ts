@@ -1,8 +1,4 @@
-import z, {
-  PerformActionBodySchema,
-  BulkPerformActionResponseSchema,
-  BulkRequestErrorSchema,
-} from '@dpg/schemas';
+import { PerformActionBodySchema, BulkPerformActionResponseSchema } from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
@@ -23,8 +19,6 @@ const deprecated = deprecatedRoute({
   successor: '/api/v1/actions',
 });
 
-const BulkPerformActionBodySchema = z.array(z.unknown());
-
 export const perform_action: FastifyPluginAsyncZod = async function (fastify) {
   // Single-object body: voice tools (Raya/Litwiz) can only send a JSON object.
   fastify.route({
@@ -44,28 +38,6 @@ export const perform_action: FastifyPluginAsyncZod = async function (fastify) {
     },
     handler: (request, reply) =>
       runPerformActions([request.body], request, reply),
-  });
-
-  // Array body: a genuine batch.
-  fastify.route({
-    url: '/perform/bulk',
-    config: { rbac: { access: 'signed_in' } },
-    method: 'POST',
-    preHandler: auth_middleware_if_enabled,
-    onRequest: deprecated,
-    schema: {
-      tags: ['action'],
-      deprecated: true,
-      body: BulkPerformActionBodySchema,
-      response: {
-        201: BulkPerformActionResponseSchema,
-        207: BulkPerformActionResponseSchema,
-        422: BulkPerformActionResponseSchema,
-        400: BulkRequestErrorSchema,
-      },
-    },
-    handler: (request, reply) =>
-      runPerformActions(request.body as unknown[], request, reply),
   });
 };
 
