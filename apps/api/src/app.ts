@@ -115,7 +115,8 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
     url.startsWith('/api/v1/admin') ||
     url.startsWith('/api/v1/aggregator') ||
     url === '/api/v1/item/custodian';
-  if (actingOrgRequired || url.startsWith('/api/v1/action')) {
+  const accountsRoute = url.startsWith('/api/v1/accounts');
+  if (actingOrgRequired || url.startsWith('/api/v1/action') || accountsRoute) {
     // Merged into the route's own headers (Idempotency-Key, for example), not over them.
     const own = schema.headers;
     const ownProperties =
@@ -130,7 +131,9 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
           type: 'string',
           description: actingOrgRequired
             ? 'Organization this request acts on behalf of. Required for admin/aggregator operations.'
-            : 'Organization this request acts on behalf of. Optional: a non-admin actor can perform an action without acting for an org.',
+            : accountsRoute
+              ? 'Organization this request acts on behalf of. Required for a service caller; a forwarded coordinator token carries its org, and a signed-in owner sends none.'
+              : 'Organization this request acts on behalf of. Optional: a non-admin actor can perform an action without acting for an org.',
         },
       },
       ...(actingOrgRequired ? { required: ['x-acting-org-id'] } : {}),
