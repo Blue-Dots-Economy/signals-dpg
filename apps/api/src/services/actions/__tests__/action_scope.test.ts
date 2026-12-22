@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { Caller } from '@/services/authz/caller';
 import type { OrgReach } from '@/services/authz/org_reach';
+import type { HeldCheckItem } from '@/services/actions/action_scope';
 
 const dbState = vi.hoisted(() => ({ custodians: [] as { custodian: string | null }[] }));
 
@@ -30,7 +31,8 @@ const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as 
 const dialect = new PgDialect();
 const ORG = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a15';
 const MINOR_YEAR = new Date().getUTCFullYear() - 15;
-const item = (over: Partial<{ created_by: string; custodian_org_id: string | null; subject_birth_year: number | null }>) => ({
+const item = (over: Partial<HeldCheckItem>): HeldCheckItem => ({
+  item_id: 'i1',
   created_by: 'u1',
   custodian_org_id: null,
   subject_birth_year: null,
