@@ -96,6 +96,7 @@ export type MinorSignupCode =
   | 'GUARDIAN_ADULT_CONFIRMATION_REQUIRED'
   | 'WARD_LIMIT_REACHED'
   | 'CHILD_NAME_TAKEN'
+  | 'MINOR_SIGNUP_IN_PROGRESS'
   | 'SIGNUP_FAILED';
 
 export interface MinorSignupRefusal {
@@ -117,6 +118,7 @@ const MESSAGES = {
   WARD_LIMIT: 'This parent or guardian already has the most children allowed.',
   NAME_TAKEN: 'A child with this name already signs in with this phone number or email.',
   FAILED: 'Could not complete sign-up.',
+  IN_PROGRESS: 'Another sign-up for this person is in progress. Try again later.',
 } as const;
 
 const ContactSchema = z.union([z.object({ phone: z.string() }), z.object({ email: z.string() })]);
@@ -454,7 +456,7 @@ async function linkSharedContact(
   const account = await findAccountByContact(record.guardian);
   const sub = account ? account.id : await ensureRealmUser(record.guardian, uuidv7, log);
   if (!sub) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
-  await writeLink(sub, {
+  const busy = await writeLink(sub, {
     signup_id: signupId,
     shared: true,
     guardian_account_id: null,
@@ -464,6 +466,7 @@ async function linkSharedContact(
     network: record.network,
     adult_confirmed: adultConfirmed,
   });
+  if (busy) return busy;
   return { ok: true, next: 'login', loginHint: contactValue(record.guardian) };
 }
 
@@ -499,7 +502,7 @@ async function confirmOwnContactGuardian(
   // The child's realm user must never be an account's: its `sub` is not one.
   if (await findAccountBySubject(childSub)) return refuse('CONTACT_HAS_ACCOUNT', MESSAGES.CONTACT_HAS_ACCOUNT);
 
-  await writeLink(childSub, {
+  const busy = await writeLink(childSub, {
     signup_id: signupId,
     shared: false,
     guardian_account_id: guardianId,
@@ -509,6 +512,7 @@ async function confirmOwnContactGuardian(
     network: record.network,
     adult_confirmed: false,
   });
+  if (busy) return busy;
   return { ok: true, next: 'login', loginHint: contactValue(record.minor) };
 }
 
@@ -567,8 +571,20 @@ async function settleGuardianAccount(
   return id;
 }
 
-async function writeLink(sub: string, link: PendingMinorLink): Promise<void> {
-  await redis.set(minorLinkKey(sub), JSON.stringify(link), 'EX', MINOR_SIGNUP_TTL_SEC);
+/**
+ * Writes the pending link for a login. Another sign-up's live link on the same
+ * login is kept and this one refused; the same sign-up may write it again.
+ */
+async function writeLink(sub: string, link: PendingMinorLink): Promise<MinorSignupRefusal | null> {
+  const key = minorLinkKey(sub);
+  const value = JSON.stringify(link);
+  if ((await redis.set(key, value, 'EX', MINOR_SIGNUP_TTL_SEC, 'NX')) === 'OK') return null;
+  const current = await readJson(key, PendingLinkSchema);
+  if (current && current.signup_id !== link.signup_id) {
+    return refuse('MINOR_SIGNUP_IN_PROGRESS', MESSAGES.IN_PROGRESS);
+  }
+  await redis.set(key, value, 'EX', MINOR_SIGNUP_TTL_SEC);
+  return null;
 }
 
 export type CompleteMinorSignupResult =
@@ -605,11 +621,17 @@ export async function completeMinorSignup(args: {
   try {
     identityId = await db.transaction((tx) => createChildRow(tx, args.sub, link, args.log));
   } catch (err) {
-    if (err instanceof Refused) return { kind: 'refused', refusal: err.refusal };
-    throw err;
+    if (!(err instanceof Refused)) throw err;
+    // A refusal here is final for this sign-up: free the login for a fresh start.
+    await clearPending(args.sub, link.signup_id);
+    return { kind: 'refused', refusal: err.refusal };
   }
-  await Promise.all([redis.del(minorLinkKey(args.sub)), redis.del(signupKey(link.signup_id))]);
+  await clearPending(args.sub, link.signup_id);
   return { kind: 'bound', identityId };
+}
+
+async function clearPending(sub: string, signupId: string): Promise<void> {
+  await Promise.all([redis.del(minorLinkKey(sub)), redis.del(signupKey(signupId))]);
 }
 
 async function lockSubject(tx: Tx, sub: string): Promise<void> {

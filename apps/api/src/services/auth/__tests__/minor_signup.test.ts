@@ -7,7 +7,8 @@ const store = new Map<string, string>();
 vi.mock('@api/db/secondary/redis', () => ({
   redis: {
     get: vi.fn(async (key: string) => store.get(key) ?? null),
-    set: vi.fn(async (key: string, value: string) => {
+    set: vi.fn(async (key: string, value: string, ...opts: unknown[]) => {
+      if (opts.includes('NX') && store.has(key)) return null;
       store.set(key, value);
       return 'OK';
     }),
@@ -474,6 +475,23 @@ describe('confirmGuardian (own contact)', () => {
     expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
   });
 
+  it('a second sign-up for the same child refuses while the first is pending; the first may retry', async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    realm.findRealmUserIds.mockResolvedValue(['kc-child']);
+    const first = await started();
+    const second = await started();
+    expect(await confirmGuardian(first.signupId, { otp: '123456' }, log)).toMatchObject({ ok: true });
+    const firstLink = store.get('minorlink:kc-child');
+
+    expect(await confirmGuardian(second.signupId, { otp: '123456' }, log)).toMatchObject({
+      ok: false,
+      code: 'MINOR_SIGNUP_IN_PROGRESS',
+    });
+    expect(store.get('minorlink:kc-child')).toBe(firstLink);
+
+    expect(await confirmGuardian(first.signupId, {}, log)).toMatchObject({ ok: true });
+  });
+
   it('an unknown sign-up is MINOR_SIGNUP_NOT_FOUND', async () => {
     expect(await confirmGuardian('nope', { otp: '123456' }, log)).toMatchObject({
       ok: false,
@@ -591,6 +609,17 @@ describe('completeMinorSignup (shared contact)', () => {
     });
     expect(accounts.insertChildIdentity).not.toHaveBeenCalled();
     expect(eligibility.recordAdultDeclaration).not.toHaveBeenCalled();
+  });
+
+  it('a refusal at the callback clears the pending link and the sign-up', async () => {
+    const guardian = account('g-minor', 16);
+    const { signupId, sub } = await sharedLink(guardian, true);
+    accounts.findAccountBySubject.mockResolvedValue(guardian);
+    expect(store.has(`minorlink:${sub}`)).toBe(true);
+
+    expect(await completeMinorSignup({ sub, signupId, log })).toMatchObject({ kind: 'refused' });
+    expect(pendingLinks()).toEqual([]);
+    expect([...store.keys()].filter((k) => k.startsWith('msu:'))).toEqual([]);
   });
 
   it('a known-minor guardian is refused at the callback', async () => {
