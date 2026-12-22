@@ -12883,7 +12883,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:2742",
+      "url": "https://dpg.example.com",
       "description": "Your deployment's public host (set per network instance)"
     },
     {
