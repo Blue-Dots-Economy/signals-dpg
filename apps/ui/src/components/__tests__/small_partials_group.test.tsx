@@ -17,6 +17,8 @@ import { pickBirthYear } from '@/test/pick-dob';
 // `vi.mocked(...)`.
 vi.mock('@/contexts/auth-context', () => ({ useAuth: vi.fn() }));
 vi.mock('@/hooks/use-actions', () => ({ usePendingActionsCount: vi.fn() }));
+// AccountAgeGate reads MINOR_SESSIONS_ENABLED; these cases run with minor sign-up on.
+vi.mock('@/hooks/use-auth-config', () => ({ useAuthConfig: () => ({ config: { minor_sessions_enabled: true } }) }));
 vi.mock('@/lib/match-score-api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/match-score-api')>(
     '@/lib/match-score-api',
@@ -657,7 +659,7 @@ describe('AccountAgeGate', () => {
 
     expect(
       screen.getByText(
-        "You entered a year that makes you 18 or under. People aged 18 or under can't have their own account, but can sign up with a parent or guardian. Is this your own year of birth?",
+        "You entered a year that makes you 18 or under. People aged 18 or under can't have their own account. Is this your own year of birth?",
       ),
     ).toBeInTheDocument();
     expect(submitU18Dob).not.toHaveBeenCalled();
