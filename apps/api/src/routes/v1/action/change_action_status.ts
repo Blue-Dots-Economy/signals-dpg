@@ -91,6 +91,8 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
       operationId: 'changeActionStatuses',
       tags: ['actions'],
       summary: 'Change the status of a batch of actions',
+      description:
+        'A batch answer is stored under its Idempotency-Key even when entries failed. When entries answer `guardian_otp_required`, send the follow-up that carries `guardian_otp` with a new Idempotency-Key: the same key with the new body is refused as `idempotency_key_reused`.',
       security: [{ apiKeyAuth: [] }, { sessionAuth: [] }],
       headers: IdempotencyHeaders,
       body: ChangeActionStatusesBodySchema,

@@ -65,8 +65,12 @@ export const UpdateActionStatusBodySchema = z.object({
   guardian_otp: z.string().length(6).optional(),
 });
 
-/** `POST /api/v1/actions` (X1) entry: the action; the owner comes from the source item. */
-export const CreateActionBodySchema = PerformActionBodySchema.omit({ acting_as_user_id: true });
+/**
+ * `POST /api/v1/actions` (X1) entry: the action; the owner comes from the source
+ * item. Strict, so a caller still sending `acting_as_user_id` is refused rather
+ * than having it silently ignored.
+ */
+export const CreateActionBodySchema = PerformActionBodySchema.omit({ acting_as_user_id: true }).strict();
 export type CreateActionBody = z.infer<typeof CreateActionBodySchema>;
 
 /**

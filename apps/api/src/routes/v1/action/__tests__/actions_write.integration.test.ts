@@ -339,14 +339,25 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect(await actionsFrom(sourceId)).toHaveLength(0);
     });
 
-    it('org acts for the person through custody of the source profile; acting_as_user_id is not read', async () => {
+    it('acting_as_user_id is refused: 400, nothing created', async () => {
       const seeker = await participant();
-      const other = await participant();
       const sourceId = await liveItem(SEEKER, seeker, { custodian: aggA });
       const targetId = await liveItem(PROVIDER, await participant());
       const res = await create(
         { ...(await asCoordinator(aggA)), 'content-type': 'application/json' },
-        createBody(sourceId, targetId, { acting_as_user_id: other }),
+        createBody(sourceId, targetId, { acting_as_user_id: seeker }),
+      );
+      expect(res.statusCode, res.body).toBe(400);
+      expect(await actionsFrom(sourceId)).toHaveLength(0);
+    });
+
+    it('org acts for the person through custody of the source profile', async () => {
+      const seeker = await participant();
+      const sourceId = await liveItem(SEEKER, seeker, { custodian: aggA });
+      const targetId = await liveItem(PROVIDER, await participant());
+      const res = await create(
+        { ...(await asCoordinator(aggA)), 'content-type': 'application/json' },
+        createBody(sourceId, targetId),
       );
       expect(res.statusCode, res.body).toBe(201);
       const row = await actionRow(res.json().action_id);
@@ -411,6 +422,22 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const res = await create(owner, createBody(sourceId, targetId));
       expect(res.statusCode, res.body).toBe(422);
       expect(res.json()).toMatchObject({ code: 'pair_cap_reached' });
+    });
+
+    it('Idempotency-Key: two concurrent requests with one key both answer the same 201, one action', async () => {
+      const seeker = await participant();
+      const sourceId = await liveItem(SEEKER, seeker);
+      const targetId = await liveItem(PROVIDER, await participant());
+      const owner = { ...(await ownerSession(seeker)), 'content-type': 'application/json' };
+      const key = { 'idempotency-key': `axw-${randomUUID()}` };
+      const [a, b] = await Promise.all([
+        create(owner, createBody(sourceId, targetId), key),
+        create(owner, createBody(sourceId, targetId), key),
+      ]);
+      expect(a.statusCode, a.body).toBe(201);
+      expect(b.statusCode, b.body).toBe(201);
+      expect(b.json()).toEqual(a.json());
+      expect(await actionsFrom(sourceId)).toHaveLength(1);
     });
 
     it('Idempotency-Key: a retry replays the first 201 and creates nothing new', async () => {
@@ -508,6 +535,39 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
   });
 
   describe('POST /actions/{action_id}/status (X2)', () => {
+    it('coordinator without profiles.onboard: 403', async () => {
+      const { actionId } = await openApplication();
+      deniedCapabilities.add('profiles.onboard');
+      const res = await changeStatus(await asCoordinator(aggA), actionId, { action_status: 'rejected' });
+      expect(res.statusCode, res.body).toBe(403);
+      expect((await actionRow(actionId))?.action_status).not.toBe('rejected');
+    });
+
+    it("an org may not change any status on a minor's action, on either side", async () => {
+      const guardian = await participant(40);
+      const minorItem = await liveItem(SEEKER, guardian, {
+        custodian: aggA,
+        birthYear: new Date().getUTCFullYear() - 11,
+      });
+      const targetId = await liveItem(PROVIDER, await participant(), { custodian: aggA });
+      const owner = { ...(await ownerSession(guardian)), 'content-type': 'application/json' };
+      const challenge = await create(owner, createBody(minorItem, targetId));
+      expect(challenge.statusCode, challenge.body).toBe(422);
+      const made = await create(owner, createBody(minorItem, targetId, { guardian_otp: sentOtps.at(-1) }));
+      expect(made.statusCode, made.body).toBe(201);
+      const actionId: string = made.json().action_id;
+      const org = await asCoordinator(aggA);
+      // The org answers for the job posting; the applicant is a minor.
+      const reject = await changeStatus(org, actionId, { action_status: 'rejected' });
+      expect(reject.statusCode, reject.body).toBe(422);
+      expect(reject.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
+      // The org withdrawing for the minor.
+      const cancel = await changeStatus(org, actionId, { action_status: 'cancelled' });
+      expect(cancel.statusCode, cancel.body).toBe(422);
+      expect(cancel.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
+      expect((await actionRow(actionId))?.update_count).toBe(0);
+    });
+
     it('target owner accepts with consent: 200, status changed', async () => {
       const { employer, actionId } = await openApplication();
       const res = await changeStatus(await ownerSession(employer), actionId, {
