@@ -453,6 +453,9 @@ where each one stands. Without the flag the response is unchanged.
   `acting_as_user_id` (below) for the list the participant sees in the app.
 - No actions for a minor's items, or for an item in a guardian domain whose
   owner has no age on file: `actions` is `[]`. The items are listed as before.
+- With `include_actions=true` the user behind the key must be a member of the
+  org in `x-acting-org-id`, else `403 ACTING_ORG_NOT_MEMBER`. Without the flag
+  the lookup is unchanged.
 
 ### Consent (`compliance`), age, and activation
 
