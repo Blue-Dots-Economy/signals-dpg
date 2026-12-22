@@ -122,6 +122,12 @@ const PROVISIONING_FAILURES: Record<ProvisioningErrorCode, AuthFailure> = {
     error: 'Conflict',
     message: 'This sign-up has expired. Sign up again to continue',
   },
+  MINOR_SESSIONS_DISABLED: {
+    status: 403,
+    code: 'MINOR_SESSIONS_DISABLED',
+    error: 'Forbidden',
+    message: 'Separate sign-ins for children are not available here',
+  },
   MINOR_SIGNUP_PENDING: {
     status: 409,
     code: 'MINOR_SIGNUP_PENDING',

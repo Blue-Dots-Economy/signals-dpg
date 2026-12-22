@@ -42,6 +42,7 @@ import { isMinor } from '@/services/minor';
 import { actingOrgGrant, grantIsWildcard } from '@/utils/keycloak_token';
 import type { KeycloakClaims } from '@/utils/keycloak_token';
 import { randomUUID } from 'node:crypto';
+import { minorSessionsGate } from '@/services/auth/minor_sessions';
 
 /** The shape the auth middleware puts on `request.user`. */
 export interface ProvisionedUser {
@@ -66,6 +67,8 @@ export type ProvisioningErrorCode =
   | 'NO_IDENTIFIER'
   /** A minor sign-up is waiting on this login; it finishes only in the browser that started it. */
   | 'MINOR_SIGNUP_PENDING'
+  /** A child row's login while MINOR_SESSIONS_ENABLED is off. */
+  | 'MINOR_SESSIONS_DISABLED'
   /** A minor sign-up's realm user whose sign-up was not finished in time. */
   | 'MINOR_SIGNUP_EXPIRED'
   /** Unexpected database failure. */
@@ -173,7 +176,11 @@ export async function provisionUserFromClaims(
   const refused = tokenGateRefusal(identity);
   if (refused) return refused;
 
-  if (identityRow?.role === 'child') return resolveChildLogin(identityRow, identity, log);
+  if (identityRow?.role === 'child') {
+    const gate = minorSessionsGate();
+    if (!gate.ok) return gate;
+    return resolveChildLogin(identityRow, identity, log);
+  }
 
   let existing: AccountRow | null;
   try {

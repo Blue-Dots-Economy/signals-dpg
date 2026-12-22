@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /**
@@ -19,7 +19,8 @@ vi.mock('@api/db/secondary/redis', () => ({ redis: {} }));
 // one of the behaviours under test, and a suite that silently depended on
 // whatever AUTH_PROVIDER happened to be set would assert nothing about it.
 const mockAuthConfig = { keycloak_enabled: true };
-vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
+const mockApiConfig = { minor_sessions_enabled: true };
+vi.mock('@/config', () => ({ authConfig: mockAuthConfig, apiConfig: mockApiConfig }));
 
 const readSession = vi.fn();
 const updateSession = vi.fn();
@@ -535,6 +536,53 @@ describe('identity binding', () => {
     expect(findIdentityForSubject).toHaveBeenCalledWith(KID_A.id, 'someone-else');
     expect(result).toMatchObject({ ok: false, failure: { code: 'SESSION_IDENTITY_GONE' } });
     expect(destroySession).toHaveBeenCalledWith('sid-1');
+  });
+
+  describe('with MINOR_SESSIONS_ENABLED turned off while child rows exist', () => {
+    beforeEach(() => {
+      mockApiConfig.minor_sessions_enabled = false;
+    });
+    afterEach(() => {
+      mockApiConfig.minor_sessions_enabled = true;
+    });
+
+    it('an existing child session is refused 403 MINOR_SESSIONS_DISABLED and kept', async () => {
+      readSession.mockResolvedValue(storedSession({ identityId: KID_A.id }));
+      findIdentityForSubject.mockResolvedValue(KID_A);
+      const request = makeRequest({ cookie: 'sid-1' });
+
+      const result = await resolveBrowserSession(request, makeReply());
+
+      expect(result).toMatchObject({ ok: false, failure: { status: 403, code: 'MINOR_SESSIONS_DISABLED' } });
+      expect(resolveHumanSession).not.toHaveBeenCalled();
+      expect(request.subject_scope).toBeUndefined();
+      expect(destroySession).not.toHaveBeenCalled();
+    });
+
+    it("a child's own sign-in (one child row) is refused", async () => {
+      findIdentitiesBySubject.mockResolvedValue([{ ...KID_A, userId: 'acc-1' }]);
+      const request = makeRequest({ cookie: 'sid-1' });
+
+      const result = await resolveBrowserSession(request, makeReply());
+
+      expect(result).toMatchObject({ ok: false, failure: { status: 403, code: 'MINOR_SESSIONS_DISABLED' } });
+      expect(resolveHumanSession).not.toHaveBeenCalled();
+      expect(updateSession).not.toHaveBeenCalled();
+    });
+
+    it('the guardian on a shared phone binds the owner row with no chooser', async () => {
+      findIdentitiesBySubject.mockResolvedValue([OWNER, KID_A, KID_B]);
+      const request = makeRequest({ cookie: 'sid-1' });
+
+      const result = await resolveBrowserSession(request, makeReply());
+
+      expect(result).toEqual({ ok: true });
+      expect(request.identity_choice_pending).toBeUndefined();
+      expect(resolvePendingChoice).not.toHaveBeenCalled();
+      expect(updateSession).toHaveBeenCalledWith('sid-1', { identityId: OWNER.id });
+      expect(resolveHumanSession).toHaveBeenCalledWith({ sub: 'user-1' }, request, OWNER);
+      expect(request.subject_scope).toBeUndefined();
+    });
   });
 
   it('a failed identity lookup is a 500 and keeps the session', async () => {

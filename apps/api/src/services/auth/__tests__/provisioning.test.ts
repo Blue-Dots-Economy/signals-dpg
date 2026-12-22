@@ -66,7 +66,8 @@ const mockAuthConfig = {
   login_channels: ['phone', 'email'] as Array<'phone' | 'email'>,
 };
 
-vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
+const mockApiConfig = { minor_sessions_enabled: true };
+vi.mock('@/config', () => ({ authConfig: mockAuthConfig, apiConfig: mockApiConfig }));
 
 
 // Mocked at the module seam: the real one reaches for notification-service
@@ -773,6 +774,21 @@ describe('child identity rows', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('USER_BANNED');
+  });
+
+  it('with MINOR_SESSIONS_ENABLED off, a child login is refused and the guardian login is not', async () => {
+    guardianAccount();
+    mockApiConfig.minor_sessions_enabled = false;
+    try {
+      const child = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+      expect(child).toMatchObject({ ok: false, code: 'MINOR_SESSIONS_DISABLED' });
+      expect(store.findAccountById).not.toHaveBeenCalled();
+
+      returning();
+      expect((await provisionUserFromClaims(claims(), makeLog())).ok).toBe(true);
+    } finally {
+      mockApiConfig.minor_sessions_enabled = true;
+    }
   });
 
   it('a child row whose guardian account is gone fails closed', async () => {

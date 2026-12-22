@@ -10,6 +10,7 @@ import {
 } from '@/services/auth/browser_session';
 import { findIdentitiesBySubject, findIdentityForSubject } from '@/services/accounts/account_store';
 import type { IdentityRow } from '@/services/accounts/account_store';
+import { usableIdentityRows } from '@/services/auth/minor_sessions';
 import { refreshTokens, OidcExchangeError } from '@/services/auth/oidc_exchange';
 import {
   resolveHumanSession,
@@ -147,12 +148,16 @@ async function bindIdentity(
   try {
     if (session.identityId !== undefined) {
       const row = await findIdentityForSubject(session.identityId, sub);
+      // Kept, not destroyed: the session works again if the setting is turned back on.
+      if (row && usableIdentityRows([row]).length === 0) return { kind: 'failed', failure: MINOR_SESSIONS_DISABLED };
       if (row) return { kind: 'bound', row };
       await destroySession(sessionId);
       clearSessionCookie(reply);
       return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
     }
-    const rows = await findIdentitiesBySubject(sub);
+    const all = await findIdentitiesBySubject(sub);
+    const rows = usableIdentityRows(all);
+    if (rows.length === 0 && all.length > 0) return { kind: 'failed', failure: MINOR_SESSIONS_DISABLED };
     if (rows.length > 1) {
       // Every row of one sign-in belongs to one account; anything else is refused.
       const accountIds = new Set(rows.map((r) => r.userId));
@@ -303,6 +308,13 @@ const SESSION_IDENTITY_GONE: AuthFailure = {
   code: 'SESSION_IDENTITY_GONE',
   error: 'Unauthorized',
   message: 'This sign-in is no longer available; please sign in again',
+};
+
+const MINOR_SESSIONS_DISABLED: AuthFailure = {
+  status: 403,
+  code: 'MINOR_SESSIONS_DISABLED',
+  error: 'Forbidden',
+  message: 'Separate sign-ins for children are not available here',
 };
 
 const IDENTITY_LOOKUP_FAILED: AuthFailure = {

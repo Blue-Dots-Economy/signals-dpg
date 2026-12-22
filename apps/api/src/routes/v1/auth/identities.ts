@@ -11,6 +11,7 @@ import {
   type IdentityRow,
 } from '@/services/accounts/account_store';
 import { rotateSession } from '@/services/auth/browser_session';
+import { minorSessionsGate, usableIdentityRows } from '@/services/auth/minor_sessions';
 import { cookieOptions } from '@/routes/v1/auth/session';
 import { sendProblem } from '@/utils/problem';
 
@@ -54,7 +55,7 @@ export const auth_identities: FastifyPluginAsyncZod = function (fastify) {
       const sub = request.session_subject;
       if (sub === undefined) return sessionOnly(request, reply);
       try {
-        const rows = await findIdentitiesBySubject(sub);
+        const rows = usableIdentityRows(await findIdentitiesBySubject(sub));
         const identities = await Promise.all(rows.map((row) => toEntry(row)));
         return reply.code(200).send({ identities });
       } catch (err) {
@@ -90,6 +91,8 @@ export const auth_identities: FastifyPluginAsyncZod = function (fastify) {
         if (!row) {
           return sendProblem(request, reply, 404, 'IDENTITY_NOT_FOUND', 'No such person on this sign-in');
         }
+        const gate = minorSessionsGate();
+        if (row.role === 'child' && !gate.ok) return sendProblem(request, reply, 403, gate.code, gate.message);
         const rotated = await rotateSession(sessionId, { identityId: row.id });
         if (!rotated) {
           return sendProblem(request, reply, 401, 'SESSION_EXPIRED', 'Please sign in again');

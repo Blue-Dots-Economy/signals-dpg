@@ -117,6 +117,7 @@ vi.mock('@/services/accounts/account_store', () => ({
 }));
 
 const { auth_identities } = await import('../identities.js');
+const { apiConfig } = await import('@/config');
 
 async function buildApp() {
   const app = Fastify();
@@ -170,6 +171,7 @@ function newSid(res: { cookies: { name: string; value: string }[] }): string {
 }
 
 beforeEach(() => {
+  apiConfig.minor_sessions_enabled = true;
   sessions.clear();
   rotateSession.mockClear();
   resolveHumanSession.mockClear();
@@ -234,6 +236,45 @@ describe('GET /auth/identities', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json().identities).toHaveLength(3);
+    await app.close();
+  });
+});
+
+describe('with MINOR_SESSIONS_ENABLED off', () => {
+  it('the chooser lists only the guardian', async () => {
+    apiConfig.minor_sessions_enabled = false;
+    const app = await buildApp();
+
+    const res = await list(app, openSession(SUB).sid);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ identities: [{ identity_id: OWNER_ROW.id, kind: 'guardian', label: 'Meera' }] });
+    expect(res.body).not.toContain('Asha');
+    await app.close();
+  });
+
+  it('selecting a child row is refused 403 MINOR_SESSIONS_DISABLED and the session stays the guardian\'s', async () => {
+    apiConfig.minor_sessions_enabled = false;
+    const app = await buildApp();
+    const s = openSession(SUB);
+
+    const res = await select(app, s, KID_A.id);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('MINOR_SESSIONS_DISABLED');
+    expect(rotateSession).not.toHaveBeenCalled();
+    // With child rows out of the way the session binds the guardian on its own.
+    expect(sessions.get(s.sid)?.identityId).toBe(OWNER_ROW.id);
+    await app.close();
+  });
+
+  it('selecting the guardian still works', async () => {
+    apiConfig.minor_sessions_enabled = false;
+    const app = await buildApp();
+
+    const res = await select(app, openSession(SUB), OWNER_ROW.id);
+
+    expect(res.statusCode).toBe(200);
     await app.close();
   });
 });
