@@ -68,6 +68,7 @@ import { claimSubjectProfiles } from '@/services/items/profile_contacts';
 import { isMinor } from '@/services/minor';
 import { isMinorBirthYear, lockProfileOwner } from '@/services/minor_profile';
 import { countWards } from '@/services/minor_wards';
+import { incrWithinWindowAtomic } from '@/utils/rate_window';
 
 /** How long a started sign-up and a pending link live. */
 export const MINOR_SIGNUP_TTL_SEC = 15 * 60;
@@ -597,8 +598,7 @@ async function writeCountedLink(
   const key = `msu-child:${contactValue(record.guardian)}:${contactValue(record.minor)}`;
   let count: number | null = null;
   try {
-    count = await redis.incr(key);
-    if (count === 1) await redis.expire(key, CHILD_SIGNUP_WINDOW_SEC);
+    count = await incrWithinWindowAtomic(key, CHILD_SIGNUP_WINDOW_SEC);
   } catch (err) {
     log.error({ err }, 'minor sign-up: child contact limit check failed; allowing the request');
   }

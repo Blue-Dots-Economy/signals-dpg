@@ -4,6 +4,15 @@ import type { FastifyBaseLogger } from 'fastify';
 const YEAR = new Date().getUTCFullYear();
 
 const store = new Map<string, string>();
+const ttls = vi.hoisted(() => new Map<string, number>());
+vi.mock('@/utils/rate_window', () => ({
+  incrWithinWindowAtomic: vi.fn(async (key: string, windowSec: number) => {
+    const next = Number(store.get(key) ?? '0') + 1;
+    store.set(key, String(next));
+    if (!ttls.has(key)) ttls.set(key, windowSec);
+    return next;
+  }),
+}));
 vi.mock('@api/db/secondary/redis', () => ({
   redis: {
     get: vi.fn(async (key: string) => store.get(key) ?? null),
@@ -144,6 +153,7 @@ const byPhone = new Map<string, ReturnType<typeof account>>();
 beforeEach(() => {
   vi.clearAllMocks();
   store.clear();
+  ttls.clear();
   byPhone.clear();
   eligibility.declared.clear();
   apiConfig.minor_sessions_enabled = true;
@@ -251,6 +261,14 @@ describe('startMinorSignup', () => {
 });
 
 describe('sign-ups naming one child contact (R1)', () => {
+  it('counts with the 24 h window set in the same step, so the counter always has a TTL', async () => {
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+    const counters = [...store.keys()].filter((k) => k.startsWith('msu-child:'));
+    expect(counters).toHaveLength(1);
+    expect(ttls.get(counters[0] ?? '')).toBe(24 * 60 * 60);
+  });
+
   it('allows three proven sign-ups for one child contact a day, then refuses with the rate-limit code', async () => {
     for (let i = 0; i < 3; i++) {
       const { signupId } = await started();
