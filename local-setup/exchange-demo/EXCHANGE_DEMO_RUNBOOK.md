@@ -5,6 +5,7 @@ from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVI
 
 > Tested on 2026-12-14 on an existing setup; a run from an empty machine has not been done end to end yet.
 > Updated 2026-12-16: local runs without embedding servers, and A serving job postings too. Steps 6, 8 and 9 were re-run in this mode.
+> Updated 2026-12-22: the handshake (step 6.3 onward) goes through the Exchange consoles (R2.10). Step 6 was re-run this way.
 
 **Local runs use no embedding servers.** The two embedding servers need about 3 GB of memory each, and on a laptop they slow every step of the demo. In this mode both portals read records straight from Postgres: lists and the map work, typed search matches text, and results are newest first. Only "most relevant" ordering is not available. The exchange itself (handshake, sync, copies) does not use embeddings. Steps 1.4 and 5.3 set this up.
 
@@ -274,37 +275,34 @@ curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
 | A | `…/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` and `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` (A serves both domains) |
 | B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
 
-### 6.3 Verify each other
+### 6.3 Operator users for the Exchange consoles
 
-```bash
-HA verify --network-id exchange-b.local
-HB verify --network-id exchange-a.local
-```
+Each instance's Keycloak needs a user with realm role `exchange_operator` and
+the client `exchange-console`. Run the commands in
+`<parent>/exchange-adapter/docs/exchange/OPERATOR-CONSOLE.md`, section "Local
+test operator": once for A (`K=http://localhost:8080`, user `operator-a`) and
+once for B (`K=http://localhost:8180`, user `operator-b`, email
+`operator-b@exchange.local`).
 
-**Check:** `verified exchange-b.local at revision <n>, status Active`, with `packs 1`; for A, `packs 2`.
+**Check:** the last command of each run prints nothing (`204`).
 
-### 6.4 B allows A to copy its job postings
+### 6.4 Sign in to both consoles
 
-```bash
-P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
-A1=https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
-M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
-HB admit --network-id exchange-a.local --direction requester --schema-packs $P2
-```
+| Instance | Console | Email | Code from |
+|---|---|---|---|
+| A | http://localhost:8092/exchange/console/ | `operator-a@exchange.local` | http://localhost:8025 |
+| B | http://localhost:8093/exchange/console/ | `operator-b@exchange.local` | http://localhost:8026 |
 
-**Check:** `admitted exchange-a.local as requester at revision <n>, covering 1 pack(s)`.
+Enter the email, **Continue**, then type the 6-digit code.
 
-### 6.5 A admits B as a source: refused without a mapping
+**Check:** each console shows its exchange id under "Exchange console", and
+**Exchanges** says "No other exchange is connected".
 
-```bash
-HA admit --network-id exchange-b.local --direction source --schema-packs $P2
-```
+### 6.5 Prepare the mapping and host it on A
 
-**Check (refused):** `this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a target with --map`. A has no 2.0 schema of its own, so it needs a mapping from B's `job_posting_2.0` to its `job_posting_1.0`.
-
-### 6.6 Prepare the mapping and host it on A
-
-This mapping is already available in the repository at the location below, and can be reused as it is.
+A has no `job_posting_2.0` schema of its own, so it needs a mapping from B's
+`job_posting_2.0` to its `job_posting_1.0`. This mapping is already available in
+the repository at the location below, and can be reused as it is.
 
 1. **Generate the mapping file** from the two schemas: B's `job_posting_2.0` in `local-setup/schemas/network.b.json` and A's `job_posting_1.0` in `local-setup/schemas/network.a.json`. Use the existing file as the format reference: a YAML file with a `required` check and a JSONata `response` transform.
 2. **Add it to A's mapping location**, one folder per source exchange:
@@ -314,7 +312,7 @@ This mapping is already available in the repository at the location below, and c
    ```
 
    No restart is needed: A's front door serves this folder as it is, so a new file is served once saved.
-3. **Check it is served** (this is `$M`):
+3. **Check it is served:**
 
    ```bash
    curl -sk https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml | head -5
@@ -322,24 +320,53 @@ This mapping is already available in the repository at the location below, and c
 
    **Check:** the first lines of the file. A 404 means a wrong folder or file name.
 
-`admit` does not fetch the mapping, so a wrong URL is only seen at the first sync. Step 3 catches it before that.
+Connecting does not fetch the mapping, so a wrong URL is only seen at the first sync. Step 3 catches it before that.
 
-To change a mapping already used by a sync: save the file, then `docker restart exchange-a-adapter`. Otherwise A keeps the previous version for up to an hour.
+To change a mapping already used by a sync: save it under a new file name and
+set that URL in A's console (**Change mappings**). Saved under the same name, A
+keeps the previous version for up to an hour unless you `docker restart exchange-a-adapter`.
 
-### 6.7 Retry: A admits B with the mapping
+### 6.6 A connects to B
+
+In A's console: **Connect** → `exchange-b.local` → **Check**.
+
+**Check:** Exchange B, status Active, a key fingerprint, and one pack
+`blue_dot/provider/job_posting_2.0`. The fingerprint matches the one B's
+Operator reads from B's published keys:
 
 ```bash
-HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
+curl -sk https://localhost:8444/.well-known/jwks.json | python3 -c 'import json,sys,base64,hashlib; x=json.load(sys.stdin)["keys"][0]["x"]; print(hashlib.sha256(base64.urlsafe_b64decode(x+"="*(-len(x)%4))).hexdigest())'
 ```
 
-**Check (accepted):** `admitted exchange-b.local as source …` and the line `…job_posting_2.0… -> …job_posting_1.0… via …/mappings/exchange-b.local/job_posting_2.0.yaml`.
+Tick the pack and **Send request**.
+
+**Check (refused):** `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target`.
+
+Set **Our schema** to `blue_dot/provider/job_posting_1.0` and **Mapping file**
+to `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml`,
+then **Send request**.
+
+**Check (sent):** **Requests** lists `exchange-b.local`, sent, `pending`, delivered.
+
+### 6.7 B approves
+
+In B's console: **Requests**.
+
+**Check:** under "Waiting for your approval", `exchange-a.local` asks to copy
+`blue_dot/provider/job_posting_2.0`. B's **Exchanges** is still empty: nothing is
+admitted before approval.
+
+Click **Approve**.
 
 ### 6.8 Look at the agreements
 
-```bash
-HA list     # expected: exchange-b.local  active  source
-HB list     # expected: exchange-a.local  active  requester
-```
+| Console | **Exchanges** shows |
+|---|---|
+| A | Exchange B, `active`, we copy `blue_dot/provider/job_posting_2.0`, it copies nothing |
+| B | Exchange A, `active`, we copy nothing, it copies `blue_dot/provider/job_posting_2.0` |
+
+**Open** on A's Exchange B shows the mapping, and **History** shows `connect` by
+`operator-a` and `accepted received` from `exchange-b.local`.
 
 ## 7. Test data on B
 
@@ -437,7 +464,7 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 2. On B, open the job postings list: three postings, in B's own schema.
 3. Show B's schema and A's schema (`schemas/network.b.json`, `schemas/network.a.json`): the same kind of record, different field names and values. Use the table in `EXCHANGE_DEMO_OVERVIEW.md`.
 4. Show the mapping file (https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml) and explain that A's operator writes it.
-5. Run `HA list` and `HB list`: each side approved the other, in one direction, for one schema.
+5. Show **Exchanges** in both consoles: A copies B's job postings, approved by B's Operator. **Open** → **History** shows who did what.
 6. Run the sync (step 8) and show the log line: two postings accepted, one rejected because it does not fit A's schema.
 7. On A, open the Providers tab: B's postings in A's format, with the globe icon. Hover it: "from exchange-b.local".
 8. Point out what is not there: no phone, no email, no exact address, only masked names. No actions on another exchange's record.
@@ -456,11 +483,13 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 
 ### 11.1 Back to before the handshake
 
-Keeps both stacks, their users and records, and B's test postings. Removes the agreements, both registries' entries and the published files, so the demo can start again at step 6.
+Keeps both stacks, their users and records, the Operator users, and B's test postings. Removes the agreements, both registries' entries (with the requests and history) and the published files, so the demo can start again at step 6.
+
+First remove the agreement on both sides: in A's console, **Exchanges** →
+Exchange B **Open** → **Remove** (this also deletes B's copies on A); in B's
+console, Exchange A **Open** → **Remove**. Then:
 
 ```bash
-HA remove --network-id exchange-b.local      # also deletes B's copies on A
-HB remove --network-id exchange-a.local
 docker stop exchange-a-adapter exchange-b-adapter exchange-a-registry exchange-b-registry
 sqlA "DROP DATABASE IF EXISTS registry WITH (FORCE)"
 sqlB "DROP DATABASE IF EXISTS registry WITH (FORCE)"
@@ -481,7 +510,7 @@ docker start exchange-a-adapter exchange-b-adapter
 | Copies gone | `sqlA "SELECT count(*) FROM items WHERE item_network = 'exchange-b.local'"` | `0` |
 | Adapters up | `curl -s localhost:8092/health` (B: `8093`) | `"status":"ok"` |
 
-If `remove` prints `did not answer as signals-search does`, the copies are still on A: see Troubleshooting.
+If **Remove** shows an error about the purge, the copies are still on A: see Troubleshooting.
 
 ## 12. Troubleshooting
 
@@ -489,18 +518,21 @@ If `remove` prints `did not answer as signals-search does`, the copies are still
 |---|---|---|
 | A portal list empty, though the rows are in the database | The API still calls the search service, which has no index without embeddings | `SIGNALS_SEARCH_URL=` (empty) in `.env.search`, then recreate `signals-api` (step 5.3) |
 | The map misses copies or new records, the list shows them | The search index has rows from an earlier run with the worker, so the map filters through it | `sqlA "DELETE FROM item_search"` (B: `sqlB`); the map then reads each record's own location |
-| `remove` or `suspend` prints `did not answer as signals-search does, so nothing was deleted` | The purge went to the stub service: `EXCHANGE_SIGNALS_SEARCH_URL` is not set | Add `EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` to `.env` (step 1.2), then `HA purge --network-id exchange-b.local` (B: `HB purge --network-id exchange-a.local`) |
-| A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or admit again with a new file name |
+| **Remove** or **Suspend** shows `purge of … returned …` or `did not answer as signals-search does` | A's signals-search is down, or refuses the Adapter's key (`EXCHANGE_SIGNALS_SEARCH_API_KEY`) | Fix it (steps 1.2, 5.3). Then delete the copies with `HA purge --network-id exchange-b.local` (B: `HB purge --network-id exchange-a.local`); the script needs `EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env`, or it calls the stub |
+| A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or save it under a new file name and set that URL in A's console (**Change mappings**) |
 | Running with embeddings instead | Needs 12 GB for Docker | Set `SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env.search`; start `tei-embeddings` (B: `signals-b-tei-embeddings`) and wait for `Ready`, then the workers; recreate `signals-api`. An embedding server that keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) means too little memory |
 | `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
 | Browser warns about the certificate | The front doors use a local certificate | Continue past the warning |
 | `401` from search, or the sync log shows `401` | Wrong key in `.env.search` or `EXCHANGE_SIGNALS_SEARCH_API_KEY` | Check step 1 values; recreate the service (step 5.3) |
 | `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` user | Redo step 5.2; recreate search |
 | `apikey: (existing …)` in step 5.1 | The stack was seeded before, with another key | `sqlA "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local')"` (B: `sqlB`), then repeat 5.1 |
-| `admit` refused: "is the one we hold, with different contents" | The other exchange published without `--projection-ttl` after publishing with it | Publish again with `--projection-ttl 3600` |
-| `admit` refused: "has no item schema … name a target with --map" | Expected without a mapping (step 6.5) | Prepare and host the mapping (6.6), then admit with `--map` (6.7) |
-| Mapping URL returns 404 | The file is not in `mappings/exchange-a.local/exchange-b.local/`, or its name differs from `$M` | Move or rename it; no restart needed |
-| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | Publish both again (6.2) and admit again (6.4, 6.7) |
+| **Approve** or the answer on A fails: "is the one we hold, with different contents" | The other exchange published without `--projection-ttl` after publishing with it | Publish again with `--projection-ttl 3600` |
+| **Send request** refused: "has no item schema … name a mapping target" | Expected without a mapping (step 6.6) | Host the mapping (6.5), then set **Our schema** and **Mapping file** (6.6) |
+| Mapping URL returns 404 | The file is not in `mappings/exchange-a.local/exchange-b.local/`, or its name differs from the URL in the console | Move or rename it; no restart needed |
+| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | Publish both again (6.2), **Remove** in both consoles, then connect and approve again (6.6, 6.7) |
 | `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
 | A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |
 | Handshake fails after a Docker restart | Vault (dev mode) lost its keys | Repeat step 6 |
+| The console shows "does not have the exchange_operator role", or an action answers `403` | The user lacks the role | Step 6.3 for that instance |
+| The console does not load after sign-in, or Keycloak says "Invalid parameter: redirect_uri" | Opened on `127.0.0.1`, or the client `exchange-console` is missing | Use `localhost`; step 6.3 |
+| A request shows a delivery error under **Requests** | The other exchange's front door was down | **Resend** once it is up |

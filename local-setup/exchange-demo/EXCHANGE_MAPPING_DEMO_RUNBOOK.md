@@ -8,7 +8,7 @@ change to the mapping seen on A's portal.
 
 | Need | Detail |
 |---|---|
-| Both stacks running and connected | `EXCHANGE_DEMO_RUNBOOK.md` steps 1–8: A admitted B with the mapping, B's test postings synced |
+| Both stacks running and connected | `EXCHANGE_DEMO_RUNBOOK.md` steps 1–8: B approved A's request with the mapping, B's test postings synced |
 | A's embedding server running | Needed to index a newly copied posting (step 5) |
 | Docker | The dry run uses the `golang:1.26` image; with Go installed, `go run` works the same |
 
@@ -143,37 +143,38 @@ MAP=$F2 MT nurse
 
 **Check:** `diff` shows the `$types` line (and the header comment), then `fits the target schema`, with `"natureOfJob":"Apprenticeship"`.
 
-Admit B again with the new file. A uses a new file name immediately, so no restart is needed. In the shell from `EXCHANGE_DEMO_RUNBOOK.md` step 1.6 (in `signals-dpg/local-setup`):
+Set the new file in A's Exchange console. A uses a new file name immediately, so
+no restart is needed. In http://localhost:8092/exchange/console/: **Exchanges** →
+Exchange B **Open** → **Change mappings** → **Mapping file**:
+`https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml` →
+**Save mappings**. Then sync:
 
 ```bash
-M2=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml
-HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M2
 curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
-sleep 10; docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -1
+sleep 10; docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -3
 ```
 
-`P2` and `A1` are set in `EXCHANGE_DEMO_RUNBOOK.md` step 6.4.
-
 **Check:**
-- `admitted exchange-b.local as source …` and `… via https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml`.
+- The console shows "Mappings saved. They apply at the next sync." and the `_v2` file under **Mappings**.
 - The sync call answers `202`. A `409` means a sync is already running; try again a few seconds later.
-- The log line ends `accepted=1 … deleted=0 rejected=0 skipped=0`.
+- One of the log lines ends `accepted=1 … deleted=0 rejected=0 skipped=0`. With the 5-second sync of `EXCHANGE_DEMO_RUNBOOK.md` step 5.4, the automatic sync may apply it before yours, which then shows `unchanged`.
 - A's portal (http://localhost:5173, Providers) lists **Nurse, Mysuru Hospital** with **Nature of Job: Apprenticeship**, marked with the globe icon.
 
 ## 6. Put the mapping back
 
-Admit B again with the original file, so the next demo starts with the rejection again:
+Set the original file again, so the next demo starts with the rejection again:
+in A's console, **Change mappings** → **Mapping file**:
+`https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` →
+**Save mappings**. Then sync:
 
 ```bash
-M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
-HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
 curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
-sleep 10; docker logs exchange-a-adapter 2>&1 | grep -E "record rejected|exchange synced" | tail -2
+sleep 10; docker logs exchange-a-adapter 2>&1 | grep -E "record rejected|exchange synced" | tail -6
 ```
 
 **Check:**
 - `record rejected … reason=SCHEMA_INVALID fields=[natureOfJob: required]`
-- `exchange synced … deleted=1 rejected=1`: Nurse is removed from A
+- `exchange synced … deleted=1 rejected=1`: Nurse is removed from A (in the automatic sync, if it ran first)
 - A's portal no longer lists Nurse, Mysuru Hospital; it can take up to 45 seconds (search cache)
 
 ## 7. Generating a mapping from the two schemas

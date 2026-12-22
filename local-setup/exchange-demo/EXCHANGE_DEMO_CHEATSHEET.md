@@ -18,6 +18,7 @@ matches — relevance ranking is temporarily unavailable".
 | Job postings list | http://localhost:5173/?view=list&domain=provider | http://localhost:3000/?view=list&domain=provider |
 | Front door (published documents) | https://localhost:8443 | https://localhost:8444 |
 | Exchange Adapter | http://localhost:8092 | http://localhost:8093 |
+| Exchange console (Operator) | http://localhost:8092/exchange/console/ | http://localhost:8093/exchange/console/ |
 | Mail (sign-in codes) | http://localhost:8025 | http://localhost:8026 |
 | Database container | `signals-postgres` | `signals-b-postgres` |
 | Job posting schema | `job_posting_1.0`: A's own postings and the copies from B | `job_posting_2.0`: what B's employers publish |
@@ -29,13 +30,15 @@ The browser warns about the local certificate on 8443 and 8444 the first time; c
 | Job seeker | A, http://localhost:5173 | `test-seeker-1@example.in` | Asha Kumari, 24, Mysuru, interested in Tailor, Full-time | http://localhost:8025 |
 | Employers | A | `test-provider-1@example.in`, `test-provider-2@example.in`, `test-provider-3@example.in` | A's 3 job postings | http://localhost:8025 |
 | Employers | B, http://localhost:3000 | `test-provider-1-b@example.in`, `test-provider-2-b@example.in` | B's job postings | http://localhost:8026 |
+| Exchange Operator | A's console | `operator-a@exchange.local` | Connects A to B | http://localhost:8025 |
+| Exchange Operator | B's console | `operator-b@exchange.local` | Approves A's request | http://localhost:8026 |
 
-Sign-in steps on either portal: **Existing user — Sign in** → enter the email → **Continue** → read the 6-digit code ("Your verification code") in that instance's Mailpit and type it; it signs in by itself.
+Sign-in steps on either portal: **Existing user — Sign in** → enter the email → **Continue** → read the 6-digit code ("Your verification code") in that instance's Mailpit and type it; it signs in by itself. The console: enter the email → **Continue** → the same code steps. The Operator users are created once (runbook step 6.3).
 
 ### Terminal setup: two tabs, one per instance
 
 Open two terminal tabs and name them **A** and **B**. Each tab gets the same
-short commands (`H` for the handshake, `SQL` for its database), pointing at its
+short commands (`H` for register and publish, `SQL` for its database), pointing at its
 own instance, so the two tabs read like two operators.
 
 **Tab A** (instance A, `exchange-a.local`):
@@ -48,10 +51,6 @@ SQL()  { docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTG
 SYNC() { curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}' -w ' %{http_code}\n'; }
 LOG()  { docker logs exchange-a-adapter 2>&1 | grep -E 'record rejected|exchange synced' | tail -${1:-2}; }
 RA()   { docker restart exchange-a-adapter >/dev/null && until curl -sf localhost:8092/health >/dev/null; do sleep 1; done && echo "exchange-a-adapter restarted" && sleep 6 && LOG; }
-P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
-A1=https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
-M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
-M2=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml
 ```
 
 **Tab B** (instance B, `exchange-b.local`):
@@ -61,17 +60,14 @@ cd <parent>/signals-dpg/local-setup
 export EXCHANGE_ADAPTER_DIR=../../bluedots-exchange/exchange-adapter
 H()    { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm --no-deps -T exchange-handshake "$@" 2>&1 | grep -vE '^ ?(Container|Network|Volume)|^$|"command"'; }
 SQL()  { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
-P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
 ```
-
-**Check:** `H list` prints `exchange-b.local active source` in tab A and `exchange-a.local active requester` in tab B.
 
 ### Before the demo
 
 | Check | Command | Expected |
 |---|---|---|
 | Both Adapters up | Tab A: `curl -s localhost:8092/health`; tab B: `curl -s localhost:8093/health` | `"status":"ok"` twice |
-| No agreements yet | `H list` in each tab | Nothing printed: the demo starts with the handshake |
+| No agreements yet | **Exchanges** in each console | "No other exchange is connected": the demo starts with the handshake |
 | Nothing published yet | `curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8443/.well-known/exchange` (and 8444) | `404` |
 | A's job postings | http://localhost:5173/?view=list&domain=provider | A's own 3: Agarwal Data Services 3, Test Data Services, Test Data Services 2 |
 | B's job postings | http://localhost:3000/?view=list&domain=provider | B's 4: Tailor, Driver, Nurse (Mysuru Hospital), Nurse (Test Company 1) |
@@ -120,40 +116,36 @@ A value missing from `$types` gives no `natureOfJob`, which A requires, so A rej
 
 ## Stage 3: Handshake
 
-Done once during setup. Running it again in the demo is safe: an exchange that
-is already registered or admitted is checked or updated, never duplicated. Run
-each step in the tab shown, in this order.
+Steps 1 to 4 are scripts each exchange runs for itself; steps 5 to 9 are in the
+two Exchange consoles. Run each step where shown, in this order.
 
-| # | Tab | Command | Expected |
+| # | Where | Do | Expected |
 |---|---|---|---|
-| 1 | A | `H register` | `exchange-a.local is already registered` and its signing key id (first time: `registered exchange-a.local`) |
-| 2 | B | `H register` | `exchange-b.local is already registered` (first time: `registered exchange-b.local`) |
-| 3 | A | `H publish --projection-ttl 7200` | `exchange-a.local: descriptor written at revision <n>`, `packs … (2)` |
-| 4 | B | `H publish --projection-ttl 7200` | `exchange-b.local: descriptor written at revision <n>`, `packs … (1)` |
-| 5 | A | `H verify --network-id exchange-b.local` | `verified exchange-b.local at revision <n>, status Active`, one pack: `…/job_posting_2.0/attributes.yaml` |
-| 6 | B | `H verify --network-id exchange-a.local` | `verified exchange-a.local at revision <n>, status Active`, `packs 2`: `…/job_posting_1.0/attributes.yaml` and `…/profile_1.0/attributes.yaml` |
-| 7 | B | `H admit --network-id exchange-a.local --direction requester --schema-packs $P2` | `admitted exchange-a.local as requester … covering 1 pack(s)` |
-| 8 | A | `H admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M` | `admitted exchange-b.local as source …` and `…job_posting_2.0… -> …job_posting_1.0… via …/job_posting_2.0.yaml` |
-| 9 | A, B | `H list` | A: `exchange-b.local active source`; B: `exchange-a.local active requester` |
+| 1 | Tab A | `H register` | `exchange-a.local is already registered` and its signing key id (first time: `registered exchange-a.local`) |
+| 2 | Tab B | `H register` | `exchange-b.local is already registered` (first time: `registered exchange-b.local`) |
+| 3 | Tab A | `H publish --projection-ttl 7200` | `exchange-a.local: descriptor written at revision <n>`, `packs … (2)` |
+| 4 | Tab B | `H publish --projection-ttl 7200` | `exchange-b.local: descriptor written at revision <n>`, `packs … (1)` |
+| 5 | A's console | **Connect** → `exchange-b.local` → **Check** | Exchange B, status Active, its key fingerprint, one pack: `blue_dot/provider/job_posting_2.0` |
+| 6 | A's console | Tick the pack → **Send request** | Refused: `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target` |
+| 7 | A's console | **Our schema**: `blue_dot/provider/job_posting_1.0`; **Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Send request** | **Requests** shows `exchange-b.local`, sent, `pending`, delivered |
+| 8 | B's console | **Requests** → **Approve** | "exchange-a.local asks to copy these packs"; after Approve: received, `granted` |
+| 9 | Both consoles | **Exchanges** | A: Exchange B `active`, we copy `job_posting_2.0`; B: Exchange A `active`, it copies `job_posting_2.0` |
 
 | Step | What it does |
 |---|---|
 | Register | Adds this exchange and its public signing key to its own registry |
 | Publish | Signs and publishes its identity, keys and the schemas it offers |
-| Verify | Fetches the other exchange's signed documents and checks them |
-| Admit (B, requester) | B lets A ask for its job postings |
-| Admit (A, source) | A agrees to copy B's job postings, converted with the mapping |
+| Check | Fetches the other exchange's signed documents and verifies the signature |
+| Send request | A asks B for its job postings, with the mapping to A's schema; signed by A |
+| Approve | B lets A copy them and tells A; nothing flows before this |
 
-To show the refusal without a mapping, run in tab A before step 8:
-`H admit --network-id exchange-b.local --direction source --schema-packs $P2`.
-Expected: `this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a target with --map`.
-
-| Show | Link or command |
+| Show | Link or place |
 |---|---|
 | B's signed identity document | https://localhost:8444/.well-known/exchange |
 | B's public keys | https://localhost:8444/.well-known/jwks.json |
 | A's identity document | https://localhost:8443/.well-known/exchange |
-| Agreements | `H list` in each tab (step 9 above) |
+| Agreements | **Exchanges** in each console |
+| Who did what | A's console: **Exchanges** → **Open** → **History** |
 
 ## Stage 4: Create a posting on B, then sync
 
@@ -253,17 +245,18 @@ Nurse, Mysuru Hospital was rejected: its employment type `APPRENTICESHIP` is val
 | The fixed mapping, as A serves it (the browser downloads it) | https://localhost:8443/mappings/exchange-b.local/job_posting_2.0_v2.yaml |
 | The difference (the `$types` line and the header comment) | In the exchange-adapter folder: `diff deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0{,_v2}.yaml` |
 
-In tab A:
+In A's console: **Exchanges** → Exchange B **Open** → **Change mappings** →
+**Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml`
+→ **Save mappings**. Then in tab A:
 
 ```bash
-H admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M2
-SYNC; sleep 10; LOG 1
+SYNC; sleep 10; LOG 3
 ```
 
 | Check | Expected |
 |---|---|
-| Admit | `admitted exchange-b.local as source …` and `…job_posting_2.0… -> …job_posting_1.0… via …/job_posting_2.0_v2.yaml` |
-| `LOG` | `accepted=1 … rejected=0` |
+| Console | "Mappings saved. They apply at the next sync."; **Mappings** shows `…/job_posting_2.0_v2.yaml`; **History** shows `mappings` by `operator-a` |
+| `LOG 3` | One line with `accepted=1 … rejected=0` (the automatic 5-second sync may apply it before `SYNC`, which then shows `unchanged`) |
 | A's list | Nurse, Mysuru Hospital with Nature of Job: Apprenticeship and the globe icon |
 
 ## After the demo
@@ -277,12 +270,16 @@ SQL "DELETE FROM items WHERE item_state->>'employerName'='Mandya Electricals'"
 SYNC; sleep 10; LOG 1          # deleted=1: A removes its copy too
 ```
 
-Put the original mapping back, so the next demo starts with the rejection again. In tab A:
+Put the original mapping back, so the next demo starts with the rejection again.
+In A's console: **Change mappings** → **Mapping file**:
+`https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Save mappings**.
+Then in tab A:
 
 ```bash
-H admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
-SYNC; sleep 10; LOG 2          # record rejected … natureOfJob: required, then deleted=1 rejected=1
+SYNC; sleep 10; LOG 6          # record rejected … natureOfJob: required, and one line with deleted=1 rejected=1
 ```
+
+To start the next demo from before the handshake instead: runbook step 11.1.
 
 ## If something goes wrong
 

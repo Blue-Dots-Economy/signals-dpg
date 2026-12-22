@@ -48,9 +48,9 @@ The step-by-step guide is `EXCHANGE_DEMO_RUNBOOK.md` in this folder.
 sequenceDiagram
   participant B as Instance B (job_posting_2.0)
   participant A as Instance A (job_posting_1.0)
-  Note over A,B: 1. Handshake: each registers, publishes and verifies the other
-  Note over B: 2. B admits A as requester for job_posting_2.0
-  Note over A: 3. A admits B as source, with the mapping file
+  Note over A,B: 1. Each registers and publishes its documents
+  A->>B: 2. Console: A requests job_posting_2.0, with the mapping file
+  Note over B: 3. B's Operator approves, then B tells A
   A->>B: 4. Sync: signed request for B's job postings
   B-->>A: Public fields and safe masks only, in B's schema
   Note over A: 5. Mapping converts each posting to job_posting_1.0
@@ -61,7 +61,7 @@ sequenceDiagram
 | Step | What happens |
 |---|---|
 | Handshake | Each instance registers itself, publishes signed documents (identity, keys, the schemas it offers) and checks the other's documents |
-| Agreement | Each operator approves the other instance, one direction at a time, for named schemas |
+| Agreement | A's Operator requests B's job postings in the Exchange console; B's Operator approves. Each agreement covers one direction and named schemas |
 | Sync | A's Adapter asks B for its job postings (every 15 minutes, or at once on request). B answers in its own schema. |
 | Conversion | A's Adapter runs the mapping file on each posting |
 | Storage | A's search service checks each converted posting against A's schema. A posting that does not fit is rejected; the rest are stored as copies, kept for one hour and refreshed by each sync. |
@@ -92,7 +92,7 @@ Compare the same posting (**Tailor, Mysuru Textiles**) in B's portal (http://loc
 |---|---|
 | **Each portal uses its own card layout** | A's card shows **Government Job**; B's card does not show **Sector** |
 | **Where a posting comes from** | On A, the card has a globe icon; hovering it shows **from exchange-b.local**. On B, the same posting has no icon (it is B's own). |
-| **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `APPRENTICESHIP` is left out of the mapping on purpose, so A rejects it. Admitting B again with `job_posting_2.0_v2.yaml` fixes it |
+| **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `APPRENTICESHIP` is left out of the mapping on purpose, so A rejects it. Setting `job_posting_2.0_v2.yaml` in A's console (**Change mappings**) fixes it |
 | **Copies are read-only** | On A, the copied postings have no Apply or other actions |
 | **Filter by source** | On A, Filters → Source picks **This exchange**, **Other exchanges** or both for job postings |
 
@@ -112,7 +112,7 @@ Compare the same posting (**Tailor, Mysuru Textiles**) in B's portal (http://loc
 |---|---|
 | Writing | A's operator compares B's published schema with A's own and writes the file into A's mappings folder. A's front door serves that folder. |
 | Dry run (optional) | `go run ./cmd/maptest -mapping <file> -record <record.json> -schema <A's schema.json>` from the exchange-adapter folder runs it on a sample record and checks the result against A's schema |
-| Agreement (`admit --map`) | Records which mapping applies to which schema. The file is not run here. |
+| Agreement (A's request, approved by B) | Records which mapping applies to which schema. The file is not run here. |
 | Every sync | A's Adapter downloads it (then keeps it in a cache), and runs it on each of B's postings |
 
 ### The file
@@ -190,7 +190,7 @@ A value with no entry in `$types` gives no `natureOfJob`. A's schema requires `n
 | Exchange | One instance's gateway to other instances: its Adapter, front door, registry and signing keys |
 | Pack | One schema an exchange offers, e.g. `https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` |
 | Advertised packs | The packs an exchange offers, listed at `/.well-known/schema-packs.json`: only what it serves itself |
-| Handshake | `register`, `publish`, `verify` and `admit`, run by each operator |
+| Handshake | Each exchange runs `register` and `publish`; one Operator sends a request in the Exchange console, the other approves it |
 | Agreement | One instance's approval of another, per direction (`source`: copy from it; `requester`: it may ask), for named packs |
 | Mapping | The file that converts another exchange's schema into this one's |
 | Copy | Another exchange's record stored here, read-only, kept for one hour and refreshed by each sync |
