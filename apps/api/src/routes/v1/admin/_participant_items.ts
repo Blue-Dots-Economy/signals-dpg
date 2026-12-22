@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { items } from '@dpg/database';
+import { item_actions, items } from '@dpg/database';
+import z, { PARTICIPANT_ACTIONS_MAX, type ParticipantActionSnapshot } from '@dpg/schemas';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { apiConfig } from '@/config';
 import { notMinorProfile } from '@/services/minor_profile';
@@ -122,4 +123,94 @@ export async function readItemsForUser(
       updated_at: (r.updated_at as Date).toISOString(),
     };
   });
+}
+
+const ActionRow = z.object({
+  item_id: z.string(),
+  direction: z.enum(['sent', 'received']),
+  action_id: z.string(),
+  action_type: z.string(),
+  action_status: z.string(),
+  counterparty_network: z.string(),
+  counterparty_domain: z.string(),
+  counterparty_type: z.string(),
+  counterparty_id: z.string(),
+  counterparty_instance_url: z.string(),
+  remarks: z.string().nullable(),
+  created_at: z.coerce.date(),
+  updated_at: z.coerce.date(),
+});
+
+/**
+ * Actions on each of `itemIds`, either side, newest `updated_at` first, at most
+ * {@link PARTICIPANT_ACTIONS_MAX} per item. One query for all items.
+ *
+ * @returns item_id → its actions, and whether that item had more than the cap.
+ */
+export async function readActionsForItems(
+  itemIds: readonly string[],
+): Promise<Map<string, { actions: ParticipantActionSnapshot[]; truncated: boolean }>> {
+  const byItem = new Map<string, { actions: ParticipantActionSnapshot[]; truncated: boolean }>();
+  if (itemIds.length === 0) return byItem;
+
+  const networks = servedNetworks();
+  const side = (ownSide: SQL): SQL =>
+    (networks.length > 0 ? and(ownSide, inArray(item_actions.partition_network, networks)) : undefined) ?? ownSide;
+
+  const result = await db.execute(sql`
+    SELECT * FROM (
+      SELECT x.*, row_number() OVER (
+        PARTITION BY x.item_id ORDER BY x.updated_at DESC, x.action_id DESC
+      ) AS rn
+      FROM (
+        SELECT source_item_id AS item_id, 'sent' AS direction,
+               action_id, action_type, action_status,
+               target_item_network AS counterparty_network,
+               target_item_domain AS counterparty_domain,
+               target_item_type AS counterparty_type,
+               target_item_id AS counterparty_id,
+               target_item_instance_url AS counterparty_instance_url,
+               remarks, created_at, updated_at
+        FROM ${item_actions}
+        WHERE ${side(inArray(item_actions.source_item_id, [...itemIds]))}
+        UNION ALL
+        SELECT target_item_id, 'received',
+               action_id, action_type, action_status,
+               source_item_network, source_item_domain, source_item_type,
+               source_item_id, source_item_instance_url,
+               remarks, created_at, updated_at
+        FROM ${item_actions}
+        WHERE ${side(inArray(item_actions.target_item_id, [...itemIds]))}
+      ) x
+    ) ranked
+    WHERE rn <= ${PARTICIPANT_ACTIONS_MAX + 1}
+    ORDER BY item_id, rn
+  `);
+  const rows = z.array(ActionRow).parse(result.rows);
+
+  for (const r of rows) {
+    const entry = byItem.get(r.item_id) ?? { actions: [], truncated: false };
+    if (entry.actions.length === PARTICIPANT_ACTIONS_MAX) {
+      entry.truncated = true;
+    } else {
+      entry.actions.push({
+        action_id: r.action_id,
+        action_type: r.action_type,
+        action_status: r.action_status,
+        direction: r.direction,
+        counterparty_item: {
+          item_network: r.counterparty_network,
+          item_domain: r.counterparty_domain,
+          item_type: r.counterparty_type,
+          item_id: r.counterparty_id,
+          item_instance_url: r.counterparty_instance_url,
+        },
+        remarks: r.remarks,
+        created_at: r.created_at.toISOString(),
+        updated_at: r.updated_at.toISOString(),
+      });
+    }
+    byItem.set(r.item_id, entry);
+  }
+  return byItem;
 }
