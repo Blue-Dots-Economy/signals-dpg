@@ -141,7 +141,7 @@ apps/api/src/routes/v1/item/
 ├── patch_item.ts           # PATCH /items/{item_id}
 ├── delete_draft_item.ts    # DELETE /items/{item_id}
 ├── post_item_lifecycle.ts  # POST /items/{item_id}/lifecycle
-└── _item_create.ts         # Helpers shared with /admin/participant (no route)
+└── _item_create.ts         # Profile-create helpers used by post_items.ts (no route)
 ```
 
 Item and action routes live at `/api/v1/items` and `/api/v1/actions` (#1060).
