@@ -82,14 +82,14 @@ docker compose ps            # wait until signals-api is up
 Startup order is automatic:
 
 ```
-postgres (pgvector+postgis), redis ─► signals-bootstrap (schema + db:init, runs once)
+postgres (pgvector+postgis), redis ─► signals-bootstrap (extensions + migrations, runs once)
                                     ─► signals-api ─► signals-ui
 ```
 
 Follow logs if anything looks stuck:
 
 ```bash
-docker compose logs -f signals-bootstrap   # schema push + db:init
+docker compose logs -f signals-bootstrap   # extensions + db:migrate:deploy
 docker compose logs -f signals-api         # API boot
 docker compose logs -f keycloak            # phone login OTPs print here
 ```
@@ -160,7 +160,7 @@ docker compose exec postgres psql -U postgres -d postgresdb   # psql
 ```bash
 docker compose down            # stop + remove containers, keep data
 docker compose down -v         # ALSO wipe data volumes (fresh DB on next up)
-docker compose up -d --build   # rebuild; re-runs schema + db:init
+docker compose up -d --build   # rebuild; re-runs extensions + migrations
 ```
 
 ---
@@ -233,8 +233,8 @@ VITE_NETWORK_ID=blue_dot
 Apply the schema, then run it (two terminals):
 
 ```bash
-pnpm db:push:api      # apply Drizzle schema (confirm the prompt)
-pnpm db:init:api      # extensions + partitioned items/actions/events tables
+# extensions + the deploy migrations, run once from the bootstrap image
+(cd local-setup && docker compose run --rm signals-bootstrap)
 
 pnpm dev:api          # API on :2742   (terminal 1)
 pnpm dev:ui           # UI  on :5173   (terminal 2)
