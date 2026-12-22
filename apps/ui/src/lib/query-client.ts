@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { forgetActionCursorsOnInvalidate } from './action-pages';
 
 /**
  * The single React Query client factory, used by both entry points (`main.tsx`,
@@ -15,7 +16,7 @@ import { QueryClient } from '@tanstack/react-query';
  * `refetchOnWindowFocus` is off; never rely on it for freshness.
  */
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         refetchOnWindowFocus: false,
@@ -32,4 +33,7 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+  // My Actions' page cursors go stale once an action or status change moves rows.
+  forgetActionCursorsOnInvalidate(client);
+  return client;
 }

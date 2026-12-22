@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { QueryClient } from '@tanstack/react-query';
 import { clearSchemaCache } from '@/engine';
+import { resetActionCursors } from '@/lib/action-pages';
 import { useAuthConfig } from '@/hooks/use-auth-config';
 
 interface AuthContextType {
@@ -88,6 +89,8 @@ function evictPerUserQueries(queryClient: QueryClient): void {
   for (const key of ['my-items', 'profile-consent', 'edit-item', 'actions', 'consent-status']) {
     queryClient.removeQueries({ queryKey: [key] });
   }
+  // My Actions' page cursors carry the last account's action ids.
+  resetActionCursors();
 }
 
 /**

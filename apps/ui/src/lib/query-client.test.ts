@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createQueryClient } from './query-client';
+
+const { forgetActionCursorsOnInvalidate } = vi.hoisted(() => ({ forgetActionCursorsOnInvalidate: vi.fn() }));
+vi.mock('./action-pages', () => ({ forgetActionCursorsOnInvalidate }));
 
 describe('createQueryClient', () => {
   it('disables focus-refetch and retries twice', () => {
@@ -46,5 +49,10 @@ describe('createQueryClient', () => {
 
   it('returns a fresh instance each call', () => {
     expect(createQueryClient()).not.toBe(createQueryClient());
+  });
+
+  it('forgets the remembered My Actions cursors whenever an actions query is invalidated', () => {
+    const client = createQueryClient();
+    expect(forgetActionCursorsOnInvalidate).toHaveBeenCalledWith(client);
   });
 });
