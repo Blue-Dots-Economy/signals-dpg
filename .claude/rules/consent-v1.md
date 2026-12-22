@@ -10,10 +10,10 @@ paths:
 
 # Consent (v1)
 
-Consent is an **append-only ledger** (`consent_record` table). Latest event per `(subject, type)` wins by `seq`, never by timestamp. Content is never stored in the row — only `(category, version)`; the text is resolved from `consent.json`. Levels:
+Consent is an **append-only ledger** (`consent_record` table). **Insert-only (#1061):** a trigger refuses UPDATE, DELETE and TRUNCATE, so every write goes through `recordConsent` (`services/consent/ledger.ts`), which also fills the actor columns (`actor_account_id` / `actor_client_id`, `on_behalf_org_id`, `channel`). A withdrawal is a new row with `decision = 'withdrawn'`; "held" means the latest row for the key is `given` (`latestConsent` / `isConsentHeld`). The public routes are `POST`/`GET /api/v1/consent-records` and `POST /api/v1/guardian-sign-offs`. Latest event per `(subject, type)` wins by `seq`, never by timestamp. Content is never stored in the row — only `(category, version)`; the text is resolved from `consent.json`. Levels:
 
 - **user** — `terms` / `privacy` (keyed on `user_id`), via `/api/v1/consent`.
-- **item** — `profile_creation` (keyed on `item_id`; idempotent via a partial unique index) and `action` rows (keyed on `item_id` + `action_id`, with `action_type` / `action_stage`).
+- **item** — `profile_creation` (keyed on `item_id`) and `action` rows (keyed on `item_id` + `action_id`, with `action_type` / `action_stage`).
 
 Two invariants worth internalising:
 
