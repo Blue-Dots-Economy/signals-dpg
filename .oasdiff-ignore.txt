@@ -9,3 +9,6 @@ POST /api/v1/consent/u18/signup/guardian/verify API path removed without depreca
 GET /api/v1/consent/u18/status removed the required property `guardianContactType` from the response with the `200` status
 GET /api/v1/consent/u18/status removed the required property `guardianVerified` from the response with the `200` status
 GET /api/v1/item/fetch added the required property `items/items/subject_is_minor` to the response with the `200` status
+# Additive only: both fields appear only when the caller sends include_actions=true.
+GET /api/v1/admin/participant added the optional property `items/items/actions` to the response with the `200` status
+GET /api/v1/admin/participant added the optional property `items/items/actions_truncated` to the response with the `200` status
