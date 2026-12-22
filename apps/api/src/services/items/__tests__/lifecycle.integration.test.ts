@@ -1351,6 +1351,20 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     await makeLive(svc_user_id, target_item_id, to.network);
     await makeLive(srcBody.user_id, src_item_id, from.network);
 
+    // The chosen pair may declare required requirement fields (blue_dot
+    // provider→seeker is an interview invitation), so send a minimal valid set.
+    const { getActionInteraction } = await import('@dpg/schemas');
+    const { getNetworkConfigById } = await import('@/network_configs');
+    const { requirement_schema } = getActionInteraction(await getNetworkConfigById(to.network), {
+      actionType: 'connect',
+      fromNetwork: from.network,
+      fromDomain: from.domain,
+      fromItemType: from.item_type,
+      toNetwork: to.network,
+      toDomain: to.domain,
+      toItemType: to.item_type,
+    });
+
     // Create the action while both items are live.
     const performRes = await peerPerform({
       action_type: 'connect',
@@ -1369,7 +1383,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
         item_instance_url: `http://localhost:${listen_port}`,
       },
       source_item_owner: srcBody.user_id,
-      requirements_snapshot: {},
+      requirements_snapshot: generateMinimalItemState(requirement_schema),
       // Initiate-consent is now enforced on the write endpoint for any
       // reveals_pii action (matching the /action/perform proxy), so send it
       // when the interaction reveals PII.
