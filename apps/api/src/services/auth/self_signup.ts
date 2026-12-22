@@ -239,7 +239,7 @@ async function prepareSignup(
     return {
       ok: false,
       code: 'USE_MINOR_SIGNUP',
-      message: 'Under 18? Sign up with a parent or guardian instead.',
+      message: 'Aged 18 or under? Sign up with a parent or guardian instead.',
     };
   }
 

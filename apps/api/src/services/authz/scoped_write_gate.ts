@@ -33,6 +33,8 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest('hex
  * JSON with object keys sorted at every level, so one logical body has one
  * digest. A value a schema transformed into a Date, Map, Set or other object
  * with `toJSON` is written by its contents: as an empty object, two different requests would share a code.
+ * Limits, unreachable from today's JSON bodies: a Map hashes like a plain
+ * `{ map: [...] }` object at the same position, and a BigInt throws.
  */
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(',')}]`;

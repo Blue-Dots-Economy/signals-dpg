@@ -354,6 +354,8 @@ describe('domain and age validation', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('USE_MINOR_SIGNUP');
+    // isMinor counts 18 as a minor, so the copy must not say "under 18".
+    expect(result.message).toContain('18 or under');
     expect(createUserPreservingId).not.toHaveBeenCalled();
     expect(findByEmail).not.toHaveBeenCalled();
     expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age"'))).toBe(false);
