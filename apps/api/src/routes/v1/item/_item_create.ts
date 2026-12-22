@@ -1,34 +1,24 @@
-import { type FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import z, {
   CreateItemBodySchema,
 } from '@dpg/schemas';
-import { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError, ensureItemPartition } from '@dpg/database';
 import { consent_record } from '@api/db/postgres/schema';
 import { resolveConsentVersion } from '@/services/consent_version';
-import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
-import {
-  isServedDomainBinding,
-  replyForUnservedDomain,
-} from '@/utils/served_domain_guard';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import {
   assertSuppliedLocationsInCountry,
   createItemInternal,
-  liveLimitMessage,
   ItemServiceError,
   resolveGoLiveGates,
   type DbOrTx,
 } from '@/services/item_service';
 import { isIdempotencyConflict, saveResponse, type IdempotencyScope } from '@/services/idempotency';
-import { withIdempotencyKey } from '@/services/idempotency_route';
-import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { requestActor } from '@/utils/audit_actor';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
-import { isAccountId } from '@/utils/account_id';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getAccountAge } from '@/services/account_age';
 import { isMinorBirthYear } from '@/services/minor_profile';
@@ -79,10 +69,6 @@ function notifyCreated(
       )
       .catch((err) => request.log.warn({ err }, 'item-lifecycle notify (create) failed'));
   }
-}
-
-function createdBody(c: { itemType: string; itemId: string; blockedByLiveLimit: boolean }) {
-  return { item_type: c.itemType, item_id: c.itemId, ...liveLimitMessage(c) };
 }
 
 /** Maps a create-item failure to its HTTP status + error body, logging where appropriate. */
