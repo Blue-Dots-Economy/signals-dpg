@@ -85,6 +85,10 @@ vi.mock('@/services/auth/signup_extras', () => ({
 
 const hasPendingMinorLink = vi.fn(async (_sub: string) => false);
 vi.mock('@/services/auth/minor_link', () => ({ hasPendingMinorLink: (sub: string) => hasPendingMinorLink(sub) }));
+const readMinorSignupMark = vi.fn(async (_sub: string): Promise<string> => 'unmarked');
+vi.mock('@/services/auth/participant_identity', () => ({
+  readMinorSignupMark: (sub: string) => readMinorSignupMark(sub),
+}));
 
 const { provisionUserFromClaims, checkSharedAccount } = await import('../provisioning.js');
 const { organization: organizationTable, member: memberTable } = await import(
@@ -297,6 +301,29 @@ describe('a pending minor sign-up', () => {
 
     expect(result).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_PENDING' });
     expect(hasPendingMinorLink).toHaveBeenCalledWith(SUB);
+    expect(store.createAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("a minor sign-up's realm user", () => {
+  it('is refused as an expired sign-up when no link binds it, and gets no account', async () => {
+    mockAuthConfig.allow_self_signup = true;
+    readMinorSignupMark.mockResolvedValueOnce('marked');
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_EXPIRED' });
+    expect(readMinorSignupMark).toHaveBeenCalledWith(SUB);
+    expect(store.createAccount).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the mark cannot be read', async () => {
+    mockAuthConfig.allow_self_signup = true;
+    readMinorSignupMark.mockRejectedValueOnce(new Error('keycloak down'));
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result).toMatchObject({ ok: false, code: 'PROVISIONING_FAILED' });
     expect(store.createAccount).not.toHaveBeenCalled();
   });
 });

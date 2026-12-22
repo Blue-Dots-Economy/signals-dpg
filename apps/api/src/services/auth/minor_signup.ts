@@ -25,6 +25,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { uuidv7 } from '@api/db/postgres/uuidv7';
 import { redis } from '@api/db/secondary/redis';
 import { minorLinkKey } from '@/services/auth/minor_link';
+import { peekSignupExtras } from '@/services/auth/signup_extras';
 import { apiConfig } from '@/config';
 import {
   createAccount,
@@ -41,7 +42,13 @@ import {
   type AccountRow,
 } from '@/services/accounts/account_store';
 import { minorSessionsGate } from '@/services/auth/minor_sessions';
-import { createParticipantKeycloakIdentity, findRealmUserIds } from '@/services/auth/participant_identity';
+import {
+  createParticipantKeycloakIdentity,
+  deleteRealmUser,
+  findRealmUserIds,
+  MINOR_SIGNUP_ATTRIBUTE,
+  readMinorSignupMark,
+} from '@/services/auth/participant_identity';
 import {
   loginChannelRefusal,
   normalizeEmail,
@@ -276,10 +283,20 @@ async function screenGuardian(
   account: AccountRow | null,
   adultConfirmed: boolean,
   pendingChildContactId: string | null,
+  guardianContact: MinorContact | null,
 ): Promise<GuardianScreen> {
   if (account?.banned) return refuse('USER_BANNED', MESSAGES.USER_BANNED);
   if (account && account.age !== null && isMinor(account.age)) {
     return refuse('GUARDIAN_MUST_BE_ADULT', MESSAGES.MUST_BE_ADULT);
+  }
+  // An age the guardian gave at self-signup, parked until their first login,
+  // is their own: a minor's age there is never overridden by a declaration.
+  if (guardianContact && (account === null || account.age === null)) {
+    const fields = contactFields(guardianContact);
+    const stashed = await peekSignupExtras({ email: fields.email, phoneNumber: fields.phone });
+    if (typeof stashed?.age === 'number' && isMinor(stashed.age)) {
+      return refuse('GUARDIAN_MUST_BE_ADULT', MESSAGES.MUST_BE_ADULT);
+    }
   }
   const eligible = isEligibleGuardian(await readGuardianFacts(account, exec));
   if (!eligible && !adultConfirmed) {
@@ -326,6 +343,54 @@ async function ensureRealmUser(
     log,
   });
   return created.ok ? id : null;
+}
+
+/**
+ * The child's realm user, carrying the minor sign-up mark so provisioning never
+ * makes it an ordinary account. A realm user this sign-up (or an earlier one)
+ * made is reused; any other realm user on the contact is someone's existing
+ * sign-in and is left alone.
+ */
+async function ensureChildRealmUser(
+  value: MinorContact,
+  log: FastifyBaseLogger,
+): Promise<{ ok: true; id: string } | MinorSignupRefusal> {
+  const fields = contactFields(value);
+  try {
+    const existing = await findRealmUserIds({ email: fields.email, phoneNumber: fields.phone });
+    if (existing === null) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
+    if (existing.length > 1) {
+      log.error({ count: existing.length }, 'minor sign-up: the contact is split across realm users');
+      return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
+    }
+    const [only] = existing;
+    if (only !== undefined) {
+      return (await readMinorSignupMark(only)) === 'marked'
+        ? { ok: true, id: only }
+        : refuse('CONTACT_HAS_ACCOUNT', MESSAGES.CONTACT_HAS_ACCOUNT);
+    }
+    const id = uuidv7();
+    // No name in the realm: the child's name lives encrypted on the identity row.
+    const created = await createParticipantKeycloakIdentity({
+      userId: id,
+      name: '',
+      email: fields.email,
+      phoneNumber: fields.phone,
+      attributes: { [MINOR_SIGNUP_ATTRIBUTE]: ['true'] },
+      log,
+    });
+    if (!created.ok) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
+    // A realm whose user profile drops the attribute accepts the write silently.
+    if ((await readMinorSignupMark(id)) !== 'marked') {
+      log.error('minor sign-up: the realm did not keep the minor sign-up mark; removing the new realm user');
+      await deleteRealmUser(id);
+      return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
+    }
+    return { ok: true, id };
+  } catch (err) {
+    log.error({ err }, "minor sign-up: could not prepare the child's realm user");
+    return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
+  }
 }
 
 export interface ConfirmGuardianInput {
@@ -422,14 +487,15 @@ async function confirmOwnContactGuardian(
     findAccountByContact(record.guardian),
     findContactIdByValue(record.minor),
   ]);
-  const screen = await screenGuardian(db, account, input.adult_confirmed === true, childContactId);
+  const screen = await screenGuardian(db, account, input.adult_confirmed === true, childContactId, record.guardian);
   if (!screen.ok) return screen;
 
   const guardianId = await settleGuardianAccount(account, record, screen.recordDeclaration, log);
   if (!guardianId) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
 
-  const childSub = await ensureRealmUser(record.minor, uuidv7, log);
-  if (!childSub) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
+  const child = await ensureChildRealmUser(record.minor, log);
+  if (!child.ok) return child;
+  const childSub = child.id;
   // The child's realm user must never be an account's: its `sub` is not one.
   if (await findAccountBySubject(childSub)) return refuse('CONTACT_HAS_ACCOUNT', MESSAGES.CONTACT_HAS_ACCOUNT);
 
@@ -560,7 +626,14 @@ async function createChildRow(tx: Tx, sub: string, link: PendingMinorLink, log: 
     : await findOrCreateContact(tx, link.contact, `account:${guardian.account.id}`);
   if (!subjectContactId) throw new Refused(refuse('SIGNUP_FAILED', MESSAGES.FAILED));
 
-  const screen = await screenGuardian(tx, guardian.account, link.adult_confirmed, subjectContactId);
+  // Own contact: the guardian's stash was checked at the guardian step, before the account existed.
+  const screen = await screenGuardian(
+    tx,
+    guardian.account,
+    link.adult_confirmed,
+    subjectContactId,
+    link.shared ? link.contact : null,
+  );
   if (!screen.ok) throw new Refused(screen);
   if (screen.recordDeclaration) {
     // Only a shared contact gets here: the own-contact step recorded it already.

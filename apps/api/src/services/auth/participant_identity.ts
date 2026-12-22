@@ -45,6 +45,8 @@ export interface ParticipantIdentityInput {
   email: string | null;
   /** E.164, already normalised by the route. Drives the phone OTP channel. */
   phoneNumber: string | null;
+  /** Extra realm-user attributes, written with the user. */
+  attributes?: Record<string, string[]>;
   log: FastifyBaseLogger;
 }
 
@@ -67,6 +69,46 @@ function getAdminClient(): KeycloakAdminClient | null {
     clientSecret: keycloakConfig.api_client_secret,
   });
   return adminClient;
+}
+
+/**
+ * The realm-user attribute set on a child's realm user made by the minor sign-up.
+ * Provisioning never turns a marked user into an ordinary account: it survives
+ * the sign-up's Redis keys expiring.
+ */
+export const MINOR_SIGNUP_ATTRIBUTE = 'signals_minor_signup';
+
+export type MinorSignupMark = 'marked' | 'unmarked' | 'absent' | 'unconfigured';
+
+/** Whether a realm user carries the minor sign-up mark. Throws when Keycloak cannot be read. */
+export async function readMinorSignupMark(id: string): Promise<MinorSignupMark> {
+  const client = getAdminClient();
+  if (!client) return 'unconfigured';
+  const user = await client.getUserById(id);
+  if (!user) return 'absent';
+  return user.attributes?.[MINOR_SIGNUP_ATTRIBUTE]?.includes('true') ? 'marked' : 'unmarked';
+}
+
+/**
+ * Sets or clears the mark. Setting reads the user back, since a realm whose
+ * user profile does not keep the attribute accepts the write and drops it.
+ * Throws when the admin client is missing or the mark did not stick.
+ */
+export async function setMinorSignupMark(id: string, on: boolean): Promise<void> {
+  const client = getAdminClient();
+  if (!client) throw new Error('Keycloak admin client is not configured');
+  await client.setUserAttribute(id, MINOR_SIGNUP_ATTRIBUTE, on ? ['true'] : []);
+  if (!on) return;
+  if ((await readMinorSignupMark(id)) !== 'marked') {
+    throw new Error(`the realm did not keep the ${MINOR_SIGNUP_ATTRIBUTE} attribute`);
+  }
+}
+
+/** Deletes a realm user; a missing one is not an error. Throws when the admin client is missing. */
+export async function deleteRealmUser(id: string): Promise<void> {
+  const client = getAdminClient();
+  if (!client) throw new Error('Keycloak admin client is not configured');
+  await client.deleteUser(id);
 }
 
 /**
@@ -138,7 +180,10 @@ export async function createParticipantKeycloakIdentity(
 
   const start = Date.now();
   try {
-    const outcome = await client.createUserPreservingId(mapped.user);
+    const user = input.attributes
+      ? { ...mapped.user, attributes: { ...mapped.user.attributes, ...input.attributes } }
+      : mapped.user;
+    const outcome = await client.createUserPreservingId(user);
 
     switch (outcome.kind) {
       case 'created':

@@ -23,6 +23,7 @@ import { member as memberTable, organization as organizationTable } from '@api/d
 import { normalizeE164Phone } from '@dpg/schemas';
 import { authConfig } from '@/config';
 import { hasPendingMinorLink } from '@/services/auth/minor_link';
+import { readMinorSignupMark } from '@/services/auth/participant_identity';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
@@ -65,6 +66,8 @@ export type ProvisioningErrorCode =
   | 'NO_IDENTIFIER'
   /** A minor sign-up is waiting on this login; it finishes only in the browser that started it. */
   | 'MINOR_SIGNUP_PENDING'
+  /** A minor sign-up's realm user whose sign-up was not finished in time. */
+  | 'MINOR_SIGNUP_EXPIRED'
   /** Unexpected database failure. */
   | 'PROVISIONING_FAILED';
 
@@ -415,9 +418,6 @@ async function createFromToken(
   identity: TokenIdentity,
   log: FastifyBaseLogger
 ): Promise<ProvisioningResult> {
-  // A gated instance creates participants through the admin path, which
-  // writes the account itself; reaching here with no account means this
-  // subject was not onboarded by signals.
   // A minor sign-up's realm user (or a shared contact's new guardian) must
   // not become an ordinary account on a login the sign-up did not finish.
   if (await hasPendingMinorLink(identity.sub)) {
@@ -428,6 +428,9 @@ async function createFromToken(
       message: 'Finish the sign-up in the browser where it was started.',
     };
   }
+  // A gated instance creates participants through the admin path, which
+  // writes the account itself; reaching here with no account means this
+  // subject was not onboarded by signals.
   if (!authConfig.allow_self_signup) {
     log.warn(
       { sub: identity.sub },
@@ -439,6 +442,22 @@ async function createFromToken(
       message:
         'Self sign-up is disabled on this instance. Please contact your administrator to get onboarded.',
     };
+  }
+
+  // A child's realm user from a minor sign-up whose link has gone: never an
+  // ordinary account. The mark lives on the realm user, so it outlasts Redis.
+  try {
+    if ((await readMinorSignupMark(identity.sub)) === 'marked') {
+      log.warn({ sub: identity.sub }, 'provisioning: refused a minor sign-up realm user with no pending link');
+      return {
+        ok: false,
+        code: 'MINOR_SIGNUP_EXPIRED',
+        message: 'This sign-up has expired. Please start again.',
+      };
+    }
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: could not read the minor sign-up mark');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not verify the local user record' };
   }
 
   // An account holding these identifiers under a different id means the

@@ -116,6 +116,12 @@ const PROVISIONING_FAILURES: Record<ProvisioningErrorCode, AuthFailure> = {
     error: 'Forbidden',
     message: 'A parent or guardian signs in for anyone aged 18 and under',
   },
+  MINOR_SIGNUP_EXPIRED: {
+    status: 409,
+    code: 'MINOR_SIGNUP_EXPIRED',
+    error: 'Conflict',
+    message: 'This sign-up has expired. Please start again',
+  },
   MINOR_SIGNUP_PENDING: {
     status: 409,
     code: 'MINOR_SIGNUP_PENDING',

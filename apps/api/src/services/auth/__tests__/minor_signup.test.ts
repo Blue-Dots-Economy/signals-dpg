@@ -53,6 +53,9 @@ vi.mock('@/services/auth/self_signup', () => ({
 const realm = vi.hoisted(() => ({
   findRealmUserIds: vi.fn(),
   createParticipantKeycloakIdentity: vi.fn(),
+  readMinorSignupMark: vi.fn(),
+  deleteRealmUser: vi.fn(),
+  MINOR_SIGNUP_ATTRIBUTE: 'signals_minor_signup',
 }));
 vi.mock('@/services/auth/participant_identity', () => realm);
 
@@ -95,6 +98,9 @@ vi.mock('@/services/minor_profile', async () => {
 });
 
 const { GuardianOtpError } = await import('@/services/guardian_otp');
+const extras = vi.hoisted(() => ({ peekSignupExtras: vi.fn(async (..._a: unknown[]): Promise<unknown> => null) }));
+vi.mock('@/services/auth/signup_extras', () => extras);
+
 const { startMinorSignup, confirmGuardian, completeMinorSignup } = await import('../minor_signup.js');
 
 const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
@@ -141,6 +147,8 @@ beforeEach(() => {
   accounts.findOrCreateContact.mockResolvedValue('c-child');
   realm.findRealmUserIds.mockResolvedValue([]);
   realm.createParticipantKeycloakIdentity.mockResolvedValue({ ok: true, created: true });
+  realm.readMinorSignupMark.mockResolvedValue('marked');
+  realm.deleteRealmUser.mockResolvedValue(undefined);
   otp.issueGuardianOtp.mockResolvedValue({ sentTo: '+91******02' });
   otp.verifyGuardianOtp.mockResolvedValue(true);
   otp.assertVerifyAttemptAllowed.mockResolvedValue(undefined);
@@ -354,6 +362,51 @@ describe('confirmGuardian (own contact)', () => {
     });
   });
 
+  it("creates the child's realm user with the minor sign-up mark", async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({ ok: true });
+
+    expect(realm.createParticipantKeycloakIdentity).toHaveBeenCalledWith(
+      expect.objectContaining({ phoneNumber: CHILD_PHONE, attributes: { signals_minor_signup: ['true'] } }),
+    );
+    const [childCall] = realm.createParticipantKeycloakIdentity.mock.calls;
+    expect(pendingLinks()).toEqual([`minorlink:${childCall?.[0].userId}`]);
+  });
+
+  it('a realm that drops the mark fails the sign-up and removes the new realm user', async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    realm.readMinorSignupMark.mockResolvedValue('unmarked');
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({ ok: false, code: 'SIGNUP_FAILED' });
+
+    const [childCall] = realm.createParticipantKeycloakIdentity.mock.calls;
+    expect(realm.deleteRealmUser).toHaveBeenCalledWith(childCall?.[0].userId);
+    expect(pendingLinks()).toEqual([]);
+  });
+
+  it("an existing unmarked realm user on the child's contact is not taken over", async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    realm.findRealmUserIds.mockResolvedValue(['kc-someone']);
+    realm.readMinorSignupMark.mockResolvedValue('unmarked');
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({
+      ok: false,
+      code: 'CONTACT_HAS_ACCOUNT',
+    });
+    expect(pendingLinks()).toEqual([]);
+    expect(realm.createParticipantKeycloakIdentity).not.toHaveBeenCalled();
+  });
+
+  it('restarting reuses the marked realm user of an earlier sign-up', async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    realm.findRealmUserIds.mockResolvedValue(['kc-child']);
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({ ok: true });
+    expect(realm.createParticipantKeycloakIdentity).not.toHaveBeenCalled();
+    expect(pendingLinks()).toEqual(['minorlink:kc-child']);
+  });
+
   it('refuses a child realm user that is an account', async () => {
     byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
     realm.findRealmUserIds.mockResolvedValue(['kc-child']);
@@ -400,6 +453,25 @@ describe('confirmGuardian (own contact)', () => {
       code: 'CHILD_ALREADY_LINKED',
     });
     expect(pendingLinks()).toEqual([]);
+  });
+
+  it('a minor age the guardian stashed at self-signup refuses, even with the adult confirmation', async () => {
+    extras.peekSignupExtras.mockResolvedValueOnce({ age: 16 });
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
+      ok: false,
+      code: 'GUARDIAN_MUST_BE_ADULT',
+    });
+    expect(extras.peekSignupExtras).toHaveBeenCalledWith({ email: null, phoneNumber: GUARDIAN_PHONE });
+    expect(accounts.createAccount).not.toHaveBeenCalled();
+    expect(eligibility.recordAdultDeclaration).not.toHaveBeenCalled();
+    expect(pendingLinks()).toEqual([]);
+  });
+
+  it('an adult age stashed at self-signup does not refuse', async () => {
+    extras.peekSignupExtras.mockResolvedValueOnce({ age: 30 });
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
   });
 
   it('an unknown sign-up is MINOR_SIGNUP_NOT_FOUND', async () => {
@@ -507,6 +579,18 @@ describe('completeMinorSignup (shared contact)', () => {
     });
     expect(accounts.createAccount).not.toHaveBeenCalled();
     expect(accounts.insertChildIdentity).not.toHaveBeenCalled();
+  });
+
+  it('shared contact: a minor age stashed at self-signup refuses at the callback, creating nothing', async () => {
+    const { signupId, sub } = await sharedLink(null, true);
+    extras.peekSignupExtras.mockResolvedValueOnce({ age: 15 });
+
+    expect(await completeMinorSignup({ sub, signupId, log })).toMatchObject({
+      kind: 'refused',
+      refusal: { code: 'GUARDIAN_MUST_BE_ADULT' },
+    });
+    expect(accounts.insertChildIdentity).not.toHaveBeenCalled();
+    expect(eligibility.recordAdultDeclaration).not.toHaveBeenCalled();
   });
 
   it('a known-minor guardian is refused at the callback', async () => {

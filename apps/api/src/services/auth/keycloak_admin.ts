@@ -12,6 +12,7 @@ import {
   TokenSourceError,
   type TokenSource,
 } from '@dpg/notification';
+import z from '@dpg/schemas';
 import type { KeycloakUserRepresentation } from './user_to_keycloak';
 
 export interface KeycloakAdminConfig {
@@ -367,6 +368,26 @@ export class KeycloakAdminClient {
     return declared || unmanagedEnabled;
   }
 
+  /**
+   * Sets one user attribute, or removes it when `values` is empty. Keycloak's
+   * PUT replaces the whole attribute map and can clear omitted profile fields,
+   * so the full representation is read and written back.
+   */
+  async setUserAttribute(id: string, name: string, values: string[]): Promise<void> {
+    const path = `/users/${encodeURIComponent(id)}`;
+    const read = await this.request(path, { method: 'GET' });
+    if (!read.ok) {
+      throw new KeycloakAdminError(`Failed to read Keycloak user ${id}`, read.status, await safeText(read));
+    }
+    const user = UserRepresentationSchema.parse(await read.json());
+    const { [name]: _previous, ...others } = user.attributes ?? {};
+    const attributes = values.length > 0 ? { ...others, [name]: values } : others;
+    const write = await this.request(path, { method: 'PUT', body: JSON.stringify({ ...user, attributes }) });
+    if (!write.ok) {
+      throw new KeycloakAdminError(`Failed to update Keycloak user ${id}`, write.status, await safeText(write));
+    }
+  }
+
   async deleteUser(id: string): Promise<void> {
     const res = await this.request(`/users/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -380,6 +401,10 @@ export class KeycloakAdminClient {
     }
   }
 }
+
+const UserRepresentationSchema = z
+  .object({ attributes: z.record(z.string(), z.array(z.string())).optional() })
+  .loose();
 
 async function safeText(res: Response): Promise<string> {
   try {
