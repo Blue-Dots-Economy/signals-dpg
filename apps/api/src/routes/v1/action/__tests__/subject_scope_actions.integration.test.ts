@@ -373,6 +373,40 @@ describeIf('standard action routes in a child session (integration, minor sessio
       expect(await statusOf(actionG)).not.toBe('cancelled');
     });
 
+    it("a code for one of the child's actions is refused on another, and still works on its own", async () => {
+      const [jobX, jobY] = await Promise.all([1, 2].map(() => liveItem(PROVIDER, employerId)));
+      const x = await approved('POST', '/api/v1/actions', headersA, createBody(profileA, jobX ?? ''));
+      const y = await approved('POST', '/api/v1/actions', headersA, createBody(profileA, jobY ?? ''));
+      expect([x.statusCode, y.statusCode]).toEqual([201, 201]);
+      const actionX: string = x.json().action_id;
+      const actionY: string = y.json().action_id;
+      const cancel = { action_status: 'cancelled' };
+
+      const sent = await redis.keys('guardian_otp:crl:*');
+      if (sent.length > 0) await redis.del(...sent);
+      const asked = await inject('POST', `/api/v1/actions/${actionX}/status`, headersA, cancel);
+      expect(asked.statusCode, asked.body).toBe(428);
+
+      const replay = await inject(
+        'POST',
+        `/api/v1/actions/${actionY}/status`,
+        { ...headersA, 'x-guardian-otp': TEST_OTP },
+        cancel,
+      );
+      expect(replay.statusCode, replay.body).toBe(403);
+      expect(replay.json().error).toBe('GUARDIAN_OTP_INVALID');
+      expect(await statusOf(actionY)).not.toBe('cancelled');
+
+      const own = await inject(
+        'POST',
+        `/api/v1/actions/${actionX}/status`,
+        { ...headersA, 'x-guardian-otp': TEST_OTP },
+        cancel,
+      );
+      expect(own.statusCode, own.body).toBe(200);
+      expect(await statusOf(actionX)).toBe('cancelled');
+    });
+
     it('a child cancels its own application once the guardian approves', async () => {
       const res = await approved('POST', `/api/v1/actions/${actionA}/status`, headersA, { action_status: 'cancelled' });
       expect(res.statusCode, res.body).toBe(200);
