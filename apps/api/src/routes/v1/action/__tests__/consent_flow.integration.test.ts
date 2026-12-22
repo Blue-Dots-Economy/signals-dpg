@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -31,12 +31,31 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { deleteAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { isolateSchemaCache } from '../../__tests__/isolated_schema_cache';
 
 // No Keycloak here: the participant's realm identity is reported as created.
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
   resetParticipantIdentityState: vi.fn(),
 }));
+
+// Bob signs in as himself on /actions: an `x-api-key` there is a service
+// caller, so his status changes carry `x-test-user` instead. Everything else
+// goes through the real middleware.
+vi.mock('@api/plugins/auth/auth_middleware', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@api/plugins/auth/auth_middleware')>();
+  const withTestUser =
+    (next: typeof real.auth_middleware) => async (request: FastifyRequest, reply: FastifyReply) => {
+      const id = request.headers['x-test-user'];
+      if (typeof id !== 'string') return next(request, reply);
+      Object.assign(request, { user: { id, email: `${id}@example.test`, name: 'T', role: 'user' } });
+    };
+  return {
+    ...real,
+    auth_middleware: withTestUser(real.auth_middleware),
+    auth_middleware_if_enabled: withTestUser(real.auth_middleware_if_enabled),
+  };
+});
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -45,6 +64,10 @@ const skip_reason = !pg_url
   : '';
 
 const describeIf = can_run ? describe : describe.skip;
+
+// Its own schema cache: a consent config left in the shared one by another
+// run may lack the versions this suite records.
+const schemaCache = isolateSchemaCache('consent-flow');
 
 // Consent version as declared in purple_dot network.json
 const CONSENT_VERSION = 1;
@@ -91,6 +114,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
   let bob_item_id: string;
 
   beforeAll(async () => {
+    await schemaCache.warm();
     // Lazy-imported so CI without a live DB doesn't blow up on import.
     const drizzle_mod = await import('@api/db/postgres/drizzle_config');
     const auth_mod = await import('../../../../../db/postgres/schema/auth.js');
@@ -180,8 +204,14 @@ describeIf(`consent flow integration (purple_dot/connect)${
         phone_number:
           '+919930' + Math.floor(100000 + Math.random() * 900000).toString(),
         name: 'Alice Consent Seeker',
-        terms_accepted: true,
-        privacy_accepted: true,
+        // An adult with every consent goes live at once; the action routes
+        // refuse a draft profile with PROFILE_NOT_LIVE.
+        age: 30,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
         channel: 'voice',
         source_id: `consent_flow_alice_${Date.now()}`,
         network: 'purple_dot',
@@ -209,6 +239,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
     const aliceBody = aliceRes.json();
     alice_user_id = aliceBody.user_id;
     alice_item_id = aliceBody.items[0].item_id;
+    expect(aliceBody.items[0].lifecycle_status).toBe('live');
     seeded_participant_ids.push(alice_user_id);
 
     // Onboard bob as a purple_dot provider.
@@ -224,8 +255,14 @@ describeIf(`consent flow integration (purple_dot/connect)${
         phone_number:
           '+919931' + Math.floor(100000 + Math.random() * 900000).toString(),
         name: 'Bob Consent Provider',
-        terms_accepted: true,
-        privacy_accepted: true,
+        // An adult with every consent goes live at once; the action routes
+        // refuse a draft profile with PROFILE_NOT_LIVE.
+        age: 30,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
         channel: 'voice',
         source_id: `consent_flow_bob_${Date.now()}`,
         network: 'purple_dot',
@@ -332,6 +369,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       console.error('integration test cleanup failed:', err);
     }
     if (app) await app.close();
+    schemaCache.cleanup();
   });
 
   it('returns 422 CONSENT_REQUIRED on /action/perform when reveals_pii_on_status is declared and body omits consent', async () => {
@@ -519,7 +557,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       method: 'POST',
       url: `/api/v1/actions/${action_id}/status`,
       headers: {
-        'x-api-key': bob_raw_key,
+        'x-test-user': bob_user_id,
         'content-type': 'application/json',
       },
       payload: {
@@ -528,7 +566,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       },
     });
 
-    expect(rejectRes.statusCode).toBe(422);
+    expect(rejectRes.statusCode, rejectRes.body).toBe(422);
     expect(rejectRes.json()).toMatchObject({ code: 'consent_required' });
 
     // Step 2: Bob accepts WITH consent — must succeed.
@@ -536,7 +574,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       method: 'POST',
       url: `/api/v1/actions/${action_id}/status`,
       headers: {
-        'x-api-key': bob_raw_key,
+        'x-test-user': bob_user_id,
         'content-type': 'application/json',
       },
       payload: {
