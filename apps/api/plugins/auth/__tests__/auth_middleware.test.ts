@@ -91,13 +91,17 @@ vi.mock('../resolve_browser_session', () => ({
   clearSessionCookie: vi.fn(),
 }));
 
-// Allows by default so the earlier forwarded cases reach the route as before.
-vi.mock('@api/src/services/authz/opa_decision', () => ({
-  checkCapability: vi.fn(async () => ({ kind: 'decision', allow: true, reasons: [], mode: 'enforce' })),
+// The OPA call itself; the decision handling in `opa_decision.ts` runs for
+// real. Allows by default so the earlier forwarded cases reach the route as before.
+vi.mock('@api/src/services/authz/opa_client', () => ({
+  queryOpa: vi.fn(async () => ({
+    kind: 'ok',
+    body: { result: { allow: true, reasons: [], mode: 'enforce' } },
+  })),
 }));
 
 import { resolveKeycloakSession } from '../resolve_session';
-import { checkCapability } from '@api/src/services/authz/opa_decision';
+import { queryOpa } from '@api/src/services/authz/opa_client';
 import {
   auth_middleware,
   auth_middleware_if_enabled,
@@ -602,14 +606,16 @@ describe('forwarded coordinator token — OPA permission check', () => {
   it('sends the roles and the route capability', async () => {
     const { request } = forwardedOn('profiles.view');
     await run(auth_middleware, request);
-    expect(checkCapability).toHaveBeenCalledWith(
-      { roles: ['coordinator'], capability: 'profiles.view' },
+    expect(queryOpa).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { input: { roles: ['coordinator'], capability: 'profiles.view' } },
+      }),
       expect.anything(),
     );
   });
 
   it('refuses with 503 when the decision is unavailable', async () => {
-    vi.mocked(checkCapability).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
+    vi.mocked(queryOpa).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
     const { request } = forwardedOn('profiles.view');
     const reply = await run(auth_middleware, request);
     expect(reply.statusCode).toBe(503);
@@ -617,11 +623,11 @@ describe('forwarded coordinator token — OPA permission check', () => {
   });
 
   it('refuses with 403 naming the capability on an enforced deny', async () => {
-    vi.mocked(checkCapability).mockResolvedValueOnce({
-      kind: 'decision',
-      allow: false,
-      reasons: ['role coordinator lacks profiles.export'],
-      mode: 'enforce',
+    vi.mocked(queryOpa).mockResolvedValueOnce({
+      kind: 'ok',
+      body: {
+        result: { allow: false, reasons: ['role coordinator lacks profiles.export'], mode: 'enforce' },
+      },
     });
     const { request } = forwardedOn('profiles.export');
     const reply = await run(auth_middleware, request);
@@ -632,11 +638,9 @@ describe('forwarded coordinator token — OPA permission check', () => {
   });
 
   it('logs and continues on a deny in log mode, with no personal data', async () => {
-    vi.mocked(checkCapability).mockResolvedValueOnce({
-      kind: 'decision',
-      allow: false,
-      reasons: ['no role grants profiles.export'],
-      mode: 'log',
+    vi.mocked(queryOpa).mockResolvedValueOnce({
+      kind: 'ok',
+      body: { result: { allow: false, reasons: ['no role grants profiles.export'], mode: 'log' } },
     });
     const { request, log } = forwardedOn('profiles.export');
     const reply = await run(auth_middleware, request);
@@ -668,6 +672,6 @@ describe('forwarded coordinator token — OPA permission check', () => {
     const request = { headers: {}, routeOptions: { config: { rbac: { capability: 'profiles.view' } } } };
     const reply = await run(auth_middleware, request as unknown as FakeRequest);
     expect(reply.sendCount).toBe(0);
-    expect(checkCapability).not.toHaveBeenCalled();
+    expect(queryOpa).not.toHaveBeenCalled();
   });
 });

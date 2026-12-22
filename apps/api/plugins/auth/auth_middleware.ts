@@ -5,7 +5,7 @@ import { resolveKeycloakSession, sendAuthFailure } from './resolve_session';
 import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
 import { routeRule, type Capability } from '../../src/plugins/route_access';
-import { checkCapability } from '../../src/services/authz/opa_decision';
+import { checkForwardedCapability } from '../../src/services/authz/opa_decision';
 
 /**
  * Populates `request.user` from whichever credential the caller presented,
@@ -84,7 +84,7 @@ export async function auth_middleware(
         message: 'A forwarded user token may only call routes that act for an org',
       });
     }
-    return checkForwardedCapability(request, reply, forwarded, capability);
+    return checkForwardedRoute(request, reply, forwarded, capability);
   }
   if ('failure' in keycloak) return sendAuthFailure(reply, keycloak.failure);
 
@@ -98,39 +98,22 @@ export async function auth_middleware(
 /**
  * Asks OPA whether the forwarded coordinator's roles hold the route's
  * capability (#1052). Fails closed when OPA cannot answer, in every mode.
- * Logs carry the subject and role count only, never contact details.
  */
-async function checkForwardedCapability(
+async function checkForwardedRoute(
   request: FastifyRequest,
   reply: FastifyReply,
   forwarded: NonNullable<FastifyRequest['forwarded_user']>,
   capability: Capability,
 ) {
-  const decision = await checkCapability({ roles: forwarded.roles, capability }, request.log);
-  if (decision.kind === 'unavailable') {
+  const outcome = await checkForwardedCapability(forwarded, capability, request.log);
+  if (outcome === 'unavailable') {
     return reply.status(503).send({
       code: 'PERMISSIONS_UNAVAILABLE',
       error: 'Service Unavailable',
       message: 'Permissions cannot be checked right now; try again shortly',
     });
   }
-  if (decision.allow) return;
-  if (decision.mode === 'log') {
-    request.log.warn(
-      {
-        capability,
-        roles_count: forwarded.roles.length,
-        reasons: decision.reasons,
-        forwarded_sub: forwarded.sub,
-      },
-      'capability_check_would_refuse',
-    );
-    return;
-  }
-  request.log.info(
-    { capability, roles_count: forwarded.roles.length, reasons: decision.reasons },
-    'capability_check_refused',
-  );
+  if (outcome === 'ok') return;
   return reply.status(403).send({
     code: 'CAPABILITY_NOT_HELD',
     error: 'Forbidden',

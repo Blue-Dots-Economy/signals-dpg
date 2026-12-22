@@ -1,6 +1,7 @@
 import z from '@dpg/schemas';
-import type { FastifyBaseLogger } from 'fastify';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { Capability } from '@/plugins/route_access';
+import { callerChannel } from './caller';
 import { queryOpa } from './opa_client';
 
 export type CapabilityDecision =
@@ -47,4 +48,57 @@ export async function checkCapability(
     return { kind: 'unavailable', reason: 'malformed result' };
   }
   return { kind: 'decision', ...parsed.data.result };
+}
+
+export type CapabilityOutcome = 'ok' | 'refused' | 'unavailable';
+
+type ForwardedUser = NonNullable<FastifyRequest['forwarded_user']>;
+
+/**
+ * Whether a forwarded coordinator's roles hold `capability` (#1052). A
+ * log-mode deny is logged and allowed; an enforced deny is `refused`; no
+ * usable answer is `unavailable`, which the caller refuses. Logs carry the
+ * subject and role count only, never contact details.
+ */
+export async function checkForwardedCapability(
+  forwarded: ForwardedUser,
+  capability: Capability,
+  log: FastifyBaseLogger,
+): Promise<CapabilityOutcome> {
+  const decision = await checkCapability({ roles: forwarded.roles, capability }, log);
+  if (decision.kind === 'unavailable') return 'unavailable';
+  if (decision.allow) return 'ok';
+  if (decision.mode === 'log') {
+    log.warn(
+      {
+        capability,
+        roles_count: forwarded.roles.length,
+        reasons: decision.reasons,
+        forwarded_sub: forwarded.sub,
+      },
+      'capability_check_would_refuse',
+    );
+    return 'ok';
+  }
+  log.info(
+    { capability, roles_count: forwarded.roles.length, reasons: decision.reasons },
+    'capability_check_refused',
+  );
+  return 'refused';
+}
+
+/**
+ * A second capability checked inside a handler, after the route's own. A
+ * forwarded coordinator is asked about through OPA, as on the route check; a
+ * service caller is not checked there either, so it passes; an owner holds
+ * no org capability and is refused.
+ */
+export async function requireCapability(
+  request: FastifyRequest,
+  capability: Capability,
+): Promise<CapabilityOutcome> {
+  const channel = callerChannel(request);
+  if (channel === 'service' || channel === 'narrowed') return 'ok';
+  if (channel !== 'forwarded' || !request.forwarded_user) return 'refused';
+  return checkForwardedCapability(request.forwarded_user, capability, request.log);
 }
