@@ -119,6 +119,13 @@ shares one realm with aggregator, keeping the two lists apart is what stops a
 token from the public `signals-ui` client being honoured as a service account,
 and stops an integrating DPG's token being provisioned as a human user.
 
+A client listed in both `KEYCLOAK_SERVICE_CLIENT_IDS` and
+`SERVICE_NARROWED_CLIENT_IDS` (empty by default) is a narrowed client, such as
+the QR form's token. It may call only the routes marked for narrowed callers,
+otherwise `403 SERVICE_ROUTE_NOT_ALLOWED`, acts only for an `aggregator` org,
+and is limited to `QR_RATE_LIMIT_PER_MINUTE` requests a minute per acting org
+(default 60).
+
 ### Failure codes on the bearer path
 
 | Status | `code` | Meaning |
@@ -951,8 +958,13 @@ This is safe to defer because:
 
 ## Acting on behalf of a user (two tiers)
 
-Two `acting_org.org_type` values may use `acting_as_user_id` on
-`POST /api/v1/action/perform`:
+`POST /api/v1/action/perform` is a deprecated alias kept for service callers
+(the voice bot); a browser session gets `403 SERVICE_CALLER_REQUIRED`. It
+answers with `Deprecation` and `Sunset` headers. New callers use
+`POST /api/v1/actions`, where an org acts for the owner of a profile in its
+custody and there is no `acting_as_user_id` (signals-dpg#1060).
+
+Two `acting_org.org_type` values may use `acting_as_user_id` on the alias:
 
 - **`aggregator`** — scoped to profiles that aggregator is the custodian of:
   the `source_item` must belong to `acting_as_user_id` and have
@@ -993,8 +1005,9 @@ effective actor — `403 SOURCE_ITEM_NOT_OWNED_BY_ACTOR` otherwise.
 
 | Caller shape | `acting_as_user_id` | Outcome |
 |---|---|---|
-| Session cookie or apikey-as-self | absent | Self-attribution. |
-| Session cookie or apikey-as-self | present | `400 CANNOT_OVERRIDE_SELF` |
+| Session cookie | either | `403 SERVICE_CALLER_REQUIRED` |
+| apikey-as-self | absent | Self-attribution. |
+| apikey-as-self | present | `400 CANNOT_OVERRIDE_SELF` |
 | `aggregator` apikey + acting_org | absent | `400 MISSING_ACTING_AS_USER_ID` |
 | `aggregator` apikey + acting_org | present, user not found | `404 USER_NOT_FOUND` |
 | `aggregator` apikey + acting_org | present, `source_item` is that user's profile and in this aggregator's custody | `201` |
@@ -1007,8 +1020,8 @@ effective actor — `403 SOURCE_ITEM_NOT_OWNED_BY_ACTOR` otherwise.
 ### Audit columns
 
 `item_actions.performed_by_org_id` + `performed_by_service_user_id` are
-populated at create-time only (by `/action/perform`). `/action/update-status`
-does not touch them. Inspect the columns to identify the on-behalf-of
+populated at create-time only (by `/action/perform` or `POST /actions`).
+Status changes do not touch them. Inspect the columns to identify the on-behalf-of
 caller:
 
 - `network_service` org_id → voice / ecosystem-manager-driven action.
@@ -1026,16 +1039,13 @@ to query on it.
 There are no indexes on these columns today — query via
 `WHERE performed_by_org_id = $1` sequentially when needed.
 
-### Migration from update-status acting-as
+### Status changes
 
-`/action/update-status` no longer accepts `acting_as_user_id`. Callers
-that previously used the on-behalf-of path on update-status must now
-either:
-
-- Update status via the target item owner's own session / apikey, OR
-- Skip the status update (Plan B's metrics rollup counts statuses
-  across rows; the cache catches the next perform without needing a
-  formal update-status call).
+`/action/update-status` was removed in signals-dpg#1105. Status changes are
+`POST /api/v1/actions/{action_id}/status` (one) and
+`POST /api/v1/actions/status-changes` (several). There is no
+`acting_as_user_id`: the caller is the party's own session, or an org whose
+custody holds that party's profile.
 
 ## Moving a profile to another custodian (`POST /api/v1/item/custodian`)
 
