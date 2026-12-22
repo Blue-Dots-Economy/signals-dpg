@@ -69,6 +69,11 @@ export const AuthSecretsSchema = z.object({
   // `client id == organization.slug` convention). Normally `aggregator-dpg`.
   // Empty refuses every caller.
   CUSTODIAN_MOVE_CLIENT_IDS: z.string().default(''),
+  // Comma-separated Keycloak service client ids that may call only the routes
+  // marked `narrowed_service` (the QR form's token). Empty means none.
+  SERVICE_NARROWED_CLIENT_IDS: z.string().default(''),
+  // Requests per minute per acting org for those clients, counted in Redis.
+  QR_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(60),
 });
 
 /**

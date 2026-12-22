@@ -103,6 +103,10 @@ export const authConfig = {
   acting_org_claim_required: auth.ACTING_ORG_SOURCE === 'claim_required',
   /** Service principals allowed to move a profile's custodian; empty refuses all. */
   custodian_move_client_ids: parseKeycloakAcceptedClientIds(auth.CUSTODIAN_MOVE_CLIENT_IDS),
+  /** Service clients limited to `narrowed_service` routes; empty means none. */
+  service_narrowed_client_ids: parseKeycloakAcceptedClientIds(auth.SERVICE_NARROWED_CLIENT_IDS),
+  /** Per-org requests per minute for a narrowed service client. */
+  qr_rate_limit_per_minute: auth.QR_RATE_LIMIT_PER_MINUTE,
 };
 
 /**
