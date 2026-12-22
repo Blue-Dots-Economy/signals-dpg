@@ -46,6 +46,7 @@ function changeOptions(request: FastifyRequest, caller: Caller): StatusChangeOpt
     hiddenFrom: access.hiddenFrom,
     resolveParty: access.resolveParty,
     channel: caller.kind === 'org' ? 'external' : 'self',
+    strictEntries: true,
     actor: requestActor(request),
     log: request.log,
   };

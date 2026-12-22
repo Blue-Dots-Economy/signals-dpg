@@ -111,8 +111,8 @@ const actionBatch = <T extends z.ZodRawShape>(success: T) =>
  */
 export const ActionProblemResponse = ProblemWithErrors.extend({ sent_to: z.string().optional() });
 
-/** `POST /api/v1/actions/{action_id}/status` (X2) body. */
-export const ChangeActionStatusBodySchema = UpdateActionStatusBodySchema.omit({ action_id: true });
+/** `POST /api/v1/actions/{action_id}/status` (X2) body. Strict, so `acting_as_user_id` is refused, as on X1. */
+export const ChangeActionStatusBodySchema = UpdateActionStatusBodySchema.omit({ action_id: true }).strict();
 
 /** `POST /api/v1/actions/status-changes` (X3) body: entries carry `action_id`, checked one by one. */
 export const ChangeActionStatusesBodySchema = z.array(z.unknown());

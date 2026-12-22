@@ -58,6 +58,8 @@ export type StatusChangeOptions = {
   /** `updated_by` of the change. */
   actor: string;
   log: FastifyBaseLogger;
+  /** Refuse unknown keys in an entry (`acting_as_user_id` on `/actions/status-changes`) as `INVALID_PAYLOAD`. */
+  strictEntries?: boolean;
   /** Runs inside the status write's transaction after the change, e.g. to store an idempotent response. */
   inTransaction?: (tx: DbOrTx, changed: ChangedActionStatus) => Promise<void>;
 };
@@ -173,7 +175,8 @@ export async function changeActionStatuses(
   return runBulk(
     items,
     async (raw, index): Promise<ChangedActionStatus> => {
-      const parsed = UpdateActionStatusBodySchema.safeParse(raw);
+      const schema = options.strictEntries ? UpdateActionStatusBodySchema.strict() : UpdateActionStatusBodySchema;
+      const parsed = schema.safeParse(raw);
       if (!parsed.success) {
         throw new BulkItemFailure(
           'INVALID_PAYLOAD',

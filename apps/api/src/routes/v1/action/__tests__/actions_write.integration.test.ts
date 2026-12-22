@@ -568,6 +568,36 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect((await actionRow(actionId))?.action_status).toBe('rejected');
     });
 
+    it('an org may not act for a side whose owner has unknown age', async () => {
+      const unknownAge = randomUUID();
+      await seedAccount(unknownAge, { accountType: 'participant' });
+      accountIds.push(unknownAge);
+      const sourceId = await liveItem(SEEKER, unknownAge, { custodian: aggA });
+      const targetId = await liveItem(PROVIDER, await participant());
+      // The owner of unknown age may act in the app.
+      const made = await create(
+        { ...(await ownerSession(unknownAge)), 'content-type': 'application/json' },
+        createBody(sourceId, targetId),
+      );
+      expect(made.statusCode, made.body).toBe(201);
+      const actionId: string = made.json().action_id;
+      // The org withdrawing for them: refused (gate reason age_unknown), nothing changed.
+      const cancel = await changeStatus(await asCoordinator(aggA), actionId, { action_status: 'cancelled' });
+      expect(cancel.statusCode, cancel.body).toBe(422);
+      expect(cancel.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
+      expect(await actionRow(actionId)).toMatchObject({ action_status: made.json().action_status, update_count: 0 });
+    });
+
+    it('acting_as_user_id is refused: 400, nothing changed', async () => {
+      const { employer, actionId } = await openApplication();
+      const res = await changeStatus(await asCoordinator(aggA), actionId, {
+        action_status: 'rejected',
+        acting_as_user_id: employer,
+      });
+      expect(res.statusCode, res.body).toBe(400);
+      expect((await actionRow(actionId))?.update_count).toBe(0);
+    });
+
     it('target owner accepts with consent: 200, status changed', async () => {
       const { employer, actionId } = await openApplication();
       const res = await changeStatus(await ownerSession(employer), actionId, {
@@ -648,6 +678,61 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect(json.summary).toEqual({ total: 2, succeeded: 1, failed: 1 });
       expect(json.results[0]).toMatchObject({ status: 'success', action_id: actionId, action_status: 'rejected' });
       expect(json.results[1]).toMatchObject({ status: 'error', code: 'action_not_found' });
+    });
+    const statusChanges = (headers: Caller, payload: unknown) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/actions/status-changes',
+        headers: { ...headers, 'content-type': 'application/json' },
+        payload: JSON.stringify(payload),
+      });
+
+    it("the minor gate applies per entry, to the side the org acts for", async () => {
+      const guardian = await participant(40);
+      const minorItem = await liveItem(SEEKER, guardian, {
+        custodian: aggA,
+        birthYear: new Date().getUTCFullYear() - 11,
+      });
+      const targetId = await liveItem(PROVIDER, await participant(), { custodian: aggA });
+      const owner = { ...(await ownerSession(guardian)), 'content-type': 'application/json' };
+      expect((await create(owner, createBody(minorItem, targetId))).statusCode).toBe(422);
+      const made = await create(owner, createBody(minorItem, targetId, { guardian_otp: sentOtps.at(-1) }));
+      expect(made.statusCode, made.body).toBe(201);
+      const minorAction: string = made.json().action_id;
+      const { actionId: adultAction } = await openApplication();
+
+      const res = await statusChanges(await asCoordinator(aggA), [
+        { action_id: minorAction, action_status: 'cancelled' },
+        { action_id: adultAction, action_status: 'rejected' },
+      ]);
+      expect(res.statusCode, res.body).toBe(200);
+      const json = res.json();
+      expect(json.summary).toEqual({ total: 2, succeeded: 1, failed: 1 });
+      expect(json.results[0]).toMatchObject({ index: 0, status: 'error', code: 'minor_action_channel_blocked' });
+      expect(json.results[1]).toMatchObject({ index: 1, status: 'success', action_status: 'rejected' });
+      expect((await actionRow(minorAction))?.update_count).toBe(0);
+    });
+
+    it('coordinator without profiles.onboard: 403, nothing changed', async () => {
+      deniedCapabilities.add('profiles.onboard');
+      const { actionId } = await openApplication();
+      const res = await statusChanges(await asCoordinator(aggA), [{ action_id: actionId, action_status: 'rejected' }]);
+      expect(res.statusCode, res.body).toBe(403);
+      expect((await actionRow(actionId))?.update_count).toBe(0);
+    });
+
+    it('an entry carrying acting_as_user_id fails invalid_payload; the others still run', async () => {
+      const { employer, actionId } = await openApplication();
+      const other = await openApplication();
+      const res = await statusChanges(await asCoordinator(aggA), [
+        { action_id: actionId, action_status: 'rejected', acting_as_user_id: employer },
+        { action_id: other.actionId, action_status: 'rejected' },
+      ]);
+      expect(res.statusCode, res.body).toBe(200);
+      const json = res.json();
+      expect(json.results[0]).toMatchObject({ index: 0, status: 'error', code: 'invalid_payload' });
+      expect(json.results[1]).toMatchObject({ index: 1, status: 'success' });
+      expect((await actionRow(actionId))?.update_count).toBe(0);
     });
   });
 
