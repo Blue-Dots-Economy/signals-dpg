@@ -41,3 +41,22 @@ export function resetSessionExpiredForTests(): void {
   fired = false;
   handlers.clear();
 }
+
+const minorHandlers = new Set<Handler>();
+
+/**
+ * Subscribes to "the API refused this account because its holder is 18 or
+ * under" (`MINOR_ACCOUNT`, #1095). Not an expiry: the page should explain why,
+ * not say the session timed out.
+ */
+export function onMinorAccount(handler: Handler): () => void {
+  minorHandlers.add(handler);
+  return () => {
+    minorHandlers.delete(handler);
+  };
+}
+
+/** Announces a `MINOR_ACCOUNT` refusal. Handlers must be idempotent. */
+export function emitMinorAccount(): void {
+  for (const handler of minorHandlers) handler();
+}

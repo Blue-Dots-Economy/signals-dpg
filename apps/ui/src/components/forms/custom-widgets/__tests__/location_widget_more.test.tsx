@@ -23,7 +23,6 @@ import type { GeoSuggestion } from '@/lib/geo/types';
 import type { Item } from '@/lib/item-api';
 import type { DotActionSchema, DotNetworkSchema } from '@/engine/types';
 import type { PerformActionPayload, PerformActionResponse } from '@/lib/action-api';
-import type { U18StatusResponse } from '@/lib/consent-api';
 
 // ── Module mocks ────────────────────────────────────────────────────────────
 // Every factory below only *references* an outer binding from inside the
@@ -84,16 +83,6 @@ vi.mock('@/lib/action-api', () => ({
   ) => performAction(payload, sourceInstanceUrl, guardianOtp),
 }));
 
-const getU18Status = vi.fn(
-  async (_network: string): Promise<U18StatusResponse> => ({
-    hasBirthData: true,
-    isMinor: false,
-    guardianVerified: false,
-  }),
-);
-vi.mock('@/lib/consent-api', () => ({
-  getU18Status: (network: string) => getU18Status(network),
-}));
 
 const useItemDetail = vi.fn();
 vi.mock('@/hooks/use-item-detail', () => ({
@@ -685,7 +674,6 @@ describe('PublicProfilePage — action submit, U18 gate, match score, details gr
     });
     useMyItems.mockReturnValue({ data: [makeOwnProfile()], isLoading: false, isFetched: true });
     useActionsQuery.mockReturnValue({ data: { actions: [], meta: { total: 0 } } });
-    getU18Status.mockResolvedValue({ hasBirthData: true, isMinor: false, guardianVerified: false });
   });
 
   it('sends the action from the active profile: sentinel stripped, consent + OTP forwarded, instances routed', async () => {
@@ -741,8 +729,6 @@ describe('PublicProfilePage — action submit, U18 gate, match score, details gr
     useAuth.mockReturnValue({ isAuthenticated: true, isLoading: false, user: null });
     renderProfile();
 
-    // No user → the viewer's U18 status is never fetched.
-    expect(getU18Status).not.toHaveBeenCalled();
     expect(screen.getByTestId('guardian-confirm-required')).toHaveTextContent('false');
 
     fireEvent.click(screen.getByRole('button', { name: 'submit-with-consent' }));
@@ -761,19 +747,20 @@ describe('PublicProfilePage — action submit, U18 gate, match score, details gr
     expect(toastCalls).not.toContainEqual(['success', 'Connect request sent']);
   });
 
-  it('requires guardian confirmation for a minor on a guardian-consent domain', async () => {
-    getU18Status.mockResolvedValue({ hasBirthData: true, isMinor: true, guardianVerified: false });
+  it("requires guardian confirmation when the active profile is a child's on a guardian-consent domain", async () => {
+    useMyItems.mockReturnValue({
+      data: [makeOwnProfile({ subject_is_minor: true })],
+      isLoading: false,
+      isFetched: true,
+    });
     renderProfile();
     await waitFor(() =>
       expect(screen.getByTestId('guardian-confirm-required')).toHaveTextContent('true'),
     );
-    expect(getU18Status).toHaveBeenCalledWith('blue_dot');
   });
 
-  it('falls back to the adult path when the U18 status lookup fails', async () => {
-    getU18Status.mockRejectedValue(new Error('offline'));
+  it("does not ask for guardian confirmation on the owner's own profile", () => {
     renderProfile();
-    await waitFor(() => expect(getU18Status).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('guardian-confirm-required')).toHaveTextContent('false');
   });
 

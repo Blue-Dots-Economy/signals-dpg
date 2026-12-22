@@ -68,7 +68,7 @@ describe('ActionStatusUpdater guardian OTP', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /submit/i }));
 
-    expect(await screen.findByText(/confirmation via OTP/i)).toBeInTheDocument();
+    expect(await screen.findByText(/enter the code to confirm for your child/i)).toBeInTheDocument();
     expect(screen.getByText(/\*{6}7347/)).toBeInTheDocument();
   });
 });
