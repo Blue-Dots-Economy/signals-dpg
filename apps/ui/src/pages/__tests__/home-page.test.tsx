@@ -1666,4 +1666,14 @@ describe("HomePage — a child's own session (#1111)", () => {
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     expect(screen.queryByText(/year of birth/i)).not.toBeInTheDocument();
   });
+
+  it("a draft says a parent or guardian confirms it; a live profile shows no such note", async () => {
+    state.myItems = [
+      { ...myProfile, lifecycle_status: 'draft' },
+      { ...myProfile, item_id: 'me-2', lifecycle_status: 'live' },
+    ];
+    renderHome();
+
+    expect(await screen.findAllByText(/ask them to sign in as themselves/i)).toHaveLength(1);
+  });
 });

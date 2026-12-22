@@ -342,9 +342,14 @@ export function ProfileFormPage() {
   // Create, or editing a draft. A live profile edit never re-captures consent.
   const isDraft = !isEdit || editItem.data?.lifecycle_status === 'draft';
   // Consent is needed when a statement is configured, on the draft path, and
-  // this item has not consented yet.
+  // this item has not consented yet. Not on a draft edit in a child's own
+  // session (#1111): the consent routes are closed to it, and a parent or
+  // guardian confirms the draft from their own sign-in.
   const needsConsent =
-    !!statement && isDraft && !(existingItem && alreadyConsented?.has(existingItem.item_id));
+    !!statement &&
+    isDraft &&
+    !(existingItem && alreadyConsented?.has(existingItem.item_id)) &&
+    !(isEdit && user?.sessionScope);
 
   // A child signed in as themselves (#1111): every profile they create is
   // about them, so there is no "Me / My child" choice and no child contact,
@@ -352,6 +357,16 @@ export function ProfileFormPage() {
   // through the api-client, not the pre-create code below.
   const childSession = user?.sessionScope ?? null;
   const ownBirthYear = childSession && subject.kind === 'child' ? subject.birthYear : undefined;
+  /** A child's draft goes live once a parent or guardian confirms it, signed in as themselves. */
+  const childDraftNote = () =>
+    childSession
+      ? {
+          description: t(
+            'profile.child_draft_note',
+            'A parent or guardian confirms it before it is shown. Ask them to sign in as themselves to do this.',
+          ),
+        }
+      : undefined;
 
   // A child's profile is offered only on a create on a guardian-gated domain.
   const subjectChoiceShown = Boolean(
@@ -610,7 +625,7 @@ export function ProfileFormPage() {
         // Plain edit (live, or no statement configured): refresh the lists now.
         refreshLists();
         if (updated.lifecycle_status === 'draft') {
-          toast.warning(t('profile.toast_saved_as_draft'));
+          toast.warning(t('profile.toast_saved_as_draft'), childDraftNote());
         } else {
           toast.success(t('profile.toast_updated'), {
             description: t('profile.toast_updated_desc'),
@@ -677,7 +692,10 @@ export function ProfileFormPage() {
         // domain's browse cache for this network.
         void queryClient.invalidateQueries({ queryKey: ['browse-items', network.id] });
         if (keptDraft) {
-          toast.warning(t('profile.toast_saved_as_draft'), draftNote ? { description: draftNote } : undefined);
+          toast.warning(
+            t('profile.toast_saved_as_draft'),
+            draftNote ? { description: draftNote } : childDraftNote(),
+          );
         } else {
           toast.success(t('profile.toast_created'), {
             description: t('profile.toast_created_desc'),

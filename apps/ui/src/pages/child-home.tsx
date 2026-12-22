@@ -31,7 +31,14 @@ function ProfileRow({ item, network }: Readonly<{ item: Item; network: DotNetwor
     <li className="flex items-center justify-between gap-3 rounded-xl border border-border px-4 py-3">
       <span className="min-w-0">
         <span className="block truncate font-semibold text-foreground">{title}</span>
-        <span className="text-sm text-muted-foreground">{item.lifecycle_status}</span>
+        <span className="block text-sm text-muted-foreground">
+          {item.lifecycle_status === 'draft'
+            ? t(
+                'child_home.draft',
+                'Draft. A parent or guardian confirms it before it is shown. Ask them to sign in as themselves to do this.',
+              )
+            : item.lifecycle_status}
+        </span>
       </span>
       <Button asChild variant="outline" size="sm">
         <Link to={`/profile/${encodeURIComponent(item.item_id)}/edit`} aria-label={t('child_home.edit_named', { defaultValue: 'Edit {{title}}', title })}>
@@ -66,10 +73,10 @@ export function ChildHome() {
         {isError && (
           <div className="space-y-2" role="status">
             <p className="text-sm text-muted-foreground">
-              {t('child_home.load_error', 'Your profiles were not shown. Your parent or guardian needs to approve it with a code.')}
+              {t('child_home.load_error', 'Your profiles could not be loaded. Please try again.')}
             </p>
             <Button type="button" variant="outline" onClick={() => void refetch()}>
-              {t('child_home.retry', 'Show my profiles')}
+              {t('child_home.retry', 'Try again')}
             </Button>
           </div>
         )}

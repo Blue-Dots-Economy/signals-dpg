@@ -22,7 +22,9 @@ export function UserMenu() {
   const navigate = useNavigate();
   const [supportOpen, setSupportOpen] = useState(false);
   // Shared with the support dialog by query key, so menu opens do not refetch.
-  const { config: supportConfig } = useSupportConfig();
+  // Support is closed to a child's own session (#1111): no read, no entry.
+  const childSession = Boolean(user?.sessionScope);
+  const { config: supportConfig } = useSupportConfig(!childSession);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const { data: pendingCount = 0 } = usePendingActionsCount();
 
@@ -142,7 +144,7 @@ export function UserMenu() {
           {/* Hidden when the instance has no SUPPORT_EMAIL, since every submit
               would 503. The fallback config is `enabled: true`, so a failed
               config fetch does not hide a working form. */}
-          {supportConfig.enabled && (
+          {supportConfig.enabled && !childSession && (
             <div className="border-t p-1">
               <button
                 type="button"

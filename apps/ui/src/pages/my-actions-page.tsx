@@ -11,6 +11,7 @@ import {
 import { useOwnedActionsPage } from '@/hooks/use-actions';
 import { useMyItems } from '@/hooks/use-my-items';
 import { useActiveProfile } from '@/hooks/use-active-profile';
+import { useAuth } from '@/contexts/auth-context';
 import { useNetworkConfigs, useResolvedNetwork } from '@/hooks/use-network-config';
 import { getServedScope } from '@/lib/served-binding';
 import { queryKeys } from '@/lib/query-keys';
@@ -258,7 +259,9 @@ export function MyActionsPage() {
         : new Set<string>(),
     [network, myDomain],
   );
-  const canExport = exportableDomains.size > 0 && exportStatuses.length > 0;
+  // The export route is closed to a child's own session (#1111).
+  const childSession = Boolean(useAuth().user?.sessionScope);
+  const canExport = !childSession && exportableDomains.size > 0 && exportStatuses.length > 0;
   const vocab = React.useMemo(() => ({ pending, exportable: exportStatuses }), [pending, exportStatuses]);
 
   const statusLabel = React.useCallback(

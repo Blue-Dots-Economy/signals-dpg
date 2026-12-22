@@ -133,7 +133,7 @@ const navigateMock = vi.fn();
 const signOutMock = vi.fn();
 
 const createItemMock = vi.fn(
-  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string }> =>
+  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string; lifecycle_status?: string }> =>
     Promise.resolve({ item_id: 'new-1', item_type: 'profile_1.0' }),
 );
 const updateItemMock = vi.fn(
@@ -1071,6 +1071,35 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
     // Routes a child session cannot call are not asked.
     expect(getU18StatusMock).not.toHaveBeenCalled();
     expect(getUserDomainsMock).not.toHaveBeenCalled();
+  });
+
+  it('a new profile kept as a draft says a parent or guardian confirms it', async () => {
+    createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0', lifecycle_status: 'draft' });
+    await renderPage();
+    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+
+    expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
+    expect(finalizeMock).not.toHaveBeenCalled();
+  });
+
+  it('editing a draft saves it with no consent step (closed to this session) and says the guardian confirms it', async () => {
+    paramsMock = { id: 'item-1' };
+    const item = { ...liveItem('draft'), item_domain: GATED_SEEKER.id, item_state: { 'Full Name': 'Ravi' } } as Item;
+    editItemResult = { data: item, isSuccess: true, isError: false, error: null };
+    updateItemMock.mockResolvedValue({ lifecycle_status: 'draft' });
+
+    await renderPage('/profile/item-1/edit');
+
+    const btn = await screen.findByRole('button', { name: 'Update' });
+    expect(screen.queryByRole('checkbox', { name: /agree/i })).toBeNull();
+    await waitFor(() => expect(btn).toBeEnabled());
+    await ui().click(btn);
+
+    await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
+    expect(issueOtpMock).not.toHaveBeenCalled();
+    expect(navigateMock).toHaveBeenCalled();
   });
 
   it('asks for the year when none was kept from sign-up', async () => {

@@ -19,7 +19,7 @@ vi.mock('@/hooks/use-actions', () => ({
 
 const mockSupportConfig = vi.fn();
 vi.mock('@/hooks/use-support-config', () => ({
-  useSupportConfig: () => mockSupportConfig(),
+  useSupportConfig: (enabled?: boolean) => mockSupportConfig(enabled),
   SUPPORT_CONFIG_FALLBACK: { enabled: true, maxTotalBytes: 5242880, maxFiles: 3, allowedTypes: [] },
 }));
 
@@ -129,6 +129,7 @@ describe('UserMenu — a shared sign-in (#1111)', () => {
   });
 
   it('a child session shows the child, not the account holder', async () => {
+    mockSupportConfig.mockClear();
     mockUseAuth.mockReturnValue({
       user: { ...testUser, email: '', sessionScope: { kind: 'child', identity_id: 'c-1', label: 'Asha' } },
       signOut: vi.fn(),
@@ -140,6 +141,10 @@ describe('UserMenu — a shared sign-in (#1111)', () => {
     expect(screen.getByText('Signed in as Asha')).toBeInTheDocument();
     expect(screen.queryByText('Ada Lovelace')).toBeNull();
     expect(screen.getByRole('button', { name: /switch person/i })).toBeInTheDocument();
+    // Support is closed to a child session: no entry and no config read.
+    expect(screen.queryByRole('button', { name: /contact support/i })).toBeNull();
+    expect(mockSupportConfig).toHaveBeenCalled();
+    expect(mockSupportConfig.mock.calls.every(([enabled]) => enabled === false)).toBe(true);
   });
 
   it('switch person returns to the chooser without sign-out', async () => {
