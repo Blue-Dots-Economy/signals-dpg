@@ -116,6 +116,12 @@ const PROVISIONING_FAILURES: Record<ProvisioningErrorCode, AuthFailure> = {
     error: 'Forbidden',
     message: 'A parent or guardian signs in for anyone aged 18 and under',
   },
+  MINOR_SIGNUP_PENDING: {
+    status: 409,
+    code: 'MINOR_SIGNUP_PENDING',
+    error: 'Conflict',
+    message: 'Finish the sign-up in the browser where it was started',
+  },
   IDENTITY_CONFLICT: {
     status: 409,
     code: 'IDENTITY_CONFLICT',

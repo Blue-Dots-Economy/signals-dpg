@@ -24,10 +24,15 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 vi.mock('@api/db/secondary/redis', () => ({ redis: {} }));
 const verifyKeycloakLogoutToken = vi.fn();
 vi.mock('@/utils/keycloak_token', () => ({
-  verifyKeycloakToken: vi.fn(),
+  verifyKeycloakToken: vi.fn(async () => ({ ok: false, code: 'TOKEN_INVALID', message: 'not a token' })),
   verifyKeycloakLogoutToken: (...a: unknown[]) => verifyKeycloakLogoutToken(...a),
 }));
 vi.mock('@api/plugins/auth/resolve_session', () => ({ resolveHumanSession: vi.fn() }));
+const completeMinorSignup = vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ kind: 'none' }));
+vi.mock('@/services/auth/minor_signup', () => ({
+  completeMinorSignup: (...a: unknown[]) => completeMinorSignup(...a),
+  MINOR_SIGNUP_TTL_SEC: 900,
+}));
 vi.mock('@/services/accounts/account_store', () => ({
   findIdentitiesBySubject: vi.fn(),
   findIdentityForSubject: vi.fn(),
@@ -402,6 +407,48 @@ describe('GET /auth/session/callback', () => {
     expect(location.pathname).toBe('/auth/callback');
     expect(location.searchParams.get('returnTo')).toBe('/profile/new');
     expect(location.searchParams.get('consentAttempt')).toBe('attempt-1');
+  });
+
+  describe('a pending minor sign-up', () => {
+    const withSignupCookie = { cookie: 'oidc_flow=the-state; minor_signup=signup-1' };
+
+    beforeEach(async () => {
+      const { verifyKeycloakToken } = await import('@/utils/keycloak_token');
+      vi.mocked(verifyKeycloakToken).mockResolvedValue({
+        ok: true,
+        claims: { sub: 'child-sub' },
+      } as Awaited<ReturnType<typeof verifyKeycloakToken>>);
+    });
+
+    it('binds the session to the new child row and clears the sign-up cookie', async () => {
+      completeMinorSignup.mockResolvedValueOnce({ kind: 'bound', identityId: 'child-row' });
+
+      const res = await inject({ method: 'GET', url: CALLBACK, headers: withSignupCookie });
+
+      expect(completeMinorSignup).toHaveBeenCalledWith(
+        expect.objectContaining({ sub: 'child-sub', signupId: 'signup-1' }),
+      );
+      expect(createSession).toHaveBeenCalledWith('the-session-id', expect.objectContaining({ identityId: 'child-row' }));
+      expect(res.cookies.find((c) => c.name === 'minor_signup')).toMatchObject({ value: '', path: '/api/v1/auth' });
+    });
+
+    it('opens no session when the sign-up is refused at the callback', async () => {
+      completeMinorSignup.mockResolvedValueOnce({
+        kind: 'refused',
+        refusal: { ok: false, code: 'WARD_LIMIT_REACHED', message: 'm' },
+      });
+
+      const res = await inject({ method: 'GET', url: CALLBACK, headers: withSignupCookie });
+
+      expect(res.headers.location).toContain('minor_signup_error=WARD_LIMIT_REACHED');
+      expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it('an ordinary login binds nothing', async () => {
+      await inject({ method: 'GET', url: CALLBACK, headers: boundToThisBrowser });
+
+      expect(createSession).toHaveBeenCalledWith('the-session-id', expect.not.objectContaining({ identityId: expect.anything() }));
+    });
   });
 
   it('refuses an id token whose nonce does not match the flow', async () => {

@@ -64,12 +64,12 @@ const RATE_LIMIT_WINDOW_SECONDS = 3600;
 const MAX_PER_IDENTIFIER = 10;
 const MAX_PER_IP = 10;
 
-function normalizeEmail(value: string | null | undefined): string | null {
+export function normalizeEmail(value: string | null | undefined): string | null {
   const trimmed = value?.trim().toLowerCase();
   return trimmed || null;
 }
 
-function normalizePhone(value: string | null | undefined): string | null {
+export function normalizePhone(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed || null;
 }
@@ -131,11 +131,11 @@ interface PreparedSignup {
 
 type SignupRejection = Extract<SelfSignupResult, { ok: false }>;
 
-/** Every up-front guard, in order. */
-async function prepareSignup(
-  input: SelfSignupInput,
-  log: FastifyBaseLogger
-): Promise<PreparedSignup | SignupRejection> {
+/**
+ * The refusal when this instance takes no self sign-up at all: Keycloak is off,
+ * or SELF_SIGNUP_MODE is gated. Shared with the minor-led sign-up.
+ */
+export function selfSignupRefusal(): SignupRejection | null {
   if (!authConfig.keycloak_enabled) {
     return {
       ok: false,
@@ -154,6 +154,42 @@ async function prepareSignup(
         'Self sign-up is disabled on this instance. Please contact your administrator to get onboarded.',
     };
   }
+  return null;
+}
+
+/** The refusal when neither given identifier is an enabled login channel (LOGIN_CHANNELS). */
+export function loginChannelRefusal(email: string | null, phoneNumber: string | null): SignupRejection | null {
+  const channels = authConfig.login_channels;
+  const channelOk =
+    (email !== null && channels.includes('email')) ||
+    (phoneNumber !== null && channels.includes('phone'));
+  if (channelOk) return null;
+  return {
+    ok: false,
+    code: 'LOGIN_CHANNEL_DISABLED',
+    message: 'That sign-in method is not enabled on this instance.',
+  };
+}
+
+/** Whether any identifier, or the client IP, is over its sign-up attempt limit. */
+export async function signupRateLimited(
+  identifiers: string[],
+  clientIp: string | null | undefined,
+  log: FastifyBaseLogger
+): Promise<boolean> {
+  for (const identifier of identifiers) {
+    if (await overLimit(`signup:id:${identifier}`, MAX_PER_IDENTIFIER, log)) return true;
+  }
+  return Boolean(clientIp) && (await overLimit(`signup:ip:${clientIp}`, MAX_PER_IP, log));
+}
+
+/** Every up-front guard, in order. */
+async function prepareSignup(
+  input: SelfSignupInput,
+  log: FastifyBaseLogger
+): Promise<PreparedSignup | SignupRejection> {
+  const closed = selfSignupRefusal();
+  if (closed) return closed;
 
   const email = normalizeEmail(input.email);
   const phoneNumber = normalizePhone(input.phoneNumber);
@@ -162,23 +198,11 @@ async function prepareSignup(
     return { ok: false, code: 'NO_IDENTIFIER', message: 'Enter an email or phone number.' };
   }
 
-  const channels = authConfig.login_channels;
-  const channelOk =
-    (email !== null && channels.includes('email')) ||
-    (phoneNumber !== null && channels.includes('phone'));
-  if (!channelOk) {
-    return {
-      ok: false,
-      code: 'LOGIN_CHANNEL_DISABLED',
-      message: 'That sign-in method is not enabled on this instance.',
-    };
-  }
+  const channel = loginChannelRefusal(email, phoneNumber);
+  if (channel) return channel;
 
   const identifier = email ?? phoneNumber;
-  if (
-    (await overLimit(`signup:id:${identifier}`, MAX_PER_IDENTIFIER, log)) ||
-    (input.clientIp && (await overLimit(`signup:ip:${input.clientIp}`, MAX_PER_IP, log)))
-  ) {
+  if (identifier && (await signupRateLimited([identifier], input.clientIp, log))) {
     return {
       ok: false,
       code: 'SIGNUP_RATE_LIMITED',

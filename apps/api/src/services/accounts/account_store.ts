@@ -6,7 +6,7 @@
  */
 
 import { and, eq, inArray, notExists, or, sql } from 'drizzle-orm';
-import { decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
+import { childLabelHash, decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
 import z, { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { contact, profile_contact, user_identities, users } from '@api/db/postgres/schema';
@@ -66,6 +66,14 @@ function hasPgCode(err: unknown, code: string): boolean {
   return candidates.some((c) => {
     const parsed = pgErrorSchema.safeParse(c);
     return parsed.success && parsed.data.code === code;
+  });
+}
+
+function hasConstraintViolation(err: unknown, constraint: string): boolean {
+  const candidates = [err, err instanceof Error ? err.cause : undefined];
+  return candidates.some((c) => {
+    const parsed = pgErrorSchema.safeParse(c);
+    return parsed.success && parsed.data.code === PG_UNIQUE_VIOLATION && parsed.data.constraint === constraint;
   });
 }
 
@@ -170,6 +178,81 @@ export async function findChildIdentities(accountId: string, exec: DbOrTx = db):
     .from(user_identities)
     .where(and(eq(user_identities.userId, accountId), eq(user_identities.role, 'child')))
     .orderBy(user_identities.createdAt, user_identities.id);
+}
+
+/**
+ * The child row that signs in with this phone or email as its own contact,
+ * or null. Values are expected already normalised.
+ */
+export async function findChildIdentityByContact(
+  value: { phone: string } | { email: string },
+  exec: DbOrTx = db,
+): Promise<IdentityRow | null> {
+  const where =
+    'phone' in value ? eq(contact.phoneHash, phoneLookupHash(value.phone)) : eq(contact.emailHash, emailLookupHash(value.email));
+  const [row] = await exec
+    .select(identityColumns())
+    .from(user_identities)
+    .innerJoin(contact, eq(contact.id, user_identities.subjectContactId))
+    .where(and(where, eq(user_identities.role, 'child')))
+    .limit(1);
+  return row ?? null;
+}
+
+/** The id of the contact holding this phone or email, or null. Nothing is created. */
+export async function findContactIdByValue(
+  value: { phone: string } | { email: string },
+  exec: DbOrTx = db,
+): Promise<string | null> {
+  const where =
+    'phone' in value ? eq(contact.phoneHash, phoneLookupHash(value.phone)) : eq(contact.emailHash, emailLookupHash(value.email));
+  const [row] = await exec.select({ id: contact.id }).from(contact).where(where).limit(1);
+  return row?.id ?? null;
+}
+
+export interface NewChildIdentity {
+  /** The token `sub` the child signs in with: their own, or the guardian's on a shared contact. */
+  subject: string;
+  /** The guardian account the child acts through. */
+  userId: string;
+  subjectContactId: string;
+  /** The child's name as typed at sign-up; shown in the chooser. */
+  label: string;
+  actor: string;
+}
+
+/**
+ * Inserts a child row. A second child of the same name on one sign-in is
+ * refused by `user_identities_child_name_unique`, reported as
+ * `CHILD_NAME_TAKEN`. The insert runs in a savepoint so the caller's
+ * transaction stays usable after that refusal.
+ */
+export async function insertChildIdentity(
+  tx: Tx,
+  input: NewChildIdentity,
+): Promise<{ ok: true; row: IdentityRow } | { ok: false; code: 'CHILD_NAME_TAKEN' }> {
+  try {
+    const [row] = await tx.transaction((sp) =>
+      sp
+        .insert(user_identities)
+        .values({
+          provider: IDP_PROVIDER,
+          subject: input.subject,
+          userId: input.userId,
+          role: 'child',
+          subjectContactId: input.subjectContactId,
+          labelEnc: enc(input.label.trim()),
+          labelHash: childLabelHash(input.label),
+          createdBy: input.actor,
+        })
+        .returning(identityColumns()),
+    );
+    if (!row) throw new Error('child identity insert returned no row');
+    return { ok: true, row };
+  } catch (err) {
+    if (hasConstraintViolation(err, 'user_identities_child_name_unique')) return { ok: false, code: 'CHILD_NAME_TAKEN' };
+    throw err;
+  }
 }
 
 /** The decrypted name on a child row; null for an owner row or an unknown id. */

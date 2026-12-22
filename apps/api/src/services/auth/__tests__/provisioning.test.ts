@@ -83,6 +83,9 @@ vi.mock('@/services/auth/signup_extras', () => ({
   takeSignupExtras: (...a: unknown[]) => takeSignupExtras(...(a as [])),
 }));
 
+const hasPendingMinorLink = vi.fn(async (_sub: string) => false);
+vi.mock('@/services/auth/minor_link', () => ({ hasPendingMinorLink: (sub: string) => hasPendingMinorLink(sub) }));
+
 const { provisionUserFromClaims, checkSharedAccount } = await import('../provisioning.js');
 const { organization: organizationTable, member: memberTable } = await import(
   '@api/db/postgres/schema/auth'
@@ -282,6 +285,19 @@ describe('first sign-in — creating the account', () => {
     expect(store.findAccountByPhone).not.toHaveBeenCalled();
     expect(createdWith().phone).toBeNull();
     expect(JSON.stringify(vi.mocked(log.warn).mock.calls)).not.toContain('12"');
+  });
+});
+
+describe('a pending minor sign-up', () => {
+  it('creates no account for a login that a minor sign-up is waiting on', async () => {
+    mockAuthConfig.allow_self_signup = true;
+    hasPendingMinorLink.mockResolvedValueOnce(true);
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_PENDING' });
+    expect(hasPendingMinorLink).toHaveBeenCalledWith(SUB);
+    expect(store.createAccount).not.toHaveBeenCalled();
   });
 });
 

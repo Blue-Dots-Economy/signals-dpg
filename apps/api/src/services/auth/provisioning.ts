@@ -22,6 +22,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { member as memberTable, organization as organizationTable } from '@api/db/postgres/schema/auth';
 import { normalizeE164Phone } from '@dpg/schemas';
 import { authConfig } from '@/config';
+import { hasPendingMinorLink } from '@/services/auth/minor_link';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
@@ -62,6 +63,8 @@ export type ProvisioningErrorCode =
   | 'IDENTITY_CONFLICT'
   /** The token carries no usable identifier at all. */
   | 'NO_IDENTIFIER'
+  /** A minor sign-up is waiting on this login; it finishes only in the browser that started it. */
+  | 'MINOR_SIGNUP_PENDING'
   /** Unexpected database failure. */
   | 'PROVISIONING_FAILED';
 
@@ -415,6 +418,16 @@ async function createFromToken(
   // A gated instance creates participants through the admin path, which
   // writes the account itself; reaching here with no account means this
   // subject was not onboarded by signals.
+  // A minor sign-up's realm user (or a shared contact's new guardian) must
+  // not become an ordinary account on a login the sign-up did not finish.
+  if (await hasPendingMinorLink(identity.sub)) {
+    log.warn({ sub: identity.sub }, 'provisioning: refused to create an account while a minor sign-up is pending');
+    return {
+      ok: false,
+      code: 'MINOR_SIGNUP_PENDING',
+      message: 'Finish the sign-up in the browser where it was started.',
+    };
+  }
   if (!authConfig.allow_self_signup) {
     log.warn(
       { sub: identity.sub },

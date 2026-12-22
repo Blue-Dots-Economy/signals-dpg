@@ -12,6 +12,7 @@ import consent_routes from '@/routes/v1/consent/consent_routes';
 import accounts_routes from '@/routes/v1/accounts/accounts_routes';
 import { auth_config } from '@/routes/v1/auth/auth_config';
 import { auth_me } from '@/routes/v1/auth/me';
+import { auth_minor_signup } from '@/routes/v1/auth/minor_signup';
 import { auth_identities } from '@/routes/v1/auth/identities';
 import { auth_session } from '@/routes/v1/auth/session';
 import { auth_signup } from '@/routes/v1/auth/signup';
@@ -38,6 +39,7 @@ const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.register(auth_identities, { prefix: '/auth' });
   fastify.register(auth_session, { prefix: '/auth' });
   fastify.register(auth_signup, { prefix: '/auth' });
+  fastify.register(auth_minor_signup, { prefix: '/auth' });
   fastify.register(u18_precheck, { prefix: '/auth' });
   fastify.register(user_domains, { prefix: '/user' });
   fastify.register(geo_routes, { prefix: '/geo' });

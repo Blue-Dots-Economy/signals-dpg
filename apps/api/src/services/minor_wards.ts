@@ -13,7 +13,7 @@ import { minorBirthYearFloor, tallyWards } from '@/services/minor_profile';
 export async function countWards(
   exec: DbOrTx,
   guardianId: string,
-  options: { pendingChild?: { subjectContactId: string }; now?: Date } = {},
+  options: { pendingChild?: { subjectContactId: string | null }; now?: Date } = {},
 ): Promise<number> {
   const now = options.now ?? new Date();
   const [children, keys, profiles] = await Promise.all([

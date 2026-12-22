@@ -70,6 +70,24 @@ function getAdminClient(): KeycloakAdminClient | null {
 }
 
 /**
+ * The ids of the realm users holding this email or phone, or null when the
+ * admin client is not configured. Several ids mean the identifiers are split
+ * across users.
+ */
+export async function findRealmUserIds(input: {
+  email: string | null;
+  phoneNumber: string | null;
+}): Promise<string[] | null> {
+  const client = getAdminClient();
+  if (!client) return null;
+  const [byEmail, byPhone] = await Promise.all([
+    input.email ? client.findByEmail(input.email) : [],
+    input.phoneNumber ? client.findByPhone(input.phoneNumber) : [],
+  ]);
+  return [...new Set([...byEmail, ...byPhone].map((user) => user.id))];
+}
+
+/**
  * Creates the Keycloak identity for an already-written signals `user` row.
  *
  * Idempotent: an identity already carrying `userId` is reported as success
