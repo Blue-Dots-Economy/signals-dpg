@@ -1031,14 +1031,33 @@ describe('guardianGateBlocksGoLive', () => {
 
   it("blocks a minor's profile whose owner is not a known adult, even with a guardian row", async () => {
     guardianConsentRequired.mockReturnValue(true);
-    for (const owner of [{ age: null, createdBy: 'account:g1' }, { age: 15, createdBy: 'account:g1' }]) {
+    {
       const { exec, queue, rec } = makeExec();
-      queue.push([owner]);
+      queue.push([{ age: null, createdBy: 'account:g1' }]);
+      queue.push([]); // no adult_declaration
+      queue.push([{ id: 'c1' }]);
+
+      await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
+      expect(rec.selectWheres).toHaveLength(2);
+    }
+    {
+      const { exec, queue, rec } = makeExec();
+      queue.push([{ age: 15, createdBy: 'account:g1' }]);
       queue.push([{ id: 'c1' }]);
 
       await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
       expect(rec.selectWheres).toHaveLength(1);
     }
+  });
+
+  it("allows a minor's profile whose unknown-age owner recorded an adult_declaration", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    const { exec, queue } = makeExec();
+    queue.push([{ id: 'g1', age: null, createdBy: 'account:g1' }]);
+    queue.push([{ id: 'd1' }]); // adult_declaration
+    queue.push([{ id: 'c1' }]); // guardian profile_creation row
+
+    await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
   });
 
   it('a profile whose subject is now an adult falls back to the owner age', async () => {

@@ -7,9 +7,9 @@ import { consent_record } from '@api/db/postgres/schema';
 
 type ConsentInsert = typeof consent_record.$inferInsert;
 
-/** User-level U18 consent (terms / privacy / guardian_declaration). */
+/** User-level U18 consent (terms / privacy / guardian_declaration, and the guardian's own adult_declaration). */
 export function guardianUserConsentRow(args: {
-  category: 'terms' | 'privacy' | 'guardian_declaration';
+  category: 'terms' | 'privacy' | 'guardian_declaration' | 'adult_declaration';
   userId: string;
   network: string;
   brand?: string | null;

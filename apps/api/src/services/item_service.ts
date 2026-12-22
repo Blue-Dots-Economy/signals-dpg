@@ -38,7 +38,7 @@ import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_c
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { countWardProfiles, isMinorProfile } from '@/services/minor_profile';
-import { isEligibleGuardian } from '@/services/guardian_eligibility';
+import { isEligibleGuardian, readGuardianFacts } from '@/services/guardian_eligibility';
 import { geocodeLocationsFromState } from '@/services/geocoding/resolve_locations_for_create';
 import { findLocationOutsideCountry } from '@/services/geocoding/country_boundary';
 import { jitterCoordinate } from '@/services/geocoding/jitter';
@@ -799,7 +799,7 @@ export async function guardianGateBlocksGoLive(
   const owner = await findAccountById(item.created_by, exec);
   if (isMinorProfile(item)) {
     // The owner confirms for the minor, so they must be a known adult.
-    if (!isEligibleGuardian(owner)) return true;
+    if (!isEligibleGuardian(await readGuardianFacts(owner, exec))) return true;
   } else {
     if (owner?.age == null) return true;
     if (!isMinor(owner.age)) return false;

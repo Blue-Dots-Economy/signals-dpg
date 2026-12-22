@@ -32,7 +32,7 @@ vi.mock('@/services/guardian_eligibility', async () => {
     ...actual,
     readOwnerGuardianStatus: async (owner: string) => {
       const age = (await getWardAge(owner)) as number | null;
-      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner) }) };
+      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner), hasAdultDeclaration: false }) };
     },
   };
 });
