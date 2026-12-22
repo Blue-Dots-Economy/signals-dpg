@@ -12,6 +12,9 @@ vi.mock('@/utils/rate_window', () => ({
     if (!ttls.has(key)) ttls.set(key, windowSec);
     return next;
   }),
+  refundWithinWindow: vi.fn(async (key: string) => {
+    store.set(key, String(Math.max(0, Number(store.get(key) ?? '0') - 1)));
+  }),
 }));
 vi.mock('@api/db/secondary/redis', () => ({
   redis: {
@@ -261,6 +264,22 @@ describe('startMinorSignup', () => {
 });
 
 describe('sign-ups naming one child contact (R1)', () => {
+  it('takes a count back through refundWithinWindow, never a raw DECR', async () => {
+    const { redis } = await import('@api/db/secondary/redis');
+    const { refundWithinWindow } = await import('@/utils/rate_window');
+    for (let i = 0; i < 3; i += 1) {
+      const { signupId } = await started();
+      expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+    }
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
+      ok: false,
+      code: 'SIGNUP_RATE_LIMITED',
+    });
+    expect(refundWithinWindow).toHaveBeenCalled();
+    expect(redis.decr).not.toHaveBeenCalled();
+  });
+
   it('counts with the 24 h window set in the same step, so the counter always has a TTL', async () => {
     const { signupId } = await started();
     expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });

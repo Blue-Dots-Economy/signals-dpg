@@ -68,7 +68,7 @@ import { claimSubjectProfiles } from '@/services/items/profile_contacts';
 import { isMinor } from '@/services/minor';
 import { isMinorBirthYear, lockProfileOwner } from '@/services/minor_profile';
 import { countWards } from '@/services/minor_wards';
-import { incrWithinWindowAtomic } from '@/utils/rate_window';
+import { incrWithinWindowAtomic, refundWithinWindow } from '@/utils/rate_window';
 
 /** How long a started sign-up and a pending link live. */
 export const MINOR_SIGNUP_TTL_SEC = 15 * 60;
@@ -621,7 +621,7 @@ async function writeCountedLink(
 /** Takes back a count for a link that was not written. */
 async function uncount(key: string, log: FastifyBaseLogger): Promise<void> {
   try {
-    await redis.decr(key);
+    await refundWithinWindow(key);
   } catch (err) {
     log.error({ err }, 'minor sign-up: could not take back a child contact count');
   }
