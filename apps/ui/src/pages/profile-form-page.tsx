@@ -145,7 +145,7 @@ export function ProfileFormPage() {
   // profile on "My child" with the year filled in. Read once, and only when
   // creating: an edit leaves it for the next create.
   const [subject, setSubject] = React.useState<ProfileSubject>(() => {
-    const parked = isEdit ? null : takePendingChildBirthYear();
+    const parked = isEdit ? null : takePendingChildBirthYear(user?.sessionScope?.label);
     return parked === null ? SELF_SUBJECT : childSubject(parked);
   });
   // Whether the signed-in account has a stored age. Confirming for a child

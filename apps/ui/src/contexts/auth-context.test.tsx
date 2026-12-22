@@ -310,6 +310,18 @@ describe('AuthProvider — minor sessions turned off on a child session (#1111)'
   });
 });
 
+describe('AuthProvider — per-person storage keys (#1111)', () => {
+  it('signed out, the keys are the account-holder keys from before', async () => {
+    const authApi = await import('@/lib/auth-api');
+    const { personKey, setStorageIdentity } = await import('@/lib/person-storage');
+    setStorageIdentity('left-over');
+    vi.mocked(authApi.getSession).mockResolvedValue(null as never);
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(new QueryClient()) });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(personKey('k')).toBe('k');
+  });
+});
+
 describe('AuthProvider signOut — the parked child year', () => {
   it('clears it, so the next person on this device does not inherit it', async () => {
     sessionStorage.setItem('pendingChildBirthYear', '2014');

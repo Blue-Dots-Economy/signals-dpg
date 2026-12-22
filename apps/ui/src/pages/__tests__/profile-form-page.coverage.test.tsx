@@ -1045,7 +1045,8 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
     sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
     useNetwork(buildNetwork([GATED_SEEKER]));
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
-    sessionStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
+    // Parked by this child's minor sign-up, for their session only.
+    sessionStorage.setItem('pendingChildBirthYear', JSON.stringify({ year: CHILD_YEAR, for: 'Asha' }));
   });
 
   afterEach(() => {
@@ -1101,6 +1102,14 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
     expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
     expect(issueOtpMock).not.toHaveBeenCalled();
     expect(navigateMock).toHaveBeenCalled();
+  });
+
+  it("does not take a year parked for a sibling, or the guardian's", async () => {
+    sessionStorage.setItem('pendingChildBirthYear', JSON.stringify({ year: CHILD_YEAR, for: 'Ravi' }));
+    await renderPage();
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
+    expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
+    expect(sessionStorage.getItem('pendingChildBirthYear')).not.toBeNull();
   });
 
   it('asks for the year when none was kept from sign-up', async () => {

@@ -271,6 +271,8 @@ describe('Minor-led sign-up (#1111)', () => {
 
     await waitFor(() => expect(startMinorSignup).toHaveBeenCalled());
     expect(startMinorSignup.mock.calls[0]![0]).toMatchObject({ guardian: { phoneNumber: '+919876543211' } });
+    // The year waits for this child's own session (labelled with their name).
+    expect(JSON.parse(sessionStorage.getItem('pendingChildBirthYear') ?? 'null')).toMatchObject({ for: expect.any(String) });
     expect(await screen.findByText(/this code confirms your parent or guardian/i)).toBeTruthy();
     expect(screen.getByText(/a second code may be sent/i)).toBeTruthy();
   });

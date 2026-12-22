@@ -9,16 +9,18 @@ vi.mock('react-router-dom', async (orig) => ({
   useNavigate: () => navigate,
 }));
 
-vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ isAuthenticated: false, user: null }),
+const auth = vi.hoisted(() => ({
+  state: { isAuthenticated: false, user: null as null | { id: string; sessionScope?: { identity_id: string } } },
 }));
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.state }));
 
+const markTourSeen = vi.fn();
 const runTour = vi.fn(async (_tour: GuideTour) => {});
 vi.mock('../run-tour', () => ({
   runTour: (t: GuideTour) => runTour(t),
   isTourRunning: () => false,
   hasSeenTour: () => false,
-  markTourSeen: vi.fn(),
+  markTourSeen: (id: string, userId?: string) => markTourSeen(id, userId),
 }));
 
 const myActionsTour: GuideTour = {
@@ -45,5 +47,18 @@ describe('GuideButton ?tour= deep link', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/my-actions', { replace: true }));
     expect(runTour).toHaveBeenCalledWith(myActionsTour);
+  });
+});
+
+describe('GuideButton — seen tours per person (#1111)', () => {
+  it("a child signed in as themselves records tours under their own identity, not the account's", async () => {
+    auth.state = { isAuthenticated: true, user: { id: 'acct-1', sessionScope: { identity_id: 'c-1' } } };
+    render(
+      <MemoryRouter initialEntries={['/?tour=my-actions']}>
+        <GuideButton />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(markTourSeen).toHaveBeenCalledWith('my-actions', 'c-1'));
+    auth.state = { isAuthenticated: false, user: null };
   });
 });

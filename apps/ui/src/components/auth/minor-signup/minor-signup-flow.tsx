@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
 import type { TFunction } from 'i18next';
 import { OctagonX } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -97,6 +98,8 @@ export function MinorSignupFlow({
         network,
         domain,
       });
+      // For this child's own session's first profile, and only theirs.
+      setPendingChildBirthYear(birthYear, name);
       setStep({ kind: 'code', sentTo: res.guardianSentTo, shared: res.shared, codeAccepted: false, needsAdultConfirm: false });
     } catch (err) {
       fail(err);

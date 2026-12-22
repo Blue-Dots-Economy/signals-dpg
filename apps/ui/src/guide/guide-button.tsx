@@ -25,7 +25,8 @@ export function GuideButton() {
   const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { isAuthenticated, user } = useAuth();
-  const userId = isAuthenticated ? user?.id : undefined;
+  // Per person: a child signed in as themselves (#1111) shares the account id.
+  const userId = isAuthenticated ? (user?.sessionScope?.identity_id ?? user?.id) : undefined;
 
   const available = React.useMemo(
     () =>

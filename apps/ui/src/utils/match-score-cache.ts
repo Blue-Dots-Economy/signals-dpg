@@ -1,4 +1,5 @@
 import type { MatchScoreResult } from '@/lib/match-score-api';
+import { personKey } from '@/lib/person-storage';
 
 /**
  * The version prefix marks the score scale (v2 = 0-100). Bump it whenever the
@@ -16,8 +17,9 @@ export interface CachedMatchScore {
   networkItemId: string;
 }
 
+/** Per person (`person-storage.ts`), so a shared sign-in's people never read each other's scores. */
 export function generateCacheKey(localItemId: string, networkItemId: string): string {
-  return `${CACHE_KEY_PREFIX}:${localItemId}:${networkItemId}`;
+  return personKey(`${CACHE_KEY_PREFIX}:${localItemId}:${networkItemId}`);
 }
 
 export function getCachedMatchScore(

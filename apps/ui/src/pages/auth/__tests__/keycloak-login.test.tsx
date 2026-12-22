@@ -1093,8 +1093,8 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
     expect(await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
     expect(startKeycloakLogin).not.toHaveBeenCalled();
-    // Kept on this device so the profile form opens with the year filled in.
-    expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2015');
+    // Parked only once the child's name is known, for that child's own session.
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBeNull();
   });
 
   it('Back leaves the minor sign-up for the sign-up form', async () => {

@@ -482,9 +482,12 @@ export function KeycloakLoginPanel() {
 
   const startMinorSignupFlow = (identifier: AuthIdentifier, minorAge: number) => {
     const birthYear = birthYearFromAge(minorAge);
-    setPendingChildBirthYear(birthYear);
+    // Minor sign-up parks it for the child once their name is known (the flow).
     if (minorSessionsEnabled) setMinorSignup({ minor: identifier, birthYear });
-    else setMinorNotice(true);
+    else {
+      setPendingChildBirthYear(birthYear);
+      setMinorNotice(true);
+    }
   };
 
   /** Back to the first choice, for a parent or guardian to sign in. */

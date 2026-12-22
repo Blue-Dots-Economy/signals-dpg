@@ -31,6 +31,7 @@ import { clearSchemaCache } from '@/engine';
 import { resetActionCursors } from '@/lib/action-pages';
 import { useAuthConfig } from '@/hooks/use-auth-config';
 import { clearPendingChildBirthYear } from '@/lib/pending-child-profile';
+import { setStorageIdentity } from '@/lib/person-storage';
 import { MINOR_ACCOUNT_PATH, showMinorSessionsOff } from '@/lib/minor-account';
 import { clearSharedSignIn, markSharedSignIn, WHO_IS_USING_PATH, whoIsUsingUrl } from '@/lib/who-is-using';
 import { onIdentityChoiceRequired, onMinorAccount, onMinorSessionsDisabled } from '@/lib/auth-events';
@@ -154,6 +155,9 @@ function isTransientAuthFailure(err: unknown): boolean {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  // Per-person storage keys follow the signed-in person (#1111). Set during
+  // render, before any child reads storage in its own render.
+  setStorageIdentity(user?.sessionScope?.identity_id ?? null);
   const [isLoading, setIsLoading] = useState(true);
   const queryClient = useQueryClient();
   // The login provider comes from the API's auth config.
