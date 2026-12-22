@@ -204,7 +204,9 @@ describe('recordParticipantConsent', () => {
   });
 
   it('does not re-insert profile_creation when already recorded but still promotes', async () => {
-    hasAcceptedProfileConsent.mockResolvedValue(true);
+    latestConsent.mockImplementation(async (_tx: unknown, key: { category: string }) =>
+      key.category === 'profile_creation' ? { decision: 'given', documentVersion: 1, brand: null } : null,
+    );
     const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
@@ -216,6 +218,27 @@ describe('recordParticipantConsent', () => {
     expect(res.promoted).toBe(true);
     expect(inserted.find((r) => r.consentCategory === 'profile_creation')).toBeUndefined();
     expect(promoteItemOnProfileConsent).toHaveBeenCalledWith(tx, 'item-1', 'account:test');
+  });
+
+  it('records profile_creation again after a version bump or a withdrawal (#1061)', async () => {
+    for (const latest of [
+      { decision: 'given', documentVersion: 1, brand: null },
+      { decision: 'withdrawn', documentVersion: 2, brand: null },
+    ]) {
+      resolveConsentVersion.mockResolvedValue(2);
+      latestConsent.mockImplementation(async (_tx: unknown, key: { category: string }) =>
+        key.category === 'profile_creation' ? latest : null,
+      );
+      const { tx, inserted } = makeTx();
+      const res = await recordParticipantConsent(tx as never, {
+        actor: 'account:test',
+        ledger: { actor: 'account:test' },
+        compliance: [{ key: 'profile_creation', value: true }],
+        userId: 'u1', itemId: 'item-1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
+      });
+      expect(res.recorded).toBe(1);
+      expect(inserted[0]).toMatchObject({ consentCategory: 'profile_creation', documentVersion: 2 });
+    }
   });
 
   it('reports promoted:false when the item does not go live (e.g. minor gate)', async () => {
