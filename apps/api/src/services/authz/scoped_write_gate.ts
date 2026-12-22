@@ -29,9 +29,19 @@ function isGated(request: FastifyRequest): boolean {
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
-/** JSON with object keys sorted at every level, so one logical body has one digest. */
+/**
+ * JSON with object keys sorted at every level, so one logical body has one
+ * digest. A value a schema transformed into a Date, Map, Set or other object
+ * with `toJSON` is written by its contents: as an empty object, two different requests would share a code.
+ */
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+  if (value instanceof Date) return JSON.stringify(Number.isNaN(value.getTime()) ? null : value.toISOString());
+  if (value instanceof Map) return canonicalJson({ map: [...value.entries()] });
+  if (value instanceof Set) return canonicalJson({ set: [...value.values()] });
+  if (value !== null && typeof value === 'object' && 'toJSON' in value && typeof value.toJSON === 'function') {
+    return canonicalJson(value.toJSON());
+  }
   if (value !== null && typeof value === 'object') {
     const entries = Object.entries(value)
       .filter(([, v]) => v !== undefined)

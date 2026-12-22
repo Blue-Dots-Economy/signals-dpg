@@ -43,7 +43,7 @@ vi.mock('../scoped_target', () => ({
   childHoldsAction: (...a: unknown[]) => holds(...a),
 }));
 
-import { scoped_write_gate } from '../scoped_write_gate';
+import { canonicalJson, scoped_write_gate } from '../scoped_write_gate';
 
 interface FakeReply {
   statusCode: number;
@@ -438,5 +438,29 @@ describe('scoped_write_gate', () => {
 
     expect(providerName).not.toHaveBeenCalled();
     expect(issued[0]).toMatchObject({ scenario: { kind: 'scoped_write' } });
+  });
+});
+
+describe('canonicalJson', () => {
+  it('gives two different dates two different values', () => {
+    const a = canonicalJson({ at: new Date('2026-01-01T00:00:00Z') });
+    const b = canonicalJson({ at: new Date('2026-06-01T00:00:00Z') });
+    expect(a).not.toBe(b);
+    expect(a).toBe('{"at":"2026-01-01T00:00:00.000Z"}');
+  });
+
+  it('serialises a Map and a Set by their contents, not as an empty object', () => {
+    expect(canonicalJson(new Map([['k', 1]]))).not.toBe(canonicalJson(new Map([['k', 2]])));
+    expect(canonicalJson(new Set(['a']))).not.toBe(canonicalJson(new Set(['b'])));
+  });
+
+  it('sorts object keys at every level', () => {
+    expect(canonicalJson({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');
+  });
+
+  it('uses toJSON for any other object', () => {
+    const a = { toJSON: () => 'one' };
+    const b = { toJSON: () => 'two' };
+    expect(canonicalJson({ v: a })).not.toBe(canonicalJson({ v: b }));
   });
 });
