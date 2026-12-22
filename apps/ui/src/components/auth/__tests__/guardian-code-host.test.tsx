@@ -52,6 +52,44 @@ describe('GuardianCodeHost (#1111)', () => {
   });
 });
 
+describe('GuardianCodeHost — giving up rejects the caller (#1111)', () => {
+  const ask = () => askGuardianCode({ reveal: false, send: vi.fn() });
+
+  it('closing the dialog rejects the caller and sends nothing', async () => {
+    render(<GuardianCodeHost />);
+    let asked: Promise<void> | null = null;
+    act(() => {
+      asked = ask();
+    });
+    await screen.findByText(/needs to approve this/i);
+    await userEvent.click(screen.getByRole('button', { name: /close/i }));
+    await expect(asked).rejects.toThrow();
+    await waitFor(() => expect(screen.queryByText(/needs to approve this/i)).toBeNull());
+  });
+
+  it('Escape rejects the caller', async () => {
+    render(<GuardianCodeHost />);
+    let asked: Promise<void> | null = null;
+    act(() => {
+      asked = ask();
+    });
+    await screen.findByText(/needs to approve this/i);
+    await userEvent.keyboard('{Escape}');
+    await expect(asked).rejects.toThrow();
+  });
+
+  it('unmounting with the dialog open rejects the caller instead of leaving it waiting', async () => {
+    const { unmount } = render(<GuardianCodeHost />);
+    let asked: Promise<void> | null = null;
+    act(() => {
+      asked = ask();
+    });
+    await screen.findByText(/needs to approve this/i);
+    unmount();
+    await expect(asked).rejects.toThrow();
+  });
+});
+
 describe('A route closed to a child session (#1111)', () => {
   it('shows one neutral ask-your-parent-or-guardian notice, never the raw refusal', () => {
     const { unmount } = render(<GuardianCodeHost />);
