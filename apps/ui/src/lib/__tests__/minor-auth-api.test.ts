@@ -41,7 +41,7 @@ describe('minor sign-up client', () => {
 
   it('confirms the guardian with the code, or only the adult confirmation', async () => {
     post.mockResolvedValue({ data: { next: 'login', login_hint: '+919876543211' } });
-    expect(await confirmMinorSignupGuardian({ otp: '123456' })).toEqual({ loginHint: '+919876543211' });
+    await expect(confirmMinorSignupGuardian({ otp: '123456' })).resolves.toBeUndefined();
     expect(post).toHaveBeenLastCalledWith('/api/v1/auth/minor-signup/guardian', { otp: '123456' });
     await confirmMinorSignupGuardian({ adultConfirmed: true });
     expect(post).toHaveBeenLastCalledWith('/api/v1/auth/minor-signup/guardian', { adult_confirmed: true });

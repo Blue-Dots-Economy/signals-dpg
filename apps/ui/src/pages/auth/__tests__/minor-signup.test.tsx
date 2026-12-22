@@ -71,7 +71,7 @@ vi.mock('@/lib/auth-api', async (orig) => ({
   confirmMinorSignupGuardian: (body: unknown) => confirmMinorSignupGuardian(body),
 }));
 const startMinorSignup = vi.fn<(body: unknown) => Promise<{ shared: boolean; guardianSentTo: string }>>();
-const confirmMinorSignupGuardian = vi.fn<(body: unknown) => Promise<{ loginHint: string }>>();
+const confirmMinorSignupGuardian = vi.fn<(body: unknown) => Promise<void>>();
 /** The served network's own schema, feeding the signup domain picker. */
 const NETWORK_CONFIG = {
   id: 'blue_dot',
@@ -232,7 +232,7 @@ describe('Minor-led sign-up (#1111)', () => {
   beforeEach(() => {
     keycloakEnabled = true;
     startMinorSignup.mockReset().mockResolvedValue({ shared: false, guardianSentTo: '+91******3210' });
-    confirmMinorSignupGuardian.mockReset().mockResolvedValue({ loginHint: '+919876543211' });
+    confirmMinorSignupGuardian.mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => sessionStorage.removeItem('pendingChildBirthYear'));
 
@@ -261,7 +261,7 @@ describe('Minor-led sign-up (#1111)', () => {
     expect(await screen.findByText(/sent a code to your parent or guardian at \+91\*{6}3210/i)).toBeTruthy();
   });
 
-  it('a shared phone sends one code and says one is enough', async () => {
+  it('a shared phone sends one code now and says signing in may send another', async () => {
     startMinorSignup.mockResolvedValue({ shared: true, guardianSentTo: '+91******3211' });
     renderAt(<LoginPage />);
     await fillSignup(CURRENT_YEAR - 15);
@@ -271,7 +271,8 @@ describe('Minor-led sign-up (#1111)', () => {
 
     await waitFor(() => expect(startMinorSignup).toHaveBeenCalled());
     expect(startMinorSignup.mock.calls[0]![0]).toMatchObject({ guardian: { phoneNumber: '+919876543211' } });
-    expect(await screen.findByText(/one code is enough/i)).toBeTruthy();
+    expect(await screen.findByText(/this code confirms your parent or guardian/i)).toBeTruthy();
+    expect(screen.getByText(/a second code may be sent/i)).toBeTruthy();
   });
 
   it('GUARDIAN_MUST_BE_ADULT shows the refusal copy', async () => {
@@ -281,7 +282,8 @@ describe('Minor-led sign-up (#1111)', () => {
     await userEvent.type(await screen.findByLabelText(/guardian's code/i), '123456');
     await userEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
 
-    expect(await screen.findByText(/cannot confirm your sign-up, because their account belongs to someone aged 18 or under/i)).toBeTruthy();
+    expect(await screen.findByText("This contact can't be used for a parent or guardian.")).toBeTruthy();
+    expect(screen.queryByText(/account belongs to/i)).toBeNull();
     expect(startKeycloakLogin).not.toHaveBeenCalled();
   });
 
@@ -309,7 +311,8 @@ describe('Minor-led sign-up (#1111)', () => {
     expect(confirmMinorSignupGuardian.mock.calls[0]![0]).toEqual({ otp: '123456' });
     expect(confirmMinorSignupGuardian.mock.calls[1]![0]).toEqual({ adultConfirmed: true });
 
-    expect(await screen.findByText(/now sign in with \+919876543211/i)).toBeTruthy();
+    expect(await screen.findByText(/now sign in with your own phone number or email/i)).toBeTruthy();
+    expect(screen.queryByText(/\+919876543211/)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /sign in to finish/i }));
     await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalled());
   });

@@ -288,20 +288,21 @@ export async function startMinorSignup(
 
 /**
  * The guardian's step. The code is needed until the API has accepted it once,
- * so a follow-up that only adds `adultConfirmed` sends no code.
+ * so a follow-up that only adds `adultConfirmed` sends no code. The answer's
+ * `login_hint` is not used: the sign-in cannot take it, so the child types
+ * their own contact again.
  */
 export async function confirmMinorSignupGuardian(input: {
   otp?: string;
   adultConfirmed?: boolean;
-}): Promise<{ loginHint: string }> {
-  const response = await apiClient.post<{ next: 'login'; login_hint: string }>(
+}): Promise<void> {
+  await apiClient.post(
     '/api/v1/auth/minor-signup/guardian',
     {
       ...(input.otp ? { otp: input.otp } : {}),
       ...(input.adultConfirmed ? { adult_confirmed: true } : {}),
     },
   );
-  return { loginHint: response.data.login_hint };
 }
 
 /** One person who can use this sign-in: the account holder or a child. */

@@ -49,7 +49,7 @@ export function GuardianOtpStep({
         {shared
           ? t(
               'minor_signup.code_sent_shared',
-              'We sent a code to {{sentTo}}, which you share with your parent or guardian. One code is enough: your parent or guardian enters it here.',
+              'We sent a code to {{sentTo}}, which you share with your parent or guardian. This code confirms your parent or guardian: they enter it here. A second code may be sent when you sign in.',
               { sentTo },
             )
           : t(

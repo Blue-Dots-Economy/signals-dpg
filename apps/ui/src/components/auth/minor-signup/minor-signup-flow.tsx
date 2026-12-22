@@ -33,7 +33,7 @@ type Step =
   | { kind: 'name' }
   | { kind: 'guardian'; name: string }
   | { kind: 'code'; sentTo: string; shared: boolean; codeAccepted: boolean; needsAdultConfirm: boolean }
-  | { kind: 'done'; loginHint: string }
+  | { kind: 'done' }
   /** Minor sign-in is turned off on this deployment (`MINOR_SESSIONS_DISABLED`). */
   | { kind: 'unavailable' };
 
@@ -45,7 +45,7 @@ type Step =
 const MINOR_SIGNUP_MESSAGES: Readonly<Record<string, readonly [key: string, english: string]>> = {
   GUARDIAN_MUST_BE_ADULT: [
     'minor_signup.guardian_must_be_adult',
-    'This parent or guardian cannot confirm your sign-up, because their account belongs to someone aged 18 or under. Ask an adult parent or guardian to use their own phone number or email.',
+    "This contact can't be used for a parent or guardian.",
   ],
   SIGNUP_RATE_LIMITED: ['minor_signup.error_signup_rate_limited', "Too many sign-ups for this phone number or email today. Please try again tomorrow."],
   OTP_REQUIRED: ['minor_signup.error_otp_required', "Enter the code that was sent."],
@@ -110,8 +110,8 @@ export function MinorSignupFlow({
     setBusy(true);
     setError(null);
     try {
-      const res = await confirmMinorSignupGuardian(input);
-      setStep({ kind: 'done', loginHint: res.loginHint });
+      await confirmMinorSignupGuardian(input);
+      setStep({ kind: 'done' });
     } catch (err) {
       // The code was accepted; only the adult declaration is missing, so the
       // retry sends the tick and no code.
@@ -164,8 +164,7 @@ export function MinorSignupFlow({
           <p className="text-sm text-muted-foreground">
             {t(
               'minor_signup.done',
-              'Your parent or guardian has confirmed. Now sign in with {{hint}} to finish.',
-              { hint: step.loginHint },
+              'Your parent or guardian has confirmed. Now sign in with your own phone number or email to finish.',
             )}
           </p>
           <Button type="button" className="w-full" onClick={onSignIn}>

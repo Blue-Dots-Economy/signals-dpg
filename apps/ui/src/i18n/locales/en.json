@@ -887,5 +887,5 @@
   "minor_signup.error_otp_required": "Enter the code that was sent.",
   "minor_signup.error_invalid_otp": "That code is wrong or has expired. Check it and try again.",
   "minor_signup.error_otp_provider_unavailable": "We could not send a code right now. Please try again later.",
-  "minor_signup.guardian_must_be_adult": "This parent or guardian cannot confirm your sign-up, because their account belongs to someone aged 18 or under. Ask an adult parent or guardian to use their own phone number or email."
+  "minor_signup.guardian_must_be_adult": "This contact can't be used for a parent or guardian."
 }
