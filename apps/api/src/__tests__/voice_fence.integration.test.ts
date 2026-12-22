@@ -30,6 +30,12 @@ const OTHER_SLUG = `c1050-other-${run}`;
 // src/config.ts reads these at import, so they are set before the dynamic imports.
 // CI sets a bare host; the schema-cache warmup needs a URL.
 if (!/^https?:\/\//.test(process.env.API_DOMAIN ?? '')) process.env.API_DOMAIN = 'http://localhost';
+// CI serves blue_dot but leaves the network file at its yellow_dot default:
+// read the served network's example file unless one is set.
+const servedNetwork = (process.env.SERVED_DOMAINS ?? '').split(',')[0]?.split('/')[0];
+if (process.env.NETWORK_CONFIG_LOCAL_FILE === undefined && servedNetwork) {
+  process.env.NETWORK_CONFIG_LOCAL_FILE = `../../examples/schemas/${servedNetwork}/network.json`;
+}
 process.env.VOICE_FENCE_MODE = 'enforce';
 process.env.VOICE_CLIENT_IDS = VOICE_SLUG;
 const { isolateSchemaCache } = await import('../routes/v1/__tests__/isolated_schema_cache');
