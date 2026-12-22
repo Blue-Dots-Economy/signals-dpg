@@ -10,6 +10,8 @@ import { ProfileFormPage } from './pages/profile-form-page';
 import { LoginPage } from './pages/auth/login-page';
 import { OtpPage } from './pages/auth/otp-page';
 import { OidcCallbackPage } from './pages/auth/oidc-callback-page';
+import { MinorAccountPage } from './pages/auth/minor-account-page';
+import { MINOR_ACCOUNT_PATH } from './lib/minor-account';
 import { MyActionsPage } from './pages/my-actions-page';
 import { LegalPage } from './pages/legal/legal-page';
 import { PublicProfilePage } from './pages/public-profile-page';
@@ -39,6 +41,7 @@ export function App() {
             <Route path="/auth/otp" element={<OtpPage />} />
             {/* Keycloak redirect target. */}
             <Route path="/auth/callback" element={<OidcCallbackPage />} />
+            <Route path={MINOR_ACCOUNT_PATH} element={<MinorAccountPage />} />
             <Route path="/legal" element={<LegalPage />} />
             {/* Links already shared over SMS and email; they redirect to the
                 matching section of /legal. */}

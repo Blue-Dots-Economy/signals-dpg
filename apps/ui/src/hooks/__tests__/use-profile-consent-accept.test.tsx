@@ -10,11 +10,10 @@ import {
   type UseProfileConsentAcceptResult,
 } from '../use-profile-consent-accept';
 
-// Capture the mocked dialog/flow props so tests can invoke the success /
-// onComplete / onNotMinor callbacks the same way the real components would.
+// Capture the mocked dialog props so tests can invoke the success callback the
+// same way the real component would.
 const captured = vi.hoisted(() => ({
   otp: null as null | { onSubmitOtp: (otp: string) => Promise<void> },
-  flow: null as null | { onComplete: () => void; onNotMinor: () => void },
 }));
 
 vi.mock('@/lib/consent-api', () => ({
@@ -30,13 +29,6 @@ vi.mock('@/components/actions/guardian-otp-dialog', () => ({
     return props.open ? <div data-testid="guardian-otp-dialog" /> : null;
   },
 }));
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (props: { onComplete: () => void; onNotMinor: () => void }) => {
-    captured.flow = { onComplete: props.onComplete, onNotMinor: props.onNotMinor };
-    return <div data-testid="u18-guardian-flow" />;
-  },
-}));
-
 import {
   acceptProfileConsent,
   issueProfileConsentOtp,
@@ -60,7 +52,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 }
 
 // Harness that both exposes the hook result and renders its `dialogs` node, so
-// the mocked GuardianOtpDialog / U18GuardianFlow actually mount and their props
+// the mocked GuardianOtpDialog actually mounts and their props
 // get captured. renderHook alone never renders `dialogs`.
 let hookResult: UseProfileConsentAcceptResult;
 function Harness() {
@@ -68,20 +60,10 @@ function Harness() {
   return <>{hookResult.dialogs}</>;
 }
 
-// A 409 GUARDIAN_REQUIRED axios-shaped rejection (no guardian on file yet →
-// hook opens the U18GuardianFlow capture step).
-function guardianRequiredError() {
-  return Object.assign(new Error('conflict'), {
-    isAxiosError: true,
-    response: { status: 409, data: { error: 'GUARDIAN_REQUIRED' } },
-  });
-}
-
 describe('useProfileConsentAccept', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     captured.otp = null;
-    captured.flow = null;
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(queryKeys.networkConfig(network), rawConfig);
   });
@@ -205,38 +187,5 @@ describe('useProfileConsentAccept', () => {
     expect(onDone).toHaveBeenCalled();
     // Dialog closed after success → guardianActive returns to false.
     await waitFor(() => expect(hookResult.guardianActive).toBe(false));
-  });
-
-  it('U18GuardianFlow onNotMinor does not dead-end: signals status change, no self-accept', async () => {
-    vi.mocked(issueProfileConsentOtp).mockRejectedValue(guardianRequiredError());
-    const onDone = vi.fn();
-    const onGuardianStatusChanged = vi.fn();
-
-    render(<Harness />, { wrapper });
-
-    // Minor, no guardian on file yet → 409 → U18GuardianFlow capture opens.
-    await act(async () => {
-      await hookResult.accept({
-        network,
-        brand: null,
-        item: { item_id: 'p4', item_domain: 'seeker', item_type: 'profile_1.0' },
-        version: 1,
-        isMinor: true,
-        onDone,
-        onGuardianStatusChanged,
-      });
-    });
-    await waitFor(() => expect(captured.flow).not.toBeNull());
-
-    // DOB step reclassifies the ward as an adult.
-    act(() => {
-      captured.flow!.onNotMinor();
-    });
-
-    // Must not dead-end: the consumer is told to re-sync U18 status.
-    expect(onGuardianStatusChanged).toHaveBeenCalled();
-    // And the ward is NEVER self-accepted for the minor branch.
-    expect(acceptProfileConsent).not.toHaveBeenCalled();
-    expect(onDone).not.toHaveBeenCalled();
   });
 });
