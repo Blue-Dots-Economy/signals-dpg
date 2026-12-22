@@ -196,11 +196,8 @@ vi.mock('@/lib/user-api', () => ({
   getUserDomains: () => Promise.resolve([]),
 }));
 
-vi.mock('@/lib/consent-api', () => ({
-  getU18Status: (...a: unknown[]) => getU18StatusMock(...a),
-  issueProfilePrecreateOtp: vi.fn(),
-  verifyProfilePrecreateOtp: vi.fn(),
-  finalizeProfileConsent: vi.fn(),
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: (...a: unknown[]) => getU18StatusMock(...a),
 }));
 
 vi.mock('react-router-dom', async (orig) => ({
@@ -232,7 +229,7 @@ describe('ProfileFormPage inside PageShell (Task 3)', () => {
     createItemMock.mockResolvedValue({ item_id: 'new-1' });
     updateItemMock.mockResolvedValue({ item_id: 'item-1' });
     acceptMock.mockResolvedValue(undefined);
-    getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
+    getU18StatusMock.mockResolvedValue({ ageKnown: true, isMinor: false });
     consentConfigResult = { config: null, isLoading: false };
   });
 
@@ -306,7 +303,7 @@ describe('ProfileFormPage inline consent on edit-of-draft (Task 5)', () => {
     createItemMock.mockResolvedValue({ item_id: 'new-1' });
     updateItemMock.mockResolvedValue({ item_id: 'item-1' });
     acceptMock.mockResolvedValue(undefined);
-    getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
+    getU18StatusMock.mockResolvedValue({ ageKnown: true, isMinor: false });
     // A profile_creation statement is configured, so consent is relevant.
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
     paramsMock = { id: 'item-1' };

@@ -152,7 +152,7 @@ const { LoginPage } = await import('../login-page.js');
 const { OidcCallbackPage } = await import('../oidc-callback-page.js');
 
 /**
- * The callback page reads `returnTo` / `consentAttempt` off `window.location`,
+ * The callback page reads `returnTo` off `window.location`,
  * not off the router: they arrive on the redirect the API sends the browser to
  * after it has done the code exchange (AUTH-VULN-03/04). MemoryRouter never
  * touches the real URL, so keep the two in step here.

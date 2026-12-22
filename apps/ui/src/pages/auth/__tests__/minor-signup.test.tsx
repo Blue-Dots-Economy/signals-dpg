@@ -102,17 +102,12 @@ const signupWithKeycloak =
 
 // AuthShell renders the footer, which reads consent config through React Query.
 const fetchConsentConfigs = vi.fn<() => Promise<unknown[]>>();
-const getConsentStatusByIdentifier =
-  vi.fn<() => Promise<{ statuses: { terms: string[]; privacy: string[] } }>>();
-type AcceptBody = { source: string; items: Array<{ category: string; version: string }> };
-const acceptConsent = vi.fn<(body: AcceptBody) => Promise<{ ok: boolean }>>();
-const getConsentStatus =
-  vi.fn<() => Promise<{ statuses: { terms: string[]; privacy: string[] } }>>();
+const listConsent = vi.fn(async () => []);
+const recordConsent = vi.fn();
 vi.mock('@/lib/consent-api', () => ({
   fetchConsentConfigs: () => fetchConsentConfigs(),
-  getConsentStatusByIdentifier: () => getConsentStatusByIdentifier(),
-  getConsentStatus: () => getConsentStatus(),
-  acceptConsent: (body: AcceptBody) => acceptConsent(body),
+  listConsent: () => listConsent(),
+  recordConsent: () => recordConsent(),
 }));
 
 // Stub the modal so we assert the panel's gating wiring, not the child's
@@ -154,7 +149,7 @@ const { LoginPage } = await import('../login-page.js');
 const { OidcCallbackPage } = await import('../oidc-callback-page.js');
 
 /**
- * The callback page reads `returnTo` / `consentAttempt` off `window.location`,
+ * The callback page reads `returnTo` off `window.location`,
  * not off the router: they arrive on the redirect the API sends the browser to
  * after it has done the code exchange (AUTH-VULN-03/04). MemoryRouter never
  * touches the real URL, so keep the two in step here.
@@ -195,14 +190,8 @@ beforeEach(() => {
   startKeycloakLogin.mockClear().mockResolvedValue(undefined);
   completeKeycloakLogin.mockClear().mockResolvedValue({ id: 'user-1' });
   signupWithKeycloak.mockClear().mockResolvedValue({ ok: true, alreadyRegistered: false });
-  // Default: consent already accepted for the current version, so no gate.
+  // Default: no consent config, so no gate.
   fetchConsentConfigs.mockReset().mockResolvedValue([]);
-  getConsentStatusByIdentifier
-    .mockReset()
-    .mockResolvedValue({ statuses: { terms: [], privacy: [] } });
-  acceptConsent.mockClear().mockResolvedValue({ ok: true });
-  // Default: nothing outstanding, so the callback's login-time gate stays shut.
-  getConsentStatus.mockReset().mockResolvedValue({ statuses: { terms: [], privacy: [] } });
   localStorage.clear();
 });
 
@@ -400,7 +389,7 @@ describe('Login callback with several people on one sign-in (#1111)', () => {
     completeKeycloakLogin.mockResolvedValue({ id: 'g', identityChoiceRequired: true });
     renderAt(<OidcCallbackPage />, '/auth/callback?returnTo=%2Fmy-actions');
     expect(await screen.findByText('chooser')).toBeTruthy();
-    expect(acceptConsent).not.toHaveBeenCalled();
+    expect(recordConsent).not.toHaveBeenCalled();
     expect(sessionStorage.getItem('sharedSignIn')).toBe('1');
   });
 
@@ -413,6 +402,6 @@ describe('Login callback with several people on one sign-in (#1111)', () => {
     renderAt(<OidcCallbackPage />, '/auth/callback?returnTo=%2Fmy-actions');
     expect(await screen.findByText('my actions')).toBeTruthy();
     expect(fetchMyProfilesLite).not.toHaveBeenCalled();
-    expect(getConsentStatus).not.toHaveBeenCalled();
+    expect(listConsent).not.toHaveBeenCalled();
   });
 });

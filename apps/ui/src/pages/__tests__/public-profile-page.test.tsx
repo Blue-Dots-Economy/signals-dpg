@@ -82,8 +82,8 @@ vi.mock('@/lib/action-api', () => ({
 }));
 // The action row fetches the viewer's U18 status (guardian-confirm gate);
 // default to a resolved adult so the tests stay deterministic and offline.
-vi.mock('@/lib/consent-api', () => ({
-  getU18Status: vi.fn().mockResolvedValue({ hasBirthData: true, isMinor: false }),
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: vi.fn().mockResolvedValue({ ageKnown: true, isMinor: false }),
 }));
 
 const ID = '9b545eb9-5406-4bce-bc71-0cdac4b63bd0';
