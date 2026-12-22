@@ -7,7 +7,6 @@ import {
   jsonb,
   pgEnum,
   pgTable,
-  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -79,20 +78,42 @@ export const users = pgTable(
   ],
 );
 
-/** One row per sign-in method, mapping a provider subject to one account. */
+/**
+ * One row per sign-in method. An `owner` row maps a provider subject to its
+ * account; a `child` row maps the same subject to one of that account's
+ * children, named by `label_enc`, so the account holder's sign-in can be used
+ * by the child as a separate session.
+ */
 export const user_identities = pgTable(
   'user_identities',
   {
+    // Rows written before this column existed got a v4 id from the default.
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`).$defaultFn(uuidv7),
     provider: text('provider').notNull(),
     subject: text('subject').notNull(),
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['owner', 'child'] }).notNull().default('owner'),
+    subjectContactId: uuid('subject_contact_id').references(() => contact.id, { onDelete: 'restrict' }),
+    labelEnc: text('label_enc'),
+    labelHash: text('label_hash'),
     createdAt: timestamp('created_at', tz).notNull().defaultNow(),
     createdBy: text('created_by').notNull(),
   },
   (t) => [
-    primaryKey({ name: 'user_identities_pkey', columns: [t.provider, t.subject] }),
+    check('user_identities_role_chk', sql`${t.role} IN ('owner', 'child')`),
+    check(
+      'user_identities_child_fields_chk',
+      sql`(${t.role} = 'child' AND ${t.subjectContactId} IS NOT NULL AND ${t.labelEnc} IS NOT NULL AND ${t.labelHash} IS NOT NULL)
+        OR (${t.role} = 'owner' AND ${t.subjectContactId} IS NULL AND ${t.labelEnc} IS NULL AND ${t.labelHash} IS NULL)`,
+    ),
+    uniqueIndex('user_identities_owner_unique').on(t.provider, t.subject).where(sql`${t.role} = 'owner'`),
+    uniqueIndex('user_identities_child_name_unique')
+      .on(t.provider, t.subject, t.labelHash)
+      .where(sql`${t.role} = 'child'`),
     index('user_identities_user_idx').on(t.userId),
+    index('user_identities_user_role_idx').on(t.userId, t.role),
+    index('user_identities_subject_contact_idx').on(t.subjectContactId),
   ],
 );

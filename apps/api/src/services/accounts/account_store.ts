@@ -53,6 +53,8 @@ const CONFLICT_CONSTRAINTS = new Set([
   'contact_phone_hash_unique',
   'contact_email_hash_unique',
   'user_identities_pkey',
+  'user_identities_owner_unique',
+  'user_identities_child_name_unique',
   'users_pkey',
 ]);
 
@@ -103,7 +105,13 @@ export async function findAccountBySubject(subject: string, exec: DbOrTx = db): 
     .select({ account: users })
     .from(user_identities)
     .innerJoin(users, eq(users.id, user_identities.userId))
-    .where(and(eq(user_identities.provider, IDP_PROVIDER), eq(user_identities.subject, subject)))
+    .where(
+      and(
+        eq(user_identities.provider, IDP_PROVIDER),
+        eq(user_identities.subject, subject),
+        eq(user_identities.role, 'owner'),
+      ),
+    )
     .limit(1);
   return row?.account ?? null;
 }
@@ -257,9 +265,9 @@ async function hasAccount(tx: Tx, contactId: string, accountType?: NewAccount['a
 }
 
 /**
- * Folds a contact no account uses into `into`: its profile links move across
- * (a link `into` already has under the same role is dropped) and it is
- * deleted. Both rows must already be locked.
+ * Folds a contact no account uses into `into`: its profile links and child
+ * sign-ins move across (a link `into` already has under the same role is
+ * dropped) and it is deleted. Both rows must already be locked.
  */
 async function mergeNamedContact(tx: Tx, from: string, into: string): Promise<void> {
   if (await hasAccount(tx, from)) throw new ContactInUseError();
@@ -272,6 +280,7 @@ async function mergeNamedContact(tx: Tx, from: string, into: string): Promise<vo
           AND q.item_type = p.item_type AND q.contact_id = ${into} AND q.role = p.role
       )`);
   await tx.delete(profile_contact).where(eq(profile_contact.contactId, from));
+  await tx.update(user_identities).set({ subjectContactId: into }).where(eq(user_identities.subjectContactId, from));
   if (!(await deleteContactIfOrphan(tx, from))) throw new ContactInUseError();
 }
 
@@ -695,7 +704,8 @@ export async function findOrCreateContact(
 }
 
 /**
- * Deletes a contact no account and no profile link uses; true when deleted.
+ * Deletes a contact no account, no child sign-in and no profile link uses;
+ * true when deleted.
  * The row is locked first so a link added concurrently either commits before
  * the check (and is seen) or waits for the delete. A 23503 still means "in
  * use": the delete runs in a savepoint so it leaves the caller's transaction
@@ -712,6 +722,12 @@ export async function deleteContactIfOrphan(tx: Tx, contactId: string): Promise<
           and(
             eq(contact.id, contactId),
             notExists(sp.select({ id: users.id }).from(users).where(eq(users.contactId, contactId))),
+            notExists(
+              sp
+                .select({ id: user_identities.id })
+                .from(user_identities)
+                .where(eq(user_identities.subjectContactId, contactId)),
+            ),
             notExists(
               sp.select({ id: profile_contact.id }).from(profile_contact).where(eq(profile_contact.contactId, contactId)),
             ),

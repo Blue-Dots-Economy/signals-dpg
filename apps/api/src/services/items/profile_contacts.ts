@@ -212,6 +212,8 @@ export interface AddSubjectContactInput {
   itemDomain: string;
   itemType: string;
   value: { phone?: string; email?: string };
+  /** The child sign-in the profile belongs to, when a child created or claimed it. */
+  subjectIdentityId?: string;
   actor: string;
 }
 
@@ -231,6 +233,7 @@ export async function addSubjectContact(tx: Tx, input: AddSubjectContactInput): 
       itemType: input.itemType,
       contactId,
       role: 'subject',
+      subjectIdentityId: input.subjectIdentityId ?? null,
       createdBy: input.actor,
     })
     .onConflictDoNothing();

@@ -2,10 +2,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { contact, user_identities, users } from '@api/db/postgres/schema';
+import { childLabelHash, phoneLookupHash } from '@dpg/auth';
 import { uuidv7 } from '@api/db/postgres/uuidv7';
 import {
   createAccount,
   deleteAccount,
+  deleteContactIfOrphan,
   findAccountByEmail,
   findAccountById,
   findAccountByPhone,
@@ -218,5 +220,69 @@ describe('account store (integration)', () => {
     expect(contacts.get(b.id)).toMatchObject({ name: 'B Two', email: null, phone: b.phone });
     expect(await findAccountsByIds([])).toEqual([]);
     expect((await readContacts([])).size).toBe(0);
+  });
+
+  describe('child identity rows', () => {
+    const addChild = async (subject: string, userId: string, contactId: string, name: string) => {
+      const [row] = await db
+        .insert(user_identities)
+        .values({
+          provider: 'keycloak',
+          subject,
+          userId,
+          role: 'child',
+          subjectContactId: contactId,
+          labelEnc: 'enc',
+          labelHash: childLabelHash(name),
+          createdBy: 'service:test',
+        })
+        .returning();
+      if (!row) throw new Error('insert returned no row');
+      return row;
+    };
+
+    const namedContact = async (phone: string) => {
+      const [row] = await db
+        .insert(contact)
+        .values({ phoneEnc: 'enc', phoneHash: phoneLookupHash(phone), createdBy: 'service:test', updatedBy: 'service:test' })
+        .returning();
+      if (!row) throw new Error('insert returned no row');
+      return row;
+    };
+
+    it('findAccountBySubject reads the owner row only', async () => {
+      const g = await make();
+      const owner = await findAccountById(g.id);
+      await addChild(g.subject, g.id, owner?.contactId ?? '', 'Asha');
+      expect((await findAccountBySubject(g.subject))?.id).toBe(g.id);
+      // A subject with only a child row has no account of its own.
+      const childOnly = `${tag}-child-only-${n++}`;
+      await addChild(childOnly, g.id, owner?.contactId ?? '', 'Ravi');
+      expect(await findAccountBySubject(childOnly)).toBeNull();
+    });
+
+    it('an identity row keeps its contact from orphan deletion', async () => {
+      const g = await make();
+      const childPhone = freshPhone();
+      const own = await namedContact(childPhone);
+      await addChild(`${tag}-kid-${n++}`, g.id, own.id, 'Asha');
+      expect(await db.transaction((tx) => deleteContactIfOrphan(tx, own.id))).toBe(false);
+      expect(await db.select().from(contact).where(eq(contact.id, own.id))).toHaveLength(1);
+    });
+
+    it('contact merge moves subject_contact_id', async () => {
+      const g = await make();
+      const guardian = await findAccountById(g.id);
+      const childPhone = freshPhone();
+      const own = await namedContact(childPhone);
+      const child = await addChild(`${tag}-kid-${n++}`, g.id, own.id, 'Asha');
+
+      // The guardian proves the child's phone, so its contact merges into theirs.
+      expect(await updateContact(g.id, { phone: childPhone, phoneVerified: true }, 'service:test')).toEqual({ ok: true });
+
+      const [moved] = await db.select().from(user_identities).where(eq(user_identities.id, child.id));
+      expect(moved?.subjectContactId).toBe(guardian?.contactId);
+      expect(await db.select().from(contact).where(eq(contact.id, own.id))).toHaveLength(0);
+    });
   });
 });
