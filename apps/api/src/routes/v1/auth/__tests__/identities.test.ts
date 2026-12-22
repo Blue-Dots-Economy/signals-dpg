@@ -74,8 +74,16 @@ const resolveHumanSession = vi.fn(async (_claims: unknown, request: { user?: unk
   request.user = { id: row?.userId ?? 'new-account', email: '', name: '', role: null };
   return { ok: true };
 });
+// The pending-choice gates: a banned shared account is refused.
+const bannedAccounts = new Set<string>();
+const resolvePendingChoice = vi.fn(async (_claims: unknown, _request: unknown, userId: string) =>
+  bannedAccounts.has(userId)
+    ? { ok: false, failure: { status: 403, code: 'USER_BANNED', error: 'Forbidden', message: 'suspended' } }
+    : { ok: true },
+);
 vi.mock('@api/plugins/auth/resolve_session', () => ({
   resolveHumanSession: (...a: [unknown, { user?: unknown }, { userId: string }?]) => resolveHumanSession(...a),
+  resolvePendingChoice: (...a: [unknown, unknown, string]) => resolvePendingChoice(...a),
   resolveKeycloakSession: async (request: { headers: Record<string, string | undefined>; user?: unknown; service_client_id?: string }) => {
     if (request.headers.authorization !== 'Bearer service') return { ok: false, fallthrough: true };
     request.user = { id: 'svc-1' };
@@ -165,6 +173,8 @@ beforeEach(() => {
   sessions.clear();
   rotateSession.mockClear();
   resolveHumanSession.mockClear();
+  resolvePendingChoice.mockClear();
+  bannedAccounts.clear();
 });
 
 describe('GET /auth/identities', () => {
@@ -184,6 +194,18 @@ describe('GET /auth/identities', () => {
     });
     expect(res.body).not.toContain(FOREIGN.id);
     await app.close();
+  });
+
+  it('a banned guardian with sibling rows is refused before any name is listed', async () => {
+    bannedAccounts.add(GUARDIAN_ACCOUNT);
+    const app = await buildApp();
+
+    const res = await list(app, openSession(SUB).sid);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('USER_BANNED');
+    expect(res.body).not.toContain('Asha');
+    expect(resolvePendingChoice).toHaveBeenCalledWith(expect.anything(), expect.anything(), GUARDIAN_ACCOUNT);
   });
 
   it('labels are names, never contact values', async () => {

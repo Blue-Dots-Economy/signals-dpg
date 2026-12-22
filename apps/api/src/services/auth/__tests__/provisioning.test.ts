@@ -83,7 +83,7 @@ vi.mock('@/services/auth/signup_extras', () => ({
   takeSignupExtras: (...a: unknown[]) => takeSignupExtras(...(a as [])),
 }));
 
-const { provisionUserFromClaims } = await import('../provisioning.js');
+const { provisionUserFromClaims, checkSharedAccount } = await import('../provisioning.js');
 const { organization: organizationTable, member: memberTable } = await import(
   '@api/db/postgres/schema/auth'
 );
@@ -750,6 +750,44 @@ describe('child identity rows', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('MINOR_ACCOUNT');
+  });
+});
+
+describe('checkSharedAccount (a sign-in waiting for a choice)', () => {
+  const SHARED = '99999999-8888-7777-6666-555555555555';
+
+  it('passes for a usable account, writing nothing', async () => {
+    store.findAccountById.mockResolvedValue(account({ id: SHARED }));
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toEqual({ ok: true });
+    expect(store.updateContact).not.toHaveBeenCalled();
+    expect(store.createAccount).not.toHaveBeenCalled();
+    expect(memberInserts()).toEqual([]);
+  });
+
+  it('refuses a banned account', async () => {
+    store.findAccountById.mockResolvedValue(account({ id: SHARED, banned: true, banReason: 'Spam' }));
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toMatchObject({ ok: false, code: 'USER_BANNED' });
+  });
+
+  it('refuses a disabled login channel', async () => {
+    mockAuthConfig.login_channels = ['phone'];
+    store.findAccountById.mockResolvedValue(account({ id: SHARED }));
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toMatchObject({
+      ok: false,
+      code: 'LOGIN_CHANNEL_DISABLED',
+    });
+  });
+
+  it('fails closed when the account is gone', async () => {
+    store.findAccountById.mockResolvedValue(null);
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toMatchObject({
+      ok: false,
+      code: 'PROVISIONING_FAILED',
+    });
   });
 });
 

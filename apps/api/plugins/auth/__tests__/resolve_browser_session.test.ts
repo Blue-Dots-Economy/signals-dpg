@@ -63,8 +63,10 @@ vi.mock('@/services/accounts/account_store', () => ({
 }));
 
 const resolveHumanSession = vi.fn();
+const resolvePendingChoice = vi.fn();
 vi.mock('../resolve_session', () => ({
   resolveHumanSession: (...a: unknown[]) => resolveHumanSession(...a),
+  resolvePendingChoice: (...a: unknown[]) => resolvePendingChoice(...a),
   // Real shape: the cookie path maps outage codes exactly as the bearer path
   // does, so a stub with different statuses would hide a divergence.
   TOKEN_FAILURES: {
@@ -115,6 +117,7 @@ beforeEach(() => {
   updateSession.mockImplementation(async (_id, patch) => ({ ...storedSession(), ...patch }));
   findIdentitiesBySubject.mockResolvedValue([]);
   findIdentityForSubject.mockResolvedValue(null);
+  resolvePendingChoice.mockResolvedValue({ ok: true });
 });
 
 describe('no cookie', () => {
@@ -472,7 +475,29 @@ describe('identity binding', () => {
     expect(request.identity_choice_pending).toBe(true);
     expect(request.subject_scope).toBeUndefined();
     expect(resolveHumanSession).not.toHaveBeenCalled();
+    expect(resolvePendingChoice).toHaveBeenCalledWith({ sub: 'user-1' }, request, 'acc-1');
     expect(updateSession).not.toHaveBeenCalledWith('sid-1', expect.objectContaining({ identityId: expect.anything() }));
+  });
+
+  it('a session waiting for a choice is refused when the shared account fails a sign-in gate', async () => {
+    findIdentitiesBySubject.mockResolvedValue([OWNER, KID_A, KID_B]);
+    const failure = { status: 403, code: 'USER_BANNED', error: 'Forbidden', message: '' };
+    resolvePendingChoice.mockResolvedValue({ ok: false, failure });
+    const request = makeRequest({ cookie: 'sid-1' });
+
+    const result = await resolveBrowserSession(request, makeReply());
+
+    expect(result).toEqual({ ok: false, failure });
+    expect(request.identity_choice_pending).toBeUndefined();
+  });
+
+  it('rows of one sign-in that name different accounts fail closed', async () => {
+    findIdentitiesBySubject.mockResolvedValue([OWNER, { ...KID_A, userId: 'acc-2' }]);
+
+    const result = await resolveBrowserSession(makeRequest({ cookie: 'sid-1' }), makeReply());
+
+    expect(result).toMatchObject({ ok: false, failure: { status: 500 } });
+    expect(resolvePendingChoice).not.toHaveBeenCalled();
   });
 
   it('no row yet goes to the human path unbound, so first sign-in still creates the account', async () => {

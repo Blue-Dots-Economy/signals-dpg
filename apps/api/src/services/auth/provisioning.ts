@@ -164,23 +164,8 @@ export async function provisionUserFromClaims(
   identityRow?: IdentityRow,
 ): Promise<ProvisioningResult> {
   const identity = readIdentity(claims);
-
-  if (!identity.email && !identity.phoneNumber) {
-    return {
-      ok: false,
-      code: 'NO_IDENTIFIER',
-      message: 'Token carries neither an email nor a phone number',
-    };
-  }
-
-  if (!channelAllowed(identity)) {
-    return {
-      ok: false,
-      code: 'LOGIN_CHANNEL_DISABLED',
-      message:
-        'None of this account’s login identifiers use a channel enabled on this instance.',
-    };
-  }
+  const refused = tokenGateRefusal(identity);
+  if (refused) return refused;
 
   if (identityRow?.role === 'child') return resolveChildLogin(identityRow, identity, log);
 
@@ -218,6 +203,72 @@ export async function provisionUserFromClaims(
   return createFromToken(identity, log);
 }
 
+type Refusal = Extract<ProvisioningResult, { ok: false }>;
+
+/** The token checks every human sign-in passes: an identifier, on an enabled channel. */
+function tokenGateRefusal(identity: TokenIdentity): Refusal | null {
+  if (!identity.email && !identity.phoneNumber) {
+    return {
+      ok: false,
+      code: 'NO_IDENTIFIER',
+      message: 'Token carries neither an email nor a phone number',
+    };
+  }
+  if (!channelAllowed(identity)) {
+    return {
+      ok: false,
+      code: 'LOGIN_CHANNEL_DISABLED',
+      message:
+        'None of this account’s login identifiers use a channel enabled on this instance.',
+    };
+  }
+  return null;
+}
+
+/** Reads an existing account an identity row points at; refuses a missing or banned one. */
+async function loadUsableAccount(
+  accountId: string,
+  identity: TokenIdentity,
+  log: FastifyBaseLogger,
+): Promise<{ ok: true; account: AccountRow } | Refusal> {
+  let found: AccountRow | null;
+  try {
+    found = await findAccountById(accountId);
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the account');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  if (!found) {
+    log.error({ sub: identity.sub }, 'provisioning: identity row has no account');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  if (found.banned) {
+    return {
+      ok: false,
+      code: 'USER_BANNED',
+      message: found.banReason?.trim() || 'This account has been suspended.',
+    };
+  }
+  return { ok: true, account: found };
+}
+
+/**
+ * The checks for a sign-in whose rows (account holder and children, all on
+ * one account) are waiting for a choice: the same token gates as a sign-in,
+ * and the shared account must exist and not be banned. Reads only.
+ */
+export async function checkSharedAccount(
+  claims: KeycloakClaims,
+  log: FastifyBaseLogger,
+  accountId: string,
+): Promise<{ ok: true } | Refusal> {
+  const identity = readIdentity(claims);
+  const refused = tokenGateRefusal(identity);
+  if (refused) return refused;
+  const loaded = await loadUsableAccount(accountId, identity, log);
+  return loaded.ok ? { ok: true } : loaded;
+}
+
 /**
  * A child's sign-in acts as the guardian's account. The token's contact is
  * the child's, and the guardian account's stored age is not the child's, so
@@ -230,26 +281,16 @@ async function resolveChildLogin(
   identity: TokenIdentity,
   log: FastifyBaseLogger,
 ): Promise<ProvisioningResult> {
-  let guardian: AccountRow | null;
+  const loaded = await loadUsableAccount(row.userId, identity, log);
+  if (!loaded.ok) return loaded;
   let details: ContactDetails | null;
   try {
-    guardian = await findAccountById(row.userId);
-    details = guardian ? await readContact(guardian.id) : null;
+    details = await readContact(loaded.account.id);
   } catch (err) {
-    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the guardian account');
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the guardian contact');
     return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
   }
-  if (!guardian) {
-    log.error({ sub: identity.sub }, 'provisioning: child identity has no guardian account');
-    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
-  }
-  if (guardian.banned) {
-    return {
-      ok: false,
-      code: 'USER_BANNED',
-      message: guardian.banReason?.trim() || 'This account has been suspended.',
-    };
-  }
+  const guardian = loaded.account;
   return {
     ok: true,
     created: false,

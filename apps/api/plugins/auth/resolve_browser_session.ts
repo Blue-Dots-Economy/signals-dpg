@@ -13,6 +13,7 @@ import type { IdentityRow } from '@/services/accounts/account_store';
 import { refreshTokens, OidcExchangeError } from '@/services/auth/oidc_exchange';
 import {
   resolveHumanSession,
+  resolvePendingChoice,
   TOKEN_FAILURES,
   type AuthFailure,
   type SessionResolution,
@@ -112,6 +113,8 @@ export async function resolveBrowserSession(
   const binding = await bindIdentity(request, reply, sessionId, session, verified.claims.sub);
   if (binding.kind === 'failed') return { ok: false, failure: binding.failure };
   if (binding.kind === 'choice_pending') {
+    const gated = await resolvePendingChoice(verified.claims, request, binding.accountId);
+    if (!gated.ok) return gated;
     request.identity_choice_pending = true;
     return { ok: true };
   }
@@ -125,7 +128,7 @@ export async function resolveBrowserSession(
 
 type Binding =
   | { kind: 'bound'; row: IdentityRow | undefined }
-  | { kind: 'choice_pending' }
+  | { kind: 'choice_pending'; accountId: string }
   | { kind: 'failed'; failure: AuthFailure };
 
 /**
@@ -150,7 +153,16 @@ async function bindIdentity(
       return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
     }
     const rows = await findIdentitiesBySubject(sub);
-    if (rows.length > 1) return { kind: 'choice_pending' };
+    if (rows.length > 1) {
+      // Every row of one sign-in belongs to one account; anything else is refused.
+      const accountIds = new Set(rows.map((r) => r.userId));
+      const [accountId] = accountIds;
+      if (accountIds.size !== 1 || accountId === undefined) {
+        request.log.error('browser session: identity rows of one sign-in name different accounts');
+        return { kind: 'failed', failure: IDENTITY_LOOKUP_FAILED };
+      }
+      return { kind: 'choice_pending', accountId };
+    }
     const [row] = rows;
     if (row) await updateSession(sessionId, { identityId: row.id });
     return { kind: 'bound', row };
