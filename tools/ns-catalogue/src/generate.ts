@@ -1,6 +1,7 @@
 import {
   ACTION_CANCELLED_BY_RETIRE,
   ACTION_EVENT_SHAPES,
+  GUARDIAN_HANDOVER,
   GUARDIAN_OTP_KINDS,
   type GuardianOtpKind,
   ITEM_EVENT,
@@ -96,7 +97,7 @@ const NOT_GENERATED = new Set(['login.otp']);
 const OTP_CASES = new Set(['guardian.account', 'guardian.profile', 'guardian.action', 'guardian.action_bulk', 'otp.generic']);
 
 /** Variables a sender may legitimately send empty today, so NS must not require them. */
-const OPTIONAL_VARIABLES = new Set(['fromSite']);
+const OPTIONAL_VARIABLES = new Set(['fromSite', 'childName']);
 
 const URL_VARIABLES = new Set(['ctaUrl', 'siteUrl']);
 const SENSITIVE_VARIABLES = new Set(['message']);
@@ -324,6 +325,7 @@ function buildPolicies(input: CatalogueInput, warnings: string[]): NsPolicyEntry
     policies.push(otpPolicy(guardianEvent(kind), emailKey, sms.get(smsCase) ?? SMS_OTP_TEMPLATE_KEY));
   }
   policies.push(otpPolicy(guardianEvent('generic'), 'otp.generic', SMS_OTP_TEMPLATE_KEY));
+  policies.push(emailPolicy(null, GUARDIAN_HANDOVER, 'guardian.handover', sms));
   policies.push(emailPolicy(null, SUPPORT_REQUEST, 'support.request', sms));
   return policies;
 }

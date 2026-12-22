@@ -117,6 +117,16 @@ CASES.set(
     'realtime',
   ),
 );
+// Sent to the guardian when a young adult's profiles move to their own account at 18 (#1110).
+CASES.set(
+  'guardian.handover',
+  plainCase(
+    'guardian.handover',
+    { childName: 'text', profileCount: 'text', teamName: 'text' },
+    'best_effort',
+    'other',
+  ),
+);
 CASES.set('otp.generic', plainCase('otp.generic', { otp: 'text' }, 'critical', 'realtime'));
 // No caller in this app sends `login.otp` (Keycloak owns login); its copy keys
 // are still required in the bundled defaults.
