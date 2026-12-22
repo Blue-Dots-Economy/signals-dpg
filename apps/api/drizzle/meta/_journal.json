@@ -316,6 +316,20 @@
       "when": 1797877504504,
       "tag": "0044_items_subject_birth_year",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797915141051,
+      "tag": "0045_pii_reveal_audit_item_reveals",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797915150175,
+      "tag": "0046_pii_reveal_audit_item_reveal_comments",
+      "breakpoints": true
     }
   ]
 }

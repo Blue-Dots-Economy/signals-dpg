@@ -2,8 +2,10 @@ import { pgTable, text, timestamp, uuid, index } from 'drizzle-orm/pg-core';
 import { users } from './contact_account.js';
 
 /**
- * Append-only audit of PII reveals via GET /api/v1/action/:action_id/contact-details.
- * One row per successful 2xx response. No updates, no deletes wired up.
+ * Append-only audit of PII reveals: action contact details and exports (one
+ * row per revealed counterparty, with the action) and `GET /api/v1/items`
+ * reveals (one row per revealed item, no action, so the action columns are
+ * null). No updates, no deletes wired up.
  *
  * No FK to item_actions or items — both are partitioned and a single-column FK
  * isn't possible. App-level integrity: the handler always reads the action and
@@ -13,7 +15,7 @@ export const pii_reveal_audit = pgTable(
   'pii_reveal_audit',
   {
     revealId: uuid('reveal_id').primaryKey().defaultRandom(),
-    actionId: uuid('action_id').notNull(),
+    actionId: uuid('action_id'),
     viewerUserId: uuid('viewer_user_id')
       .notNull()
       .references(() => users.id),
@@ -21,8 +23,8 @@ export const pii_reveal_audit = pgTable(
     revealedItemOwner: uuid('revealed_item_owner')
       .notNull()
       .references(() => users.id),
-    revealedActionType: text('revealed_action_type').notNull(),
-    revealedActionStatusAtView: text('revealed_action_status_at_view').notNull(),
+    revealedActionType: text('revealed_action_type'),
+    revealedActionStatusAtView: text('revealed_action_status_at_view'),
     viewedAt: timestamp('viewed_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
