@@ -269,14 +269,18 @@ export async function claimSubjectProfiles(
   return claimed.length;
 }
 
-export type AssignSubjectResult = { ok: true } | { ok: false; code: 'PROFILE_ALREADY_ASSIGNED' };
+export type AssignSubjectResult =
+  | { ok: true }
+  | { ok: false; code: 'PROFILE_ALREADY_ASSIGNED' | 'SUBJECT_CONTACT_MISMATCH' };
 
 /**
  * Assigns one of the guardian's minor profiles to one of their child rows.
  * The `subject` link is set once: a link that already names a child is
- * refused. A profile with no `subject` link gets one, on the child's sign-in
- * contact. The caller checks that the profile and the child row are both the
- * guardian's.
+ * refused. A link on a contact other than the child's sign-in contact is
+ * refused too, so the row never names one person by contact and another by
+ * identity. A profile with no `subject` link gets one, on the child's sign-in
+ * contact. The caller holds the profile's lock and checks that the profile and
+ * the child row are both the guardian's.
  */
 export async function assignSubjectProfile(
   tx: Tx,
@@ -287,11 +291,18 @@ export async function assignSubjectProfile(
   },
 ): Promise<AssignSubjectResult> {
   const links = await tx
-    .select({ id: profile_contact.id, subjectIdentityId: profile_contact.subjectIdentityId })
+    .select({
+      id: profile_contact.id,
+      contactId: profile_contact.contactId,
+      subjectIdentityId: profile_contact.subjectIdentityId,
+    })
     .from(profile_contact)
     .where(and(eq(profile_contact.itemId, input.item.itemId), eq(profile_contact.role, 'subject')))
     .for('update');
   if (links.some((link) => link.subjectIdentityId !== null)) return { ok: false, code: 'PROFILE_ALREADY_ASSIGNED' };
+  if (links.some((link) => link.contactId !== input.identity.subjectContactId)) {
+    return { ok: false, code: 'SUBJECT_CONTACT_MISMATCH' };
+  }
   if (links.length === 0) {
     await tx.insert(profile_contact).values({
       ...input.item,

@@ -92,6 +92,7 @@ describe('POST /items/{item_id}/subject', () => {
     ['NOT_A_MINOR_PROFILE', 409],
     ['ITEM_RETIRED', 409],
     ['PROFILE_ALREADY_ASSIGNED', 409],
+    ['SUBJECT_CONTACT_MISMATCH', 409],
   ])('answers %s with %i', async (code, status) => {
     deps.assign.mockResolvedValueOnce({ ok: false, code });
     const res = await inject(post());

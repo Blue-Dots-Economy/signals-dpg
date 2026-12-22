@@ -3,10 +3,10 @@
  * Postgres and Redis: the pending link plus the sign-up cookie create the
  * child row; the claim, the shared-contact rules and the ward cap.
  *
- *   MINOR_SESSIONS_ENABLED=true pnpm --filter api test:integration src/services/auth/__tests__/provisioning.integration.test.ts
+ *   MINOR_SESSIONS_ENABLED=true SELF_SIGNUP_MODE=allowed pnpm --filter api test:integration src/services/auth/__tests__/provisioning.integration.test.ts
  */
 import { randomUUID } from 'node:crypto';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { phoneLookupHash } from '@dpg/auth';
@@ -17,9 +17,17 @@ import { redis } from '@api/db/secondary/redis';
 import { apiConfig } from '@/config';
 import { createAccount, findAccountBySubject, readContactKeys } from '@/services/accounts/account_store';
 import { completeMinorSignup } from '@/services/auth/minor_signup';
+import { provisionUserFromClaims } from '@/services/auth/provisioning';
 import { minorLinkKey } from '@/services/auth/minor_link';
 import { assignProfileToChild } from '@/services/items/assign_subject';
 import { countWards } from '@/services/minor_wards';
+
+// Keycloak is not reachable here: the realm-user mark is read from this set.
+const marked = vi.hoisted(() => new Set<string>());
+vi.mock('@/services/auth/participant_identity', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/auth/participant_identity')>()),
+  readMinorSignupMark: async (sub: string) => (marked.has(sub) ? 'marked' : 'unmarked'),
+}));
 
 const NETWORK = 'minor_signup_net';
 const DOMAIN = 'student';
@@ -280,6 +288,78 @@ describeIf('minor-led sign-up callback (integration)', () => {
 
     expect(result).toMatchObject({ kind: 'refused', refusal: { code: 'GUARDIAN_MUST_BE_ADULT' } });
     expect(await findAccountBySubject(child.sub)).toBeNull();
+    expect(await childRowsOf(guardian.id)).toHaveLength(1);
+  });
+
+  it('parallel assigns of one profile to two children: exactly one succeeds', async () => {
+    const guardian = await seedGuardian();
+    const guardianContact = (await readContactKeys(guardian.id))?.contactId ?? null;
+    const ids: string[] = [];
+    for (const label of ['Asha', 'Ravi']) {
+      const signupId = await pendingLink(guardian.id, { shared: true, guardianId: null, phone: guardian.phone, label });
+      const bound = await completeMinorSignup({ sub: guardian.id, signupId, log });
+      if (bound.kind !== 'bound') throw new Error('sign-up did not bind');
+      ids.push(bound.identityId);
+    }
+    for (const subjectContact of [guardianContact, null]) {
+      const itemId = await insertMinorProfile(guardian.id, subjectContact);
+      const results = await Promise.all(
+        ids.map((identityId) =>
+          assignProfileToChild({ itemId, identityId, guardianId: guardian.id, actor: `account:${guardian.id}` }),
+        ),
+      );
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, code: 'PROFILE_ALREADY_ASSIGNED' }]);
+      const links = await db
+        .select({ id: profile_contact.subjectIdentityId })
+        .from(profile_contact)
+        .where(and(eq(profile_contact.itemId, itemId), eq(profile_contact.role, 'subject')));
+      expect(links).toHaveLength(1);
+    }
+  });
+
+  it("refuses to assign a profile whose subject link is on another child's contact", async () => {
+    const guardian = await seedGuardian();
+    const asha = await ownPhoneSignup(guardian.id, 'Asha');
+    const ravi = await ownPhoneSignup(guardian.id, 'Ravi');
+    const ashaRow = await completeMinorSignup({ sub: asha.sub, signupId: asha.signupId, log });
+    const raviRow = await completeMinorSignup({ sub: ravi.sub, signupId: ravi.signupId, log });
+    if (ashaRow.kind !== 'bound' || raviRow.kind !== 'bound') throw new Error('sign-up did not bind');
+
+    // A later profile about Asha, on Asha's contact, not yet claimed.
+    const itemId = await insertMinorProfile(guardian.id, await contactIdOf(asha.phone));
+    const assign = (identityId: string) =>
+      assignProfileToChild({ itemId, identityId, guardianId: guardian.id, actor: `account:${guardian.id}` });
+
+    expect(await assign(raviRow.identityId)).toEqual({ ok: false, code: 'SUBJECT_CONTACT_MISMATCH' });
+    expect(await subjectIdentityOf(itemId)).toBeNull();
+    expect(await assign(ashaRow.identityId)).toEqual({ ok: true });
+  });
+
+  it("an expired sign-up's realm user gets no account; restarting the sign-up works", async () => {
+    const guardian = await seedGuardian();
+    const childSub = randomUUID();
+    const childPhone = freshPhone();
+    marked.add(childSub);
+    const loginClaims = {
+      sub: childSub,
+      iss: 'http://kc/realms/bluedots',
+      aud: ['signals-ui'],
+      azp: 'signals-ui',
+      exp: 9999999999,
+      phone_number: childPhone,
+      phone_number_verified: true,
+    } as Parameters<typeof provisionUserFromClaims>[0];
+
+    // No pending link (it expired): the login is refused and nothing is written.
+    expect(await provisionUserFromClaims(loginClaims, log)).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_EXPIRED' });
+    expect(await findAccountBySubject(childSub)).toBeNull();
+    expect(await contactIdOf(childPhone)).toBeNull();
+
+    // Starting again writes a fresh link; the callback binds the child row.
+    const signupId = await pendingLink(childSub, { shared: false, guardianId: guardian.id, phone: childPhone, label: 'Asha' });
+    expect((await completeMinorSignup({ sub: childSub, signupId, log })).kind).toBe('bound');
+    expect(await findAccountBySubject(childSub)).toBeNull();
     expect(await childRowsOf(guardian.id)).toHaveLength(1);
   });
 });

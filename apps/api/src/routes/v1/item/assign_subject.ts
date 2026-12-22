@@ -22,6 +22,7 @@ const REFUSALS: Record<Refused, { status: 404 | 409; message: string }> = {
   NOT_A_MINOR_PROFILE: { status: 409, message: "Only a child's profile can be assigned to a child." },
   ITEM_RETIRED: { status: 409, message: 'A retired profile cannot be assigned.' },
   PROFILE_ALREADY_ASSIGNED: { status: 409, message: 'This profile is already assigned to a child.' },
+  SUBJECT_CONTACT_MISMATCH: { status: 409, message: "This profile is about someone with a different phone number or email." },
 };
 
 /**
