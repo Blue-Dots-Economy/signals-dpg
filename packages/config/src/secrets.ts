@@ -74,6 +74,17 @@ export const AuthSecretsSchema = z.object({
   SERVICE_NARROWED_CLIENT_IDS: z.string().default(''),
   // Requests per minute per acting org for those clients, counted in Redis.
   QR_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  // Voice fence (#1050). `off` skips it, `log` logs what it would refuse and
+  // lets the request through, `enforce` refuses.
+  VOICE_FENCE_MODE: z.enum(['off', 'log', 'enforce']).default('off'),
+  // Comma-separated service principals that are voice bots: a Keycloak client
+  // id, or for an x-api-key caller the slug of the key owner's service org.
+  VOICE_CLIENT_IDS: z.string().default(''),
+  // Requests per minute for each voice principal, counted in Redis.
+  VOICE_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(120),
+  // Distinct caller numbers per voice principal per hour above which a
+  // warning is logged.
+  VOICE_NUMBERS_ALERT_PER_HOUR: z.coerce.number().int().positive().default(500),
 });
 
 /**
