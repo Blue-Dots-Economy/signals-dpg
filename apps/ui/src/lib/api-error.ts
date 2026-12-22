@@ -163,7 +163,7 @@ const CODE_MESSAGES: Readonly<Record<string, readonly [key: string, english: str
   MINOR_SESSIONS_DISABLED: ['errors.minor_sessions_disabled', "Sign-in for someone aged 18 or under is not available here. A parent or guardian can sign in with their own phone number or email and create the profile."],
   GUARDIAN_OTP_INVALID: ['errors.guardian_otp_invalid', "That code is wrong, expired or already used. Use the newest code that was sent."],
   GUARDIAN_CONTACT_UNAVAILABLE: ['errors.guardian_contact_unavailable', "Your parent or guardian's account has no verified phone number or email to send a code to. Ask them to sign in and add one."],
-  SESSION_SCOPE_NOT_ALLOWED: ['errors.session_scope_not_allowed', "This isn't available while you are signed in as yourself on a parent or guardian's account."],
+  SESSION_SCOPE_NOT_ALLOWED: ['errors.session_scope_not_allowed', "Ask your parent or guardian to do this. It isn't available while you are signed in as yourself on their account."],
   IDENTITY_NOT_FOUND: ['errors.identity_not_found', "That person is no longer on this sign-in. Please choose again."],
   IDENTITY_CHOICE_REQUIRED: ['errors.identity_choice_required', "Choose who is using the app first."],
   SUBJECT_BIRTH_YEAR_REQUIRED: ['errors.subject_birth_year_required', "Add your year of birth to create your profile."],

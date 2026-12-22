@@ -5,6 +5,7 @@ import {
   emitIdentityChoiceRequired,
   emitMinorAccount,
   emitMinorSessionsDisabled,
+  emitSessionScopeRefused,
   emitSessionExpired,
 } from './auth-events';
 import { askGuardianCode } from './guardian-code-prompt';
@@ -168,6 +169,11 @@ export function createApiClient() {
       // browser: the public minor sign-up shows the same code on its own form.
       if (res?.status === 403 && code === 'MINOR_SESSIONS_DISABLED' && getCsrfToken() !== null) {
         emitMinorSessionsDisabled();
+      }
+      // A route closed to a child's own session (#1111). Every screen gets the
+      // same neutral notice; the request still fails for its caller.
+      if (res?.status === 403 && code === 'SESSION_SCOPE_NOT_ALLOWED') {
+        emitSessionScopeRefused();
       }
       const config = failed?.config;
       if (res?.status === 428 && code === 'GUARDIAN_OTP_REQUIRED' && config && !config.guardianCodeRetry) {

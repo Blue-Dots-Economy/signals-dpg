@@ -32,7 +32,9 @@ const emitSessionExpired = vi.fn();
 const emitMinorAccount = vi.fn();
 const emitIdentityChoiceRequired = vi.fn();
 const emitMinorSessionsDisabled = vi.fn();
+const emitSessionScopeRefused = vi.fn();
 vi.mock('./auth-events', () => ({
+  emitSessionScopeRefused: () => emitSessionScopeRefused(),
   emitSessionExpired: () => emitSessionExpired(),
   emitMinorAccount: () => emitMinorAccount(),
   emitIdentityChoiceRequired: () => emitIdentityChoiceRequired(),
@@ -253,6 +255,12 @@ describe('api-client — a child session (#1111)', () => {
   it('403 MINOR_SESSIONS_DISABLED on a signed-in browser offers the guardian', async () => {
     await reject({ response: { status: 403, data: { error: 'MINOR_SESSIONS_DISABLED' } } });
     expect(emitMinorSessionsDisabled).toHaveBeenCalledTimes(1);
+  });
+
+  it('403 SESSION_SCOPE_NOT_ALLOWED anywhere raises the ask-your-guardian notice, and still rejects', async () => {
+    await reject({ response: { status: 403, data: { error: 'SESSION_SCOPE_NOT_ALLOWED', code: 'session_scope_not_allowed' } } });
+    expect(emitSessionScopeRefused).toHaveBeenCalledTimes(1);
+    expect(emitSessionExpired).not.toHaveBeenCalled();
   });
 
   it('403 MINOR_SESSIONS_DISABLED before any sign-in is left to the sign-up form', async () => {

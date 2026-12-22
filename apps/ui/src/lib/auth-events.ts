@@ -90,3 +90,18 @@ export function onMinorSessionsDisabled(handler: Handler): () => void {
 export function emitMinorSessionsDisabled(): void {
   for (const handler of minorSessionsDisabledHandlers) handler();
 }
+
+const sessionScopeRefusedHandlers = new Set<Handler>();
+
+/** Subscribes to a request refused because it is closed to a child's own session. */
+export function onSessionScopeRefused(handler: Handler): () => void {
+  sessionScopeRefusedHandlers.add(handler);
+  return () => {
+    sessionScopeRefusedHandlers.delete(handler);
+  };
+}
+
+/** Announces a 403 `SESSION_SCOPE_NOT_ALLOWED`. Handlers must be idempotent. */
+export function emitSessionScopeRefused(): void {
+  for (const handler of sessionScopeRefusedHandlers) handler();
+}

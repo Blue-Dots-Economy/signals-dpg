@@ -139,7 +139,7 @@ describe('apiErrorMessage — a minor\'s own session (#1111)', () => {
     ['MINOR_SIGNUP_EXPIRED', /start again/],
     ['MINOR_SESSIONS_DISABLED', /18 or under/],
     ['GUARDIAN_OTP_INVALID', /code/],
-    ['SESSION_SCOPE_NOT_ALLOWED', /isn't available/],
+    ['SESSION_SCOPE_NOT_ALLOWED', /ask your parent or guardian/i],
   ])('%s has its own copy', (code, copy) => {
     expect(apiErrorMessage(httpError(409, { error: code }), t)).toMatch(copy);
   });

@@ -3,6 +3,10 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { GuardianCodeHost } from '../guardian-code-host';
 import { askGuardianCode } from '@/lib/guardian-code-prompt';
+import { emitSessionScopeRefused } from '@/lib/auth-events';
+
+const toastInfo = vi.fn();
+vi.mock('sonner', () => ({ toast: { info: (...a: unknown[]) => toastInfo(...a) } }));
 
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
 
@@ -45,5 +49,24 @@ describe('GuardianCodeHost (#1111)', () => {
     expect(await screen.findByText(/incorrect code/i)).toBeTruthy();
     expect(send).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/needs to approve this/i)).toBeTruthy();
+  });
+});
+
+describe('A route closed to a child session (#1111)', () => {
+  it('shows one neutral ask-your-parent-or-guardian notice, never the raw refusal', () => {
+    const { unmount } = render(<GuardianCodeHost />);
+    act(() => {
+      emitSessionScopeRefused();
+      emitSessionScopeRefused();
+    });
+    expect(toastInfo).toHaveBeenCalledTimes(2);
+    const [message, opts] = toastInfo.mock.calls[0] as [string, { id: string }];
+    expect(message).toMatch(/ask your parent or guardian/i);
+    expect(message).not.toMatch(/SESSION_SCOPE|403/);
+    // One id, so repeats replace the notice instead of stacking.
+    expect(opts.id).toBe((toastInfo.mock.calls[1] as [string, { id: string }])[1].id);
+    unmount();
+    emitSessionScopeRefused();
+    expect(toastInfo).toHaveBeenCalledTimes(2);
   });
 });

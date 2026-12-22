@@ -878,7 +878,7 @@
   "errors.minor_sessions_disabled": "Sign-in for someone aged 18 or under is not available here. A parent or guardian can sign in with their own phone number or email and create the profile.",
   "errors.guardian_otp_invalid": "That code is wrong, expired or already used. Use the newest code that was sent.",
   "errors.guardian_contact_unavailable": "Your parent or guardian's account has no verified phone number or email to send a code to. Ask them to sign in and add one.",
-  "errors.session_scope_not_allowed": "This isn't available while you are signed in as yourself on a parent or guardian's account.",
+  "errors.session_scope_not_allowed": "Ask your parent or guardian to do this. It isn't available while you are signed in as yourself on their account.",
   "errors.identity_not_found": "That person is no longer on this sign-in. Please choose again.",
   "errors.identity_choice_required": "Choose who is using the app first.",
   "errors.subject_birth_year_required": "Add your year of birth to create your profile.",
