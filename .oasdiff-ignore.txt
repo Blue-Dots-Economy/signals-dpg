@@ -10,4 +10,4 @@ GET /api/v1/auth/me added the required property `identity_choice_required` to th
 GET /api/v1/auth/me added the required property `session_scope` to the response with the `200` status
 # Behaviour changes with no schema break, listed so reviewers see them; only with MINOR_SESSIONS_ENABLED=true (signals-dpg#1111).
 # POST /api/v1/auth/signup: a minor age is refused 422 USE_MINOR_SIGNUP and is never parked, so first login no longer ends in MINOR_ACCOUNT for a new minor sign-up. An existing account whose stored age is a minor's is still refused MINOR_ACCOUNT.
-# POST /api/v1/consent/u18/dob: a minor answer is still stored but no longer ends the browser session; the UI sends the person to the minor-led sign-up.
+# POST /api/v1/consent/u18/dob: a minor answer is still stored but no longer ends the browser session. The account stays refused MINOR_ACCOUNT; the person signs up again through minor sign-up with a different contact or the guardian's shared phone (converting an existing account is a follow-up).
