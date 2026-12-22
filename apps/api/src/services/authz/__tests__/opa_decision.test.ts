@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FastifyBaseLogger } from 'fastify';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 
 vi.mock('@/config', () => ({
   opaConfig: { url: 'http://opa.test:8181', timeout_ms: 50 },
+  authConfig: { service_narrowed_client_ids: ['qr-form'] },
 }));
 
-import { checkCapability } from '../opa_decision';
+import { checkCapability, requireCapability } from '../opa_decision';
 
 const log = {
   warn: vi.fn(),
@@ -100,5 +101,76 @@ describe('checkCapability', () => {
     const result = await checkCapability(INPUT, log);
     expect(result).toEqual({ kind: 'unavailable', reason: 'timeout' });
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe('requireCapability', () => {
+  const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: ['coordinator'] };
+
+  function requestWith(fields: Record<string, unknown>) {
+    const requestLog = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    // A partial request: requireCapability reads only the auth fields and the logger.
+    const request = { log: requestLog, ...fields } as unknown as FastifyRequest;
+    return { request, requestLog };
+  }
+
+  const forwarded = () =>
+    requestWith({
+      user: { id: 'usr_svc', email: 'svc@example.org', name: 'Service' },
+      service_client_id: 'aggregator-dpg',
+      forwarded_user: FORWARDED,
+    });
+
+  it("asks OPA with the forwarded coordinator's roles and allows", async () => {
+    const fetchMock = respond(200, { result: { allow: true, reasons: [], mode: 'enforce' } });
+    const { request } = forwarded();
+    expect(await requireCapability(request, 'profiles.view_pii')).toBe('ok');
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
+      '{"input":{"roles":["coordinator"],"capability":"profiles.view_pii"}}',
+    );
+  });
+
+  it('refuses on an enforced deny', async () => {
+    respond(200, { result: { allow: false, reasons: ['no'], mode: 'enforce' } });
+    expect(await requireCapability(forwarded().request, 'profiles.view_pii')).toBe('refused');
+  });
+
+  it('allows on a log-mode deny and logs it without personal data', async () => {
+    respond(200, { result: { allow: false, reasons: ['no role grants it'], mode: 'log' } });
+    const { request, requestLog } = forwarded();
+    expect(await requireCapability(request, 'profiles.view_pii')).toBe('ok');
+    expect(requestLog.warn).toHaveBeenCalledWith(
+      {
+        capability: 'profiles.view_pii',
+        roles_count: 1,
+        reasons: ['no role grants it'],
+        forwarded_sub: 'kc-1',
+      },
+      'capability_check_would_refuse',
+    );
+  });
+
+  it('reports unavailable when OPA cannot answer', async () => {
+    respond(500, {});
+    expect(await requireCapability(forwarded().request, 'profiles.view_pii')).toBe('unavailable');
+  });
+
+  it.each([
+    ['a service token', { user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg' }],
+    ['an api key', { user: { id: 'usr_svc' }, api_key_user_id: 'usr_svc' }],
+    ['a narrowed service token', { user: { id: 'usr_svc' }, service_client_id: 'qr-form' }],
+  ])('lets %s through without asking OPA', async (_label, fields) => {
+    const fetchMock = respond(200, { result: { allow: false, reasons: [], mode: 'enforce' } });
+    expect(await requireCapability(requestWith(fields).request, 'profiles.view_pii')).toBe('ok');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a cookie session owner', { user: { id: 'usr_1' } }],
+    ['no credential', {}],
+  ])('refuses %s without asking OPA', async (_label, fields) => {
+    const fetchMock = respond(200, { result: { allow: true, reasons: [], mode: 'enforce' } });
+    expect(await requireCapability(requestWith(fields).request, 'profiles.view_pii')).toBe('refused');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
