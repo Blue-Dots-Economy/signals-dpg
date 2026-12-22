@@ -232,23 +232,17 @@ jobs:
         # two passes: blue_dot (seeker + provider, as in local setup), then the
         # two suites written against purple_dot. The second lcov is appended to
         # the first, which is the file sonar-project.properties reads.
-        #
-        # The API caches network and consent configs under the OS temp dir,
-        # and getConfiguredNetworkSchemas returns that cache without reloading
-        # whenever it is non-empty. The unit run above fills it for yellow_dot,
-        # so blue_dot consent versions resolved to null (CONSENT_WRITE_FAILED).
-        # The cache is cleared before each pass.
+        # Each pass rebuilds the on-disk schema cache for its network first
+        # (vitest.integration.global-setup.ts).
         #
         # API_DOMAIN must be a full URL here: the API builds item and instance
         # URLs from it (getCurrentApiBaseUrl).
         env:
           API_DOMAIN: http://localhost:2742
         run: |
-          schema_cache="$(node -p "require('node:os').tmpdir()")/dpg-network-schema-cache"
           purple_suites="consent_flow.integration get_action_contact_details.integration"
           status=0
 
-          rm -rf "$schema_cache"
           NETWORK_CONFIG_LOCAL_FILE=../../examples/schemas/blue_dot/network.json \
           SERVED_DOMAINS=blue_dot/seeker,blue_dot/provider \
           pnpm --filter api exec vitest run \
@@ -261,7 +255,6 @@ jobs:
             --coverage.reportOnFailure \
             --coverage.reportsDirectory=./coverage-integration || status=1
 
-          rm -rf "$schema_cache"
           NETWORK_CONFIG_LOCAL_FILE=../../examples/schemas/purple_dot/network.json \
           SERVED_DOMAINS=purple_dot/seeker,purple_dot/provider \
           pnpm --filter api exec vitest run \

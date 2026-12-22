@@ -26,6 +26,12 @@ vi.mock('@/feature_configs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/feature_configs')>();
   return { ...actual, getVerificationSettings: vi.fn(async () => hoisted.settings) };
 });
+// Keycloak is outside this suite: the realm identity is stubbed so onboarding
+// reaches the database.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
 vi.mock('../signature.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../signature.js')>();
   return { ...actual, checkSignedRecord: vi.fn(async () => ({ ok: true })) };
