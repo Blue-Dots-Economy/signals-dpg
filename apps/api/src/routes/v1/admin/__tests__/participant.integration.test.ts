@@ -1052,6 +1052,67 @@ describeIf(`POST /api/v1/admin/participant (integration)${
         (i) => i.item_id === profile.itemId,
       )?.profile_consent_accepted,
     ).toBe(false);
+
+    // After the holder withdrew, an org's own write is refused until the holder gives it again.
+    const orgWrite = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: { name: 'Voice Caller', phone_number: phone, compliance: [{ key: 'user_terms', value: true }, { key: 'user_privacy', value: true }], channel: 'bulk', network: primary.network },
+    });
+    expect(orgWrite.statusCode, orgWrite.body).toBe(422);
+    expect(orgWrite.json()).toEqual({ error: 'CONSENT_REQUIRED', message: expect.any(String) });
+    const orgItem = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: {
+        name: 'Voice Caller',
+        phone_number: phone,
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(orgItem.statusCode, orgItem.body).toBe(422);
+
+    // The holder speaking on their own number gives it again: voice keeps its shapes.
+    const again = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: {
+        name: 'Voice Caller',
+        phone_number: phone,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
+        channel: 'voice',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_id: profile.itemId,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(Object.keys(again.json())).toEqual(
+      expect.arrayContaining(['user_id', 'user_existed', 'consent_recorded', 'items']),
+    );
+    expect(again.json()).toMatchObject({ user_id: body.user_id, user_existed: true });
+    const regiven = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}&network=${primary.network}`,
+      headers,
+    });
+    const regivenCompliance = Object.fromEntries(
+      (regiven.json().compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
+    );
+    expect(regivenCompliance).toMatchObject({ user_terms: true, user_privacy: true });
   });
 
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {

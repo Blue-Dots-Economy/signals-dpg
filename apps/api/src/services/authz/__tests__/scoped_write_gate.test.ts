@@ -33,6 +33,8 @@ vi.mock('@/services/guardian_otp', async (importOriginal) => {
     },
   };
 });
+const readItem = vi.hoisted(() => vi.fn());
+vi.mock('@/services/items/item_list_query', () => ({ readItemById: (id: string) => readItem(id) }));
 vi.mock('@/services/owner_contact', () => ({ getOwnerOtpContact: (id: string) => contactFor(id) }));
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveProviderServiceName: (itemId: string, network: string) => providerName(itemId, network),
@@ -444,6 +446,29 @@ describe('scoped_write_gate', () => {
     const approved = request({ ...req, otp: '123456' });
     await scoped_write_gate(approved, ok);
     expect(approved.guardian_approved).toBe(true);
+  });
+
+  it('a profile sign-off sends guardian.otp.profile with the domain, as the precreate route did (#1061)', async () => {
+    const { buildGuardianOtpEvent } = await import('@/services/guardian_otp');
+    readItem.mockResolvedValue({ item_id: ITEM_X, created_by: 'usr_guardian', item_domain: 'seeker' });
+    await scoped_write_gate(request({ url: '/api/v1/guardian-sign-offs', body: { item_id: ITEM_X } }), makeReply());
+    const sent = issued.at(-1);
+    expect(sent?.scenario).toEqual({ kind: 'profile' });
+    expect(sent?.variables).toMatchObject({ domain: 'seeker' });
+    const event = buildGuardianOtpEvent({
+      contact: 'g@example.org',
+      contactType: 'email',
+      otp: '123456',
+      scenario: sent?.scenario as never,
+      variables: sent?.variables as never,
+      teamName: 'Team',
+    });
+    expect(event.event_type).toBe('guardian.otp.profile');
+
+    // A profile the guardian does not hold keeps the code-only message.
+    readItem.mockResolvedValue({ item_id: ITEM_X, created_by: 'someone-else', item_domain: 'seeker' });
+    await scoped_write_gate(request({ url: '/api/v1/guardian-sign-offs', body: { item_id: ITEM_X }, sid: 'other' }), makeReply());
+    expect(issued.at(-1)?.scenario).toEqual({ kind: 'scoped_write' });
   });
 
   it("never names another profile's action in the guardian's message", async () => {

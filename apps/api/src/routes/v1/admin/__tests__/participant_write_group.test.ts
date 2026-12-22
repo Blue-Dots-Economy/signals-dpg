@@ -211,6 +211,11 @@ vi.mock('@/services/item_service', () => ({
   }),
 }));
 
+// The withdrawal gate has its own tests (participant.test.ts); nothing is withdrawn here.
+vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
+  withdrawnConsentRefusal: async () => null,
+}));
 vi.mock('@/services/participant_consent', () => ({
   recordParticipantConsent: vi.fn(async (..._a: unknown[]) => {
     if (state.consentFail) throw state.consentFail;
