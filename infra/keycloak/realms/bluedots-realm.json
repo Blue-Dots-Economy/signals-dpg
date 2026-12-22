@@ -99,6 +99,29 @@
   "directGrantFlow": "direct grant",
   "clients": [
     {
+      "clientId": "exchange-console",
+      "name": "Exchange console",
+      "description": "Public OIDC client for the Exchange console served by the Exchange Adapter at /exchange/console. Authorization Code + PKCE; the Adapter accepts only tokens from this client with role exchange_operator.",
+      "enabled": true,
+      "publicClient": true,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8092/exchange/console/*",
+        "http://localhost:8093/exchange/console/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8092",
+        "http://localhost:8093"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8092/exchange/console/##http://localhost:8093/exchange/console/"
+      }
+    },
+    {
       "clientId": "signals-ui",
       "name": "Signals UI",
       "description": "Public OIDC client for the signals React UI — Authorization Code + PKCE. The code exchange runs on the signals API, not the browser, so the redirect URIs cover the API origin too. Keycloak caps this field at 255 chars.",
@@ -319,6 +342,12 @@
       {
         "name": "signals_admin",
         "description": "Elevated signals operator. Successor to the local user.role column populated by better-auth's admin plugin.",
+        "composite": false,
+        "clientRole": false
+      },
+      {
+        "name": "exchange_operator",
+        "description": "Operator of this instance's Blue Dots Exchange: connects, approves, suspends and removes other exchanges in the Exchange console. Assigned per user.",
         "composite": false,
         "clientRole": false
       }
