@@ -90,15 +90,16 @@ export async function checkForwardedCapability(
 /**
  * A second capability checked inside a handler, after the route's own. A
  * forwarded coordinator is asked about through OPA, as on the route check; a
- * service caller is not checked there either, so it passes; an owner holds
- * no org capability and is refused.
+ * service caller is not checked there either, so it passes. An owner holds no
+ * org capability, and a narrowed service client reads nothing, so both are
+ * refused.
  */
 export async function requireCapability(
   request: FastifyRequest,
   capability: Capability,
 ): Promise<CapabilityOutcome> {
   const channel = callerChannel(request);
-  if (channel === 'service' || channel === 'narrowed') return 'ok';
+  if (channel === 'service') return 'ok';
   if (channel !== 'forwarded' || !request.forwarded_user) return 'refused';
   return checkForwardedCapability(request.forwarded_user, capability, request.log);
 }

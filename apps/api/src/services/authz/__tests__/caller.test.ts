@@ -33,6 +33,11 @@ describe('callerChannel', () => {
     ['a forwarded token', { user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg', forwarded_user: FORWARDED }, 'forwarded'],
     ['a narrowed service token', { user: { id: 'usr_svc' }, service_client_id: 'qr-form' }, 'narrowed'],
     ['another service token', { user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg' }, 'service'],
+    [
+      'a forwarded token whose service client is also narrowed',
+      { user: { id: 'usr_svc' }, service_client_id: 'qr-form', forwarded_user: FORWARDED },
+      'forwarded',
+    ],
     ['an api key', { user: { id: 'usr_svc' }, api_key_user_id: 'usr_svc' }, 'service'],
     ['no credential', {}, 'none'],
   ])('reads %s', (_label, fields, expected) => {
@@ -97,6 +102,17 @@ describe('assertCustody', () => {
     expect(await assertCustody(networkService, { ...item, custodian_org_id: null }, log)).toBe('ok');
     expect(checkOrgReach).not.toHaveBeenCalled();
   });
+
+  it.each(['forwarded', 'narrowed'] as const)(
+    'gives a network_service org reached %s only its own custody',
+    async (via) => {
+      const caller: Caller = { ...networkService, via };
+      expect(await assertCustody(caller, { ...item, custodian_org_id: null }, log)).toBe('not_found');
+      checkOrgReach.mockResolvedValueOnce({ kind: 'no_reach' });
+      expect(await assertCustody(caller, item, log)).toBe('not_found');
+      expect(checkOrgReach).toHaveBeenCalledWith({ callerOrgId: ORG, custodianOrgId: OTHER_ORG }, log);
+    },
+  );
 
   it('asks the org tree for an aggregator and allows on reach', async () => {
     checkOrgReach.mockResolvedValueOnce({ kind: 'reach', via: 'ancestor' });

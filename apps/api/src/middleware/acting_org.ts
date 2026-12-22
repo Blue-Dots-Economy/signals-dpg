@@ -4,6 +4,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { organization, member } from '../../db/postgres/schema/auth.js';
 import { authConfig } from '@/config';
 import { ACTING_ORG_WILDCARD } from '@/utils/keycloak_token';
+import { callerChannel } from '@/services/authz/caller_channel';
 
 const ALLOWED_ORG_TYPES = ['aggregator', 'network_service'] as const;
 type AllowedOrgType = (typeof ALLOWED_ORG_TYPES)[number];
@@ -124,13 +125,14 @@ export const acting_org_preHandler = async (
   }
 
   const org_type_raw = org_row.type;
+  // A forwarded coordinator and a narrowed service client act only for an
+  // aggregator; network-admin powers through either wait for a decision (#1054).
+  const aggregator_only = forwarded || callerChannel(request) === 'narrowed';
   if (
     org_type_raw === null ||
     org_type_raw === undefined ||
     !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw) ||
-    // A forwarded coordinator acts only for an aggregator; network-admin
-    // powers through a forwarded token wait for a decision (#1054).
-    (forwarded && org_type_raw !== 'aggregator')
+    (aggregator_only && org_type_raw !== 'aggregator')
   ) {
     reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',
