@@ -2,7 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 
-vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
+const TX = { tx: true };
+vi.mock('@api/db/postgres/drizzle_config', () => ({
+  db: { transaction: async (fn: (tx: unknown) => unknown) => fn(TX) },
+}));
+// is_current comes from the ledger read; here the freshly written row is current.
+vi.mock('@/services/consent/latest_consent', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/services/consent/latest_consent')>();
+  const { serialiseConsentRecord } = await import('@/services/consent/serialise_consent_record');
+  return { ...real, serialiseRows: async (rows: never[]) => rows.map((r) => serialiseConsentRecord(r, true)) };
+});
 vi.mock('@/services/consent/create_consent_record', () => ({ createConsentRecord: vi.fn() }));
 vi.mock('@/utils/publish_item_event', () => ({ publishItemEvent: vi.fn(async () => undefined) }));
 vi.mock('@/utils/item_fetch_cache_invalidate', () => ({ invalidateItemFetchCache: vi.fn(async () => undefined) }));
@@ -86,11 +95,26 @@ describe('POST /consent-records', () => {
       consent_record_id: RECORD,
       category: 'platform_terms',
       actor: `account:${ACCOUNT}`,
-      is_current: false,
+      is_current: true,
       recorded_at: '2026-12-22T10:00:00.000Z',
     });
-    expect(vi.mocked(createConsentRecord).mock.calls[0]?.[1]).toMatchObject({ actor: `account:${ACCOUNT}`, guardianApproved: false });
-    expect(saveResponse).toHaveBeenCalledWith({}, null, 201, expect.anything());
+    expect(vi.mocked(createConsentRecord).mock.calls[0]?.[1]).toMatchObject({
+      actor: `account:${ACCOUNT}`,
+      guardianApproved: false,
+      exec: TX,
+    });
+    // The answer is stored in the same transaction as the rows.
+    expect(saveResponse).toHaveBeenCalledWith(TX, null, 201, expect.anything());
+  });
+
+  it('answers 200 with the held record when the same consent is already current; nothing published', async () => {
+    vi.mocked(createConsentRecord).mockResolvedValue({ ok: true, row, existing: true });
+    const res = await (await buildApp()).inject({ method: 'POST', url: '/consent-records', payload: entry });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.json()).toMatchObject({ consent_record_id: RECORD, is_current: true });
+    expect(saveResponse).toHaveBeenCalledWith(TX, null, 200, expect.anything());
+    expect(publishItemEvent).not.toHaveBeenCalled();
   });
 
   it('passes the org caller with a service actor', async () => {
@@ -148,10 +172,11 @@ describe('POST /consent-records', () => {
     expect(json.results[2]).toMatchObject({ status: 'error', code: 'validation_failed' });
   });
 
-  it('logs, not answers, a failed store of the idempotent answer', async () => {
+  it('a failed store of the idempotent answer fails the request, so the rows roll back', async () => {
     vi.mocked(saveResponse).mockRejectedValueOnce(new Error('store failed'));
     const res = await (await buildApp()).inject({ method: 'POST', url: '/consent-records', payload: entry });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode).toBe(500);
+    expect(publishItemEvent).not.toHaveBeenCalled();
   });
 });
 

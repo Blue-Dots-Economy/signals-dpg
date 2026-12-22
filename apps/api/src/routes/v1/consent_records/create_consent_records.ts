@@ -1,6 +1,6 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import {
+import z, {
   ConsentProblemResponse,
   CreateConsentRecordBody,
   CreateConsentRecordsBody,
@@ -16,9 +16,10 @@ import {
   type ConsentRecorded,
   type ConsentRefusal,
   type ConsentWriteContext,
+  type ItemChange,
 } from '@/services/consent/create_consent_record';
-import { serialiseConsentRecord } from '@/services/consent/serialise_consent_record';
-import { isIdempotencyConflict, saveResponse, type IdempotencyScope } from '@/services/idempotency';
+import { serialiseRows } from '@/services/consent/latest_consent';
+import { saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { publishItemEvent } from '@/utils/publish_item_event';
@@ -51,12 +52,13 @@ export const create_consent_records: FastifyPluginAsyncZod = async (fastify) => 
       description:
         'An object body records one consent (`201`, or a problem). An array of up to 100 answers `200` with a result per entry. ' +
         'A version other than the current one is refused with `409 consent_version_stale` and `current_version`. ' +
-        'A withdrawal (`decision: withdrawn`) is a new record; withdrawing profile consent pauses the profile.',
+        'A withdrawal (`decision: withdrawn`) is a new record; withdrawing profile consent pauses the profile. ' +
+        'The same consent already current answers `200` with the held record and writes none.',
       security: [{ apiKeyAuth: [] }, { sessionAuth: [] }],
       headers: IdempotencyHeaders,
       body: CreateConsentRecordsBody,
       response: {
-        200: CreatedConsentRecordsBatch,
+        200: z.union([CreatedConsentRecordsBatch, CreatedConsentRecord]),
         201: CreatedConsentRecord,
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
@@ -80,7 +82,7 @@ export const create_consent_records: FastifyPluginAsyncZod = async (fastify) => 
   });
 };
 
-/** One entry: validate, record, then publish what changed once committed. */
+/** One entry: validate and record, in the request's transaction. */
 async function recordOne(entry: unknown, ctx: ConsentWriteContext): Promise<ConsentRecorded | ConsentRefusal> {
   const parsed = CreateConsentRecordBody.safeParse(entry);
   if (!parsed.success) {
@@ -91,37 +93,43 @@ async function recordOne(entry: unknown, ctx: ConsentWriteContext): Promise<Cons
       message: parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
     };
   }
-  let outcome: ConsentRecorded | ConsentRefusal;
   try {
-    outcome = await createConsentRecord(parsed.data, ctx);
+    return await createConsentRecord(parsed.data, ctx);
   } catch (err) {
     ctx.log.error({ err }, 'recording consent failed');
     return { ok: false, status: 500, error: 'CONSENT_WRITE_FAILED', message: 'Consent could not be recorded.' };
   }
-  if (outcome.ok && outcome.changed) {
-    const changed = outcome.changed;
-    // After commit: the search index and the item caches follow the new lifecycle.
-    await Promise.all([
-      publishItemEvent({ ...changed, op: 'upsert' }, ctx.log),
-      invalidateItemFetchCache(changed.item_network, changed.item_domain).catch((err: unknown) =>
-        ctx.log.warn({ err }, 'cache invalidation after a consent change failed'),
-      ),
-    ]);
-  }
-  return outcome;
 }
 
-const created = (outcome: ConsentRecorded): CreatedConsentRecord => ({
-  ...serialiseConsentRecord(outcome.row, false),
-  ...(outcome.message === undefined ? {} : { message: outcome.message }),
-});
+/** After commit: the search index and the item caches follow the new lifecycle. */
+async function publishChanges(changes: ItemChange[], log: FastifyBaseLogger): Promise<void> {
+  await Promise.all(
+    changes.map(async (changed) => {
+      await publishItemEvent({ ...changed, op: 'upsert' }, log);
+      await invalidateItemFetchCache(changed.item_network, changed.item_domain).catch((err: unknown) =>
+        log.warn({ err }, 'cache invalidation after a consent change failed'),
+      );
+    }),
+  );
+}
+
+const created = async (outcome: ConsentRecorded): Promise<CreatedConsentRecord> => {
+  const [record] = await serialiseRows([outcome.row], null);
+  if (!record) throw new Error('consent record did not serialise');
+  return { ...record, ...(outcome.message === undefined ? {} : { message: outcome.message }) };
+};
+
+type Answered =
+  | { kind: 'refused'; refusal: ConsentRefusal }
+  | { kind: 'one'; status: 200 | 201; body: CreatedConsentRecord; changes: ItemChange[] }
+  | { kind: 'batch'; body: CreatedConsentRecordsBatch; changes: ItemChange[] };
 
 async function createHandler(request: CreateRequest, reply: FastifyReply, scope: IdempotencyScope | null) {
   const caller = resolveCaller(request);
   if (caller.kind === 'none') {
     return sendProblem(request, reply, 400, 'MISSING_ACTING_ORG', 'x-acting-org-id is required for a service caller.');
   }
-  const ctx: ConsentWriteContext = {
+  const base: ConsentWriteContext = {
     caller,
     actor: ledgerActor(request),
     guardianApproved: request.guardian_approved === true,
@@ -129,45 +137,51 @@ async function createHandler(request: CreateRequest, reply: FastifyReply, scope:
     log: request.log,
   };
 
-  // The rows are committed before the answer is stored; a lost race on the key
-  // propagates so the winner's answer is replayed, any other failure is logged.
-  const store = async (status: number, body: unknown) => {
-    try {
-      await saveResponse(db, scope, status, body);
-    } catch (err) {
-      if (isIdempotencyConflict(err)) throw err;
-      request.log.error({ err }, 'storing the idempotent answer for POST /consent-records failed');
-    }
-  };
-
+  // One transaction for the rows and the stored answer: a lost race on the
+  // Idempotency-Key rolls this request's rows back and replays the winner's
+  // answer, so a retry never adds a second row.
   const body = request.body;
-  if (!Array.isArray(body)) {
-    const outcome = await recordOne(body, ctx);
-    if (!outcome.ok) return sendConsentProblem(request, reply, outcome);
-    const answer = created(outcome);
-    await store(201, answer);
-    return reply.code(201).header('location', `/api/v1/consent-records/${answer.consent_record_id}`).send(answer);
-  }
+  const answered = await db.transaction(async (tx): Promise<Answered> => {
+    const ctx = { ...base, exec: tx };
+    if (!Array.isArray(body)) {
+      const outcome = await recordOne(body, ctx);
+      if (!outcome.ok) return { kind: 'refused', refusal: outcome };
+      const status = outcome.existing === true ? 200 : 201;
+      const answer = await created(outcome);
+      await saveResponse(tx, scope, status, answer);
+      return { kind: 'one', status, body: answer, changes: outcome.changed ? [outcome.changed] : [] };
+    }
+    // Sequential: entries such as terms then profile consent depend on the ones before.
+    const results: CreatedConsentRecordsBatch['results'] = [];
+    const changes: ItemChange[] = [];
+    for (const [index, entry] of body.entries()) {
+      const outcome = await recordOne(entry, ctx); // NOSONAR typescript:S9382 — order matters (see above)
+      if (outcome.ok && outcome.changed) changes.push(outcome.changed);
+      results.push(
+        outcome.ok
+          ? { index, status: 'success', ...(await created(outcome)) } // NOSONAR typescript:S9382 — order matters (see above)
+          : {
+              index,
+              status: 'error',
+              error: outcome.error,
+              code: outcome.error.toLowerCase(),
+              message: outcome.message,
+              ...(outcome.current_version === undefined ? {} : { current_version: outcome.current_version }),
+            },
+      );
+    }
+    const succeeded = results.filter((r) => r.status === 'success').length;
+    const answer = { results, summary: { total: results.length, succeeded, failed: results.length - succeeded } };
+    await saveResponse(tx, scope, 200, answer);
+    return { kind: 'batch', body: answer, changes };
+  });
 
-  // Sequential: entries such as terms then profile consent depend on the ones before.
-  const results: CreatedConsentRecordsBatch['results'] = [];
-  for (const [index, entry] of body.entries()) {
-    const outcome = await recordOne(entry, ctx); // NOSONAR typescript:S9382 — order matters (see above)
-    results.push(
-      outcome.ok
-        ? { index, status: 'success', ...created(outcome) }
-        : {
-            index,
-            status: 'error',
-            error: outcome.error,
-            code: outcome.error.toLowerCase(),
-            message: outcome.message,
-            ...(outcome.current_version === undefined ? {} : { current_version: outcome.current_version }),
-          },
-    );
-  }
-  const succeeded = results.filter((r) => r.status === 'success').length;
-  const answer = { results, summary: { total: results.length, succeeded, failed: results.length - succeeded } };
-  await store(200, answer);
-  return reply.code(200).send(answer);
+  if (answered.kind === 'refused') return sendConsentProblem(request, reply, answered.refusal);
+  await publishChanges(answered.changes, request.log);
+  if (answered.kind === 'batch') return reply.code(200).send(answered.body);
+  if (answered.status === 200) return reply.code(200).send(answered.body);
+  return reply
+    .code(201)
+    .header('location', `/api/v1/consent-records/${answered.body.consent_record_id}`)
+    .send(answered.body);
 }

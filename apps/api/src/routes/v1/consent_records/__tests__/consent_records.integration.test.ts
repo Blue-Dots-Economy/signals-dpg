@@ -440,6 +440,27 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]?.idempotencyKey).toBe(headers['idempotency-key']);
     });
+
+    it('concurrent requests with one Idempotency-Key write one row and give one answer', async () => {
+      const owner = await seedParticipant();
+      const headers = { ...(await ownerSession(owner)), 'idempotency-key': randomUUID() };
+      const answers = await Promise.all([0, 1, 2, 3].map(() => send('POST', '', headers, terms())));
+      for (const a of answers) expect(a.statusCode, a.body).toBe(201);
+      expect(new Set(answers.map((a) => a.json().consent_record_id)).size).toBe(1);
+      expect(await rowsOf(owner)).toHaveLength(1);
+    });
+
+    it('a repeat without a key answers 200 with the held record and adds no row (§2f)', async () => {
+      const owner = await seedParticipant();
+      const headers = await ownerSession(owner);
+      const first = await send('POST', '', headers, terms());
+      expect(first.statusCode, first.body).toBe(201);
+      expect(first.json().is_current).toBe(true);
+      const again = await send('POST', '', headers, terms());
+      expect(again.statusCode, again.body).toBe(200);
+      expect(again.json().consent_record_id).toBe(first.json().consent_record_id);
+      expect(await rowsOf(owner)).toHaveLength(1);
+    });
   });
 
   describe('org callers (F/J/S)', () => {

@@ -7,7 +7,6 @@ import {
   PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
 } from '@dpg/schemas';
-import { db } from '@api/db/postgres/drizzle_config';
 import { assertCustody, resolveCaller, type Caller } from '@/services/authz/caller';
 import { guardianCodeApproves } from '@/services/authz/scoped_write_gate';
 import { planSignOff, writeSignOff, type SignOffPlan } from '@/services/consent/guardian_sign_off';
@@ -89,10 +88,25 @@ async function signOffHandler(request: SignOffRequest, reply: FastifyReply, scop
   // as themselves confirms with the code here, so there is one code either way.
   if (request.guardian_approved !== true && !(await guardianCodeApproves(request, reply))) return reply;
 
+  // The rows and the stored answer commit together: a lost race on the
+  // Idempotency-Key rolls this request's rows back and replays the winner's.
+  let answer: GuardianSignOff | undefined;
   let written: Awaited<ReturnType<typeof writeSignOff>>;
   try {
-    written = await writeSignOff(request.body, plan, { idempotencyKey: scope?.key ?? null, log: request.log });
+    written = await writeSignOff(request.body, plan, {
+      idempotencyKey: scope?.key ?? null,
+      log: request.log,
+      inTransaction: async (tx, signed) => {
+        answer = {
+          item_id: request.body.item_id,
+          records: await serialiseRows(signed.rows, null),
+          ...(signed.message === undefined ? {} : { message: signed.message }),
+        };
+        await saveResponse(tx, scope, 201, answer);
+      },
+    });
   } catch (err) {
+    if (isIdempotencyConflict(err)) throw err;
     request.log.error({ err }, 'recording the guardian sign-off failed');
     return sendProblem(request, reply, 500, 'CONSENT_WRITE_FAILED', 'The sign-off could not be recorded.');
   }
@@ -104,17 +118,6 @@ async function signOffHandler(request: SignOffRequest, reply: FastifyReply, scop
         request.log.warn({ err }, 'cache invalidation after a guardian sign-off failed'),
       ),
     ]);
-  }
-  const answer: GuardianSignOff = {
-    item_id: request.body.item_id,
-    records: await serialiseRows(written.rows, null),
-    ...(written.message === undefined ? {} : { message: written.message }),
-  };
-  try {
-    await saveResponse(db, scope, 201, answer);
-  } catch (err) {
-    if (isIdempotencyConflict(err)) throw err;
-    request.log.error({ err }, 'storing the idempotent answer for POST /guardian-sign-offs failed');
   }
   return reply.code(201).send(answer);
 }

@@ -55,12 +55,13 @@ const ACTION = '33333333-3333-4333-8333-333333333333';
 const owner = { kind: 'owner' as const, account_id: ACCOUNT };
 const child = { kind: 'owner' as const, account_id: ACCOUNT, subject_identity_id: 'idn-1' };
 const org = { kind: 'org' as const, org_id: 'org-a', org_type: 'aggregator' as const, via: 'service' as const };
-const ctx = (caller: unknown = owner, guardianApproved = false) => ({
+const ctx = (caller: unknown = owner, guardianApproved = false, exec?: unknown) => ({
   caller,
   actor: `account:${ACCOUNT}`,
   guardianApproved,
   idempotencyKey: null,
   log,
+  ...(exec === undefined ? {} : { exec }),
 }) as never;
 
 const body = (over: Partial<CreateConsentRecordBody> = {}): CreateConsentRecordBody => ({
@@ -125,6 +126,24 @@ describe('createConsentRecord: account consent', () => {
     const [, rows, meta] = recordConsent.mock.calls[0] ?? [];
     expect(rows[0]).toMatchObject({ level: 'user', consentCategory: 'terms', variant: 'adult', givenBy: 'self', source: 'consent_records' });
     expect(meta).toMatchObject({ channel: 'self', onBehalfOrgId: null });
+  });
+
+  it('answers the held row and writes none when the same consent is already current (§2f)', async () => {
+    const held = { id: 'held', decision: 'given', documentVersion: 1, brand: null };
+    latestConsent.mockResolvedValueOnce(held);
+    const out = await createConsentRecord(body(), ctx());
+    expect(out).toEqual({ ok: true, row: held, existing: true });
+    expect(recordConsent).not.toHaveBeenCalled();
+    // Another brand, or another version, is a new record.
+    latestConsent.mockResolvedValueOnce({ ...held, brand: 'alimco' });
+    expect(await createConsentRecord(body(), ctx())).not.toHaveProperty('existing');
+  });
+
+  it('writes in the transaction it is given', async () => {
+    const transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn('outer-tx'));
+    await createConsentRecord(body(), ctx(owner, false, { transaction }));
+    expect(transaction).toHaveBeenCalled();
+    expect(recordConsent.mock.calls[0]?.[0]).toBe('outer-tx');
   });
 
   it('uses the u18 variant for a minor account', async () => {

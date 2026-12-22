@@ -26,9 +26,11 @@ import {
   recordConsent,
   type ConsentChannel,
   type ConsentInsert,
+  type ConsentKey,
   type ConsentRow,
   type ConsentVariant,
 } from './ledger';
+import type { DbOrTx } from '@/services/db_types';
 
 export type ConsentRefusal = {
   ok: false;
@@ -52,6 +54,8 @@ export type ConsentRecorded = {
   /** Set when a given profile consent left the profile a draft because the live limit is full. */
   message?: string;
   changed?: ItemChange;
+  /** True when the same consent was already current: no row was written (spec §2f). */
+  existing?: boolean;
 };
 
 export interface ConsentWriteContext {
@@ -62,6 +66,12 @@ export interface ConsentWriteContext {
   guardianApproved: boolean;
   idempotencyKey: string | null;
   log: FastifyBaseLogger;
+  /**
+   * Where the rows go: the request's transaction, so the idempotent answer is
+   * stored with them, or `db`. Reads that depend on earlier entries of a batch
+   * use it too.
+   */
+  exec?: DbOrTx;
 }
 
 /** API category name to the ledger's. */
@@ -209,7 +219,7 @@ async function resolveTarget(body: CreateConsentRecordBody, ctx: ConsentWriteCon
 }
 
 /** The version a row is recorded at: the current one for a given row, the held one for a withdrawal. */
-async function resolveVersion(body: CreateConsentRecordBody, target: Target): Promise<number | ConsentRefusal> {
+async function resolveVersion(body: CreateConsentRecordBody, target: Target, exec: DbOrTx = db): Promise<number | ConsentRefusal> {
   const category = LEDGER_CATEGORY[body.category];
   const check = await checkConsentVersion({
     network: body.network,
@@ -230,14 +240,23 @@ async function resolveVersion(body: CreateConsentRecordBody, target: Target): Pr
     return refuse(422, check.code.toUpperCase(), 'No consent document is configured for this network, brand and category.');
   }
   if (body.decision === 'given') return check.version;
-  const held = await latestConsent(db, {
+  const held = await latestConsent(exec, keyOf(body, target));
+  if (held?.decision !== 'given') return refuse(404, 'CONSENT_RECORD_NOT_FOUND', 'There is no consent given to withdraw.');
+  return held.documentVersion;
+}
+
+/** The ledger key this entry writes, for the latest-row checks. */
+function keyOf(body: CreateConsentRecordBody, target: Target): ConsentKey {
+  return {
     accountId: target.account.id,
     itemId: target.item?.item_id ?? null,
     network: body.network,
-    category,
-  });
-  if (held?.decision !== 'given') return refuse(404, 'CONSENT_RECORD_NOT_FOUND', 'There is no consent given to withdraw.');
-  return held.documentVersion;
+    category: LEDGER_CATEGORY[body.category],
+    givenBy: target.givenBy,
+    ...(body.action_type === undefined ? {} : { actionType: body.action_type }),
+    ...(body.stage === undefined ? {} : { stage: body.stage }),
+    ...(body.action_id === undefined ? {} : { actionId: body.action_id }),
+  };
 }
 
 function sourceFor(body: CreateConsentRecordBody, givenBy: 'self' | 'guardian'): string {
@@ -255,12 +274,20 @@ export async function createConsentRecord(
   if (shape) return shape;
   const target = await resolveTarget(body, ctx);
   if ('ok' in target) return target;
+  const exec = ctx.exec ?? db;
   if (body.category === 'profile_creation' && body.decision === 'given' &&
-    !(await hasAcceptedTermsAndPrivacy(db, target.account.id, body.network))) {
+    !(await hasAcceptedTermsAndPrivacy(exec, target.account.id, body.network))) {
     return refuse(422, 'CONSENT_PREREQUISITE_MISSING', 'Platform terms and privacy must be accepted before profile consent.');
   }
-  const version = await resolveVersion(body, target);
+  const version = await resolveVersion(body, target, exec);
   if (typeof version !== 'number') return version;
+  if (body.decision === 'given') {
+    // The same consent already current answers the held row and writes none.
+    const held = await latestConsent(exec, keyOf(body, target));
+    if (held?.decision === 'given' && held.documentVersion === version && (held.brand ?? null) === (body.brand ?? null)) {
+      return { ok: true, row: held, existing: true };
+    }
+  }
 
   const channel: ConsentChannel | null = ctx.caller.kind === 'owner' ? 'self' : (body.channel ?? null);
   const row: ConsentInsert = {
@@ -281,7 +308,9 @@ export async function createConsentRecord(
     variant: target.variant,
   };
   const item = target.item;
-  return db.transaction(async (tx): Promise<ConsentRecorded> => {
+  // A savepoint inside the request's transaction: a failed entry of a batch
+  // undoes only its own rows.
+  return exec.transaction(async (tx): Promise<ConsentRecorded> => {
     const [recorded] = await recordConsent(tx, [row], {
       actor: ctx.actor,
       onBehalfOrgId: ctx.caller.kind === 'org' ? ctx.caller.org_id : null,
