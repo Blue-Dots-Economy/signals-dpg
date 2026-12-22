@@ -14,8 +14,8 @@ import { isAccountId } from '@/utils/account_id';
 // Built per query, not at import: the column helpers stay out of module load.
 const readColumns = () => ({
   ...getTableColumns(items),
-  // The exact stored value for the keyset cursor; a JS Date drops microseconds.
-  created_at_key: sql<string>`${items.created_at}::text`,
+  // The exact stored value for the keyset cursor, as UTC ISO with microseconds; a JS Date drops them.
+  created_at_key: sql<string>`to_char(${items.created_at} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
 });
 
 export type ItemReadRow = typeof items.$inferSelect & { created_at_key: string };
@@ -82,7 +82,11 @@ export function custodianIn(custodians: Array<string | null>): SQL | null {
 
 export type ListSort = 'created_at' | '-created_at';
 
-const Cursor = z.object({ t: z.string().min(1), i: z.uuid(), s: z.enum(['created_at', '-created_at']) });
+// Exactly the form `created_at_key` produces; anything else is not a cursor this route issued.
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+const Cursor = z
+  .object({ t: z.string().regex(CURSOR_TIME), i: z.uuid(), s: z.enum(['created_at', '-created_at']) })
+  .strict();
 type Cursor = z.infer<typeof Cursor>;
 
 export function encodeCursor(row: ItemReadRow, sort: ListSort): string {

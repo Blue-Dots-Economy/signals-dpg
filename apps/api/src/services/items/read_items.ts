@@ -6,7 +6,8 @@ import type { items } from '@dpg/database';
 import { CreatedItemResponse, type ItemReadResponse, type ItemReveal } from '@dpg/schemas';
 import { getNetworkConfigById } from '@/network_configs';
 import { readContacts, type ContactDetails } from '@/services/accounts/account_store';
-import { buildVerificationBlock, loadVerificationRows, settingsFor, type VerificationRow } from '@/services/verification/records';
+import { buildVerificationBlock, loadVerificationRows, settingsFor, type VerificationBlock, type VerificationRow } from '@/services/verification/records';
+import { verificationConfig } from '@/config';
 import {
   CANONICAL,
   resolveContact,
@@ -138,6 +139,17 @@ export function serialiseItem(row: typeof items.$inferSelect) {
   });
 }
 
+/** The verification status with no field detail: read from the stored records, no decrypt. */
+function verificationStatus(
+  settings: Awaited<ReturnType<typeof settingsFor>>,
+  active: VerificationRow | undefined,
+): Pick<VerificationBlock, 'status' | 'verified_by' | 'verified_at'> {
+  if (!settings || !verificationConfig.hash_key) return { status: 'not_applicable', verified_by: null, verified_at: null };
+  return active
+    ? { status: 'verified', verified_by: active.verifiedBy, verified_at: active.signatureCheckedAt.toISOString() }
+    : { status: 'pending', verified_by: null, verified_at: null };
+}
+
 /** Item ids among `itemIds` with a recorded profile-creation consent. */
 async function itemsWithProfileConsent(exec: DbOrTx, itemIds: string[]): Promise<Set<string>> {
   if (itemIds.length === 0) return new Set();
@@ -197,7 +209,7 @@ export async function buildItemReads(
   const data: ItemReadResponse[] = [];
   const revealed: RevealedItem[] = [];
   for (const r of rows) {
-    const needsPrivate = revealState || revealContact || withVerification;
+    const needsPrivate = revealState || revealContact;
     const merged = needsPrivate ? decryptRowSafe(r, log, LOG_PREFIX) : null;
     const failed = needsPrivate && merged === null;
     const item = serialiseItem(r);
@@ -215,16 +227,17 @@ export async function buildItemReads(
         log,
       );
     }
-    if (withVerification && merged) {
+    if (withVerification) {
       const key = { network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id };
-      const block = await buildVerificationBlock({ // NOSONAR typescript:S9382 at most 100 rows, built one at a time
-        key,
-        state: merged,
-        settings: await settingsFor(key),
-        rows: verificationRows.get(r.item_id),
-      });
-      // The attribute hashes are derived from private values: shown only on reveal.
-      out.verification = revealState ? block : { ...block, to_sign: null };
+      const settings = await settingsFor(key); // NOSONAR typescript:S9382 at most 100 rows; settings are memoised
+      const stored = verificationRows.get(r.item_id);
+      // The full block (required/missing fields, attribute hashes) is derived
+      // from private values, so it comes only with `reveal=private_state`.
+      // Otherwise, and when the reveal's decrypt failed, only the status.
+      out.verification =
+        revealState && merged
+          ? await buildVerificationBlock({ key, state: merged, settings, rows: stored })
+          : verificationStatus(settings, stored?.active);
     }
     if (withConsent) out.consent = { profile_creation: consented.has(r.item_id) };
     if (failed && (revealState || revealContact)) out.reveal_failed = true;

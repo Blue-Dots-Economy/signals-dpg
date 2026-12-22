@@ -48,7 +48,14 @@ const baseUrl = `http://127.0.0.1:${address.port}`;
 // Capabilities the fake OPA refuses to the coordinator; every other one is allowed.
 const deniedCapabilities = new Set<string>();
 const orgTree = new Map<string, { parent: string | null; type: string; ancestors: string[] }>();
+// When set, every org-tree read fails as an OPA outage would.
+let treeDown = false;
 const opaServer: Server = createServer((req, res) => {
+  if (req.method === 'GET' && req.url?.startsWith('/v1/data/org_tree/') && treeDown) {
+    res.writeHead(500);
+    res.end();
+    return;
+  }
   if (req.method === 'GET' && req.url?.startsWith('/v1/data/org_tree/')) {
     const node = orgTree.get(decodeURIComponent(req.url.slice('/v1/data/org_tree/'.length)));
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -265,6 +272,8 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
 
   beforeEach(() => {
     deniedCapabilities.clear();
+    treeDown = false;
+    vi.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -293,7 +302,7 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       expect(json).not.toHaveProperty('custodian_org_id');
       for (const f of privateFields) expect(json.item_state[f]).not.toEqual(itemState[f]);
       const [row] = await db.select().from(items).where(eq(items.item_id, itemId));
-      expect(res.headers.etag).toBe(`"${row?.version}"`);
+      expect(res.headers.etag).toEqual(expect.stringMatching(new RegExp(`^"${row?.version}-[0-9a-f]{8}"$`)));
       expect(res.headers['cache-control']).toBe('private, no-cache');
       expect(await auditRows(itemId)).toHaveLength(0);
     });
@@ -312,6 +321,62 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       expect(res.statusCode).toBe(304);
       expect(res.body).toBe('');
       expect(res.headers.etag).toBe(etag);
+    });
+
+    it('the ETag names the representation: a plain ETag does not answer a reveal or a projection', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const headers = await ownerSession(ownerId);
+      const plain = String((await getItem(headers, itemId)).headers.etag);
+      const revealed = await app.inject({
+        method: 'GET',
+        url: `/api/v1/items/${itemId}?reveal=private_state`,
+        headers: { ...headers, 'if-none-match': plain },
+      });
+      expect(revealed.statusCode, revealed.body).toBe(200);
+      for (const f of privateFields) expect(revealed.json().item_state[f]).toEqual(itemState[f]);
+      const projected = await getItem(headers, itemId, '?fields=item_state');
+      expect(projected.headers.etag).toBeDefined();
+      expect(projected.headers.etag).not.toBe(plain);
+      // The same representation asked in another order has the same ETag.
+      const a = await getItem(headers, itemId, '?fields=item_state,lifecycle_status');
+      const b = await getItem(headers, itemId, '?fields=lifecycle_status,item_state');
+      expect(a.headers.etag).toBe(b.headers.etag);
+    });
+
+    it('include=consent or verification sends no ETag and never answers 304', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const headers = await ownerSession(ownerId);
+      const plain = String((await getItem(headers, itemId)).headers.etag);
+      for (const include of ['consent', 'verification']) {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/api/v1/items/${itemId}?include=${include}`,
+          headers: { ...headers, 'if-none-match': `${plain}, *` },
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.headers.etag).toBeUndefined();
+      }
+    });
+
+    it('include=verification without reveal carries only the status fields', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const res = await getItem(await ownerSession(ownerId), itemId, '?include=verification');
+      expect(res.statusCode, res.body).toBe(200);
+      expect(Object.keys(res.json().verification).sort()).toEqual(['status', 'verified_at', 'verified_by']);
+    });
+
+    it('a reveal whose audit cannot be written is 500 and reveals nothing', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('audit store down'));
+      const res = await getItem(await ownerSession(ownerId), itemId, '?reveal=private_state');
+      expect(res.statusCode, res.body).toBe(500);
+      expect(res.json()).toMatchObject({ error: 'REVEAL_AUDIT_FAILED' });
+      for (const f of privateFields) expect(res.body).not.toContain(JSON.stringify(itemState[f]));
+      expect(await auditRows(itemId)).toHaveLength(0);
     });
 
     it('owner reveals their own private fields: no capability needed, one audit row, no-store', async () => {
@@ -354,15 +419,10 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       const itemId = await createAsOrg(aggA, accountId);
       expect((await getItem(await asCoordinator(aggB), itemId)).statusCode).toBe(404);
-      const node = orgTree.get(aggA);
-      orgTree.delete(aggA);
-      try {
-        const res = await getItem(await asCoordinator(aggB), itemId);
-        expect(res.statusCode, res.body).toBe(503);
-        expect(res.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
-      } finally {
-        if (node) orgTree.set(aggA, node);
-      }
+      treeDown = true;
+      const res = await getItem(await asCoordinator(aggB), itemId);
+      expect(res.statusCode, res.body).toBe(503);
+      expect(res.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
     });
 
     it('an org reveal without profiles.view_pii is 403 PII_NOT_ALLOWED and writes no audit', async () => {
@@ -465,6 +525,22 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       expect(res.json()).toMatchObject({ error: 'INVALID_CURSOR' });
     });
 
+    it('a cursor with a loose timestamp or a non-uuid id is 400', async () => {
+      const ownerId = await seededParticipant();
+      const headers = await ownerSession(ownerId);
+      const encode = (c: Record<string, unknown>) => Buffer.from(JSON.stringify(c)).toString('base64url');
+      for (const c of [
+        { t: '2026-12-22', i: randomUUID(), s: '-created_at' },
+        { t: '2026-12-22T10:00:00+05:30', i: randomUUID(), s: '-created_at' },
+        { t: 'Tue, 22 Dec 2026 10:00:00 GMT', i: randomUUID(), s: '-created_at' },
+        { t: '2026-12-22T10:00:00.000000Z', i: 'not-a-uuid', s: '-created_at' },
+      ]) {
+        const res = await listItems(headers, `?cursor=${encode(c)}`);
+        expect(res.statusCode, res.body).toBe(400);
+        expect(res.json()).toMatchObject({ error: 'INVALID_CURSOR' });
+      }
+    });
+
     it('reveal needs an item_id or account_id filter', async () => {
       const ownerId = await seededParticipant();
       const res = await listItems(await ownerSession(ownerId), '?reveal=private_state');
@@ -496,14 +572,28 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
     it('an org list fails closed with 503 when the tree cannot answer', async () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       await createAsOrg(aggA, accountId);
-      const node = orgTree.get(aggA);
-      orgTree.delete(aggA);
-      try {
-        const res = await listItems(await asCoordinator(aggB), `?account_id=${accountId}`);
-        expect(res.statusCode, res.body).toBe(503);
-      } finally {
-        if (node) orgTree.set(aggA, node);
-      }
+      treeDown = true;
+      const res = await listItems(await asCoordinator(aggB), `?account_id=${accountId}`);
+      expect(res.statusCode, res.body).toBe(503);
+    });
+
+    it('an item held by an org missing from the tree is out of reach, not an outage', async () => {
+      const gone = await seedOrg(`itr-gone-${run}`, 'aggregator');
+      const accountId = await accountVia(await asCoordinator(gone));
+      const heldByGone = await createAsOrg(gone, accountId);
+      const heldB = await createAsOrg(aggB, accountId);
+      orgTree.delete(gone);
+      const caller = await asCoordinator(aggB);
+      const byAccount = await listItems(caller, `?account_id=${accountId}`);
+      expect(byAccount.statusCode, byAccount.body).toBe(200);
+      expect(byAccount.json().data.map((i: { item_id: string }) => i.item_id)).toEqual([heldB]);
+      const unfiltered = await listItems(caller, `?item_network=${network}&item_domain=${domain}&limit=1`);
+      expect(unfiltered.statusCode, unfiltered.body).toBe(200);
+      // An id held by the missing org answers exactly as an unknown id does.
+      const held = await listItems(caller, `?item_id=${heldByGone}`);
+      const unknown = await listItems(caller, `?item_id=${randomUUID()}`);
+      expect(held.statusCode).toBe(200);
+      expect(held.body).toBe(unknown.body);
     });
 
     it('lifecycle_status filters the list; retired is left out by default', async () => {

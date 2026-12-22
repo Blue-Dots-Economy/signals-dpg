@@ -12,6 +12,9 @@ export interface OrgReachInput {
   custodianOrgId: string;
 }
 
+/** The `unavailable` reason for an org the tree does not list (or no bundle yet). */
+export const ORG_NOT_IN_TREE = 'org not in tree';
+
 const OrgIdSchema = z.uuid();
 
 // A missing `result` means the org is not in the tree, or no bundle is loaded yet.
@@ -58,7 +61,7 @@ export async function checkOrgReach(
   const envelope = OrgNodeResponseSchema.safeParse(reply.body);
   if (!envelope.success || envelope.data.result === undefined) {
     log.error(logContext, 'org_reach_unknown_org');
-    return { kind: 'unavailable', reason: 'org not in tree' };
+    return { kind: 'unavailable', reason: ORG_NOT_IN_TREE };
   }
   const node = OrgNodeSchema.safeParse(envelope.data.result);
   if (!node.success) {

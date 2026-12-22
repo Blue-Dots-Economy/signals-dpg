@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z from '@dpg/schemas';
 import {
+  compareCodeUnits,
   GetItemParams,
   GetItemQuery,
   ItemReadResponse,
@@ -12,7 +14,7 @@ import { assertCustody, resolveCaller } from '@/services/authz/caller';
 import { isMinorProfile } from '@/services/minor_profile';
 import { buildItemReads } from '@/services/items/read_items';
 import { readItemById } from '@/services/items/item_list_query';
-import { accountsErrorHandler, etagFor, PERMISSIONS_UNAVAILABLE, sendRefusal } from '../accounts/_account_access';
+import { accountsErrorHandler, PERMISSIONS_UNAVAILABLE, sendRefusal } from '../accounts/_account_access';
 import { auditAndCache, ITEM_NOT_FOUND, revealRefusal } from './_item_read';
 
 type GetItemRequest = FastifyRequest<{ Params: GetItemParams; Querystring: GetItemQuery }>;
@@ -71,20 +73,36 @@ async function getItemHandler(request: GetItemRequest, reply: FastifyReply) {
     return sendRefusal(request, reply, ITEM_NOT_FOUND);
   }
 
-  const etag = etagFor(row.version);
-  reply.header('etag', etag);
-  if (matchesIfNoneMatch(request.headers['if-none-match'], etag)) {
-    reply.header('cache-control', 'private, no-cache');
-    return reply.code(304).send();
+  const include = request.query.include ?? [];
+  // Verification and consent live in other tables and change without a
+  // version bump, so a body carrying them is never confirmed by an ETag.
+  const etag = include.length > 0 ? null : representationEtag(row.version, request.query.fields, reveal);
+  if (etag !== null) {
+    reply.header('etag', etag);
+    if (matchesIfNoneMatch(request.headers['if-none-match'], etag)) {
+      reply.header('cache-control', 'private, no-cache');
+      return reply.code(304).send();
+    }
   }
 
   const { data, revealed } = await buildItemReads(
     [row],
-    { fields: request.query.fields, reveal, include: request.query.include ?? [] },
+    { fields: request.query.fields, reveal, include },
     request.log,
   );
   if (!(await auditAndCache(request, reply, revealed))) return reply;
   return reply.code(200).send(data[0]);
+}
+
+/**
+ * The ETag of one representation: the item version plus a short hash of the
+ * normalised `fields` and `reveal`, so a masked or projected body never
+ * confirms a revealed or full one.
+ */
+function representationEtag(version: number, fields: string[] | undefined, reveal: readonly string[]): string {
+  const norm = (v: readonly string[] | undefined) => (v === undefined ? '' : [...new Set(v)].sort(compareCodeUnits).join(','));
+  const hash = createHash('sha256').update(`fields=${norm(fields)};reveal=${norm(reveal)}`).digest('hex').slice(0, 8);
+  return `"${version}-${hash}"`;
 }
 
 /** Weak comparison (RFC 9110 13.1.2): any listed tag, `W/` or not, or `*`. */

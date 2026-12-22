@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { SQL } from 'drizzle-orm';
 import { ItemListResponse, ListItemsQuery, ProblemOrLegacyResponse } from '@dpg/schemas';
 import { resolveCaller, type Caller } from '@/services/authz/caller';
+import { checkOrgReach, ORG_NOT_IN_TREE } from '@/services/authz/org_reach';
 import { buildItemReads } from '@/services/items/read_items';
 import {
   countItems,
@@ -15,7 +16,6 @@ import {
 } from '@/services/items/item_list_query';
 import {
   accountsErrorHandler,
-  custodyFilter,
   isNetworkWide,
   PERMISSIONS_UNAVAILABLE,
   sendRefusal,
@@ -124,10 +124,15 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
   });
 }
 
+const REACH_CONCURRENCY = 8;
+
 /**
  * The custodians the caller reaches among the matching items, as SQL. An owner
  * and a network-wide service need none (`all`); an org reaches custodians
- * through the org tree, resolved once per distinct custodian so paging stays exact.
+ * through the org tree, checked once per distinct custodian (at most
+ * REACH_CONCURRENCY at a time) so paging stays exact. A custodian the tree
+ * does not list is out of reach, as a deleted org is: one such item must not
+ * turn every list into a 503. Only an outage of the tree is `unavailable`.
  */
 async function custodyScope(
   caller: Caller,
@@ -135,11 +140,19 @@ async function custodyScope(
   request: FastifyRequest,
 ): Promise<SQL | 'all' | 'none' | 'unavailable'> {
   if (caller.kind === 'owner' || isNetworkWide(caller)) return 'all';
-  const custodians = await matchingCustodians(conditions);
-  const check = custodyFilter(caller, request.log);
-  const checks = await Promise.all(custodians.map(async (c) => ({ c, result: await check(c) })));
-  if (checks.some((x) => x.result === 'unavailable')) return 'unavailable';
-  return custodianIn(checks.filter((x) => x.result === 'ok').map((x) => x.c)) ?? 'none';
+  const custodians = (await matchingCustodians(conditions)).filter((c): c is string => c !== null);
+  const reached: string[] = [];
+  for (let i = 0; i < custodians.length; i += REACH_CONCURRENCY) {
+    const batch = custodians.slice(i, i + REACH_CONCURRENCY);
+    const results = await Promise.all( // NOSONAR typescript:S9382 bounded batches of reach checks
+      batch.map((c) => checkOrgReach({ callerOrgId: caller.org_id, custodianOrgId: c }, request.log)),
+    );
+    for (const [j, reach] of results.entries()) {
+      if (reach.kind === 'reach') reached.push(batch[j] ?? '');
+      else if (reach.kind === 'unavailable' && reach.reason !== ORG_NOT_IN_TREE) return 'unavailable';
+    }
+  }
+  return custodianIn(reached.filter((c) => c !== '')) ?? 'none';
 }
 
 function sendEmpty(reply: FastifyReply) {

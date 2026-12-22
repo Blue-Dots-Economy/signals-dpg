@@ -79,7 +79,10 @@ export const ItemReadResponse = CreatedItemResponse.partial()
       })
       .partial()
       .optional(),
-    verification: ProfileVerificationBlock.optional(),
+    verification: ProfileVerificationBlock.partial()
+      .required({ status: true, verified_by: true, verified_at: true })
+      .optional()
+      .describe('Status only, unless `reveal=private_state`: the field detail is derived from private values.'),
     consent: z.object({ profile_creation: z.boolean() }).optional(),
     reveal_failed: z.literal(true).optional(),
   });
