@@ -11,6 +11,7 @@ import z, {
 } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { findAccountById } from '@/services/accounts/account_store';
+import { serialiseItem } from '@/services/items/read_items';
 import { resolveCaller, type Caller } from '@/services/authz/caller';
 import { assertNoHeldProfile, type DbOrTx } from '@/services/item_service';
 import type { IdempotencyScope } from '@/services/idempotency';
@@ -255,11 +256,7 @@ async function readCreated(tx: DbOrTx, created: CreatedItem) {
   if (!row) throw new Error('created item not found in its own transaction');
   // `item_state` is stored with private fields already masked, and the
   // response schema drops the private blob and the internal columns.
-  return CreatedItemResponse.parse({
-    ...row,
-    created_at: row.created_at.toISOString(),
-    updated_at: row.updated_at.toISOString(),
-  });
+  return serialiseItem(row);
 }
 
 /**
