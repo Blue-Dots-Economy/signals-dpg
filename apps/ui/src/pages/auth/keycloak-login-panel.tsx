@@ -36,6 +36,7 @@ import { setPendingSignupExtras } from '@/lib/pending-signup-extras';
 import { birthYearFromAge, isMinorFromAge } from '@/lib/guardian-consent';
 import { MinorSignupFlow, minorSignupErrorMessage } from '@/components/auth/minor-signup/minor-signup-flow';
 import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
+import { takeMinorSignupRequest } from '@/lib/minor-account';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
 import { getServedScope } from '@/lib/served-binding';
 import type { DotNetworkDomain } from '@/engine/types';
@@ -157,8 +158,11 @@ export function KeycloakLoginPanel() {
   const { themeId, brand } = useNetworkTheme();
 
   // `?signup=minor` (from the year-of-birth check after sign-in) opens sign-up directly.
-  const [mode, setMode] = useState<'choose' | 'signup'>(
-    searchParams.get('signup') === 'minor' ? 'signup' : 'choose',
+  // Opens on sign-up when someone aged 18 or under was sent here to sign up
+  // with a parent or guardian: `?signup=minor`, or the request kept across the
+  // Keycloak sign-out (`lib/minor-account.ts`).
+  const [mode, setMode] = useState<'choose' | 'signup'>(() =>
+    searchParams.get('signup') === 'minor' || takeMinorSignupRequest() ? 'signup' : 'choose',
   );
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [isSigningUp, setIsSigningUp] = useState(false);

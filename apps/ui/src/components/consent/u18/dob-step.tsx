@@ -68,7 +68,7 @@ export function DobStep({ network, onResolved }: DobStepProps) {
         <p id="u18-dob-confirm" className="text-sm text-foreground">
           {t(
             'u18.own_year_confirm_minor',
-            "You entered a year that makes you 18 or under. People under 18 can't have their own account. Is this your own year of birth?",
+            "You entered a year that makes you 18 or under. People aged 18 or under can't have their own account, but can sign up with a parent or guardian. Is this your own year of birth?",
           )}
         </p>
         <Button type="button" disabled={isSubmitting} className="w-full" onClick={() => void send(age)}>

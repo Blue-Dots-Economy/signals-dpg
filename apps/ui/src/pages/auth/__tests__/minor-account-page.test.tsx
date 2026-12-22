@@ -27,10 +27,10 @@ describe('MinorAccountPage (#1095)', () => {
     endBffSession.mockReset();
   });
 
-  it('explains that a parent or guardian signs in', () => {
+  it('explains that they sign up with a parent or guardian', () => {
     renderPage();
     expect(
-      screen.getByRole('heading', { name: 'A parent or guardian needs to sign in' }),
+      screen.getByRole('heading', { name: 'Sign up with a parent or guardian' }),
     ).toBeInTheDocument();
   });
 
@@ -38,7 +38,7 @@ describe('MinorAccountPage (#1095)', () => {
     endBffSession.mockResolvedValue(false);
     renderPage();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sign up with a parent or guardian' }));
 
     await waitFor(() => expect(endBffSession).toHaveBeenCalled());
     expect(await screen.findByText('login page')).toBeInTheDocument();
