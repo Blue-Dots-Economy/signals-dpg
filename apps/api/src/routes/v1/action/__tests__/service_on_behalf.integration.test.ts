@@ -41,12 +41,15 @@ describeIf('service caller acting for a participant on /action/fetch and /action
 
   const ns = newOrg('network_service', 'ns-on-behalf');
   const agg = newOrg('aggregator', 'agg-on-behalf');
+  const other_ns = newOrg('network_service', 'ns-not-member');
   const svc_user_id = randomUUID();
 
   const adult = { user_id: randomUUID(), item_id: randomUUID(), age: 30 };
   const minor = { user_id: randomUUID(), item_id: randomUUID(), age: 15 };
   const provider = { user_id: randomUUID(), item_id: randomUUID(), age: 40 };
-  const user_ids = [svc_user_id, adult.user_id, minor.user_id, provider.user_id];
+  const no_age_seeker = { user_id: randomUUID(), item_id: randomUUID(), age: null };
+  const no_age_provider = { user_id: randomUUID(), item_id: randomUUID(), age: null };
+  const user_ids = [svc_user_id, adult.user_id, minor.user_id, provider.user_id, no_age_seeker.user_id, no_age_provider.user_id];
   const action_ids: string[] = [];
 
   const headers = (org: { raw_key: string; org_id: string } = ns) => ({
@@ -87,8 +90,10 @@ describeIf('service caller acting for a participant on /action/fetch and /action
     return action_id;
   };
 
-  const seekerOf = (p: typeof adult) => ({ ...p, domain: 'seeker' as const });
+  type Participant = { user_id: string; item_id: string; age: number | null };
+  const seekerOf = (p: Participant) => ({ ...p, domain: 'seeker' as const });
   const providerRef = { ...provider, domain: 'provider' as const };
+  const notMemberHeaders = { 'x-api-key': ns.raw_key, 'x-acting-org-id': other_ns.org_id };
 
   beforeAll(async () => {
     db = (await import('@api/db/postgres/drizzle_config')).db;
@@ -111,7 +116,7 @@ describeIf('service caller acting for a participant on /action/fetch and /action
     const now = new Date();
     for (const seed of [
       { id: svc_user_id, accountType: 'service' as const, email: null },
-      ...[adult, minor, provider].map((p) => ({
+      ...[adult, minor, provider, no_age_seeker, no_age_provider].map((p) => ({
         id: p.user_id, accountType: 'participant' as const, email: `${p.user_id}@a.test`, account: { age: p.age },
       })),
     ]) {
@@ -127,7 +132,7 @@ describeIf('service caller acting for a participant on /action/fetch and /action
       if (!created.ok) throw new Error(`account seed failed: ${created.code}`);
     }
     await db.insert(auth.organization).values(
-      [ns, agg].map((o) => ({ id: o.org_id, slug: o.slug, name: o.slug, type: o.type, createdAt: now })),
+      [ns, agg, other_ns].map((o) => ({ id: o.org_id, slug: o.slug, name: o.slug, type: o.type, createdAt: now })),
     );
     await db.insert(auth.member).values(
       [ns, agg].map((o) => ({ id: o.member_id, organizationId: o.org_id, userId: svc_user_id, role: 'service', createdAt: now })),
@@ -153,8 +158,8 @@ describeIf('service caller acting for a participant on /action/fetch and /action
     await ensureItemPartition(db, 'blue_dot', 'seeker');
     await ensureItemPartition(db, 'blue_dot', 'provider');
     await db.insert(items).values([
-      ...[adult, minor].map((p) => ({ domain: 'seeker', p })),
-      { domain: 'provider', p: provider },
+      ...[adult, minor, no_age_seeker].map((p) => ({ domain: 'seeker', p })),
+      ...[provider, no_age_provider].map((p) => ({ domain: 'provider', p })),
     ].map(({ domain, p }) => ({
       item_network: 'blue_dot',
       item_domain: domain,
@@ -179,7 +184,7 @@ describeIf('service caller acting for a participant on /action/fetch and /action
       await db.delete(auth.apikey).where(inArray(auth.apikey.id, [ns.apikey_id, agg.apikey_id]));
       await db.delete(auth.member).where(inArray(auth.member.id, [ns.member_id, agg.member_id]));
       for (const id of user_ids) await store.deleteAccount(id);
-      await db.delete(auth.organization).where(inArray(auth.organization.id, [ns.org_id, agg.org_id]));
+      await db.delete(auth.organization).where(inArray(auth.organization.id, [ns.org_id, agg.org_id, other_ns.org_id]));
     } catch (err) {
       console.error('integration test cleanup failed:', err);
     }
@@ -242,6 +247,25 @@ describeIf('service caller acting for a participant on /action/fetch and /action
       const res = await fetchAs(`acting_as_user_id=${minor.user_id}`);
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toBe('U18_NOT_ALLOWED');
+    });
+
+    it('403 ACTING_ORG_NOT_MEMBER when the caller is not a member of the named org', async () => {
+      const res = await fetchAs(`acting_as_user_id=${adult.user_id}`, notMemberHeaders);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('ACTING_ORG_NOT_MEMBER');
+    });
+
+    it('400 U18_NOT_ALLOWED for a participant with a seeker profile and no age on file', async () => {
+      const res = await fetchAs(`acting_as_user_id=${no_age_seeker.user_id}`);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe('U18_NOT_ALLOWED');
+    });
+
+    it('lists the actions of a provider with no age on file, whose domain needs no guardian', async () => {
+      const action_id = await seedAction({ type: 'apply', from: seekerOf(adult), to: { ...no_age_provider, domain: 'provider' } });
+      const res = await fetchAs(`acting_as_user_id=${no_age_provider.user_id}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().actions.map((a: { action_id: string }) => a.action_id)).toEqual([action_id]);
     });
 
     it("403 FORBIDDEN_ITEM for an item_id that is not the participant's", async () => {
@@ -335,6 +359,53 @@ describeIf('service caller acting for a participant on /action/fetch and /action
       ]);
       expect(res.statusCode).toBe(422);
       expect(res.json().results[0].error).toBe('MINOR_ACTION_CHANNEL_BLOCKED');
+      expect(await statusOf(action_id)).toBe('created');
+    });
+
+    it('repeating an accept changes nothing and records no second consent', async () => {
+      const action_id = await seedAction({ type: 'connect', from: providerRef, to: seekerOf(adult) });
+      const row = { action_id, action_status: 'accepted', acting_as_user_id: adult.user_id, consent: { acknowledged: true, version: 1 } };
+      expect((await update([row])).statusCode).toBe(200);
+
+      const retry = await update([row]);
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json().results[0]).toMatchObject({ status: 'success', action_status: 'accepted', update_count: 1 });
+      const consent = await db
+        .select({ id: consent_record.id })
+        .from(consent_record)
+        .where(and(eq(consent_record.actionId, action_id), eq(consent_record.actionStage, 'accept')));
+      expect(consent).toHaveLength(1);
+    });
+
+    it('repeating a cancel changes nothing', async () => {
+      const action_id = await seedAction({ type: 'apply', from: seekerOf(adult), to: providerRef });
+      const row = { action_id, action_status: 'cancelled', acting_as_user_id: adult.user_id };
+      expect((await update([row])).statusCode).toBe(200);
+      const retry = await update([row]);
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json().results[0]).toMatchObject({ status: 'success', action_status: 'cancelled' });
+    });
+
+    it('MINOR_ACTION_CHANNEL_BLOCKED for a seeker with no age on file', async () => {
+      const action_id = await seedAction({ type: 'connect', from: providerRef, to: seekerOf(no_age_seeker) });
+      const res = await update([{ action_id, action_status: 'rejected', acting_as_user_id: no_age_seeker.user_id }]);
+      expect(res.statusCode).toBe(422);
+      expect(res.json().results[0].error).toBe('MINOR_ACTION_CHANNEL_BLOCKED');
+      expect(await statusOf(action_id)).toBe('created');
+    });
+
+    it('rejects for a provider with no age on file, whose domain needs no guardian', async () => {
+      const action_id = await seedAction({ type: 'apply', from: seekerOf(adult), to: { ...no_age_provider, domain: 'provider' } });
+      const res = await update([{ action_id, action_status: 'rejected', acting_as_user_id: no_age_provider.user_id }]);
+      expect(res.statusCode).toBe(200);
+      expect(await statusOf(action_id)).toBe('rejected');
+    });
+
+    it('ACTING_ORG_NOT_MEMBER when the caller is not a member of the named org', async () => {
+      const action_id = await seedAction({ type: 'connect', from: providerRef, to: seekerOf(adult) });
+      const res = await update([{ action_id, action_status: 'rejected', acting_as_user_id: adult.user_id }], notMemberHeaders);
+      expect(res.statusCode).toBe(422);
+      expect(res.json().results[0].error).toBe('ACTING_ORG_NOT_MEMBER');
       expect(await statusOf(action_id)).toBe('created');
     });
 

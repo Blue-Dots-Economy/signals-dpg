@@ -766,6 +766,30 @@ describe('participant_read_handler — item + consent projection', () => {
     expect(items[1]).not.toHaveProperty('actions_truncated');
   });
 
+  it('reads no actions for a guardian-domain item when the age is not on file', async () => {
+    networkCfgState.cfg = {
+      domains: [
+        { id: 'seeker', guardian_consent_required: true },
+        { id: 'provider' },
+      ],
+    };
+    readActionsForItems.mockResolvedValueOnce(new Map());
+    rowQueue.push(withAge(onboarded, null));
+    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2', item_domain: 'provider' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(readActionsForItems).toHaveBeenCalledWith(['i2']);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []], ['i2', []]]);
+  });
+
   it('reads no actions without include_actions', async () => {
     rowQueue.push(withAge(onboarded, 30));
     rowQueue.push([itemRow({ item_id: 'i1' })]);

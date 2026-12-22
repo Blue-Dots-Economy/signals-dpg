@@ -9,7 +9,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 //   3. items     — awaited directly off `.where(...)` (resolveItemNames)
 // so a single FIFO result queue is enough, and `dbState.calls` records the
 // where/orderBy/limit/offset of each so the filter permutations can be asserted.
-const { dbState, getNetworkConfigById, decryptItemPrivate, findAccountById } = vi.hoisted(() => ({
+const { dbState, getNetworkConfigById, decryptItemPrivate, findAccountById, isOrgMember, holdsGuardianDomainProfile } = vi.hoisted(() => ({
   dbState: {
     queue: [] as unknown[][],
     calls: [] as Array<{
@@ -27,6 +27,14 @@ const { dbState, getNetworkConfigById, decryptItemPrivate, findAccountById } = v
   getNetworkConfigById: vi.fn(),
   decryptItemPrivate: vi.fn(),
   findAccountById: vi.fn(),
+  isOrgMember: vi.fn(),
+  holdsGuardianDomainProfile: vi.fn(),
+}));
+
+vi.mock('../_resolve_service_participant.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../_resolve_service_participant.js')>()),
+  is_org_member: (user_id: string, org_id: string) => isOrgMember(user_id, org_id),
+  holds_guardian_domain_profile: (user_id: string) => holdsGuardianDomainProfile(user_id),
 }));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
@@ -358,6 +366,34 @@ describe('fetch_actions_handler — auth', () => {
 
 describe('fetch_actions_handler — acting_as_user_id', () => {
   const SERVICE_ORG = { org_id: 'org_ns', org_type: 'network_service', service_user_id: 'usr_bot' };
+
+  beforeEach(() => {
+    isOrgMember.mockReset().mockResolvedValue(true);
+    holdsGuardianDomainProfile.mockReset().mockResolvedValue(false);
+  });
+
+  it('403 ACTING_ORG_NOT_MEMBER when the service user is not a member of the acting org', async () => {
+    isOrgMember.mockResolvedValueOnce(false);
+
+    const reply = await call({ acting_as_user_id: OTHER }, { id: USER }, SERVICE_ORG);
+
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).error).toBe('ACTING_ORG_NOT_MEMBER');
+    expect(isOrgMember).toHaveBeenCalledWith('usr_bot', 'org_ns');
+    expect(findAccountById).not.toHaveBeenCalled();
+  });
+
+  it('400 U18_NOT_ALLOWED for a participant with no age on file and a guardian-domain profile', async () => {
+    findAccountById.mockResolvedValueOnce({ age: null });
+    holdsGuardianDomainProfile.mockResolvedValueOnce(true);
+
+    const reply = await call({ acting_as_user_id: OTHER }, { id: USER }, SERVICE_ORG);
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('U18_NOT_ALLOWED');
+    expect(holdsGuardianDomainProfile).toHaveBeenCalledWith(OTHER);
+    expect(dbState.calls).toHaveLength(0);
+  });
 
   it('400 CANNOT_OVERRIDE_SELF without an acting org (no query issued)', async () => {
     const reply = await call({ acting_as_user_id: OTHER });
