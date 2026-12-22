@@ -116,8 +116,10 @@ export const auth_minor_signup: FastifyPluginAsyncZod = async function (fastify)
     config: { rbac: { access: 'public' } },
     preHandler: public_rate_limit('auth_minor_signup', 20),
     schema: {
+      operationId: 'startMinorSignup',
       tags: ['auth'],
       summary: "Start a child's sign-up",
+      security: [],
       body: StartBody,
       response: { 200: StartResponse, ...problems },
     },
@@ -138,8 +140,10 @@ export const auth_minor_signup: FastifyPluginAsyncZod = async function (fastify)
     config: { rbac: { access: 'public' } },
     preHandler: public_rate_limit('auth_minor_signup_guardian', 20),
     schema: {
+      operationId: 'confirmMinorSignupGuardian',
       tags: ['auth'],
       summary: "Confirm the guardian for a child's sign-up",
+      security: [],
       body: GuardianBody,
       response: { 200: GuardianResponse, ...problems },
     },

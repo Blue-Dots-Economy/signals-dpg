@@ -31,7 +31,7 @@ const SelectBody = z.object({ identity_id: z.string().uuid() });
 const SelectResponse = z.object({
   identity_id: z.string().uuid(),
   /** The session's new CSRF token; the old one no longer works. */
-  csrfToken: z.string(),
+  csrf_token: z.string(),
 });
 
 /**
@@ -47,8 +47,10 @@ export const auth_identities: FastifyPluginAsyncZod = function (fastify) {
     config: { rbac: { access: 'signed_in' }, identity_choice_allowed: true, subject_scope_allowed: true },
     preHandler: auth_middleware_if_enabled,
     schema: {
+      operationId: 'listSignInIdentities',
       tags: ['auth'],
       summary: 'List who can use this sign-in',
+      security: [{ sessionAuth: [] }],
       response: { 200: IdentitiesResponse, 401: ProblemOrLegacyResponse, 403: ProblemOrLegacyResponse, 500: ProblemResponse },
     },
     handler: async (request, reply) => {
@@ -71,8 +73,10 @@ export const auth_identities: FastifyPluginAsyncZod = function (fastify) {
     config: { rbac: { access: 'signed_in' }, identity_choice_allowed: true, subject_scope_allowed: true },
     preHandler: auth_middleware_if_enabled,
     schema: {
+      operationId: 'selectSignInIdentity',
       tags: ['auth'],
       summary: 'Choose who is using the app',
+      security: [{ sessionAuth: [], csrfToken: [] }],
       body: SelectBody,
       response: {
         200: SelectResponse,
@@ -98,7 +102,7 @@ export const auth_identities: FastifyPluginAsyncZod = function (fastify) {
           return sendProblem(request, reply, 401, 'SESSION_EXPIRED', 'Please sign in again');
         }
         reply.setCookie(SESSION_COOKIE, rotated.sessionId, cookieOptions());
-        return reply.code(200).send({ identity_id: row.id, csrfToken: rotated.csrfToken });
+        return reply.code(200).send({ identity_id: row.id, csrf_token: rotated.csrfToken });
       } catch (err) {
         request.log.error({ err }, 'auth/identities: could not select an identity');
         return sendProblem(request, reply, 500, 'INTERNAL_ERROR', 'Could not change who is using the app');

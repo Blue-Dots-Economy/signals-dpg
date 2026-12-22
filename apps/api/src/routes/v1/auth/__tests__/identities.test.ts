@@ -302,8 +302,8 @@ describe('POST /auth/identities/select', () => {
     expect(res.statusCode).toBe(200);
     const sid = newSid(res);
     expect(sid).not.toBe(s.sid);
-    expect(res.json()).toEqual({ identity_id: KID_A.id, csrfToken: sessions.get(sid)?.csrfToken });
-    expect(res.json().csrfToken).not.toBe(s.csrf);
+    expect(res.json()).toEqual({ identity_id: KID_A.id, csrf_token: sessions.get(sid)?.csrfToken });
+    expect(res.json().csrf_token).not.toBe(s.csrf);
     expect(sessions.has(s.sid)).toBe(false);
     expect(sessions.get(sid)?.identityId).toBe(KID_A.id);
     await app.close();
@@ -316,7 +316,7 @@ describe('POST /auth/identities/select', () => {
     for (const row of [KID_A, OWNER_ROW, KID_B]) {
       const res = await select(app, s, row.id);
       expect(res.statusCode).toBe(200);
-      s = { sid: newSid(res), csrf: res.json().csrfToken };
+      s = { sid: newSid(res), csrf: res.json().csrf_token };
       expect(sessions.get(s.sid)?.identityId).toBe(row.id);
     }
     await app.close();

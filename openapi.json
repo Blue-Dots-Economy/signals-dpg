@@ -21914,9 +21914,15 @@
     },
     "/api/v1/auth/identities": {
       "get": {
+        "operationId": "listSignInIdentities",
         "summary": "List who can use this sign-in",
         "tags": [
           "auth"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
         ],
         "responses": {
           "200": {
@@ -22156,6 +22162,7 @@
     },
     "/api/v1/auth/identities/select": {
       "post": {
+        "operationId": "selectSignInIdentity",
         "summary": "Choose who is using the app",
         "tags": [
           "auth"
@@ -22180,6 +22187,12 @@
             }
           }
         },
+        "security": [
+          {
+            "sessionAuth": [],
+            "csrfToken": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -22193,13 +22206,13 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
-                    "csrfToken": {
+                    "csrf_token": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "identity_id",
-                    "csrfToken"
+                    "csrf_token"
                   ],
                   "additionalProperties": false
                 }
@@ -23082,6 +23095,7 @@
     },
     "/api/v1/auth/minor-signup": {
       "post": {
+        "operationId": "startMinorSignup",
         "summary": "Start a child's sign-up",
         "tags": [
           "auth"
@@ -23188,6 +23202,7 @@
             }
           }
         },
+        "security": [],
         "responses": {
           "200": {
             "description": "Default Response",
@@ -23629,6 +23644,7 @@
     },
     "/api/v1/auth/minor-signup/guardian": {
       "post": {
+        "operationId": "confirmMinorSignupGuardian",
         "summary": "Confirm the guardian for a child's sign-up",
         "tags": [
           "auth"
@@ -23652,6 +23668,7 @@
             }
           }
         },
+        "security": [],
         "responses": {
           "200": {
             "description": "Default Response",
