@@ -23,19 +23,33 @@ export interface OwnedActionsFilters {
 }
 
 /**
- * Condition on the counterparty side: when the caller owns the target the
+ * The sides of an action a viewer acts from, as SQL booleans on `item_actions`:
+ * an owner by the owner columns, an org by the profiles in its custody.
+ */
+export interface ActionScope {
+  source: SQL;
+  target: SQL;
+}
+
+/** The owner's scope: the sides whose profile their account owns. */
+export function ownerScope(userId: string): ActionScope {
+  return {
+    source: eq(item_actions.source_item_owner, userId),
+    target: eq(item_actions.target_item_owner, userId),
+  };
+}
+
+/**
+ * Condition on the counterparty side: when the viewer holds the target the
  * counterparty is the source, and vice versa.
  */
 function counterpartyEquals(
-  userId: string,
+  scope: ActionScope,
   sourceCol: AnyPgColumn,
   targetCol: AnyPgColumn,
   value: string
 ): SQL | undefined {
-  return or(
-    and(eq(item_actions.target_item_owner, userId), eq(sourceCol, value)),
-    and(eq(item_actions.source_item_owner, userId), eq(targetCol, value))
-  );
+  return or(and(scope.target, eq(sourceCol, value)), and(scope.source, eq(targetCol, value)));
 }
 
 /** Row filters that do not depend on which side the caller owns. */
@@ -53,13 +67,13 @@ function rowFilterConditions(filters: OwnedActionsFilters): Array<SQL | undefine
 
 /** Counterparty domain / item type, matched on the side the caller does not own. */
 function counterpartyConditions(
-  userId: string,
+  scope: ActionScope,
   filters: OwnedActionsFilters
 ): Array<SQL | undefined> {
   return [
     filters.counterparty_domain
       ? counterpartyEquals(
-          userId,
+          scope,
           item_actions.source_item_domain,
           item_actions.target_item_domain,
           filters.counterparty_domain
@@ -67,7 +81,7 @@ function counterpartyConditions(
       : undefined,
     filters.counterparty_item_type
       ? counterpartyEquals(
-          userId,
+          scope,
           item_actions.source_item_type,
           item_actions.target_item_type,
           filters.counterparty_item_type
@@ -94,14 +108,11 @@ function itemCondition(
   return or(on(item_actions.source_item_id), on(item_actions.target_item_id));
 }
 
-/** Ownership: caller owns the source (`initiated`), the target (`received`), or either. */
-function ownerCondition(
-  userId: string,
-  role: OwnedActionsFilters['ownership_role']
-): SQL | undefined {
-  if (role === 'initiated') return eq(item_actions.source_item_owner, userId);
-  if (role === 'received') return eq(item_actions.target_item_owner, userId);
-  return or(eq(item_actions.source_item_owner, userId), eq(item_actions.target_item_owner, userId));
+/** Ownership: the viewer holds the source (`initiated`), the target (`received`), or either. */
+function scopeCondition(scope: ActionScope, role: OwnedActionsFilters['ownership_role']): SQL | undefined {
+  if (role === 'initiated') return scope.source;
+  if (role === 'received') return scope.target;
+  return or(scope.source, scope.target);
 }
 
 /**
@@ -113,11 +124,16 @@ export function buildOwnedActionsWhere(
   userId: string,
   filters: OwnedActionsFilters
 ): SQL | undefined {
+  return buildScopedActionsWhere(ownerScope(userId), filters);
+}
+
+/** As `buildOwnedActionsWhere`, for any viewer scope. */
+export function buildScopedActionsWhere(scope: ActionScope, filters: OwnedActionsFilters): SQL | undefined {
   return and(
     ...rowFilterConditions(filters),
-    ...counterpartyConditions(userId, filters),
+    ...counterpartyConditions(scope, filters),
     itemCondition(scopedItemIds(filters), filters.ownership_role),
-    ownerCondition(userId, filters.ownership_role)
+    scopeCondition(scope, filters.ownership_role)
   );
 }
 
