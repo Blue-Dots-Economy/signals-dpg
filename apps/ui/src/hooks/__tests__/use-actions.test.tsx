@@ -166,7 +166,7 @@ describe('useOwnedActionsPage (My Actions revamp)', () => {
     const { result } = renderHook(() => useOwnedActionsPage(query, 1), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(fetchMyActions).toHaveBeenCalledWith({ ...query, cursor: undefined }, expect.anything());
-    expect(result.current.data).toEqual({ data: [], total: 0 });
+    expect(result.current.data).toEqual({ data: [], total: 0, page: 1 });
   });
 
   it('page 2 reads on from the cursor page 1 returned', async () => {
