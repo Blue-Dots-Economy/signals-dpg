@@ -7,6 +7,7 @@ import { verifyApiKey } from './verify_api_key';
 import { routeRule, type Capability } from '../../src/plugins/route_access';
 import { checkForwardedCapability } from '../../src/services/authz/opa_decision';
 import { callerChannel } from '../../src/services/authz/caller_channel';
+import { voiceRouteGate } from '../../src/services/authz/voice_fence';
 import { sendProblem } from '../../src/utils/problem';
 
 /**
@@ -69,7 +70,7 @@ export async function auth_middleware(
         }
       : ({ id: keyUserId } as typeof request.user);
 
-    return;
+    return voiceRouteGate(request, reply);
   }
 
   // Browser session cookie. `fallthrough` (no cookie, or a cookie with no
@@ -117,7 +118,7 @@ export async function auth_middleware(
           message: 'This service client may not call this route',
         });
       }
-      return;
+      return voiceRouteGate(request, reply);
     }
     const { capability } = routeRule(request);
     if (capability === undefined) {

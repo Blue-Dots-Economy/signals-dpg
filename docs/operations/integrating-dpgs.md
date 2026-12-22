@@ -259,6 +259,42 @@ and `geo/resolve` must keep using the service token.
 The existing `400 MISSING_ACTING_ORG`, `404 ACTING_ORG_NOT_FOUND` and
 `403 ACTING_ORG_TYPE_NOT_ALLOWED` are unchanged.
 
+## Voice fence (#1050)
+
+A voice bot calls Signals with a service credential, so it could otherwise
+read or change any participant its org can reach. The voice fence limits it
+to the caller on the line. It is **off by default** and ships for `log` first.
+
+| Variable | Meaning |
+|---|---|
+| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through. `enforce` refuses. |
+| `VOICE_CLIENT_IDS` | Comma-separated service principals that are voice bots: a Keycloak service client id, or for an `x-api-key` the slug of the key owner's service org (today `raya-voice-bot`). Empty by default = no voice callers. |
+| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). Fails open on a Redis error. |
+| `VOICE_NUMBERS_ALERT_PER_HOUR` | Distinct caller numbers a principal may use in an hour before each new number logs `voice_many_numbers` (default 500). |
+
+For a voice caller:
+
+- **Routes.** Only `GET /admin/participant`, `POST /admin/participant` and
+  `POST /action/perform` answer it. Any other route is
+  `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
+- **Caller number.** Today it is the number the request already names: the
+  phone of the `acting_as_user_id` account on `/action/perform`, else
+  `phone_number` in the body (POST) or query (GET). No number is
+  `403 VOICE_CALLER_NUMBER_MISSING`. Where the number should come from (a
+  header or a signed value from the telephony side) is still open; only
+  `services/authz/voice_caller_number.ts` changes when it is decided.
+- **Caller set.** The profiles owned by the accounts on the number's contact,
+  plus the profiles that name that contact in `profile_contact`. A named
+  profile (`item_id`, `source_item`) outside it is
+  `403 VOICE_PROFILE_NOT_CALLERS`; `GET /admin/participant` drops such
+  profiles from `items`. An email that lands on another person's account is
+  `403 VOICE_CONTACT_CHANGE_BLOCKED`.
+- **Rate limit.** Past the limit it is `429 RATE_LIMITED`.
+
+Turn on `enforce` only after a release in `log` shows no unexpected refusals,
+the caller-number source is decided, and the voice clients exist in Keycloak
+(bluedots-automation#419).
+
 ## Organization types
 
 The `organization.type` text column on the `organization` table carries one of
