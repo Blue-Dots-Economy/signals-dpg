@@ -270,6 +270,60 @@ export async function findChildIdentityOfAccount(
   return row ?? null;
 }
 
+export interface ChildPromotion {
+  /** The child row being replaced. */
+  identityId: string;
+  /** Its sign-in subject; the new account's id and owner row, as for every account. */
+  subject: string;
+  /** The child's own contact (`subject_contact_id`). */
+  contactId: string;
+  name: string | null;
+  age: number | null;
+  domains: string[];
+  actor: string;
+}
+
+/**
+ * Turns a child row into an account of its own (#1110): a participant account
+ * on the child's contact, its owner row for the same sign-in, and the child row
+ * deleted. Runs in a savepoint. `CONTACT_HAS_ACCOUNT` when the contact or the
+ * sign-in already has an account (a contact shared with the guardian).
+ */
+export async function promoteChildToAccount(
+  input: ChildPromotion,
+  exec: DbOrTx = db,
+): Promise<{ ok: true; row: IdentityRow } | { ok: false; code: 'CONTACT_HAS_ACCOUNT' }> {
+  try {
+    const row = await exec.transaction(async (tx) => {
+      await tx.insert(users).values({
+        id: input.subject,
+        accountType: 'participant',
+        contactId: input.contactId,
+        nameEnc: input.name === null ? null : enc(input.name),
+        age: input.age,
+        domains: input.domains,
+        createdBy: input.actor,
+        updatedBy: input.actor,
+      });
+      const [owner] = await tx
+        .insert(user_identities)
+        .values({ provider: IDP_PROVIDER, subject: input.subject, userId: input.subject, createdBy: input.actor })
+        .returning(identityColumns());
+      await tx
+        .delete(user_identities)
+        .where(and(eq(user_identities.id, input.identityId), eq(user_identities.role, 'child')));
+      return owner;
+    });
+    if (!row) throw new Error('promoteChildToAccount: owner row not returned');
+    return { ok: true, row };
+  } catch (err) {
+    if (isIdentityConflict(err) || hasConstraintViolation(err, 'users_contact_type_unique')) {
+      return { ok: false, code: 'CONTACT_HAS_ACCOUNT' };
+    }
+    throw err;
+  }
+}
+
 /** The decrypted name on a child row; null for an owner row or an unknown id. */
 export async function readIdentityLabel(id: string, exec: DbOrTx = db): Promise<string | null> {
   if (!isAccountId(id)) return null;

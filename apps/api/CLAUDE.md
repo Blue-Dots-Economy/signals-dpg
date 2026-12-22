@@ -113,6 +113,10 @@ skip. The senders:
   picks email or the SMS `login_otp` template from the contact point. A
   refusal or transport failure raises `NO_OTP_PROVIDER` (503). Generation and
   verification stay in Signals.
+- **Handover at 18** (`notifications/notify_handover.ts`) sends one
+  `guardian.profiles_handed_over` event to the guardian's email and verified
+  phone with `childName`, `profileCount` and `teamName`, keyed per child row.
+  Best effort: a refusal or transport failure is logged, never raised.
 - **Welcome** (`notifications/welcome.ts`) sends one `user.welcome` event with
   every contact point the user has; NS's policy fans it out to the welcome
   email and the WhatsApp welcome. Its key is per user.
