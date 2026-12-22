@@ -3,7 +3,8 @@
  * service account and acts for the one org its grant names. Real Postgres,
  * real token verification against a loopback JWKS, real auth + acting-org
  * preHandlers, and the real /admin and /item route groups. #1052 — its roles
- * are checked against a loopback fake OPA.
+ * are checked against a loopback fake OPA. #1060 — owner routes and a
+ * narrowed service client.
  *
  * Run:
  *   docker compose up -d db redis
@@ -23,6 +24,7 @@ const describeIf = pg_url ? describe : describe.skip;
 const run = randomUUID().slice(0, 8);
 const SERVICE_CLIENT = `agg-dpg-fwd-${run}`;
 const PORTAL_CLIENT = `agg-portal-${run}`;
+const NARROWED_CLIENT = `qr-form-${run}`;
 const KID = 'forwarded-test-key';
 
 const { privateKey, publicKey } = await generateKeyPair('RS256');
@@ -57,7 +59,8 @@ if (opaAddress === null || typeof opaAddress === 'string') throw new Error('OPA 
 // src/config.ts reads these at import, so they are set before the dynamic imports.
 process.env.KEYCLOAK_BASE_URL = baseUrl;
 process.env.KEYCLOAK_INTERNAL_BASE_URL = baseUrl;
-process.env.KEYCLOAK_SERVICE_CLIENT_IDS = SERVICE_CLIENT;
+process.env.KEYCLOAK_SERVICE_CLIENT_IDS = `${SERVICE_CLIENT},${NARROWED_CLIENT}`;
+process.env.SERVICE_NARROWED_CLIENT_IDS = NARROWED_CLIENT;
 process.env.KEYCLOAK_FORWARDED_CLIENTS = `${PORTAL_CLIENT}:${SERVICE_CLIENT}`;
 process.env.ACTING_ORG_SOURCE = 'header';
 process.env.OPA_URL = `http://127.0.0.1:${opaAddress.port}`;
@@ -70,6 +73,7 @@ const { auth_middleware } = await import('@api/plugins/auth/auth_middleware');
 const { acting_org_preHandler } = await import('../acting_org');
 const { resolveServicePrincipal } = await import('@/utils/service_principal');
 const { keycloakConfig } = await import('@/config');
+type RouteAccess = import('@/plugins/route_access').RouteAccess;
 const { admin_routes } = await import('@/routes/v1/admin/admin_routes');
 const { default: item_routes } = await import('@/routes/v1/item/item_routes');
 
@@ -109,10 +113,12 @@ const coordinatorToken = (grant: unknown, aud = ['aggregator-api', 'signals-ui',
     aud
   );
 
-const call = async (token: string, header?: string) =>
+const serviceToken = (client: string) => mint({ azp: client }, ['account']);
+
+const call = async (token: string, header?: string, url = '/probe') =>
   app.inject({
     method: 'GET',
-    url: '/probe',
+    url,
     headers: { authorization: `Bearer ${token}`, ...(header ? { 'x-acting-org-id': header } : {}) },
   });
 
@@ -126,6 +132,17 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
       id: `mem_${randomUUID()}`,
       organizationId: serviceOrg,
       userId: serviceUserId,
+      role: 'service',
+      createdAt: new Date(),
+    });
+    const narrowedUserId = randomUUID();
+    await seedAccount(narrowedUserId, { accountType: 'service' });
+    accountIds.push(narrowedUserId);
+    const narrowedOrg = await seedOrg(NARROWED_CLIENT, 'network_service');
+    await db.insert(member).values({
+      id: `mem_${randomUUID()}`,
+      organizationId: narrowedOrg,
+      userId: narrowedUserId,
       role: 'service',
       createdAt: new Date(),
     });
@@ -152,6 +169,18 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
       principal: await resolveServicePrincipal(request),
       })
     );
+    const probeRoute = (url: string, rbac: RouteAccess) =>
+      app.get(
+        url,
+        { config: { rbac }, preHandler: [auth_middleware] },
+        async (request) => ({ user_id: request.user?.id })
+      );
+    probeRoute('/probe-owner', { owner: true, capability: 'profiles.view' });
+    probeRoute('/probe-owner-narrowed', {
+      owner: true,
+      capability: 'profiles.view',
+      narrowed_service: true,
+    });
     await app.ready();
   });
 
@@ -238,6 +267,50 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     });
     expect(res.statusCode).toBe(403);
     expect(res.json().code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
+  });
+
+  describe('owner routes and narrowed service clients (#1060)', () => {
+    it('checks a forwarded coordinator on an owner route through OPA', async () => {
+      opaResult = { allow: true, reasons: [], mode: 'enforce' };
+      opaInputs = [];
+      const res = await call(await coordinatorToken(coordinatorOrg), undefined, '/probe-owner');
+      expect(res.statusCode).toBe(200);
+      expect(opaInputs).toEqual([
+        {
+          path: '/v1/data/signals/decision',
+          body: { input: { roles: ['coordinator'], capability: 'profiles.view' } },
+        },
+      ]);
+    });
+
+    it('refuses a forwarded coordinator on an owner route OPA denies', async () => {
+      opaResult = { allow: false, reasons: [], mode: 'enforce' };
+      const res = await call(await coordinatorToken(coordinatorOrg), undefined, '/probe-owner');
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('CAPABILITY_NOT_HELD');
+      opaResult = { allow: true, reasons: [], mode: 'enforce' };
+    });
+
+    it('lets a plain service token through an owner route without OPA', async () => {
+      opaInputs = [];
+      const res = await call(await serviceToken(SERVICE_CLIENT), undefined, '/probe-owner');
+      expect(res.statusCode).toBe(200);
+      expect(res.json().user_id).toBe(serviceUserId);
+      expect(opaInputs).toEqual([]);
+    });
+
+    it('refuses a narrowed service client on a route not marked for it', async () => {
+      const res = await call(await serviceToken(NARROWED_CLIENT), undefined, '/probe-owner');
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('SERVICE_ROUTE_NOT_ALLOWED');
+    });
+
+    it('lets a narrowed service client through a narrowed_service route', async () => {
+      opaInputs = [];
+      const res = await call(await serviceToken(NARROWED_CLIENT), undefined, '/probe-owner-narrowed');
+      expect(res.statusCode).toBe(200);
+      expect(opaInputs).toEqual([]);
+    });
   });
 
   describe('permission check through OPA (#1052)', () => {
