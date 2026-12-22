@@ -42,12 +42,16 @@ const ActionStages = z.object({
 
 // U18 (minor) document set, versioned separately and never aliased to the
 // adult `documents`. guardian_declaration (the ward's attestation that the
-// named guardian is genuine) exists only in this set.
+// named guardian is genuine) exists only in this set. adult_declaration (a
+// guardian of unknown age confirming they are 18 or over, recorded on their
+// own account) is optional: without it the minor-led sign-up cannot record a
+// declaration, so a guardian of unknown age is refused.
 const U18Documents = z.object({
   terms: ContentDocument,
   privacy: ContentDocument,
   profile_creation: StatementDocument,
   guardian_declaration: StatementDocument,
+  adult_declaration: StatementDocument.optional(),
 });
 
 // Brand override: every U18 document optional (mirrors the adult partial).
@@ -56,6 +60,7 @@ const PartialU18Documents = z.object({
   privacy: ContentDocument.optional(),
   profile_creation: StatementDocument.optional(),
   guardian_declaration: StatementDocument.optional(),
+  adult_declaration: StatementDocument.optional(),
 });
 
 export const ConsentConfigSchema = z.object({

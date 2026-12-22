@@ -18,6 +18,7 @@ const consentConfig = {
     privacy: { current_version: 2 },
     profile_creation: { current_version: 1 },
     guardian_declaration: { current_version: 1 },
+    adult_declaration: { current_version: 2 },
   },
 };
 
@@ -44,6 +45,15 @@ describe('resolveConsentVersion variant', () => {
     ).toBe(1);
     expect(
       await resolveConsentVersion({ network: 'blue_dot', category: 'guardian_declaration', variant: 'adult' }),
+    ).toBeNull();
+  });
+
+  it('resolves adult_declaration only under the u18 variant', async () => {
+    expect(
+      await resolveConsentVersion({ network: 'blue_dot', category: 'adult_declaration', variant: 'u18' }),
+    ).toBe(2);
+    expect(
+      await resolveConsentVersion({ network: 'blue_dot', category: 'adult_declaration', variant: 'adult' }),
     ).toBeNull();
   });
 

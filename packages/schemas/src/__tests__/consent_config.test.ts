@@ -83,6 +83,16 @@ describe('u18_documents', () => {
     expect(parsed.u18_documents).toBeUndefined();
   });
 
+  it('accepts an optional adult_declaration statement in u18_documents', () => {
+    const adult_declaration = {
+      current_version: 1,
+      versions: [{ version: 1, statement: 'I confirm I am 18 or over', effective_from: '2026-12-22' }],
+    };
+    const parsed = parseConsentConfigDocument({ ...valid, u18_documents: { ...u18, adult_declaration } });
+    expect(parsed.u18_documents?.adult_declaration?.current_version).toBe(1);
+    expect(parseConsentConfigDocument({ ...valid, u18_documents: u18 }).u18_documents?.adult_declaration).toBeUndefined();
+  });
+
   it('rejects a u18_documents block missing guardian_declaration', () => {
     const { guardian_declaration: _drop, ...noDecl } = u18;
     expect(() => parseConsentConfigDocument({ ...valid, u18_documents: noDecl })).toThrow();

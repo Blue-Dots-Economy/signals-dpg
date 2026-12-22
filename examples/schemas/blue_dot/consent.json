@@ -121,6 +121,16 @@
           "effective_from": "2026-07-01"
         }
       ]
+    },
+    "adult_declaration": {
+      "current_version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "statement": "I confirm I am 18 or over and the parent or legal guardian of this child.",
+          "effective_from": "2026-12-22"
+        }
+      ]
     }
   }
 }
