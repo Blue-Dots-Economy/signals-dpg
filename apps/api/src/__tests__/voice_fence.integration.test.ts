@@ -206,7 +206,8 @@ describeIf('voice fence (integration)', () => {
     });
 
     it('reads the number of the acting_as_user_id account', async () => {
-      expect(await resolveVoiceCallerNumber({ body: { acting_as_user_id: accountA }, query: {} })).toEqual({
+      const request = { method: 'POST', routeOptions: { url: '/api/v1/action/perform' }, body: { acting_as_user_id: accountA }, query: {} };
+      expect(await resolveVoiceCallerNumber(request)).toEqual({
         ok: true,
         phone: PHONE_A,
       });
@@ -292,6 +293,88 @@ describeIf('voice fence (integration)', () => {
     it('lets an action from a profile in the caller set past the fence', async () => {
       const res = await app.inject({ method: 'POST', url: '/api/v1/action/perform', headers: headers(), payload: body(profileA) });
       expect(String(res.json().code ?? '')).not.toMatch(/^voice_/);
+    });
+  });
+
+  describe('caller named outside the field the handler reads', () => {
+    const ambiguous = 'voice_caller_number_ambiguous';
+
+    // Fastify does not parse a GET body, so neither the fence nor the handler
+    // sees one: the lookup is the query's caller. (A parsed body is refused;
+    // see the unit test.)
+    it('GET /admin/participant: a body phone_number never reaches the lookup', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(PHONE_A)}`,
+        headers: { ...headers(), 'content-type': 'application/json' },
+        payload: JSON.stringify({ phone_number: PHONE_B }),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().user_id).toBe(accountA);
+    });
+
+    it('GET /admin/participant: refuses acting_as_user_id in the query', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(PHONE_A)}&acting_as_user_id=${accountB}`,
+        headers: headers(),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe(ambiguous);
+    });
+
+    it('POST /admin/participant: refuses a query phone_number that differs from the body', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(PHONE_B)}`,
+        headers: headers(),
+        payload: { phone_number: PHONE_A, name: 'A', channel: 'voice', item_id: profileA, network: binding.network, domain: binding.domain, item_type: binding.item_type, item_state: {} },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe(ambiguous);
+    });
+
+    it('POST /admin/participant: refuses acting_as_user_id', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/participant?acting_as_user_id=${accountA}`,
+        headers: headers(),
+        payload: { phone_number: PHONE_A, name: 'A', channel: 'voice' },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe(ambiguous);
+    });
+
+    it('POST /action/perform: refuses a query acting_as_user_id that differs from the body', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/action/perform?acting_as_user_id=${accountB}`,
+        headers: headers(),
+        payload: {
+          action_type: 'apply',
+          acting_as_user_id: accountA,
+          source_item: { item_network: binding.network, item_domain: binding.domain, item_type: binding.item_type, item_id: profileA },
+          target_item: { item_network: binding.network, item_domain: binding.domain, item_type: binding.item_type, item_id: profileB, item_instance_url: 'http://localhost:2742' },
+        },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe(ambiguous);
+    });
+
+    it('POST /action/perform: refuses a query phone_number beside the body account', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/action/perform?phone_number=${encodeURIComponent(PHONE_B)}`,
+        headers: headers(),
+        payload: {
+          action_type: 'apply',
+          acting_as_user_id: accountA,
+          source_item: { item_network: binding.network, item_domain: binding.domain, item_type: binding.item_type, item_id: profileA },
+          target_item: { item_network: binding.network, item_domain: binding.domain, item_type: binding.item_type, item_id: profileB, item_instance_url: 'http://localhost:2742' },
+        },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe(ambiguous);
     });
   });
 
