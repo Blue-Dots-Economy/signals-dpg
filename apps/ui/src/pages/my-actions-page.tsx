@@ -442,7 +442,11 @@ export function MyActionsPage() {
   // Bulk commands (counts reflect what each would act on).
   const pickedRows = [...picked.values()];
   const respondable = pickedRows.filter((a) => needsResponse(a, pending));
-  const minorBulkBlocked = useMinorBulkBlocked(network, respondable[0]?.target_item_domain);
+  const respondableIds = new Set(respondable.map((a) => a.target_item_id));
+  const minorBulkBlocked = useMinorBulkBlocked(
+    network,
+    myItems.filter((i) => respondableIds.has(i.item_id)),
+  );
   const { exportable: exportableCount, notExportable } = exportSelectionCounts({
     pickedStatuses: pickedRows.map((a) => a.action_status),
     allMatching,

@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -5,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import type { RJSFSchema } from '@rjsf/utils';
+import { pickBirthYear } from '@/test/pick-dob';
 
 // ── Module mocks ───────────────────────────────────────────────────────────
 // Only the data/registry edges are mocked; every component under test renders
@@ -23,8 +25,6 @@ vi.mock('@/lib/match-score-api', async () => {
 });
 vi.mock('@/lib/consent-api', () => ({
   submitU18Dob: vi.fn(),
-  submitGuardian: vi.fn(),
-  verifyGuardian: vi.fn(),
 }));
 // The guardian form only opens its T&C / privacy popup when a consent doc is
 // configured; a null config keeps these tests off the consent-gate path (and
@@ -36,7 +36,7 @@ vi.mock('@/hooks/use-consent-config', () => ({
 import { useAuth } from '@/contexts/auth-context';
 import { usePendingActionsCount } from '@/hooks/use-actions';
 import { calculateMatchScore } from '@/lib/match-score-api';
-import { submitGuardian } from '@/lib/consent-api';
+import { submitU18Dob } from '@/lib/consent-api';
 import type { User } from '@/lib/auth-api';
 import type { Item } from '@/lib/item-api';
 import type { MapMarker } from '@/engine/types';
@@ -44,7 +44,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { UserMenu } from '@/components/auth/user-menu';
 import { MarkerPopupCard, getPrecisionInfo } from '@/components/map/marker-popup-card';
 import { MatchScoreCard } from '@/components/match-score/match-score-card';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
+import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -80,6 +80,7 @@ function authValue(
     isKeycloakLogin: false,
     startKeycloakLogin: async () => {},
     completeKeycloakLogin: async () => {},
+    endLocalSession: () => {},
   };
 }
 
@@ -597,64 +598,88 @@ describe('MatchScoreCard modal hand-off', () => {
   });
 });
 
-// ── U18GuardianFlow — inline presentation (#453) ────────────────────────────
+// ── AccountAgeGate — inline presentation (#453, #1095) ──────────────────────
 
-describe('U18GuardianFlow inline mode', () => {
-  it('renders the steps in place (no blocking dialog) starting at the guardian step', async () => {
-    vi.mocked(submitGuardian).mockResolvedValue({ otpSent: true });
-    const onLogout = vi.fn();
-    render(
-      <>
-        <Toaster />
-        <U18GuardianFlow
-          network="blue_dot"
-          brand="standard"
-          initialStep="guardian"
-          inline
-          onComplete={() => {}}
-          onNotMinor={() => {}}
-          onLogout={onLogout}
-        />
-      </>,
-    );
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}</output>;
+}
 
-    // Inline: a plain heading in the auth panel, not a Dialog.
-    expect(screen.getByRole('heading', { name: 'Guardian details' })).toBeInTheDocument();
-    expect(
-      screen.getByText("You're under 18, so a guardian needs to confirm this account."),
-    ).toBeInTheDocument();
+function renderAgeGate(props: Partial<React.ComponentProps<typeof AccountAgeGate>> = {}) {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} {...props} />
+      <LocationProbe />
+    </MemoryRouter>,
+  );
+}
+
+describe('AccountAgeGate', () => {
+  it('asks for the account holder\'s own year of birth, in place, and lets an adult through', async () => {
+    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: false });
+    const onAdult = vi.fn();
+    renderAgeGate({ onAdult });
+
+    expect(screen.getByRole('heading', { name: 'What is your year of birth?' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // Started at 'guardian' because the caller already resolved the DOB, so
-    // there is no birth-year step to go back to.
-    expect(screen.queryByRole('button', { name: /^back$/i })).toBeNull();
-    expect(screen.queryByLabelText(/year of birth/i)).toBeNull();
-
-    await userEvent.type(screen.getByLabelText(/guardian name/i), 'Asha Guardian');
-    await userEvent.type(screen.getByLabelText(/guardian phone number/i), '9876543210');
+    await pickBirthYear(new Date().getFullYear() - 30);
+    expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
-    await waitFor(() =>
-      expect(submitGuardian).toHaveBeenCalledWith(
-        expect.objectContaining({
-          network: 'blue_dot',
-          brand: 'standard',
-          guardianName: 'Asha Guardian',
-          guardianPhone: '+919876543210',
-          guardianDeclarationAccepted: true,
-        }),
-      ),
-    );
+    await waitFor(() => expect(onAdult).toHaveBeenCalledTimes(1));
+    expect(submitU18Dob).toHaveBeenCalledWith({ network: 'blue_dot', age: 30 });
+  });
 
-    // The inline heading tracks the step, and the OTP entry replaces the form.
+  it('as a dialog, has one title and a description, never the refusal inside it', async () => {
+    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
+    vi.mocked(useAuth).mockReturnValue(authValue(ada));
+    renderAgeGate({ inline: false });
+
+    const dialog = await screen.findByRole('dialog', { name: 'What is your year of birth?' });
+    expect(dialog).toHaveAccessibleDescription(/We ask for your year of birth once/);
+    expect(screen.getAllByRole('heading', { name: 'What is your year of birth?' })).toHaveLength(1);
+
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+    await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/auth/minor'));
+    expect(screen.queryByTestId('minor-account-notice')).toBeNull();
+  });
+
+  it('asks to confirm a year that makes them 18 or under before sending it; "No" sends nothing', async () => {
+    renderAgeGate();
+
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+
     expect(
-      await screen.findByRole('heading', { name: 'Confirm with your guardian' }),
+      screen.getByText(
+        "You entered a year that makes you 18 or under. People under 18 can't have their own account. Is this your own year of birth?",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('textbox')).toHaveLength(6);
+    expect(submitU18Dob).not.toHaveBeenCalled();
 
-    // The escape hatch stays available inline for a ward who cannot proceed.
-    await userEvent.click(screen.getByRole('button', { name: /not you\? log out/i }));
-    expect(onLogout).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'No, change it' }));
+    expect(submitU18Dob).not.toHaveBeenCalled();
+    expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
+  });
+
+  it('on a confirmed minor year, forgets the session on this device and shows the refusal page', async () => {
+    vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
+    const endLocalSession = vi.fn();
+    vi.mocked(useAuth).mockReturnValue({ ...authValue(ada), endLocalSession });
+    const onAdult = vi.fn();
+    renderAgeGate({ onAdult });
+
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+    await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
+
+    await waitFor(() => expect(endLocalSession).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('location')).toHaveTextContent('/auth/minor');
+    expect(onAdult).not.toHaveBeenCalled();
   });
 });
 
