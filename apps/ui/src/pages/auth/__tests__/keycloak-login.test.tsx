@@ -114,30 +114,6 @@ vi.mock('@/lib/consent-api', () => ({
   acceptConsent: (body: AcceptBody) => acceptConsent(body),
 }));
 
-// Stub the pre-auth guardian flow so we assert the panel's gating wiring, not
-// the child's internals — those have their own tests.
-const guardianComplete = vi.fn();
-vi.mock('@/components/consent/u18/signup-guardian-flow', () => ({
-  SignupGuardianFlow: (props: {
-    domain: string;
-    age: number;
-    identifier: { email?: string; phoneNumber?: string };
-    onComplete: () => void;
-  }) => {
-    guardianComplete.mockImplementation(props.onComplete);
-    return (
-      <div
-        data-testid="signup-guardian-flow"
-        data-domain={props.domain}
-        data-age={String(props.age)}
-        data-identifier={props.identifier.email ?? props.identifier.phoneNumber ?? ''}
-      >
-        <button type="button" onClick={props.onComplete}>guardian done</button>
-      </div>
-    );
-  },
-}));
-
 // Stub the modal so we assert the panel's gating wiring, not the child's
 // internals — those have their own tests.
 const consentAcceptSpy = vi.fn();
@@ -237,7 +213,6 @@ beforeEach(() => {
   acceptConsent.mockClear().mockResolvedValue({ ok: true });
   // Default: nothing outstanding, so the callback's login-time gate stays shut.
   getConsentStatus.mockReset().mockResolvedValue({ statuses: { terms: [], privacy: [] } });
-  guardianComplete.mockClear();
   localStorage.clear();
 });
 
@@ -727,7 +702,7 @@ describe('KeycloakLoginPanel — guardian-gated signup requires a birth year', (
     expect(startKeycloakLogin).not.toHaveBeenCalled();
   });
 
-  it('still routes a minor to the guardian flow once a birth year is given', async () => {
+  it('still stops a minor once a birth year is given', async () => {
     renderAt(<LoginPage />);
     await userEvent.click(await screen.findByText(/new here/i));
     await userEvent.type(screen.getByLabelText(/your name/i), 'Asha Rao');
@@ -736,8 +711,7 @@ describe('KeycloakLoginPanel — guardian-gated signup requires a birth year', (
     await pickBirthYear(2015);
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
-    const flow = await screen.findByTestId('signup-guardian-flow');
-    expect(flow.getAttribute('data-domain')).toBe('seeker');
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 });
@@ -830,7 +804,7 @@ describe('KeycloakLoginPanel — signup identifier channel', () => {
     expect(signupWithKeycloak.mock.calls[0][0].email).toBe('asha@example.com');
   });
 
-  it('keys the guardian capture on the email for a minor signing up by email', async () => {
+  it('stops a minor signing up by email too', async () => {
     renderAt(<LoginPage />);
     await userEvent.click(await screen.findByText(/new here/i));
 
@@ -841,8 +815,7 @@ describe('KeycloakLoginPanel — signup identifier channel', () => {
     await pickBirthYear(CURRENT_YEAR - 15);
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
-    const flow = await screen.findByTestId('signup-guardian-flow');
-    expect(flow.getAttribute('data-identifier')).toBe('kid@example.com');
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 });
@@ -1089,7 +1062,7 @@ describe('OidcCallbackPage — consent write cannot stall the landing', () => {
   });
 });
 
-describe('U18 guardian capture on the Keycloak signup path', () => {
+describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
   beforeEach(() => {
     keycloakEnabled = true;
   });
@@ -1108,49 +1081,52 @@ describe('U18 guardian capture on the Keycloak signup path', () => {
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
   };
 
-  it('runs the guardian flow BEFORE creating the account for a gated minor', async () => {
+  afterEach(() => {
+    sessionStorage.removeItem('pendingChildBirthYear');
+  });
+
+  it('creates no account and asks a parent or guardian to sign in instead', async () => {
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
 
-    const flow = await screen.findByTestId('signup-guardian-flow');
-    expect(flow.getAttribute('data-domain')).toBe('seeker');
-    expect(flow.getAttribute('data-age')).toBe(String(CURRENT_YEAR - 2015));
-    // Ordering is the point: nothing exists until the guardian is verified.
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
     expect(startKeycloakLogin).not.toHaveBeenCalled();
+    // Kept on this device so the guardian's profile form opens on "My child".
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2015');
   });
 
-  it('creates the account once the guardian is verified', async () => {
+  it('goes back to the chooser so the parent or guardian can sign in', async () => {
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
-    await userEvent.click(await screen.findByRole('button', { name: /guardian done/i }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sign in as a parent or guardian' }),
+    );
 
-    await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
-    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalled());
+    expect(await screen.findByText(/new here/i)).toBeTruthy();
+    expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 
-  it('does NOT show the ordinary consent gate for a minor', async () => {
-    // The guardian flow records terms/privacy guardian-sourced, so stacking the
-    // ordinary gate on top would double-ask and mis-attribute the source.
+  it('does NOT show the terms and privacy gate to a minor', async () => {
     fetchConsentConfigs.mockResolvedValue(CONSENT_CONFIGS);
     getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
 
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
 
-    expect(await screen.findByTestId('signup-guardian-flow')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
     expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 
-  it('skips the guardian flow for an ADULT in a gated domain', async () => {
+  it('signs up an ADULT in a gated domain as before', async () => {
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 1990 });
 
     await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
-    expect(screen.queryByTestId('signup-guardian-flow')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeNull();
   });
 
-  it('never asks an UNGATED domain for a birth year, and skips the guardian flow', async () => {
+  it('never asks an UNGATED domain for a birth year', async () => {
     // `provider` has guardian_consent_required: false — no U18 flow applies, so
     // the field is not rendered at all and no age is submitted.
     renderAt(<LoginPage />);
@@ -1166,7 +1142,6 @@ describe('U18 guardian capture on the Keycloak signup path', () => {
     await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
     const [body] = signupWithKeycloak.mock.calls[0];
     expect(body.age).toBeUndefined();
-    expect(screen.queryByTestId('signup-guardian-flow')).toBeNull();
   });
 
   it('shows the birth year only once a GATED domain is selected', async () => {
@@ -1247,32 +1222,12 @@ describe('OidcCallbackPage — login-time consent re-prompt', () => {
   });
 });
 
-describe('guardian capture identifier normalisation', () => {
+describe('signup identifier normalisation', () => {
   beforeEach(() => {
     keycloakEnabled = true;
   });
 
-  it('keys the guardian capture on the E.164 phone, not the raw input', async () => {
-    // The pre-auth guardian capture is keyed on a hash of the identifier, and the
-    // server only trims — it does NOT convert to E.164. At first login the token
-    // carries the E.164 number, so a capture keyed on the national form never
-    // matches and materializeSignupGuardian silently no-ops: the user sees
-    // "verified", the account is created, and the guardian record is dropped.
-    await userEvent.click(await (async () => {
-      renderAt(<LoginPage />);
-      return screen.findByText(/new here/i);
-    })());
-    await userEvent.type(screen.getByLabelText(/your name/i), 'Asha Rao');
-    await userEvent.type(screen.getByLabelText(/mobile number/i), '9876543210');
-    await userEvent.click(await screen.findByRole('button', { name: /^seeker$/i }));
-    await pickBirthYear(2015);
-    await userEvent.click(screen.getByRole('button', { name: /create account/i }));
-
-    const flow = await screen.findByTestId('signup-guardian-flow');
-    expect(flow.getAttribute('data-identifier')).toBe('+919876543210');
-  });
-
-  it('sends the same E.164 identifier on to signup', async () => {
+  it('sends the E.164 phone on to signup, not the raw input', async () => {
     renderAt(<LoginPage />);
     await userEvent.click(await screen.findByText(/new here/i));
     await userEvent.type(screen.getByLabelText(/your name/i), 'Asha Rao');
@@ -1281,8 +1236,6 @@ describe('guardian capture identifier normalisation', () => {
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
-    // Must be the SAME value the guardian capture would have used, or the two
-    // halves of the signup key on different identifiers.
     expect(signupWithKeycloak.mock.calls[0][0].phoneNumber).toBe('+919876543210');
   });
 });

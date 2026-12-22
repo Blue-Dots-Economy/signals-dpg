@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, renderHook, screen, waitFor, fireEvent, act } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, renderHook, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import type { ConsentConfigDocument } from '@dpg/schemas';
@@ -23,22 +22,17 @@ const consentConfigState = vi.hoisted(() => ({
 }));
 const themeState = vi.hoisted(() => ({ themeId: 'blue_dot', brand: 'standard' }));
 const authState = vi.hoisted(() => ({ signOut: vi.fn() }));
-// Props captured from the mocked guardian dialog / capture flow so the tests can
-// drive the callbacks exactly as the real components would.
+// Props captured from the mocked guardian dialog so the tests can drive the
+// callbacks exactly as the real component would.
 const captured = vi.hoisted(() => ({
   otp: null as null | {
     onSubmitOtp: (otp: string) => Promise<void>;
     onOpenChange: (open: boolean) => void;
     onLogout: () => void;
   },
-  flow: null as null | { onComplete: () => void; onNotMinor: () => void; onLogout: () => void },
 }));
 
 vi.mock('@/lib/consent-api', () => ({
-  startSignupGuardian: vi.fn(),
-  verifySignupGuardian: vi.fn(),
-  submitGuardian: vi.fn(),
-  verifyGuardian: vi.fn(),
   getConsentStatus: vi.fn(),
   acceptProfileConsent: vi.fn(),
   issueProfileConsentOtp: vi.fn(),
@@ -86,30 +80,12 @@ vi.mock('@/components/actions/guardian-otp-dialog', () => ({
   },
 }));
 
-vi.mock('@/components/consent/u18/u18-guardian-flow', () => ({
-  U18GuardianFlow: (props: {
-    onComplete: () => void;
-    onNotMinor: () => void;
-    onLogout: () => void;
-  }) => {
-    captured.flow = {
-      onComplete: props.onComplete,
-      onNotMinor: props.onNotMinor,
-      onLogout: props.onLogout,
-    };
-    return <div data-testid="u18-guardian-capture">Guardian capture</div>;
-  },
-}));
-
 import {
-  startSignupGuardian,
-  verifySignupGuardian,
   getConsentStatus,
   acceptProfileConsent,
   issueProfileConsentOtp,
   verifyProfileConsentOtp,
 } from '@/lib/consent-api';
-import { SignupGuardianFlow } from '@/components/consent/u18/signup-guardian-flow';
 import { useConsentGate } from '@/hooks/use-consent-gate';
 import {
   useProfileConsentAccept,
@@ -131,22 +107,6 @@ function statementDoc(statement: string) {
     versions: [{ version: 1, statement, effective_from: '2024-01-01' }],
   };
 }
-
-/** Consent config with a distinct U18 document set (spec D9) so the guardian
- * gate can be checked for showing the minor copy, not the adult copy. */
-const u18ConsentConfig: ConsentConfigDocument = {
-  documents: {
-    terms: contentDoc(1, 'Adult Terms v1', 'Adult terms body.'),
-    privacy: contentDoc(1, 'Adult Privacy v1', 'Adult privacy body.'),
-    profile_creation: statementDoc('I agree to create a profile.'),
-  },
-  u18_documents: {
-    terms: contentDoc(1, 'U18 Terms v1', 'Guardian-facing under-18 terms.'),
-    privacy: contentDoc(1, 'U18 Privacy v1', 'Guardian-facing under-18 privacy.'),
-    profile_creation: statementDoc('Guardian confirms this profile.'),
-    guardian_declaration: statementDoc('I declare these are my guardian details.'),
-  },
-};
 
 /** Consent config whose terms/privacy sit at the given current versions — the
  * only part `useConsentGate` reads. */
@@ -176,268 +136,6 @@ beforeEach(() => {
   consentConfigState.config = null;
   consentConfigState.isLoading = false;
   captured.otp = null;
-  captured.flow = null;
-});
-
-// --- SignupGuardianFlow (pre-auth, during signup) --------------------------
-
-function renderSignupFlow(
-  overrides: Partial<React.ComponentProps<typeof SignupGuardianFlow>> = {},
-) {
-  const props: React.ComponentProps<typeof SignupGuardianFlow> = {
-    network: 'blue_dot',
-    domain: 'student',
-    brand: 'standard',
-    identifier: { email: 'ward@example.com' },
-    age: 16,
-    onComplete: vi.fn(),
-    ...overrides,
-  };
-  render(
-    <>
-      <Toaster />
-      <SignupGuardianFlow {...props} />
-    </>,
-  );
-  return props;
-}
-
-/** Fill the guardian form with a name + a guardian phone that is NOT the ward's. */
-function fillGuardian(phone = '9876543210') {
-  fireEvent.change(screen.getByLabelText(/guardian name/i), {
-    target: { value: 'Asha Guardian' },
-  });
-  fireEvent.change(screen.getByLabelText(/guardian phone number/i), { target: { value: phone } });
-}
-
-function typeOtp(digits: string) {
-  const inputs = screen.getAllByRole('textbox');
-  digits.split('').forEach((d, i) => {
-    fireEvent.change(inputs[i], { target: { value: d } });
-  });
-}
-
-/**
- * Distance from a real desktop dialog's top edge to the reader (header +
- * progress tracker + border + padding) — matches production geometry
- * measured directly in Chromium (see task-3-report.md, fix round 3).
- * Stubbed via `getBoundingClientRect`, NOT `offsetTop`/`offsetHeight`:
- * offsetTop is relative to the nearest *positioned* ancestor (this dialog's
- * own `fixed` wrapper, not the scroller), which made the gate permanently
- * unreachable in every real browser while offsetTop-based stubs stayed
- * green here.
- */
-const READER_VIEWPORT_TOP = 149;
-
-function stubRect(el: Element, top: number, height: number) {
-  Object.defineProperty(el, 'getBoundingClientRect', {
-    value: () =>
-      ({
-        top,
-        height,
-        bottom: top + height,
-        left: 0,
-        right: 0,
-        width: 0,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect,
-    configurable: true,
-  });
-}
-
-describe('SignupGuardianFlow (pre-auth U18 signup)', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('runs guardian details → guardian OTP → explicit hand-off to the ward\'s own verification', async () => {
-    vi.mocked(startSignupGuardian).mockResolvedValue({ otpSent: true });
-    vi.mocked(verifySignupGuardian).mockResolvedValue({ verified: true });
-    const onComplete = vi.fn();
-    renderSignupFlow({ onComplete });
-
-    // Step 1: guardian details, with the under-18 explanation.
-    expect(screen.getByRole('heading', { name: /guardian details/i })).toBeInTheDocument();
-    expect(screen.getByText(/you're under 18/i)).toBeInTheDocument();
-
-    fillGuardian();
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-
-    // The ward's signup identifier + age (not a session) go on the wire; the
-    // brand is not part of the pre-auth signup body.
-    await waitFor(() =>
-      expect(startSignupGuardian).toHaveBeenCalledWith({
-        network: 'blue_dot',
-        domain: 'student',
-        email: 'ward@example.com',
-        age: 16,
-        guardianName: 'Asha Guardian',
-        guardianPhone: '+919876543210',
-        guardianDeclarationAccepted: true,
-      }),
-    );
-
-    // Step 2: guardian OTP.
-    expect(
-      await screen.findByRole('heading', { name: /confirm with your guardian/i }),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText(/guardian name/i)).not.toBeInTheDocument();
-
-    typeOtp('123456');
-    await waitFor(() =>
-      expect(verifySignupGuardian).toHaveBeenCalledWith({
-        network: 'blue_dot',
-        email: 'ward@example.com',
-        otp: '123456',
-      }),
-    );
-
-    // Step 3: an EXPLICIT hand-off — the ward's own verification never starts
-    // silently, they have to click Continue.
-    expect(
-      await screen.findByRole('heading', { name: /guardian confirmed/i }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/verify your account to finish signing up/i)).toBeInTheDocument();
-    expect(onComplete).not.toHaveBeenCalled();
-
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-    expect(onComplete).toHaveBeenCalledTimes(1);
-  });
-
-  it('compares the guardian contact against the ward\'s SIGNUP identifier, not any session user', async () => {
-    renderSignupFlow({ identifier: { phoneNumber: '+919000000000' } });
-
-    // The mocked session user's phone (+919111111111) is irrelevant pre-auth —
-    // it must NOT be treated as the ward's own contact.
-    fillGuardian('9111111111');
-    expect(screen.queryByText(/can't be the same as your own/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^continue$/i })).toBeEnabled();
-
-    // The signup phone itself is a hard block — a ward can't be their own guardian.
-    fireEvent.change(screen.getByLabelText(/guardian phone number/i), {
-      target: { value: '9000000000' },
-    });
-    expect(screen.getByText(/can't be the same as your own/i)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-    expect(startSignupGuardian).not.toHaveBeenCalled();
-  });
-
-  it('gates the send behind the blocking U18 consent popup and only then submits', async () => {
-    consentConfigState.config = u18ConsentConfig;
-    vi.mocked(startSignupGuardian).mockResolvedValue({ otpSent: true });
-    renderSignupFlow();
-
-    fillGuardian();
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-
-    // Nothing is sent yet: the guardian must read + accept first.
-    expect(startSignupGuardian).not.toHaveBeenCalled();
-    expect(screen.getByText(/review & accept to continue/i)).toBeInTheDocument();
-    // The U18 document set is what's shown, not the adult copy.
-    expect(screen.getByText('Guardian-facing under-18 terms.')).toBeInTheDocument();
-    expect(screen.queryByText('Adult terms body.')).not.toBeInTheDocument();
-
-    // The checkbox only unlocks once the reader has scrolled through every
-    // document (`useReadProgress`); happy-dom lays nothing out, so stub the
-    // scroller as fully read, the same technique consent-gate.test.tsx uses.
-    const reader = screen.getByTestId('consent-reader');
-    Object.defineProperty(reader, 'scrollHeight', { value: 600, configurable: true });
-    Object.defineProperty(reader, 'clientHeight', { value: 200, configurable: true });
-
-    function stubReaderAt(scrollTop: number) {
-      Object.defineProperty(reader, 'scrollTop', {
-        value: scrollTop,
-        writable: true,
-        configurable: true,
-      });
-      stubRect(reader, READER_VIEWPORT_TOP, 200);
-      for (const [id, contentTop] of [['privacy', 0], ['terms', 300]] as const) {
-        const section = reader.querySelector<HTMLElement>(`[data-consent-section="${id}"]`)!;
-        stubRect(section, READER_VIEWPORT_TOP + contentTop - scrollTop, 300);
-      }
-      fireEvent.scroll(reader);
-    }
-
-    // Fix round 3 regression pin: with REAL (non-zero, getBoundingClientRect
-    // -based) geometry and the reader genuinely NOT yet scrolled, the
-    // checkbox must stay locked -- an offsetTop-based regression (reading
-    // position relative to the dialog's own `fixed` wrapper instead of the
-    // scroller) would have unlocked it here regardless of scroll position.
-    stubReaderAt(0);
-    expect(screen.getByRole('checkbox')).toHaveAttribute('aria-disabled', 'true');
-
-    stubReaderAt(400);
-
-    await userEvent.click(screen.getByRole('checkbox'));
-    await userEvent.click(screen.getByRole('button', { name: /accept & continue/i }));
-
-    await waitFor(() => expect(startSignupGuardian).toHaveBeenCalledTimes(1));
-    expect(
-      await screen.findByRole('heading', { name: /confirm with your guardian/i }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/review & accept to continue/i)).not.toBeInTheDocument();
-  });
-
-  it('keeps the ward on the guardian step with an inline error on 409 GUARDIAN_WARD_LIMIT', async () => {
-    vi.mocked(startSignupGuardian).mockRejectedValue(axiosError(409, 'GUARDIAN_WARD_LIMIT'));
-    renderSignupFlow();
-
-    fillGuardian();
-    await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-
-    expect(await screen.findByText(/already linked to the maximum number of accounts/i)).toBeInTheDocument();
-    // Still on the guardian step — no OTP step, so no dead end.
-    expect(screen.getByRole('heading', { name: /guardian details/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/guardian name/i)).toHaveValue('Asha Guardian');
-  });
-
-  it('offers Back to the birth-year step without sending anything', async () => {
-    const onBack = vi.fn();
-    renderSignupFlow({ onBack });
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-
-    expect(onBack).toHaveBeenCalledTimes(1);
-    expect(startSignupGuardian).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: /guardian details/i })).toBeInTheDocument();
-  });
-
-  it('does not offer Back when no onBack is given', () => {
-    renderSignupFlow();
-    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
-  });
-
-  it('resends by re-submitting the captured guardian details (no re-collection)', async () => {
-    // Fake timers: the resend control only appears once the 60s countdown ends.
-    // RTL's waitFor can't see fake timers, so this test uses fireEvent + act only.
-    vi.useFakeTimers();
-    vi.mocked(startSignupGuardian).mockResolvedValue({ otpSent: true });
-    renderSignupFlow();
-
-    fillGuardian();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^continue$/i }));
-    });
-    expect(startSignupGuardian).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/resend code in 60s/i)).toBeInTheDocument();
-
-    await act(async () => {
-      vi.advanceTimersByTime(60_000);
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /resend code/i }));
-      await Promise.resolve();
-    });
-
-    expect(startSignupGuardian).toHaveBeenCalledTimes(2);
-    const calls = vi.mocked(startSignupGuardian).mock.calls;
-    expect(calls[1][0]).toEqual(calls[0][0]);
-    // Countdown restarts, so the button can't be hammered.
-    expect(screen.getByText(/resend code in 60s/i)).toBeInTheDocument();
-  });
 });
 
 // --- useConsentGate --------------------------------------------------------
@@ -596,7 +294,7 @@ describe('useProfileConsentAccept — gating and failure branches', () => {
     expect(acceptClient.getQueryData(queryKeys.profileConsent(network))).toEqual(
       new Set(['p-ungated']),
     );
-    expect(await screen.findByText(/your profile is now live/i)).toBeInTheDocument();
+    expect(await screen.findByText('Consent recorded — your profile is now live')).toBeInTheDocument();
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(hookResult.guardianActive).toBe(false);
   });
@@ -691,31 +389,31 @@ describe('useProfileConsentAccept — gating and failure branches', () => {
     expect(hookResult.isPending).toBe(false);
   });
 
-  it('capturing a guardian re-issues the OTP and signals a U18-status re-sync', async () => {
-    vi.mocked(issueProfileConsentOtp)
-      .mockRejectedValueOnce(axiosError(409, 'GUARDIAN_REQUIRED'))
-      .mockResolvedValue({ otpSent: true });
-    const onGuardianStatusChanged = vi.fn();
+  it('tells the owner to verify their own contact when they have none (409 OWNER_CONTACT_UNVERIFIED)', async () => {
+    vi.mocked(issueProfileConsentOtp).mockRejectedValue(axiosError(409, 'OWNER_CONTACT_UNVERIFIED'));
     render(<AcceptHarness />, { wrapper: acceptWrapper });
 
     await act(async () => {
-      await hookResult.accept(minorArgs('p-capture', 'seeker', { onGuardianStatusChanged }));
+      await hookResult.accept(minorArgs('p-nocontact'));
     });
 
-    // No guardian on file → the capture flow opens instead of the OTP dialog.
-    expect(await screen.findByTestId('u18-guardian-capture')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/need a verified phone number or email on your account/i),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('guardian-otp-dialog')).not.toBeInTheDocument();
-    expect(hookResult.guardianActive).toBe(true);
+    expect(acceptProfileConsent).not.toHaveBeenCalled();
+    expect(hookResult.guardianActive).toBe(false);
+  });
+
+  it('tells an owner with no adult age on record to add it (409 GUARDIAN_MUST_BE_ADULT)', async () => {
+    vi.mocked(issueProfileConsentOtp).mockRejectedValue(axiosError(409, 'GUARDIAN_MUST_BE_ADULT'));
+    render(<AcceptHarness />, { wrapper: acceptWrapper });
 
     await act(async () => {
-      captured.flow!.onComplete();
+      await hookResult.accept(minorArgs('p-noage'));
     });
 
-    expect(onGuardianStatusChanged).toHaveBeenCalledTimes(1);
-    expect(issueProfileConsentOtp).toHaveBeenCalledTimes(2);
-    expect(await screen.findByTestId('guardian-otp-dialog')).toBeInTheDocument();
-    expect(screen.queryByTestId('u18-guardian-capture')).not.toBeInTheDocument();
-    // Still never a ward self-accept.
+    expect(await screen.findByText(/only an adult can confirm for a child/i)).toBeInTheDocument();
     expect(acceptProfileConsent).not.toHaveBeenCalled();
   });
 
@@ -760,6 +458,23 @@ describe('useProfileConsentAccept — gating and failure branches', () => {
     expect(screen.getByTestId('guardian-otp-dialog')).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
     expect(acceptClient.getQueryData(queryKeys.profileConsent(network))).toBeUndefined();
+  });
+
+  it("says the child's profile is live once the guardian's code is accepted", async () => {
+    vi.mocked(issueProfileConsentOtp).mockResolvedValue({ otpSent: true });
+    vi.mocked(verifyProfileConsentOtp).mockResolvedValue({ verified: true, promoted: true });
+    render(<AcceptHarness />, { wrapper: acceptWrapper });
+
+    await act(async () => {
+      await hookResult.accept(minorArgs('p-child-ok'));
+    });
+    await act(async () => {
+      await captured.otp!.onSubmitOtp('123456');
+    });
+
+    expect(
+      await screen.findByText("Consent recorded — your child's profile is now live"),
+    ).toBeInTheDocument();
   });
 
   it('logging out from the guardian dialog signs the ward out', async () => {

@@ -56,7 +56,7 @@ export function ProfileConsentModal({
       dismissible={false}
       title={
         minor && minorNotice
-          ? t('consent.profile_title_minor', 'Guardian confirmation needed')
+          ? t('consent.profile_title_minor', "Confirm your child's profile")
           : t('consent.profile_title')
       }
       contentClassName="max-w-lg"
@@ -67,7 +67,7 @@ export function ProfileConsentModal({
         <DialogHeader>
           <DialogTitle>
             {minor && minorNotice
-              ? t('consent.profile_title_minor', 'Guardian confirmation needed')
+              ? t('consent.profile_title_minor', "Confirm your child's profile")
               : t('consent.profile_title')}
           </DialogTitle>
         </DialogHeader>
@@ -88,7 +88,7 @@ export function ProfileConsentModal({
               <p className="text-sm leading-relaxed text-muted-foreground">
                 {t(
                   'consent.profile_minor_notice',
-                  "You're under 18, so a guardian needs to verify this profile creation. We'll send them a one-time code to confirm.",
+                  "This profile is your child's. We will send a one-time code to your own phone or email to confirm you agree.",
                 )}
               </p>
             </div>
@@ -98,7 +98,7 @@ export function ProfileConsentModal({
               className="w-full gap-2 bg-brand-cta text-[var(--brand-cta-foreground)] hover:brightness-110"
             >
               <ShieldCheck className="h-4 w-4" />
-              {t('consent.profile_minor_verify', 'Verify with guardian')}
+              {t('consent.profile_minor_verify', 'Send me the code')}
             </Button>
           </div>
         ) : (
