@@ -330,6 +330,13 @@
       "when": 1797915150175,
       "tag": "0046_pii_reveal_audit_item_reveal_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797916328452,
+      "tag": "0047_pii_reveal_audit_action_columns_check",
+      "breakpoints": true
     }
   ]
 }

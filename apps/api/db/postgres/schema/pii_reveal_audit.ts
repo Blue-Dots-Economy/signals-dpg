@@ -1,4 +1,5 @@
-import { pgTable, text, timestamp, uuid, index } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { check, pgTable, text, timestamp, uuid, index } from 'drizzle-orm/pg-core';
 import { users } from './contact_account.js';
 
 /**
@@ -29,6 +30,12 @@ export const pii_reveal_audit = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    // An action reveal names its action, type and status; an item reveal none of them.
+    check(
+      'pii_reveal_audit_action_columns_together',
+      sql`(${table.actionId} IS NULL AND ${table.revealedActionType} IS NULL AND ${table.revealedActionStatusAtView} IS NULL)
+        OR (${table.actionId} IS NOT NULL AND ${table.revealedActionType} IS NOT NULL AND ${table.revealedActionStatusAtView} IS NOT NULL)`,
+    ),
     index('pii_reveal_audit_viewer_idx').on(table.viewerUserId, table.viewedAt),
     index('pii_reveal_audit_item_idx').on(table.revealedItemId, table.viewedAt),
     index('pii_reveal_audit_item_owner_idx').on(table.revealedItemOwner),
