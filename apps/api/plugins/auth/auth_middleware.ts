@@ -6,6 +6,7 @@ import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
 import { routeRule, type Capability } from '../../src/plugins/route_access';
 import { checkForwardedCapability } from '../../src/services/authz/opa_decision';
+import { callerChannel } from '../../src/services/authz/caller';
 
 /**
  * Populates `request.user` from whichever credential the caller presented,
@@ -17,8 +18,9 @@ import { checkForwardedCapability } from '../../src/services/authz/opa_decision'
  *      only channel a browser has; the tokens behind it live in Redis.
  *   3. `Authorization: Bearer <keycloak jwt>`: an integrating DPG's
  *      client-credentials token, or a coordinator token it forwards (#1054,
- *      capability routes only). Any other human token is refused
- *      (AUTH-VULN-03/04); see `resolve_session.ts`.
+ *      capability routes only). A client in `SERVICE_NARROWED_CLIENT_IDS`
+ *      reaches only `narrowed_service` routes. Any other human token is
+ *      refused (AUTH-VULN-03/04); see `resolve_session.ts`.
  *
  * A request that resolves none of these is unauthenticated.
  *
@@ -67,7 +69,17 @@ export async function auth_middleware(
   // Browser session cookie. `fallthrough` (no cookie, or a cookie with no
   // session behind it) is not an error: the bearer path is tried next.
   const browser = await resolveBrowserSession(request, reply);
-  if (browser.ok) return;
+  if (browser.ok) {
+    // On an owner route a cookie session acts for itself, never for an org.
+    if (routeRule(request).owner && request.headers['x-acting-org-id'] !== undefined) {
+      return reply.status(400).send({
+        code: 'ACTING_ORG_NOT_ALLOWED',
+        error: 'Bad Request',
+        message: 'x-acting-org-id is not accepted on this route for a signed-in user',
+      });
+    }
+    return;
+  }
   if ('failure' in browser) return sendAuthFailure(reply, browser.failure);
 
   // Service bearer, the last channel. Anything it neither resolves nor fails
@@ -75,7 +87,18 @@ export async function auth_middleware(
   const keycloak = await resolveKeycloakSession(request);
   if (keycloak.ok) {
     const forwarded = request.forwarded_user;
-    if (!forwarded) return;
+    if (!forwarded) {
+      // A narrowed service client (SERVICE_NARROWED_CLIENT_IDS) may call only
+      // the routes marked for it.
+      if (callerChannel(request) === 'narrowed' && !routeRule(request).narrowedService) {
+        return reply.status(403).send({
+          code: 'SERVICE_ROUTE_NOT_ALLOWED',
+          error: 'Forbidden',
+          message: 'This service client may not call this route',
+        });
+      }
+      return;
+    }
     const { capability } = routeRule(request);
     if (capability === undefined) {
       return reply.status(403).send({
