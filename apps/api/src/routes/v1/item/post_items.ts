@@ -206,6 +206,11 @@ async function ownerPlan(
   const subject = await subjectFieldsError(request, body, false);
   if (subject) return { status: subject.status, error: subject.body.error, message: subject.body.message };
 
+  // A child session never records consent: the profile is saved as a draft,
+  // and the guardian accepts as themselves before it goes live. A consent
+  // block sent from the child session is ignored.
+  if (scoped) return { ownerId: self, consentUserId: self, consent: { kind: 'none' }, subjectIdentity: scoped };
+
   // The UI's consent gate is client-side only, so this is the server-side one.
   if (!body.consent && (await selfCreateNeedsConsent(body))) {
     return {
@@ -218,7 +223,6 @@ async function ownerPlan(
     ownerId: self,
     consentUserId: self,
     consent: { kind: 'self' },
-    ...(scoped ? { subjectIdentity: scoped } : {}),
   };
 }
 

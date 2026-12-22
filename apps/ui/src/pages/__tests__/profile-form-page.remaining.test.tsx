@@ -619,6 +619,26 @@ describe('ProfileFormPage successful live edit', () => {
     expect(updateItemMock.mock.calls[1][2]).toBe('"2-bb"');
   });
 
+  it('on 412 still says it changed elsewhere when the reload comes back empty, and keeps the version it had', async () => {
+    const refetch = vi.fn(() => Promise.resolve({ data: null }));
+    editItemResult = { ...editItemResult, refetch };
+    updateItemMock.mockRejectedValueOnce(
+      httpError(412, { code: 'version_mismatch', error: 'VERSION_MISMATCH', message: 'stale' }),
+    );
+    await renderPage('/profile/item-1');
+
+    await submitForm(/^update$/i);
+
+    expect(await screen.findByText('This profile was changed elsewhere')).toBeInTheDocument();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    const firstTag = updateItemMock.mock.calls[0][2];
+
+    await submitForm(/^update$/i);
+
+    await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(2));
+    expect(updateItemMock.mock.calls[1][2]).toBe(firstTag);
+  });
+
   it('after a 412 sends only the fields the user changed, so the other edit to the rest survives', async () => {
     // Started from { Full Name: Asha, Address: Old Street }; the user changed only
     // the Full Name, while another device changed the Address.

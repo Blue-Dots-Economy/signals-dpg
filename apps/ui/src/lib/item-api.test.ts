@@ -91,8 +91,32 @@ describe('fetchItems', () => {
     expect(params?.get('cursor')).toBe('c1');
     expect(params?.has('offset')).toBe(false);
     expect(params?.has('created_by_me')).toBe(false);
+    expect(params?.has('account_id')).toBe(false);
     expect(get.mock.calls[0]![1]?.signal).toBe(controller.signal);
     expect(res).toEqual({ data: [item('i-1')], next_cursor: 'c2' });
+  });
+});
+
+describe('fetchItems by account', () => {
+  it('scopes the list to one account and asks for the listed item ids', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { data: [] } });
+
+    await api.fetchItems({ account_id: 'acc-1', item_id: ['i-1', 'i-2'], reveal: ['private_state'] });
+
+    const params = get.mock.calls[0]![1]?.params;
+    expect(params?.get('account_id')).toBe('acc-1');
+    expect(params?.get('item_id')).toBe('i-1,i-2');
+    expect(params?.get('reveal')).toBe('private_state');
+  });
+
+  it('drops empty list filters instead of sending an empty value', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { data: [] } });
+
+    await api.fetchItems({ item_id: [], lifecycle_status: [], include: [] });
+
+    expect(get.mock.calls[0]![1]?.params?.toString()).toBe('');
   });
 });
 
@@ -290,5 +314,24 @@ describe('owner verification view', () => {
     const res = await api.fetchItems({ include: ['verification'] });
 
     expect(res.data[0]!.verification).toEqual({ status: 'pending', verified_fields: [] });
+  });
+
+  it('shows a verified profile with no field detail as verified with no ticks', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { ...item('i-1'), verification: { status: 'verified' } }, headers: {} });
+
+    const res = await api.getItem('i-1', { include: ['verification'] });
+
+    expect(res?.verification).toEqual({ status: 'verified', verified_fields: [] });
+  });
+
+  it('leaves an item without a verification block untouched', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { data: [item('i-1')] } });
+
+    const res = await api.fetchItems({});
+
+    expect(res.data[0]).toEqual(item('i-1'));
+    expect(res.data[0]).not.toHaveProperty('verification');
   });
 });

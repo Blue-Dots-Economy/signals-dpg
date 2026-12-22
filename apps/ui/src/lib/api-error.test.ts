@@ -45,6 +45,42 @@ describe('readApiError', () => {
     });
   });
 
+  it('skips errors[] entries that do not name an item_state field', () => {
+    const info = readApiError(
+      httpError(422, {
+        code: 'invalid_item_state',
+        errors: [
+          null,
+          'phone is bad',
+          { pointer: '/item_state/phone' },
+          { pointer: 7, detail: 'not a pointer' },
+          { pointer: '/consent/version', detail: 'outside the form' },
+          { pointer: '/item_state/name', detail: 'too short' },
+        ],
+      }),
+    );
+    expect(info.fields).toEqual({ name: 'too short' });
+  });
+
+  it('leaves fields unset when no errors[] entry names an item_state field', () => {
+    const info = readApiError(
+      httpError(422, { code: 'invalid_item_state', errors: [{ pointer: '/consent', detail: 'x' }] }),
+    );
+    expect(info.fields).toBeUndefined();
+  });
+
+  it('prefers a code-shaped snake_case code over a plain-word error', () => {
+    expect(readApiError(httpError(403, { code: 'account_paused', error: 'Forbidden' })).code).toBe('ACCOUNT_PAUSED');
+  });
+
+  it('keeps the plain-word error when the code is not code-shaped', () => {
+    expect(readApiError(httpError(403, { code: 'denied', error: 'Forbidden' })).code).toBe('Forbidden');
+  });
+
+  it('upper-cases a single-word code when there is no error at all', () => {
+    expect(readApiError(httpError(404, { code: 'missing' })).code).toBe('MISSING');
+  });
+
   it('upper-cases a snake_case code when the problem body has no error alias', () => {
     expect(readApiError(httpError(412, { code: 'version_mismatch', message: 'm' })).code).toBe('VERSION_MISMATCH');
   });
