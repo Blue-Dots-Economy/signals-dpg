@@ -32,3 +32,15 @@ export function hasProfileChanges(
   if (!initial) return true;
   return Object.keys(submitted).some((k) => !sameValue(submitted[k], initial[k]));
 }
+
+/**
+ * The submitted top-level fields that differ from `started`: what this user
+ * changed. The API merges `item_state` at the top level, so sending only these
+ * leaves every other field as stored, including another device's edits.
+ */
+export function changedProfileFields(
+  submitted: Record<string, unknown>,
+  started: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(submitted).filter(([k, v]) => !sameValue(v, started[k])));
+}

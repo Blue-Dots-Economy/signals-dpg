@@ -21,7 +21,7 @@ import { PageShell } from '@/components/layout/page-shell';
 import { NetworkConstellation } from '@/components/layout/network-constellation';
 import { useMyItems } from '@/hooks/use-my-items';
 import { getStoredActiveProfileId, setStoredActiveProfileId } from '@/lib/active-profile';
-import { hasProfileChanges } from '@/lib/profile-changes';
+import { changedProfileFields, hasProfileChanges } from '@/lib/profile-changes';
 import type { DotNetworkSchema } from '@/engine/types';
 import { RoleCard } from '@/components/cards/role-card';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -111,6 +111,9 @@ export function ProfileFormPage() {
     () => (!isEdit && singleServedDomain ? singleServedDomain : null),
   );
   const [existingItem, setExistingItem] = React.useState<EditableItem | null>(null);
+  // Set by a 412: the profile was saved elsewhere since this form was read, so
+  // the next save sends only what this user changed.
+  const [savedElsewhere, setSavedElsewhere] = React.useState(false);
   const [initialData, setInitialData] = React.useState<Record<string, unknown> | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   // Lifecycle controls (pause/resume/retire) live on the sidebar's "My
@@ -520,14 +523,22 @@ export function ProfileFormPage() {
       }
 
       if (isEdit && existingItem) {
-        const updatePayload: UpdateItemPayload = {
-          item_state: data,
-        };
+        // After a 412, only the fields changed since the edit started, laid on
+        // the reloaded profile, so another device's edits to the rest survive.
+        const onlyChanged = savedElsewhere && initialData !== null;
+        const item_state = onlyChanged ? changedProfileFields(data, initialData) : data;
+        const updatePayload: UpdateItemPayload = { item_state };
 
         // Omit item_locations when empty (e.g. a private field shown as "***"
         // with no new suggestion), so the server keeps the stored coordinate
-        // instead of overwriting it with [].
-        if (item_locations.length > 0) {
+        // instead of overwriting it with []. After a 412, also when the user
+        // touched no location, so the other device's location stands.
+        const primaryField = profileSchema
+          ? parseLocationFields(profileSchema as Record<string, unknown>).primary?.field
+          : undefined;
+        const locationTouched =
+          !onlyChanged || resolvedLocations.length > 0 || (primaryField !== undefined && primaryField in item_state);
+        if (item_locations.length > 0 && locationTouched) {
           updatePayload.item_locations = item_locations;
         }
 
@@ -703,6 +714,7 @@ export function ProfileFormPage() {
         // re-seeded from the reloaded copy.
         const fresh = await editItem.refetch();
         if (fresh.data) setExistingItem(fresh.data);
+        setSavedElsewhere(true);
         setFormError({
           title: t('profile.error_changed_elsewhere'),
           description: t('profile.error_changed_elsewhere_desc'),

@@ -616,7 +616,32 @@ describe('ProfileFormPage successful live edit', () => {
     await submitForm(/^update$/i);
 
     await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(2));
-    expect(updateItemMock.mock.calls[1][1]).toEqual(updateItemMock.mock.calls[0][1]);
+    expect(updateItemMock.mock.calls[1][2]).toBe('"2-bb"');
+  });
+
+  it('after a 412 sends only the fields the user changed, so the other edit to the rest survives', async () => {
+    // Started from { Full Name: Asha, Address: Old Street }; the user changed only
+    // the Full Name, while another device changed the Address.
+    formSubmitData = { 'Full Name': 'Asha Rao', Address: 'Old Street' };
+    const fresh = {
+      ...liveItem('live'),
+      item_state: { 'Full Name': 'Asha', Address: 'New Street' },
+      etag: '"2-bb"',
+    } as unknown as Item;
+    editItemResult = { ...editItemResult, refetch: vi.fn(() => Promise.resolve({ data: fresh })) };
+    updateItemMock.mockRejectedValueOnce(
+      httpError(412, { code: 'version_mismatch', error: 'VERSION_MISMATCH', message: 'stale' }),
+    );
+    await renderPage('/profile/item-1');
+
+    await submitForm(/^update$/i);
+    expect(await screen.findByText('This profile was changed elsewhere')).toBeInTheDocument();
+    await submitForm(/^update$/i);
+
+    await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(2));
+    expect(updateItemMock.mock.calls[0][1]).toMatchObject({ item_state: { 'Full Name': 'Asha Rao', Address: 'Old Street' } });
+    // Only the changed field, and no location: the address was not touched here.
+    expect(updateItemMock.mock.calls[1][1]).toEqual({ item_state: { 'Full Name': 'Asha Rao' } });
     expect(updateItemMock.mock.calls[1][2]).toBe('"2-bb"');
   });
 
