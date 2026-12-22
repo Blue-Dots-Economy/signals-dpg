@@ -1,0 +1,82 @@
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('@/services/accounts/account_store', () => ({ findAccountById: vi.fn() }));
+
+import { resolve_service_participant } from '../_resolve_service_participant.js';
+
+const network_service = {
+  org_id: 'org_signals',
+  org_type: 'network_service' as const,
+  service_user_id: 'svc_ns',
+};
+const aggregator = {
+  org_id: 'org_agg_a',
+  org_type: 'aggregator' as const,
+  service_user_id: 'svc_agg',
+};
+
+const lookup = (rows: Record<string, { age: number | null }>) =>
+  vi.fn(async (uid: string) => rows[uid] ?? null);
+
+describe('resolve_service_participant', () => {
+  it('400 CANNOT_OVERRIDE_SELF without an acting org', async () => {
+    const result = await resolve_service_participant({
+      acting_org: undefined,
+      acting_as_user_id: 'usr_p',
+      lookup_participant: lookup({ usr_p: { age: 30 } }),
+    });
+    expect(result).toMatchObject({ ok: false, status: 400, error: 'CANNOT_OVERRIDE_SELF' });
+  });
+
+  it('403 ACTING_ORG_TYPE_NOT_ALLOWED for an aggregator', async () => {
+    const participants = lookup({ usr_p: { age: 30 } });
+    const result = await resolve_service_participant({
+      acting_org: aggregator,
+      acting_as_user_id: 'usr_p',
+      lookup_participant: participants,
+    });
+    expect(result).toMatchObject({ ok: false, status: 403, error: 'ACTING_ORG_TYPE_NOT_ALLOWED' });
+    expect(participants).not.toHaveBeenCalled();
+  });
+
+  it('404 USER_NOT_FOUND for an unknown participant', async () => {
+    const result = await resolve_service_participant({
+      acting_org: network_service,
+      acting_as_user_id: 'usr_missing',
+      lookup_participant: lookup({}),
+    });
+    expect(result).toMatchObject({ ok: false, status: 404, error: 'USER_NOT_FOUND' });
+  });
+
+  it('resolves an adult participant for a network_service org', async () => {
+    const result = await resolve_service_participant({
+      acting_org: network_service,
+      acting_as_user_id: 'usr_p',
+      lookup_participant: lookup({ usr_p: { age: 30 } }),
+    });
+    expect(result).toEqual({
+      ok: true,
+      user_id: 'usr_p',
+      is_minor: false,
+      audit: { performed_by_org_id: 'org_signals', performed_by_service_user_id: 'svc_ns' },
+    });
+  });
+
+  it('flags a minor', async () => {
+    const result = await resolve_service_participant({
+      acting_org: network_service,
+      acting_as_user_id: 'usr_p',
+      lookup_participant: lookup({ usr_p: { age: 15 } }),
+    });
+    expect(result).toMatchObject({ ok: true, is_minor: true });
+  });
+
+  it('does not flag a participant with no recorded age', async () => {
+    const result = await resolve_service_participant({
+      acting_org: network_service,
+      acting_as_user_id: 'usr_p',
+      lookup_participant: lookup({ usr_p: { age: null } }),
+    });
+    expect(result).toMatchObject({ ok: true, is_minor: false });
+  });
+});

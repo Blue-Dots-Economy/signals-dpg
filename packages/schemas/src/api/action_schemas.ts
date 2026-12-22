@@ -61,6 +61,7 @@ export const UpdateActionStatusBodySchema = z.object({
   remarks: z.string().min(1).optional(),
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
+  acting_as_user_id: z.string().min(1).optional(),
 });
 
 export const StoreEventBodySchema = z.object({
@@ -152,6 +153,7 @@ export const FetchOwnedActionsQuerySchema = FetchOwnedRecordsQuerySchemaBase.ext
     .union([ActionFetchIncludeSchema, z.array(ActionFetchIncludeSchema)])
     .optional()
     .transform((v) => asArray(v) ?? []),
+  acting_as_user_id: z.string().min(1).optional(),
 });
 
 /**

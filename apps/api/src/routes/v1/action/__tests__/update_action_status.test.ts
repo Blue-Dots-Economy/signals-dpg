@@ -335,17 +335,15 @@ describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
     expect(setPayload).not.toHaveProperty('performed_by_service_user_id');
   });
 
-  it('acting_as_user_id in the body element has no effect (field removed from schema)', async () => {
-    // Zod's default object behavior strips unknown keys; the route never
-    // sees `acting_as_user_id`. With self-acted user_id matching the owner,
-    // the request still succeeds.
+  it('acting_as_user_id without an acting org is refused with CANNOT_OVERRIDE_SELF', async () => {
     const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
       method: 'POST',
       url: '/update-status',
       payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_other' }],
     });
-    expect(res.statusCode).toBe(200);
-    expect(dbState.updates).toHaveLength(1);
+    expect(res.statusCode).toBe(422);
+    expect(res.json().results[0].error).toBe('CANNOT_OVERRIDE_SELF');
+    expect(dbState.updates).toHaveLength(0);
   });
 
   it('207 on a mixed batch (one ok, one not found)', async () => {
