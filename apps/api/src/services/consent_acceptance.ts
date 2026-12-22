@@ -1,11 +1,12 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { consent_record } from '@api/db/postgres/schema';
 import type { DbOrTx } from './item_service';
 
 /**
- * True when the user has accepted both terms and privacy for the network at
- * user level, at any version (the ledger is append-only). This is the
+ * True when the user's latest user-level terms row and latest privacy row for
+ * the network are both `given`, at any version. A withdrawal is a newer row,
+ * so it takes the consent away until it is given again. This is the
  * prerequisite for recording `profile_creation` consent, which lets the live
  * gate check `hasAcceptedProfileConsent` alone.
  */
@@ -15,7 +16,7 @@ export async function hasAcceptedTermsAndPrivacy(
   network: string,
 ): Promise<boolean> {
   const rows = await exec
-    .select({ category: consent_record.consentCategory })
+    .select({ category: consent_record.consentCategory, decision: consent_record.decision })
     .from(consent_record)
     .where(
       and(
@@ -24,13 +25,15 @@ export async function hasAcceptedTermsAndPrivacy(
         eq(consent_record.network, network),
         inArray(consent_record.consentCategory, ['terms', 'privacy']),
       ),
-    );
-  const categories = new Set(rows.map((r) => r.category));
-  return categories.has('terms') && categories.has('privacy');
+    )
+    .orderBy(desc(consent_record.seq));
+  const latest = new Map<string, string>();
+  for (const r of rows) if (!latest.has(r.category)) latest.set(r.category, r.decision);
+  return latest.get('terms') === 'given' && latest.get('privacy') === 'given';
 }
 
 /**
- * True when `profile_creation` consent exists for this item: the consent gate
+ * True when the item's latest `profile_creation` row is `given`: the consent gate
  * for making a profile live. Because terms and privacy are required first, it
  * also implies user-level consent.
  *
@@ -45,8 +48,8 @@ export async function hasAcceptedProfileConsent(
   exec: DbOrTx,
   itemId: string,
 ): Promise<boolean> {
-  const rows = await exec
-    .select({ id: consent_record.id })
+  const [row] = await exec
+    .select({ decision: consent_record.decision })
     .from(consent_record)
     .where(
       and(
@@ -55,6 +58,7 @@ export async function hasAcceptedProfileConsent(
         eq(consent_record.itemId, itemId),
       ),
     )
+    .orderBy(desc(consent_record.seq))
     .limit(1);
-  return rows.length > 0;
+  return row?.decision === 'given';
 }

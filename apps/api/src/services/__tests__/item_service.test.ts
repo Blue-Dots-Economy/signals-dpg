@@ -76,6 +76,9 @@ vi.mock('drizzle-orm', () => ({
   and: (...conds: any[]) => ({ op: 'and', conds }),
   eq: (col: any, val: any) => ({ op: 'eq', col, val }),
   ne: (col: any, val: any) => ({ op: 'ne', col, val }),
+  or: (...conds: any[]) => ({ op: 'or', conds }),
+  desc: (col: any) => ({ op: 'desc', col }),
+  isNull: (col: any) => ({ op: 'isNull', col }),
   inArray: (col: any, vals: any) => ({ op: 'inArray', col, vals }),
   isNotNull: (col: any) => ({ op: 'isNotNull', col }),
   gte: (col: any, val: any) => ({ op: 'gte', col, val }),
@@ -167,6 +170,9 @@ vi.mock('@api/db/postgres/schema', () => ({
     consentCategory: 'cr.consentCategory',
     itemId: 'cr.itemId',
     source: 'cr.source',
+    givenBy: 'cr.givenBy',
+    decision: 'cr.decision',
+    seq: 'cr.seq',
     documentVersion: 'cr.documentVersion',
     acceptedAt: 'cr.acceptedAt',
     metadata: 'cr.metadata',
@@ -271,6 +277,7 @@ function makeExec() {
       next().then(res, rej),
     limit: (_n: number) => next(),
     returning: (_cols?: Row) => next(),
+    orderBy: (..._cols: unknown[]) => thenableRows(),
   });
 
   const exec = {
@@ -993,7 +1000,7 @@ describe('guardianGateBlocksGoLive', () => {
     guardianConsentRequired.mockReturnValue(true);
     const { exec, queue } = makeExec();
     queue.push([{ age: 15 }]);
-    queue.push([{ id: 'c1' }]);
+    queue.push([{ decision: 'given' }]);
 
     await expect(guardianGateBlocksGoLive(exec, item)).resolves.toBe(false);
   });
@@ -1017,7 +1024,7 @@ describe('guardianGateBlocksGoLive', () => {
     guardianConsentRequired.mockReturnValue(true);
     const { exec, queue } = makeExec();
     queue.push([{ age: 40, createdBy: 'account:g1' }]);
-    queue.push([{ id: 'c1' }]);
+    queue.push([{ decision: 'given' }]);
 
     await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
   });
@@ -1026,7 +1033,7 @@ describe('guardianGateBlocksGoLive', () => {
     guardianConsentRequired.mockReturnValue(true);
     const { exec, queue } = makeExec();
     queue.push([{ age: null, createdBy: 'service:backfill-1095' }]);
-    queue.push([{ id: 'c1' }]);
+    queue.push([{ decision: 'given' }]);
 
     await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
   });
@@ -1037,7 +1044,7 @@ describe('guardianGateBlocksGoLive', () => {
       const { exec, queue, rec } = makeExec();
       queue.push([{ age: null, createdBy: 'account:g1' }]);
       queue.push([]); // no adult_declaration
-      queue.push([{ id: 'c1' }]);
+      queue.push([{ decision: 'given' }]);
 
       await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
       expect(rec.selectWheres).toHaveLength(2);
@@ -1045,7 +1052,7 @@ describe('guardianGateBlocksGoLive', () => {
     {
       const { exec, queue, rec } = makeExec();
       queue.push([{ age: 15, createdBy: 'account:g1' }]);
-      queue.push([{ id: 'c1' }]);
+      queue.push([{ decision: 'given' }]);
 
       await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
       expect(rec.selectWheres).toHaveLength(1);
@@ -1057,7 +1064,7 @@ describe('guardianGateBlocksGoLive', () => {
     const { exec, queue } = makeExec();
     queue.push([{ id: 'g1', age: null, createdBy: 'account:g1' }]);
     queue.push([{ id: 'd1' }]); // adult_declaration
-    queue.push([{ id: 'c1' }]); // guardian profile_creation row
+    queue.push([{ decision: 'given' }]); // guardian profile_creation row
 
     await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
   });
@@ -1232,6 +1239,7 @@ describe('recordGuardianProfileConsentAndPromote', () => {
   it('writes the item-level u18 documents and the guardian profile_creation row, then promotes', async () => {
     classify_item.mockReturnValue({ lifecycle_status: 'live' });
     const { exec, queue, rec } = makeExec();
+    queue.push([]); // the ledger insert's returning()
     queue.push([draftItem]);
     queue.push([{ item_id: 'i1' }]); // the draft-only UPDATE flipped it
 
@@ -1244,16 +1252,18 @@ describe('recordGuardianProfileConsentAndPromote', () => {
     });
 
     expect(promoted).toEqual({ promoted: true, blockedByLiveLimit: false });
-    const documents = rec.inserts[0].values as unknown as Array<Record<string, unknown>>;
-    expect(documents.map((r) => [r.consentCategory, r.level, r.itemId, r.source, r.documentVersion])).toEqual([
+    expect(rec.inserts).toHaveLength(1);
+    const rows = rec.inserts[0].values as unknown as Array<Record<string, unknown>>;
+    expect(rows.map((r) => [r.consentCategory, r.level, r.itemId, r.source, r.documentVersion])).toEqual([
       ['terms', 'item', 'i1', 'guardian', 3],
       ['privacy', 'item', 'i1', 'guardian', 4],
       ['guardian_declaration', 'item', 'i1', 'guardian', 5],
+      [undefined, undefined, 'i1', 'guardian', undefined],
     ]);
-    expect(documents.every((r) => JSON.stringify(r.metadata) === '{"variant":"u18"}')).toBe(true);
-    expect(rec.inserts[1].values).toEqual({ userId: 'u1', itemId: 'i1', source: 'guardian' });
-    // Idempotent on a repeat guardian acceptance for the same item.
-    expect(JSON.stringify(rec.conflicts[0])).toContain('cr.source');
+    expect(rows.slice(0, 3).every((r) => JSON.stringify(r.metadata) === '{"variant":"u18"}')).toBe(true);
+    expect(rows.every((r) => r.givenBy === 'guardian' && r.actorAccountId === 'test' && r.decision === 'given')).toBe(true);
+    // A repeat guardian acceptance adds rows: nothing is updated in place.
+    expect(rec.conflicts).toHaveLength(0);
     expect(rec.updates[0].set).toMatchObject({ lifecycle_status: 'live' });
   });
 
@@ -1269,7 +1279,7 @@ describe('recordGuardianProfileConsentAndPromote', () => {
         versions,
       }),
     ).resolves.toEqual({ promoted: false, blockedByLiveLimit: false });
-    expect(rec.inserts).toHaveLength(2);
+    expect(rec.inserts).toHaveLength(1);
   });
 });
 

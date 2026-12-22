@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { resolveConsentVersion } from '@/services/consent_version';
 import {
@@ -8,7 +8,7 @@ import {
 import { promoteItemOnProfileConsent } from '@/services/item_service';
 import type { ItemEventKey as PromotedItemKey } from '@/utils/publish_item_event';
 import type { DbOrTx } from '@/services/item_service';
-import { consent_record } from '@api/db/postgres/schema';
+import { latestConsent, recordConsent } from '@/services/consent/ledger';
 
 /** One entry of the participant API `compliance` array. */
 export interface ComplianceEntry {
@@ -81,41 +81,33 @@ export async function recordParticipantConsent(
     if (!accepted.has(key)) continue;
     const version = await resolveConsentVersion({ network, brand, category });
     if (version === null) continue; // category not configured: skip, do not fail onboarding
-    // Skip if already recorded at this version, so a user's several profiles
-    // don't duplicate user-level rows. A version bump writes a fresh row.
-    const [existingUserRow] = await tx
-      .select({ id: consent_record.id })
-      .from(consent_record)
-      .where(
-        and(
-          eq(consent_record.userId, userId),
-          eq(consent_record.level, 'user'),
-          eq(consent_record.consentCategory, category),
-          eq(consent_record.network, network),
-          eq(consent_record.documentVersion, version),
-        ),
-      )
-      .limit(1);
-    if (existingUserRow) continue;
-    await tx.insert(consent_record).values({
-      level: 'user',
-      consentCategory: category,
-      userId,
-      network,
-      brand,
-      documentVersion: version,
-      source: 'signup',
-      acceptedAt,
-      metadata: { channel, via: 'admin_participant', key },
-    });
+    // Skip when the latest row is already a `given` one at this version, so a
+    // user's several profiles don't duplicate user-level rows. A version bump
+    // or a withdrawal writes a fresh row.
+    const latest = await latestConsent(tx, { accountId: userId, itemId: null, network, category });
+    if (latest?.decision === 'given' && latest.documentVersion === version) continue;
+    await recordConsent(
+      tx,
+      [{
+        level: 'user',
+        consentCategory: category,
+        userId,
+        network,
+        brand,
+        documentVersion: version,
+        source: 'signup',
+        acceptedAt,
+        metadata: { channel, via: 'admin_participant', key },
+      }],
+      { actor, channel },
+    );
     recorded += 1;
   }
 
   // 2. Item-level profile_creation: needs an item and the terms/privacy
-  //    prerequisite (as accept_profile_consent does). onConflictDoNothing on
-  //    the partial unique index (userId, itemId, source) keeps a concurrent
-  //    duplicate from aborting the outer transaction; `recorded` may then
-  //    over-count by one.
+  //    prerequisite (as accept_profile_consent does). Skipped while the
+  //    latest row is already `given`; a concurrent duplicate adds a second
+  //    row, which the ledger tolerates.
   if (accepted.has(PROFILE_CREATION_KEY) && itemId) {
     const prereqMet = await hasAcceptedTermsAndPrivacy(tx, userId, network);
     if (prereqMet) {
@@ -130,9 +122,9 @@ export async function recordParticipantConsent(
           category: 'profile_creation',
         });
         if (version !== null) {
-          await tx
-            .insert(consent_record)
-            .values({
+          await recordConsent(
+            tx,
+            [{
               level: 'item',
               consentCategory: 'profile_creation',
               userId,
@@ -143,11 +135,9 @@ export async function recordParticipantConsent(
               source: 'profile',
               acceptedAt,
               metadata: { channel, via: 'admin_participant', key: PROFILE_CREATION_KEY },
-            })
-            .onConflictDoNothing({
-              target: [consent_record.userId, consent_record.itemId, consent_record.source],
-              where: sql`level = 'item' AND consent_category = 'profile_creation'`,
-            });
+            }],
+            { actor, channel },
+          );
           recorded += 1;
           profileConsentPresent = true;
         }

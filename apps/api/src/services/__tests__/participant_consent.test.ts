@@ -4,6 +4,7 @@ const resolveConsentVersion = vi.fn();
 const hasAcceptedTermsAndPrivacy = vi.fn();
 const hasAcceptedProfileConsent = vi.fn();
 const promoteItemOnProfileConsent = vi.fn();
+const latestConsent = vi.fn();
 
 vi.mock('@/services/consent_version', () => ({
   resolveConsentVersion: (...a: unknown[]) => resolveConsentVersion(...a),
@@ -15,8 +16,16 @@ vi.mock('@/services/consent_acceptance', () => ({
 vi.mock('@/services/item_service', () => ({
   promoteItemOnProfileConsent: (...a: unknown[]) => promoteItemOnProfileConsent(...a),
 }));
-vi.mock('@api/db/postgres/schema', () => ({
-  consent_record: { __table: 'consent_record' },
+// The ledger writes through `tx.insert(...).values(row)` so the fakes below see every row.
+vi.mock('@/services/consent/ledger', () => ({
+  latestConsent: (...a: unknown[]) => latestConsent(...a),
+  recordConsent: async (
+    tx: { insert: (t: string) => { values: (r: unknown) => Promise<unknown> } },
+    rows: unknown[],
+  ) => {
+    for (const row of rows) await tx.insert('consent_record').values(row);
+    return rows;
+  },
 }));
 vi.mock('@dpg/database', () => ({ items: { __table: 'items' } }));
 
@@ -40,27 +49,9 @@ type InsertedRow = Record<string, unknown>;
 function makeTx() {
   const inserted: InsertedRow[] = [];
   const tx = {
-    // Dedupe existence check (user-level terms/privacy loop): always report
-    // "no existing row" so pre-existing tests behave exactly as before the
-    // dedupe was added.
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          limit: vi.fn(async () => []),
-        })),
-      })),
-    })),
     insert: vi.fn(() => ({
-      // `values(row)` records the attempted row and returns a thenable that
-      // ALSO exposes `.onConflictDoNothing()` — so plain `await values(row)`
-      // (user-level terms/privacy) and the chained
-      // `values(row).onConflictDoNothing(...)` (profile_creation) both work.
-      values: vi.fn((row: InsertedRow) => {
+      values: vi.fn(async (row: InsertedRow) => {
         inserted.push(row);
-        const promise = Promise.resolve();
-        return Object.assign(promise, {
-          onConflictDoNothing: () => Promise.resolve(),
-        });
       }),
     })),
   };
@@ -73,6 +64,8 @@ describe('recordParticipantConsent', () => {
     hasAcceptedTermsAndPrivacy.mockReset();
     hasAcceptedProfileConsent.mockReset();
     promoteItemOnProfileConsent.mockReset();
+    latestConsent.mockReset();
+    latestConsent.mockResolvedValue(null);
     resolveConsentVersion.mockResolvedValue(1);
     hasAcceptedTermsAndPrivacy.mockResolvedValue(true);
     hasAcceptedProfileConsent.mockResolvedValue(false);
@@ -231,22 +224,12 @@ describe('recordParticipantConsent', () => {
     expect(res.promoted).toBe(false);
   });
 
-  it('skips a user-level insert already recorded at the current version', async () => {
+  it('skips a user-level insert whose latest row is given at the current version', async () => {
     resolveConsentVersion.mockResolvedValue(1);
-    const inserted: Array<Record<string, unknown>> = [];
-    // select() → returns [{id}] for terms (exists), [] for privacy (absent)
-    let call = 0;
-    const tx = {
-      select: vi.fn(() => ({
-        from: vi.fn(() => ({
-          where: vi.fn(() => ({
-            limit: vi.fn(async () => (call++ === 0 ? [{ id: 'x' }] : [])),
-          })),
-        })),
-      })),
-      insert: vi.fn(() => ({ values: vi.fn(async (row: Record<string, unknown>) => { inserted.push(row); }) })),
-    };
-    const { recordParticipantConsent } = await import('@/services/participant_consent');
+    latestConsent.mockImplementation(async (_tx: unknown, key: { category: string }) =>
+      key.category === 'terms' ? { decision: 'given', documentVersion: 1 } : null,
+    );
+    const { tx, inserted } = makeTx();
     const res = await recordParticipantConsent(tx as never, {
       actor: 'account:test',
       compliance: [
@@ -257,6 +240,29 @@ describe('recordParticipantConsent', () => {
     });
     expect(res.recorded).toBe(1); // terms deduped, privacy inserted
     expect(inserted.map((r) => r.consentCategory)).toEqual(['privacy']);
+    expect(latestConsent).toHaveBeenCalledWith(tx, {
+      accountId: 'u1', itemId: null, network: 'blue_dot', category: 'terms',
+    });
+  });
+
+  it('records again when the latest row is a withdrawal or an older version', async () => {
+    resolveConsentVersion.mockResolvedValue(2);
+    latestConsent.mockImplementation(async (_tx: unknown, key: { category: string }) =>
+      key.category === 'terms'
+        ? { decision: 'withdrawn', documentVersion: 2 }
+        : { decision: 'given', documentVersion: 1 },
+    );
+    const { tx, inserted } = makeTx();
+    const res = await recordParticipantConsent(tx as never, {
+      actor: 'account:test',
+      compliance: [
+        { key: 'user_terms', value: true },
+        { key: 'user_privacy', value: true },
+      ],
+      userId: 'u1', network: 'blue_dot', channel: 'voice', acceptedAt: new Date(),
+    });
+    expect(res.recorded).toBe(2);
+    expect(inserted.map((r) => r.documentVersion)).toEqual([2, 2]);
   });
 
   it('promoteEligibleDraftsForUser promotes only drafts that have profile_creation consent', async () => {
