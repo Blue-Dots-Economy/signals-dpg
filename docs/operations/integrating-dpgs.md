@@ -277,10 +277,13 @@ For a voice caller:
 - **Routes.** Only `GET /admin/participant`, `POST /admin/participant` and
   `POST /action/perform` answer it. Any other route is
   `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
-- **Caller number.** Today it is the number the request already names: the
-  phone of the `acting_as_user_id` account on `/action/perform`, else
-  `phone_number` in the body (POST) or query (GET). No number is
-  `403 VOICE_CALLER_NUMBER_MISSING`. Where the number should come from (a
+- **Caller number.** Today it is the number the request already names, read
+  from exactly the field the route's handler reads: the phone of the body's
+  `acting_as_user_id` account on `POST /action/perform`, the body's
+  `phone_number` on `POST /admin/participant`, the query's `phone_number` on
+  `GET /admin/participant`. No number is `403 VOICE_CALLER_NUMBER_MISSING`.
+  `phone_number` or `acting_as_user_id` anywhere else (the other location, the
+  other field, or the query field twice) is `403 VOICE_CALLER_NUMBER_AMBIGUOUS`. Where the number should come from (a
   header or a signed value from the telephony side) is still open; only
   `services/authz/voice_caller_number.ts` changes when it is decided.
 - **Caller set.** The profiles owned by the accounts on the number's contact,
