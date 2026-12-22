@@ -60,6 +60,8 @@ process.env.KEYCLOAK_INTERNAL_BASE_URL = `http://127.0.0.1:${address.port}`;
 process.env.OPA_URL = `http://127.0.0.1:${opaAddress.port}`;
 process.env.CREATE_TEST_OTP = 'true';
 process.env.MINOR_SESSIONS_ENABLED = 'true';
+const { isolateSchemaCache } = await import('../../__tests__/isolated_schema_cache');
+const schemaCache = isolateSchemaCache('subject-scope-actions');
 
 const { db } = await import('@api/db/postgres/drizzle_config');
 const { redis } = await import('@api/db/secondary/redis');
@@ -214,6 +216,7 @@ const statusOf = async (actionId: string) => {
 
 describeIf('standard action routes in a child session (integration, minor session T5/T6)', () => {
   beforeAll(async () => {
+    await schemaCache.warm();
     instanceUrl = getCurrentApiBaseUrl();
     await database.ensureItemPartition(db, NETWORK, SEEKER.domain);
     await database.ensureItemPartition(db, NETWORK, PROVIDER.domain);
@@ -279,6 +282,7 @@ describeIf('standard action routes in a child session (integration, minor sessio
   });
 
   afterAll(async () => {
+    schemaCache.cleanup();
     await app?.close();
     await new Promise<void>((resolve) => jwksServer.close(() => resolve()));
     await new Promise<void>((resolve) => opaServer.close(() => resolve()));
