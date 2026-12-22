@@ -1,5 +1,5 @@
 import z from '@dpg/schemas';
-import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 import { narrowed_rate_limit } from '@/middleware/public_rate_limit';
 
 /**
@@ -61,6 +61,7 @@ declare module 'fastify' {
     /**
      * Answers a cookie session acting for a child (`request.subject_scope`).
      * Every other route refuses one with 403 `SESSION_SCOPE_NOT_ALLOWED`.
+     * The route also gets the guardian OTP gate (`scoped_write_gate`).
      */
     subject_scope_allowed?: true;
   }
@@ -114,6 +115,23 @@ export function assertRouteAccess(route: RouteOptions): void {
     throw new Error(`route ${where} has an invalid config.rbac declaration`);
   }
   if ('narrowed_service' in parsed.data) attachNarrowedRateLimit(route);
+  if (route.config?.subject_scope_allowed === true) attachScopedWriteGate(route);
+}
+
+/**
+ * Every route open to a child session gets the guardian OTP gate on its
+ * writes, last in its preHandler chain so it runs after auth.
+ */
+function attachScopedWriteGate(route: RouteOptions): void {
+  const existing = route.preHandler === undefined ? [] : [route.preHandler].flat();
+  route.preHandler = [...existing, scopedWriteGate];
+}
+
+// Loaded on first use: the gate reaches Redis and the database, which this
+// module (imported by every route test) must not pull in at import time.
+async function scopedWriteGate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const { scoped_write_gate } = await import('@/services/authz/scoped_write_gate');
+  await scoped_write_gate(request, reply);
 }
 
 /**

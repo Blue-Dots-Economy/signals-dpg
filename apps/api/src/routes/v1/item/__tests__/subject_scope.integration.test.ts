@@ -1,0 +1,366 @@
+/**
+ * A child's own session on the guardian's account (minor session T5/T6)
+ * against real Postgres and Redis, a loopback JWKS, a fake OPA and real `sid`
+ * browser sessions bound to identity rows. Two siblings share the guardian's
+ * phone (one contact, two child rows); every route open to a child session is
+ * checked to show only that child's profiles, and every write to need a fresh
+ * guardian code.
+ *
+ * Run:
+ *   docker compose up -d db redis
+ *   SERVED_DOMAINS=blue_dot/seeker NETWORK_CONFIG_LOCAL_FILE=../../examples/schemas/blue_dot/network.json \
+ *     pnpm --filter api test:integration src/routes/v1/item/__tests__/subject_scope.integration.test.ts
+ */
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import Fastify, { type FastifyInstance } from 'fastify';
+import cookie from '@fastify/cookie';
+import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
+import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { and, eq, inArray } from 'drizzle-orm';
+
+vi.mock('@/services/auth/participant_identity', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/auth/participant_identity')>()),
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+}));
+vi.mock('@/utils/notificationClient', () => ({ getNotificationClient: () => undefined }));
+vi.mock('@/notifications/notify_item_lifecycle', () => ({ dispatchItemLifecycleNotification: async () => {} }));
+
+const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
+const served = (process.env.SERVED_DOMAINS ?? '').split(',');
+const describeIf = pg_url && served[0] === 'blue_dot/seeker' ? describe : describe.skip;
+
+const run = randomUUID().slice(0, 8);
+const KID = 'subject-scope-test-key';
+const YEAR = new Date().getUTCFullYear();
+const TEST_OTP = '000000';
+
+const { privateKey, publicKey } = await generateKeyPair('RS256');
+const jwk: JWK = { ...(await exportJWK(publicKey)), kid: KID, alg: 'RS256', use: 'sig' };
+const jwksServer: Server = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ keys: [jwk] }));
+});
+await new Promise<void>((resolve) => jwksServer.listen(0, '127.0.0.1', resolve));
+const address = jwksServer.address();
+if (address === null || typeof address === 'string') throw new Error('JWKS server has no port');
+const opaServer: Server = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ result: { allow: true, reasons: [], mode: 'enforce' } }));
+});
+await new Promise<void>((resolve) => opaServer.listen(0, '127.0.0.1', resolve));
+const opaAddress = opaServer.address();
+if (opaAddress === null || typeof opaAddress === 'string') throw new Error('OPA server has no port');
+
+// src/config.ts reads these at import, so they are set before the dynamic imports.
+process.env.KEYCLOAK_BASE_URL = `http://127.0.0.1:${address.port}`;
+process.env.KEYCLOAK_INTERNAL_BASE_URL = `http://127.0.0.1:${address.port}`;
+process.env.OPA_URL = `http://127.0.0.1:${opaAddress.port}`;
+process.env.CREATE_TEST_OTP = 'true';
+process.env.MINOR_SESSIONS_ENABLED = 'true';
+
+const { db } = await import('@api/db/postgres/drizzle_config');
+const { consent_record, profile_contact, user_identities } = await import('@api/db/postgres/schema');
+const { items } = await import('@dpg/database');
+const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
+const { deleteAccount, insertChildIdentity, readContactKeys, findIdentitiesBySubject } = await import('@/services/accounts/account_store');
+const { createSession } = await import('@/services/auth/browser_session');
+const { keycloakConfig } = await import('@/config');
+const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
+const { default: accounts_routes } = await import('../../accounts/accounts_routes');
+const { default: items_routes } = await import('../items_routes');
+const { registerRouteAccess } = await import('@/plugins/route_access');
+
+type Headers = Record<string, string>;
+
+let app: FastifyInstance;
+let network = '';
+let domain = '';
+let itemType = '';
+let itemState: Record<string, unknown> = {};
+const accountIds: string[] = [];
+
+let guardianId = '';
+let childA = '';
+let childB = '';
+let guardianHeaders: Headers = {};
+let headersA: Headers = {};
+let headersB: Headers = {};
+// The guardian's adult profile, an unlinked ward profile on the shared phone,
+// and one profile created in each sibling's own session.
+let guardianProfile = '';
+let unlinkedWard = '';
+let profileA = '';
+let profileB = '';
+
+const mint = (sub: string) =>
+  new SignJWT({
+    azp: 'signals-ui',
+    realm_access: { roles: ['signals_participant'] },
+    email: `seed-${guardianId}@signals.local`,
+    email_verified: true,
+  })
+    .setProtectedHeader({ alg: 'RS256', kid: KID })
+    .setIssuer(keycloakConfig.issuer)
+    .setSubject(sub)
+    .setAudience(['signals-ui'])
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(privateKey);
+
+/** A browser session for the guardian's sign-in, bound to `identityId` when given. */
+const session = async (sub: string, identityId?: string): Promise<Headers> => {
+  const sid = randomBytes(16).toString('hex');
+  const csrf = randomBytes(16).toString('hex');
+  const now = Date.now();
+  await createSession(sid, {
+    accessToken: await mint(sub),
+    refreshToken: 'unused',
+    accessTokenExp: now + 5 * 60_000,
+    refreshTokenExp: now + 60 * 60_000,
+    csrfToken: csrf,
+    appOrigin: 'http://localhost:5173',
+    createdAt: now,
+    ...(identityId ? { identityId } : {}),
+  });
+  return { cookie: `sid=${sid}`, 'x-csrf-token': csrf };
+};
+
+type Payload = Record<string, unknown>;
+const inject = (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) =>
+  app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
+
+/** The request, then its repeat with the guardian's code after the 428. */
+const approved = async (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) => {
+  const first = await inject(method, url, headers, payload);
+  expect(first.statusCode, first.body).toBe(428);
+  return inject(method, url, { ...headers, 'x-guardian-otp': TEST_OTP }, payload);
+};
+
+const minorBody = (extra: Record<string, unknown> = {}) => ({
+  item_network: network,
+  item_domain: domain,
+  item_type: itemType,
+  item_state: itemState,
+  subject_birth_year: YEAR - 13,
+  consent: { category: 'profile_creation', version: 1 },
+  ...extra,
+});
+
+const idsOf = (body: string): string[] =>
+  (JSON.parse(body) as { data: Array<{ item_id: string }> }).data.map((d) => d.item_id).sort();
+
+const etagOf = async (headers: Headers, itemId: string) => {
+  const res = await inject('GET', `/api/v1/items/${itemId}`, headers);
+  expect(res.statusCode, res.body).toBe(200);
+  return String(res.headers.etag);
+};
+
+describeIf('child session scope (integration, minor session T5/T6)', () => {
+  beforeAll(async () => {
+    const bindings = await resolveBindings();
+    network = bindings.primary.network;
+    domain = bindings.primary.domain;
+    itemType = bindings.primary.item_type;
+    itemState = generateMinimalItemState(bindings.primary.schema);
+
+    guardianId = randomUUID();
+    await seedAccount(guardianId, { accountType: 'participant', account: { age: 40 } });
+    accountIds.push(guardianId);
+    const keys = await readContactKeys(guardianId);
+    if (!keys?.contactId) throw new Error('guardian has no contact');
+    const sub = `sub-${guardianId}`;
+    const rows = await db.transaction(async (tx) =>
+      Promise.all(
+        ['Asha', 'Bala'].map(async (label) => {
+          const inserted = await insertChildIdentity(tx, {
+            subject: sub,
+            userId: guardianId,
+            subjectContactId: keys.contactId ?? '',
+            label,
+            actor: 'service:integration-test',
+          });
+          if (!inserted.ok) throw new Error(inserted.code);
+          return inserted.row.id;
+        }),
+      ),
+    );
+    [childA = '', childB = ''] = rows;
+
+    app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    await app.register(cookie);
+    registerRouteAccess(app);
+    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.ready();
+
+    // With three rows on one sign-in the guardian, too, picks a row first.
+    const [owner] = await findIdentitiesBySubject(sub);
+    if (owner?.role !== 'owner') throw new Error('guardian has no owner row');
+    guardianHeaders = await session(sub, owner.id);
+    headersA = await session(sub, childA);
+    headersB = await session(sub, childB);
+
+    const consent = { category: 'profile_creation', version: 1 };
+    const own = await inject('POST', '/api/v1/items', guardianHeaders, {
+      item_network: network,
+      item_domain: domain,
+      item_type: itemType,
+      item_state: itemState,
+      consent,
+    });
+    expect(own.statusCode, own.body).toBe(201);
+    guardianProfile = own.json().item_id;
+    const ward = await inject('POST', '/api/v1/items', guardianHeaders, minorBody({ subject_contact: { email: `ward-${run}@signals.local` } }));
+    expect(ward.statusCode, ward.body).toBe(201);
+    unlinkedWard = ward.json().item_id;
+
+    const a = await approved('POST', '/api/v1/items', headersA, minorBody());
+    expect(a.statusCode, a.body).toBe(201);
+    profileA = a.json().item_id;
+    const b = await approved('POST', '/api/v1/items', headersB, minorBody());
+    expect(b.statusCode, b.body).toBe(201);
+    profileB = b.json().item_id;
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await new Promise<void>((resolve) => jwksServer.close(() => resolve()));
+    await new Promise<void>((resolve) => opaServer.close(() => resolve()));
+    if (accountIds.length > 0) {
+      const owned = db.select({ id: items.item_id }).from(items).where(inArray(items.created_by, accountIds));
+      await db.delete(profile_contact).where(inArray(profile_contact.itemId, owned));
+      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await db.delete(items).where(inArray(items.created_by, accountIds));
+      await db.delete(user_identities).where(and(inArray(user_identities.userId, accountIds), eq(user_identities.role, 'child')));
+    }
+    await Promise.all(accountIds.map((id) => deleteAccount(id)));
+  });
+
+  describe('POST /items', () => {
+    it('scoped create links the subject row to the scope identity', async () => {
+      const [row] = await db
+        .select({ identity: profile_contact.subjectIdentityId, contact: profile_contact.contactId })
+        .from(profile_contact)
+        .where(and(eq(profile_contact.itemId, profileA), eq(profile_contact.role, 'subject')));
+      const keys = await readContactKeys(guardianId);
+      expect(row).toEqual({ identity: childA, contact: keys?.contactId });
+      const [item] = await db.select({ year: items.subject_birth_year }).from(items).where(eq(items.item_id, profileA));
+      expect(item?.year).toBe(YEAR - 13);
+    });
+
+    it('scoped create with subject_contact is 422', async () => {
+      const res = await approved('POST', '/api/v1/items', headersA, minorBody({ subject_contact: { email: `x-${run}@signals.local` } }));
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().error).toBe('SUBJECT_SCOPE_MISMATCH');
+    });
+
+    it("scoped create without subject_birth_year is 422", async () => {
+      const res = await approved('POST', '/api/v1/items', headersA, minorBody({ subject_birth_year: undefined }));
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().error).toBe('SUBJECT_BIRTH_YEAR_REQUIRED');
+    });
+  });
+
+  describe('GET /items', () => {
+    it("scoped list returns only this child's profiles", async () => {
+      const res = await inject('GET', '/api/v1/items', headersA);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(idsOf(res.body)).toEqual([profileA]);
+    });
+
+    it('two siblings on one contact see disjoint lists', async () => {
+      const [a, b, guardian] = await Promise.all([
+        inject('GET', '/api/v1/items?include=total', headersA),
+        inject('GET', '/api/v1/items?include=total', headersB),
+        inject('GET', '/api/v1/items', guardianHeaders),
+      ]);
+      expect(idsOf(a.body)).toEqual([profileA]);
+      expect(idsOf(b.body)).toEqual([profileB]);
+      expect(a.json().total).toBe(1);
+      expect(idsOf(guardian.body)).toEqual([guardianProfile, unlinkedWard, profileA, profileB].sort());
+    });
+
+    it("an item_id filter naming a sibling's or the guardian's profile matches nothing", async () => {
+      const res = await inject('GET', `/api/v1/items?item_id=${profileB},${guardianProfile},${unlinkedWard}`, headersA);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(idsOf(res.body)).toEqual([]);
+    });
+  });
+
+  describe('GET /items/{item_id}', () => {
+    it.each([
+      ['the sibling', () => profileB],
+      ["the guardian's own", () => guardianProfile],
+      ['an unlinked ward', () => unlinkedWard],
+    ])("%s profile is 404 to a child session", async (_name, id) => {
+      const res = await inject('GET', `/api/v1/items/${id()}`, headersA);
+      expect(res.statusCode, res.body).toBe(404);
+    });
+
+    it("the child's own profile reads; a reveal needs the guardian", async () => {
+      expect((await inject('GET', `/api/v1/items/${profileA}`, headersA)).statusCode).toBe(200);
+      const reveal = await inject('GET', `/api/v1/items/${profileA}?reveal=private_state`, headersA);
+      expect(reveal.statusCode, reveal.body).toBe(428);
+    });
+  });
+
+  describe('PATCH /items/{item_id} and POST /items/{item_id}/lifecycle', () => {
+    it("a sibling's profile is 404 even with the guardian's code", async () => {
+      const etag = await etagOf(guardianHeaders, profileB);
+      const patch = await approved('PATCH', `/api/v1/items/${profileB}`, { ...headersA, 'if-match': etag, 'content-type': 'application/merge-patch+json' }, { item_state: itemState });
+      expect(patch.statusCode, patch.body).toBe(404);
+      const lifecycle = await approved('POST', `/api/v1/items/${profileB}/lifecycle`, { ...headersA, 'if-match': etag }, { action: 'pause' });
+      expect(lifecycle.statusCode, lifecycle.body).toBe(404);
+    });
+
+    it("the child's own profile updates once the guardian approves", async () => {
+      const etag = await etagOf(headersA, profileA);
+      const headers = { ...headersA, 'if-match': etag, 'content-type': 'application/merge-patch+json' };
+      const patch = await approved('PATCH', `/api/v1/items/${profileA}`, headers, { item_state: itemState });
+      expect(patch.statusCode, patch.body).toBe(200);
+    });
+  });
+
+  describe('the guardian code', () => {
+    it('an OTP cannot be reused', async () => {
+      const first = await approved('POST', '/api/v1/items', headersA, minorBody({ subject_contact: { email: `y-${run}@signals.local` } }));
+      expect(first.statusCode).toBe(422);
+      const again = await inject('POST', '/api/v1/items', { ...headersA, 'x-guardian-otp': TEST_OTP }, minorBody());
+      expect(again.statusCode, again.body).toBe(403);
+      expect(again.json().error).toBe('GUARDIAN_OTP_INVALID');
+    });
+
+    it("the guardian's own session is never asked for one", async () => {
+      const etag = await etagOf(guardianHeaders, guardianProfile);
+      const res = await inject('PATCH', `/api/v1/items/${guardianProfile}`, {
+        ...guardianHeaders,
+        'if-match': etag,
+        'content-type': 'application/merge-patch+json',
+      }, { item_state: itemState });
+      expect(res.statusCode, res.body).toBe(200);
+    });
+  });
+
+  describe('accounts', () => {
+    it("GET /accounts/{id} lists only this child's profiles", async () => {
+      const res = await inject('GET', `/api/v1/accounts/${guardianId}`, headersB);
+      expect(res.statusCode, res.body).toBe(200);
+      const held = (res.json().held_items as Array<{ item_id: string }>).map((h) => h.item_id);
+      expect(held).toEqual([profileB]);
+    });
+
+    it('scoped PATCH is 403', async () => {
+      const res = await inject('PATCH', `/api/v1/accounts/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json().error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+    });
+  });
+});

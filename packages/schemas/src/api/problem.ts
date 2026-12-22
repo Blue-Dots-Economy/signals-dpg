@@ -51,4 +51,12 @@ export type ProblemError = z.infer<typeof ProblemError>;
 /** Problem details that may name the inputs behind it in `errors[]` (G3). */
 export const ProblemWithErrors = ProblemDetails.extend({ errors: z.array(ProblemError).optional() });
 
+/**
+ * 428: a precondition is missing. `sent_to` is set on `GUARDIAN_OTP_REQUIRED`
+ * (a child session's write): the masked contact the guardian's code went to.
+ */
+export const PreconditionRequiredResponse = ProblemDetails.extend({
+  sent_to: z.string().optional().meta({ description: 'Masked contact the guardian OTP was sent to.' }),
+});
+
 export const PROBLEM_TYPE_BASE = 'https://docs.bluedotseconomy.org/errors/';

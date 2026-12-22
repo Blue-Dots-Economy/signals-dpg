@@ -205,6 +205,32 @@ describe('guardianActionGate', () => {
     expect(result).toEqual({ status: 'not_required' });
   });
 
+  it('an approved write does not trigger the action gate\'s own OTP', async () => {
+    asMinorProfile();
+    getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });
+
+    expect(await guardianActionGate({ ...baseInput, guardianApproved: true })).toEqual({ status: 'verified' });
+    const map = await guardianBulkActionGate({
+      items: [
+        { index: 0, ...baseInput, sourceItemId: 'a', targetItemId: 'b' },
+        { index: 1, ...baseInput, sourceItemId: 'a', targetItemId: 'c' },
+      ],
+      guardianApproved: true,
+    });
+    expect(map.get(0)).toEqual({ status: 'verified' });
+    expect(map.get(1)).toEqual({ status: 'verified' });
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+    expect(verifyGuardianOtp).not.toHaveBeenCalled();
+  });
+
+  it('an approval does not lift the external-channel block', async () => {
+    asMinorProfile();
+
+    const result = await guardianActionGate({ ...baseInput, channel: 'external', guardianApproved: true });
+
+    expect(result).toEqual({ status: 'external_minor_blocked', reason: 'minor' });
+  });
+
   it('issues an OTP and returns challenge_issued for a gated minor with no otp supplied', async () => {
     asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });

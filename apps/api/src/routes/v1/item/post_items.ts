@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import z, {
   CreatedItemResponse,
   CreateItemsBody,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   ProblemResponse,
   ProblemWithErrors,
@@ -69,6 +70,8 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
         404: ProblemResponse,
         409: ProblemWithErrors,
         422: ProblemWithErrors,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

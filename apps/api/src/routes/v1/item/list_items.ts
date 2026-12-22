@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { SQL } from 'drizzle-orm';
-import { ItemListResponse, ListItemsQuery, ProblemOrLegacyResponse } from '@dpg/schemas';
+import { ItemListResponse, ListItemsQuery, PreconditionRequiredResponse, ProblemOrLegacyResponse } from '@dpg/schemas';
 import { resolveCaller, type Caller } from '@/services/authz/caller';
 import { checkOrgReach, ORG_NOT_IN_TREE } from '@/services/authz/org_reach';
 import { buildItemReads } from '@/services/items/read_items';
@@ -45,6 +45,8 @@ export const list_items: FastifyPluginAsyncZod = async (fastify) => {
         200: ItemListResponse,
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

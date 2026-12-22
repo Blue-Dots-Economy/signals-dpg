@@ -92,6 +92,7 @@ async function createHandler(request: CreateRequest, reply: FastifyReply, scope:
     resolveActor: actorFromSource(caller, request.acting_org, request.log),
     channel: caller.kind === 'org' ? 'external' : 'self',
     log: request.log,
+    guardianApproved: request.guardian_approved === true,
   });
   if (outcome.requestError) {
     return sendProblem(request, reply, 400, outcome.requestError.code, outcome.requestError.message);

@@ -49,6 +49,7 @@ function changeOptions(request: FastifyRequest, caller: Caller): StatusChangeOpt
     strictEntries: true,
     actor: requestActor(request),
     log: request.log,
+    guardianApproved: request.guardian_approved === true,
   };
 }
 

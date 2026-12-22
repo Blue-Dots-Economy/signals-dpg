@@ -32,6 +32,9 @@ export type GuardianOtpScenario =
   | { kind: 'account' } // ward wants to create an account (pre-auth signup)
   | { kind: 'profile' } // ward wants to create a profile
   | { kind: 'action'; actionType: string; stage: 'initiate' | 'accept' } // connect/apply/etc.
+  // A write from a child's own session; sent as `guardian.otp.generic`, which
+  // carries only the code, so the notification service needs no new copy.
+  | { kind: 'scoped_write' }
   // One OTP authorises a whole batch of actions; the email lists every
   // provider org. `jobs` picks "jobs" vs "opportunities" in the copy.
   | {
@@ -258,7 +261,7 @@ export function buildGuardianOtpEvent(args: {
     variables: vars,
     priority: 'urgent',
   });
-  if (!scenario) {
+  if (!scenario || scenario.kind === 'scoped_write') {
     return event(guardianEvent('generic'), { message: otp });
   }
   const vars: Record<string, string> = {
@@ -276,7 +279,8 @@ export function buildGuardianOtpEvent(args: {
 }
 
 /** The event kind for a scenario: a single action is split by whether the ward sent or accepted the request. */
-function guardianOtpKind(scenario: GuardianOtpScenario): GuardianOtpKind {
+function guardianOtpKind(scenario: GuardianOtpScenario): GuardianOtpKind | 'generic' {
+  if (scenario.kind === 'scoped_write') return 'generic';
   return scenario.kind === 'action' ? `action_${scenario.stage}` : scenario.kind;
 }
 

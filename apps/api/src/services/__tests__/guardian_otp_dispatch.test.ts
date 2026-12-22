@@ -20,6 +20,19 @@ describe('buildGuardianOtpEvent', () => {
     });
   });
 
+  it('sends a child-session write approval as guardian.otp.generic carrying only the code', () => {
+    const e = buildGuardianOtpEvent({
+      contact: 'a@b.co',
+      contactType: 'email',
+      otp: '123456',
+      scenario: { kind: 'scoped_write' },
+      variables: { parentName: 'Ravi' },
+      teamName: 'Blue Dot',
+    });
+    expect(e.event_type).toBe(guardianEvent('generic'));
+    expect(e.variables).toEqual({ message: '123456' });
+  });
+
   it('phone-only contact → to: {phone}, urgent, OTP only in variables.message', () => {
     const e = buildGuardianOtpEvent({
       contact: '+919800000000',

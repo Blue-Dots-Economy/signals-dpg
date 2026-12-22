@@ -92,6 +92,11 @@ declare module 'fastify' {
      */
     subject_scope?: { identity_id: string };
     /**
+     * Set by `scoped_write_gate` when a child session's request carried a
+     * valid guardian OTP. The action gate takes it as the guardian's answer.
+     */
+    guardian_approved?: true;
+    /**
      * Set when a cookie session's sign-in has several identity rows and none
      * is chosen yet. `request.user` is not set, and only routes marked
      * `identity_choice_allowed` answer.

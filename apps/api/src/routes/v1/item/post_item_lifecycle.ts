@@ -4,6 +4,7 @@ import z, {
   CreatedItemResponse,
   GetItemParams,
   ItemLifecycleBody,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   ProblemResponse,
 } from '@dpg/schemas';
@@ -58,6 +59,8 @@ export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
         404: ProblemResponse,
         409: ProblemOrLegacyResponse,
         422: ProblemOrLegacyResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

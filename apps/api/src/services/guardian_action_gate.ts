@@ -26,6 +26,9 @@ export type GateInput = {
   channel: 'self' | 'external'; // Boolean(request.acting_org): UI self-session vs on-behalf
   otp?: string; // body.guardian_otp
   log?: GuardianOtpLog; // request.log — where a failed OTP send is reported
+  // request.guardian_approved: a child session's request already carried a
+  // valid guardian OTP (scoped_write_gate), so no second code is asked for.
+  guardianApproved?: boolean;
 };
 
 export type GateResult =
@@ -98,6 +101,8 @@ export async function guardianActionGate(input: GateInput): Promise<GateResult> 
   if (!eligibleGuardian) {
     return { status: 'guardian_not_eligible' };
   }
+
+  if (input.guardianApproved) return { status: 'verified' };
 
   const scope =
     'guardian_action:' +
@@ -212,6 +217,8 @@ export async function guardianBulkActionGate(args: {
   otp?: string;
   /** request.log — where a failed OTP send is reported. */
   log?: GuardianOtpLog;
+  /** request.guardian_approved: the guardian already approved this request (scoped_write_gate). */
+  guardianApproved?: boolean;
 }): Promise<Map<number, GateResult>> {
   const results = new Map<number, GateResult>();
 
@@ -269,6 +276,11 @@ export async function guardianBulkActionGate(args: {
     const assign = (r: GateResult) => {
       for (const item of bucket) results.set(item.index, r);
     };
+
+    if (args.guardianApproved) {
+      assign({ status: 'verified' });
+      continue;
+    }
 
     if (bucket.length > 1 && smsOwners.has(ownerUserId)) {
       assign({ status: 'minor_bulk_blocked' });
