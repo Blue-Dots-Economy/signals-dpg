@@ -13,7 +13,7 @@ import z, {
   type GetParticipantRequest as GetParticipantQueryType,
   type ParticipantComplianceKey,
 } from '@dpg/schemas';
-import { readItemsForUser, servedNetworks } from './_participant_items.js';
+import { readActionsForItems, readItemsForUser, servedNetworks } from './_participant_items.js';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { isMinor } from '@/services/minor';
 
@@ -183,10 +183,19 @@ export const participant_read_handler = async (
     network,
     age,
   );
-  const itemsWithConsent = itemsList.map((i) => ({
-    ...i,
-    profile_consent_accepted: consentedItemIds.has(i.item_id),
-  }));
+  const actionsByItem = request.query.include_actions
+    ? await readActionsForItems(itemsList.map((i) => i.item_id))
+    : undefined;
+  const itemsWithConsent = itemsList.map((i) => {
+    const withConsent = { ...i, profile_consent_accepted: consentedItemIds.has(i.item_id) };
+    if (!actionsByItem) return withConsent;
+    const found = actionsByItem.get(i.item_id);
+    return {
+      ...withConsent,
+      actions: found?.actions ?? [],
+      ...(found?.truncated ? { actions_truncated: true as const } : {}),
+    };
+  });
   const compliance = await readCompliance(existing.id, network, age);
 
   return reply.code(200).send({
