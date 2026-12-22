@@ -157,9 +157,12 @@ describe('narrowed_rate_limit', () => {
     expect(request.log.warn).toHaveBeenCalled();
   });
 
-  it('counts by client id when no org is acting', async () => {
-    await narrowed_rate_limit()(narrowedRequest({ acting_org: undefined }), makeReply());
-    expect(rlState.keys).toEqual(['qr:rl:client:qr-form']);
+  it('refuses a narrowed caller acting for no org with 400 MISSING_ACTING_ORG', async () => {
+    const reply = makeReply();
+    await narrowed_rate_limit()(narrowedRequest({ acting_org: undefined }), reply);
+    expect(rlState.keys).toEqual([]);
+    expect(reply.statusCode).toBe(400);
+    expect((reply.body as { error: string }).error).toBe('MISSING_ACTING_ORG');
   });
 
   it.each([
