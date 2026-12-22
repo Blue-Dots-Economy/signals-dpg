@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 // `auth_middleware` has three dependencies here: the native api-key verifier,
@@ -749,6 +749,58 @@ describe('caller and route rule matrix', () => {
       expect(reply.statusCode).toBe(403);
       expect(bodyOf(reply).code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
     });
+  });
+
+  describe('rollout and default settings', () => {
+    afterEach(() => {
+      authConfigState.service_narrowed_client_ids = ['qr-form'];
+    });
+
+    it("checks a forwarded token through OPA when its service client is also narrowed", async () => {
+      authConfigState.service_narrowed_client_ids = ['aggregator-dpg'];
+      forwarded();
+      const reply = await run(auth_middleware, requestOn('owner'));
+      expect(reply.sendCount).toBe(0);
+      expect(queryOpa).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses that forwarded token on an access route', async () => {
+      authConfigState.service_narrowed_client_ids = ['aggregator-dpg'];
+      forwarded();
+      const reply = await run(auth_middleware, requestOn('access'));
+      expect(bodyOf(reply).code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
+    });
+
+    it('treats every service token as an ordinary service caller when the list is empty', async () => {
+      authConfigState.service_narrowed_client_ids = [];
+      narrowed();
+      const reply = await run(auth_middleware, requestOn('capability'));
+      expect(reply.sendCount).toBe(0);
+      expect(queryOpa).not.toHaveBeenCalled();
+    });
+  });
+
+  it('replies 503 to a forwarded token on an owner route when OPA cannot answer', async () => {
+    vi.mocked(queryOpa).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
+    forwarded();
+    const reply = await run(auth_middleware, requestOn('owner'));
+    expect(reply.statusCode).toBe(503);
+    expect(bodyOf(reply).code).toBe('PERMISSIONS_UNAVAILABLE');
+  });
+
+  it.each([
+    ['no rbac', undefined],
+    ['an invalid rbac', { owner: true }],
+  ])('refuses a narrowed service token on a route with %s', async (_label, rbac) => {
+    narrowed();
+    const request = {
+      headers: {},
+      log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+      routeOptions: { config: { rbac } },
+    } as unknown as FakeRequest;
+    const reply = await run(auth_middleware, request);
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).code).toBe('SERVICE_ROUTE_NOT_ALLOWED');
   });
 
   describe('narrowed service token (Q)', () => {
