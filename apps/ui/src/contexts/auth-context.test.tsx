@@ -272,6 +272,44 @@ describe('AuthProvider restore — MINOR_ACCOUNT (#1095)', () => {
   });
 });
 
+describe('AuthProvider — minor sessions turned off on a child session (#1111)', () => {
+  const realLocation = window.location;
+  let href = '';
+  beforeEach(() => {
+    href = '';
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        pathname: '/my-actions',
+        search: '?x=1',
+        set href(v: string) {
+          href = v;
+        },
+        get href() {
+          return href;
+        },
+      },
+    });
+  });
+  afterEach(() => Object.defineProperty(window, 'location', { configurable: true, value: realLocation }));
+
+  it('goes to the minor-sessions notice, not the chooser or the login page', async () => {
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(new QueryClient()) });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const { emitMinorSessionsDisabled } = await import('@/lib/auth-events');
+    act(() => emitMinorSessionsDisabled());
+    expect(href).toBe('/auth/minor-sessions-off');
+  });
+
+  it('a shared sign-in with no one chosen still goes to the chooser', async () => {
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(new QueryClient()) });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const { emitIdentityChoiceRequired } = await import('@/lib/auth-events');
+    act(() => emitIdentityChoiceRequired());
+    expect(href).toBe('/auth/who?redirect=%2Fmy-actions%3Fx%3D1');
+  });
+});
+
 describe('AuthProvider signOut — the parked child year', () => {
   it('clears it, so the next person on this device does not inherit it', async () => {
     sessionStorage.setItem('pendingChildBirthYear', '2014');

@@ -33,8 +33,6 @@ export function clearSharedSignIn(): void {
 }
 
 /** The chooser URL that lands back on `returnTo` once someone is chosen. */
-export function whoIsUsingUrl(returnTo: string, reason?: 'minor_sessions_disabled'): string {
-  const params = new URLSearchParams({ redirect: returnTo });
-  if (reason) params.set('reason', reason);
-  return `${WHO_IS_USING_PATH}?${params.toString()}`;
+export function whoIsUsingUrl(returnTo: string): string {
+  return `${WHO_IS_USING_PATH}?${new URLSearchParams({ redirect: returnTo }).toString()}`;
 }

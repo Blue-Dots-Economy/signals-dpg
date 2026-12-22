@@ -8,7 +8,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
 import { listSignInIdentities, selectSignInIdentity, type SignInIdentity } from '@/lib/auth-api';
-import { apiErrorMessage, codeMessage } from '@/lib/api-error';
+import { apiErrorMessage } from '@/lib/api-error';
 import { markSharedSignIn } from '@/lib/who-is-using';
 
 /** Only same-app paths, so the chooser cannot be used to send someone elsewhere. */
@@ -30,7 +30,6 @@ export function WhoIsUsingPage() {
   const [choosing, setChoosing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const returnTo = safeReturnTo(searchParams.get('redirect'));
-  const minorSessionsOff = searchParams.get('reason') === 'minor_sessions_disabled';
 
   const { data: identities, isLoading: listing, isError, refetch } = useQuery({
     queryKey: ['sign-in-identities'],
@@ -70,12 +69,6 @@ export function WhoIsUsingPage() {
           {t('who.sub', 'This sign-in is shared. Choose who you are, so you see only your own profiles.')}
         </p>
       </div>
-
-      {minorSessionsOff && (
-        <p className="mb-4 text-sm text-muted-foreground" role="status">
-          {codeMessage('MINOR_SESSIONS_DISABLED', t)}
-        </p>
-      )}
 
       {error && (
         <Alert variant="destructive" className="mb-4">

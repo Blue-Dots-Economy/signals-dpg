@@ -8,6 +8,23 @@ import { endBffSession } from './bff-session';
 export const MINOR_ACCOUNT_PATH = '/auth/minor';
 
 /** The sign-in screen with sign-up open, for someone aged 18 or under (#1111). */
+/**
+ * Where a signed-in child session lands once minor sessions are turned off
+ * (403 `MINOR_SESSIONS_DISABLED` on every route, `/auth/me` included). It
+ * needs no session, so the failing `/auth/me` cannot move it on.
+ */
+export const MINOR_SESSIONS_OFF_PATH = '/auth/minor-sessions-off';
+
+/**
+ * Sends the browser to that notice. `window.location`, because the caller
+ * (the auth provider) sits outside the router. Nothing on the notice page
+ * sends it anywhere else, so there is no loop through the chooser or login.
+ */
+export function showMinorSessionsOff(): void {
+  if (window.location.pathname === MINOR_SESSIONS_OFF_PATH) return;
+  window.location.href = MINOR_SESSIONS_OFF_PATH;
+}
+
 export const MINOR_SIGNUP_LOGIN_PATH = '/auth/login?signup=minor';
 
 const MINOR_SIGNUP_KEY = 'openMinorSignup';

@@ -81,10 +81,4 @@ describe('WhoIsUsingPage (#1111)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /ravi rao/i }));
     expect(await screen.findByText('home')).toBeTruthy();
   });
-
-  it('explains when sign-in for children is turned off', async () => {
-    listSignInIdentities.mockResolvedValue([IDENTITIES[0]]);
-    renderAt('/auth/who?reason=minor_sessions_disabled');
-    expect(await screen.findByText(/18 or under is not available here/i)).toBeTruthy();
-  });
 });
