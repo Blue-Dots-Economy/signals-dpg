@@ -27,8 +27,10 @@ type PatchItemRequest = FastifyRequest<{ Params: GetItemParams; Body: z.infer<ty
 /**
  * PATCH /api/v1/items/{item_id} (I4, signals-dpg#1060): edit an item with a JSON
  * Merge Patch (RFC 7396) of today's update body; arrays such as
- * `item_locations` are replaced whole. `If-Match` is required and the write
- * lands only on that version, so a concurrent edit is 412, not lost.
+ * `item_locations` are replaced whole. The merge into `item_state` is
+ * top-level only: a nested object is replaced, and `null` is stored, not a
+ * delete. `If-Match` is required and the write lands only on that version, so
+ * a concurrent edit is 412, not lost.
  */
 export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
@@ -39,6 +41,11 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
       operationId: 'updateItem',
       tags: ['items'],
       summary: 'Edit an item (JSON Merge Patch, If-Match required)',
+      description:
+        'The body is merged into the item at the top level. Inside `item_state` the merge is shallow: ' +
+        'each top-level key sent replaces the stored value, a nested object is replaced whole, and ' +
+        '`null` is stored as a value, not treated as a delete. Arrays such as `item_locations` are replaced whole. ' +
+        '`If-Match` takes one strong ETag from the last read, or `*`; a list of ETags is answered 412.',
       security: [{ apiKeyAuth: [] }, { sessionAuth: [] }],
       consumes: [MERGE_PATCH],
       headers: IfMatchHeaders,
@@ -60,7 +67,8 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
     },
     errorHandler: accountsErrorHandler,
     // Before the body is parsed, so any other media type is 415, never a
-    // parse or validation error.
+    // parse or validation error. It also runs before auth: the media type says
+    // nothing about the item, and body validation already precedes auth.
     onRequest: async (request, reply) => {
       const type = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
       if (type !== MERGE_PATCH) {

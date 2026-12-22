@@ -3856,6 +3856,7 @@
         "tags": [
           "items"
         ],
+        "description": "The body is merged into the item at the top level. Inside `item_state` the merge is shallow: each top-level key sent replaces the stored value, a nested object is replaced whole, and `null` is stored as a value, not treated as a delete. Arrays such as `item_locations` are replaced whole. `If-Match` takes one strong ETag from the last read, or `*`; a list of ETags is answered 412.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3949,7 +3950,7 @@
             "in": "header",
             "name": "if-match",
             "required": false,
-            "description": "The ETag from the last read of this item. Required."
+            "description": "One strong ETag from the last read of this item, or `*`. Required. A list of ETags is answered 412."
           }
         ],
         "security": [
@@ -4719,7 +4720,7 @@
             "in": "header",
             "name": "if-match",
             "required": false,
-            "description": "The ETag from the last read of this item. Required."
+            "description": "One strong ETag from the last read of this item, or `*`. Required. A list of ETags is answered 412."
           }
         ],
         "security": [
