@@ -10,6 +10,7 @@ import {
   findAccountByEmail,
   findAccountByPhone,
   updateAccount,
+  updateAccountIfVersion,
   type AccountRow,
 } from '@/services/accounts/account_store';
 import {
@@ -337,6 +338,14 @@ export async function findAccountByContact(
   return phone_norm ? findAccountByPhone(phone_norm) : null;
 }
 
+/** The account changed since the caller read it (`If-Match` no longer matches). */
+export class StaleAccountVersionError extends Error {
+  constructor() {
+    super('account version changed');
+    this.name = 'StaleAccountVersionError';
+  }
+}
+
 /**
  * Writes age and account-level consent on an existing account in one
  * transaction, then promotes the drafts the new age unblocks. Throws on a
@@ -350,8 +359,10 @@ export async function writeExistingAccountState(params: {
   network: string;
   channel: OnboardingChannel;
   actor: string;
+  /** When set, the age write applies only at this row version, else {@link StaleAccountVersionError}. */
+  expectedVersion?: number;
 }): Promise<{ consent_recorded: number; promotedDrafts: ItemEventKey[]; blockedByLiveLimit: boolean }> {
-  const { account, age, compliance, network, channel, actor } = params;
+  const { account, age, compliance, network, channel, actor, expectedVersion } = params;
   let consent_recorded = 0;
   // Drafts promoted as a side effect of the age write. Age is user-level, so it
   // can unblock several of the user's profiles at once.
@@ -361,7 +372,10 @@ export async function writeExistingAccountState(params: {
   if (!hasCompliance && age == null) return { consent_recorded, promotedDrafts, blockedByLiveLimit };
 
   await db.transaction(async (tx) => {
-    if (age != null) {
+    if (age != null && expectedVersion !== undefined) {
+      const applied = await updateAccountIfVersion(account.id, expectedVersion, { age }, actor, tx);
+      if (!applied) throw new StaleAccountVersionError();
+    } else if (age != null) {
       await updateAccount(account.id, { age }, actor, tx);
     }
     if (hasCompliance) {
