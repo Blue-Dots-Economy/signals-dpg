@@ -28,14 +28,11 @@ export function useMyItems(network: DotNetworkSchema | null): UseMyItemsResult {
     queryKey: network ? queryKeys.myItems(network.id) : ['my-items', null],
     queryFn: async ({ signal }) => {
       if (!network || !user) return [];
-      // A child's own session (#1111): each read that reveals private fields
-      // needs the guardian's code, so one request for the whole network, and a
-      // refused or cancelled code is an error, never an empty list.
+      // A child's own session (#1111): a reveal needs the guardian's code, so
+      // the list reads public fields only (the editor reveals), in one request
+      // for the whole network. A failed read is an error, never an empty list.
       if (childSession) {
-        return fetchAllItems(
-          { item_network: network.id, account_id: user.id, reveal: ['private_state'], include: ['verification'] },
-          signal,
-        );
+        return fetchAllItems({ item_network: network.id, account_id: user.id, include: ['verification'] }, signal);
       }
       const results = await Promise.all(
         (network.domains ?? []).map((domain) => {

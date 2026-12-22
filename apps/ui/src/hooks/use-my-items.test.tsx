@@ -81,7 +81,7 @@ describe("useMyItems — a child's own session (#1111)", () => {
     sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
   });
 
-  it('reads the whole network in one reveal, so the guardian is asked once', async () => {
+  it('reads the whole network in one plain read: public fields, no reveal, so no guardian code', async () => {
     vi.mocked(fetchAllItems).mockResolvedValue([item('a', 'student')]);
     const { result } = renderHook(() => useMyItems(network), { wrapper });
     await waitFor(() => expect(result.current.data.length).toBe(1));
@@ -89,13 +89,12 @@ describe("useMyItems — a child's own session (#1111)", () => {
     expect(vi.mocked(fetchAllItems).mock.calls[0]![0]).toEqual({
       item_network: 'blue_dot',
       account_id: 'u1',
-      reveal: ['private_state'],
       include: ['verification'],
     });
   });
 
-  it('a refused or cancelled guardian code is an error, not an empty list', async () => {
-    vi.mocked(fetchAllItems).mockRejectedValue({ response: { status: 428, data: { error: 'GUARDIAN_OTP_REQUIRED' } } });
+  it('a failed read is an error, not an empty list', async () => {
+    vi.mocked(fetchAllItems).mockRejectedValue({ response: { status: 500, data: { error: 'INTERNAL_ERROR' } } });
     const { result } = renderHook(() => useMyItems(network), { wrapper });
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.data).toEqual([]);
