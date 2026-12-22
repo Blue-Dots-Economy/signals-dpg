@@ -1059,12 +1059,14 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
     expect(screen.queryByRole('radio', { name: /my child/i })).toBeNull();
     expect(screen.queryByLabelText(/child's (mobile|phone|email)/i)).toBeNull();
 
-    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
+    // No consent tick: the parent or guardian confirms, signed in as themselves.
+    expect(screen.queryByRole('checkbox', { name: /agree/i })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
     expect(createItemMock.mock.calls[0][0]).toMatchObject({ subject_birth_year: CHILD_YEAR });
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('consent');
     expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_contact');
     expect(issueOtpMock).not.toHaveBeenCalled();
     expect(finalizeMock).not.toHaveBeenCalled();
@@ -1076,8 +1078,7 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
   it('a new profile kept as a draft says a parent or guardian confirms it', async () => {
     createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0', lifecycle_status: 'draft' });
     await renderPage();
-    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
 
     expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
     expect(finalizeMock).not.toHaveBeenCalled();
@@ -1105,8 +1106,7 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
   it('asks for the year when none was kept from sign-up', async () => {
     sessionStorage.removeItem('pendingChildBirthYear');
     await renderPage();
-    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
-    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
 
     expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
     expect(createItemMock).not.toHaveBeenCalled();

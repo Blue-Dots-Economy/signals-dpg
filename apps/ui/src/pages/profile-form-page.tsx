@@ -330,7 +330,10 @@ export function ProfileFormPage() {
   const domainNeedsConsent = selectedDomainGates
     ? selectedDomainGates.includes('consent_required')
     : true;
-  const consentRequired = !isEdit && !!statement && domainNeedsConsent;
+  // A child signed in as themselves (#1111) never consents: their profile
+  // stays a draft until a parent or guardian confirms it from their own sign-in.
+  const childSession = user?.sessionScope ?? null;
+  const consentRequired = !isEdit && !!statement && domainNeedsConsent && !childSession;
 
   // Whether this draft already recorded profile_creation consent (a plain
   // cache read of the set home-page's gate populates), so re-opening it does
@@ -342,20 +345,17 @@ export function ProfileFormPage() {
   // Create, or editing a draft. A live profile edit never re-captures consent.
   const isDraft = !isEdit || editItem.data?.lifecycle_status === 'draft';
   // Consent is needed when a statement is configured, on the draft path, and
-  // this item has not consented yet. Not on a draft edit in a child's own
-  // session (#1111): the consent routes are closed to it, and a parent or
-  // guardian confirms the draft from their own sign-in.
+  // this item has not consented yet. Never in a child's own session (above).
   const needsConsent =
     !!statement &&
     isDraft &&
     !(existingItem && alreadyConsented?.has(existingItem.item_id)) &&
-    !(isEdit && user?.sessionScope);
+    !childSession;
 
   // A child signed in as themselves (#1111): every profile they create is
   // about them, so there is no "Me / My child" choice and no child contact,
   // only their own year of birth. Their writes carry the guardian's code
   // through the api-client, not the pre-create code below.
-  const childSession = user?.sessionScope ?? null;
   const ownBirthYear = childSession && subject.kind === 'child' ? subject.birthYear : undefined;
   /** A child's draft goes live once a parent or guardian confirms it, signed in as themselves. */
   const childDraftNote = () =>
