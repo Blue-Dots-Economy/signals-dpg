@@ -378,6 +378,15 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       expect(res.statusCode, res.body).toBe(200);
       const held = (res.json().held_items as Array<{ item_id: string }>).map((h) => h.item_id);
       expect(held).toEqual([profileB]);
+      // Account flags are the guardian's, not the child's.
+      expect(res.json()).not.toHaveProperty('terms_accepted');
+      expect(res.json()).not.toHaveProperty('contact_verified');
+    });
+
+    it('the guardian still gets the account flags', async () => {
+      const res = await inject('GET', `/api/v1/accounts/${guardianId}`, guardianHeaders);
+      expect(res.json()).toHaveProperty('terms_accepted');
+      expect(res.json()).toHaveProperty('contact_verified');
     });
 
     it('scoped PATCH is 403', async () => {
