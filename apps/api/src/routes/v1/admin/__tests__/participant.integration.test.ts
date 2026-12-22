@@ -51,7 +51,7 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
-import { apiConfig } from '@/config';
+import { apiConfig, authConfig } from '@/config';
 import { guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
 
@@ -126,6 +126,15 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   // route only inspects acting_org.type and acting_org.org_id). Sharing
   // keeps cleanup trivial: one row to delete.
   const svc_user_id = randomUUID();
+
+  // The voice bot: its own service user, the service member of the network
+  // service org only, so its key resolves to that org's slug (VOICE_CLIENT_IDS).
+  const voice = {
+    user_id: randomUUID(),
+    apikey_id: `key_${randomUUID()}`,
+    member_id: `mem_${randomUUID()}`,
+    raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
+  };
 
   // Track every onboarded participant so we can drop their items + user
   // rows in afterAll. The first push is the canonical user that drives
@@ -256,6 +265,40 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // route picks the acting org from the x-acting-org-id header, not
     // from the apikey row. The hashing matches better-auth's
     // defaultKeyHasher (SHA-256 → base64url, no padding).
+    const voiceSvc = await store.createAccount({
+      id: voice.user_id,
+      accountType: 'service',
+      subject: `svc-c-voice-${ts}`,
+      name: 'plan-c integration voice',
+      email: null,
+      emailVerified: false,
+      phone: null,
+      phoneVerified: false,
+      actor: 'service:integration-test',
+    });
+    if (!voiceSvc.ok) throw new Error(`voice service account seed failed: ${voiceSvc.code}`);
+    await db.insert(member).values({
+      id: voice.member_id,
+      organizationId: ns.org_id,
+      userId: voice.user_id,
+      role: 'service',
+      createdAt: now,
+    });
+    await db.insert(apikey).values({
+      id: voice.apikey_id,
+      name: 'voice',
+      key: hash_key(voice.raw_key),
+      userId: voice.user_id,
+      referenceId: voice.user_id,
+      configId: 'default',
+      start: voice.raw_key.slice(0, 6),
+      prefix: 'sk_signals_',
+      enabled: true,
+      rateLimitEnabled: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+
     for (const v of [agg_a, agg_b, ns]) {
       await db.insert(apikey).values({
         id: v.apikey_id,
@@ -293,10 +336,12 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       }
       await db
         .delete(apikey)
-        .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
+        .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id, voice.apikey_id]));
       await db
         .delete(member)
-        .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id]));
+        .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id, voice.member_id]));
+      await db.delete(consentRecordTable).where(eq(consentRecordTable.actorAccountId, voice.user_id));
+      await store.deleteAccount(voice.user_id);
       await store.deleteAccount(svc_user_id);
       await db
         .delete(organization)
@@ -1078,11 +1123,27 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     });
     expect(orgItem.statusCode, orgItem.body).toBe(422);
 
-    // The holder speaking on their own number gives it again: voice keeps its shapes.
+    // A body that says channel 'voice' is not the voice bot: still refused.
+    const voicePayload = {
+      name: 'Voice Caller',
+      phone_number: phone,
+      compliance: [
+        { key: 'user_terms', value: true },
+        { key: 'user_privacy', value: true },
+      ],
+      channel: 'voice',
+      network: primary.network,
+    };
+    const claimed = await app.inject({ method: 'POST', url: '/api/v1/admin/participant', headers, payload: voicePayload });
+    expect(claimed.statusCode, claimed.body).toBe(422);
+
+    // The verified voice bot (VOICE_CLIENT_IDS) is the holder on their own
+    // number: it gives it again, and voice keeps its shapes.
+    authConfig.voice_client_ids.push(ns.slug);
     const again = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/participant',
-      headers,
+      headers: { ...headers, 'x-api-key': voice.raw_key },
       payload: {
         name: 'Voice Caller',
         phone_number: phone,
@@ -1113,6 +1174,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       (regiven.json().compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
     );
     expect(regivenCompliance).toMatchObject({ user_terms: true, user_privacy: true });
+    authConfig.voice_client_ids.splice(0);
   });
 
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {
