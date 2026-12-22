@@ -25,6 +25,8 @@ const AuthConfigResponse = z.object({
   keycloak: KeycloakPublicConfig.nullable(),
   /** False: the UI tells a minor to send or accept one request at a time (#917). */
   minorBulkActionsEnabled: z.boolean(),
+  /** MINOR_SESSIONS_ENABLED: whether the UI offers minor sign-up and child sign-ins. */
+  minor_sessions_enabled: z.boolean(),
 });
 
 /**
@@ -60,6 +62,7 @@ export const auth_config: FastifyPluginAsyncZod = async function (fastify) {
               }
             : null,
         minorBulkActionsEnabled: apiConfig.minor_bulk_actions_enabled,
+        minor_sessions_enabled: apiConfig.minor_sessions_enabled,
       });
     },
   });
