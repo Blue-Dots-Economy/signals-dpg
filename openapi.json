@@ -9859,13 +9859,33 @@
                     "type",
                     "title",
                     "status",
-                    "detail",
                     "code",
                     "request_id",
+                    "detail",
                     "error",
                     "message"
                   ],
                   "additionalProperties": false
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }
@@ -12863,7 +12883,7 @@
   },
   "servers": [
     {
-      "url": "https://dpg.example.com",
+      "url": "http://127.0.0.1:2742",
       "description": "Your deployment's public host (set per network instance)"
     },
     {
