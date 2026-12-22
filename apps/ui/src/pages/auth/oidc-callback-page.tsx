@@ -21,7 +21,8 @@ import {
 } from '@/lib/consent-api';
 import { mergeConsentConfig } from '@/hooks/use-consent-config';
 import { ConsentModal } from '@/components/consent/consent-modal';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
+import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
+import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { getServedScope } from '@/lib/served-binding';
 import { setPendingWrongPortal } from '@/lib/pending-wrong-portal';
@@ -104,45 +105,31 @@ async function flushPendingSignupExtras(
 }
 
 /**
- * Authenticated U18 guardian gate. Returns the step the blocking guardian flow
- * should open on, or null when the user is not gated. The Keycloak chooser
- * collects no identifier before login, so DOB capture (`'dob'`) happens here
- * when no birth data is stored.
+ * Whether to ask the account holder's year of birth before landing: none is
+ * stored and they hold a profile on a guardian-gated domain. The Keycloak
+ * chooser collects no identifier before login, so the year is asked here.
+ * Someone aged 18 or under is refused at sign-in (`MINOR_ACCOUNT`) once an age
+ * is stored, so there is nothing else to gate.
  *
- * Best-effort: a failed lookup returns null and the user lands. The home-page
- * gate is a backstop and the server-side go-live gate is the real control.
+ * Best-effort: a failed lookup returns false and the user lands. The home-page
+ * gate is a backstop and the server-side gates are the real control.
  *
  * `heldDomains` is the caller's already-resolved held-domain list, if any.
  */
-async function resolveGuardianGateStep(
-  network: string,
-  heldDomains: string[] | null,
-): Promise<'dob' | 'guardian' | null> {
+async function needsAccountAge(network: string, heldDomains: string[] | null): Promise<boolean> {
   try {
     const u18 = await getU18Status(network);
-    // `isMinor` is false when age is unknown, which covers every user an
-    // aggregator onboarded (bulk upload / form link never capture age).
-    // `!hasBirthData` gates them too, so DOB is captured before navigation.
-    const needsBirthData = !u18.hasBirthData;
-    const needsGuardian = u18.isMinor && !u18.guardianVerified;
-    if (!needsBirthData && !needsGuardian) return null;
+    if (u18.hasBirthData) return false;
 
-    // Gate only inside a guardian-gated domain (a provider domain has no U18
-    // flow). Judged on domains the user already holds a profile in, as
-    // home-page does; a user with no profile is gated at profile creation.
+    // Judged on domains the user already holds a profile in, as home-page
+    // does; a user with no profile is asked when it matters.
     const held = heldDomains ?? (await resolveHeldDomains(network));
-
-    if (held.length === 0) return null;
+    if (held.length === 0) return false;
 
     const networkCfg = await fetchNetworkConfig(network);
-    const inGatedDomain = held.some((domainId) =>
-      isGuardianConsentRequiredDomain(networkCfg, domainId),
-    );
-    if (!inGatedDomain) return null;
-
-    return u18.hasBirthData ? 'guardian' : 'dob';
+    return held.some((domainId) => isGuardianConsentRequiredDomain(networkCfg, domainId));
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -157,7 +144,7 @@ async function resolveGuardianGateStep(
 export function OidcCallbackPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { completeKeycloakLogin, signOut } = useAuth();
+  const { completeKeycloakLogin, signOut, endLocalSession } = useAuth();
   const { config: authCfg, isLoading: isConfigLoading } = useAuthConfig();
   const { themeId, brand } = useNetworkTheme();
   const [error, setError] = useState<string | null>(null);
@@ -171,14 +158,8 @@ export function OidcCallbackPage() {
   const [consentGate, setConsentGate] = useState<
     (OutstandingConsent & { returnTo: string }) | null
   >(null);
-  /**
-   * A gated minor held on a blocking guardian flow after login and before
-   * landing. `initialStep` is `'dob'` when no birth data is stored.
-   */
-  const [guardianGate, setGuardianGate] = useState<{
-    initialStep: 'dob' | 'guardian';
-    returnTo: string;
-  } | null>(null);
+  /** Held on the year-of-birth step after login and before landing. */
+  const [ageGate, setAgeGate] = useState<{ returnTo: string } | null>(null);
 
   // Runs once: StrictMode double-invokes effects in development, and the chain
   // below writes parked consent and signup domain/age.
@@ -252,12 +233,10 @@ export function OidcCallbackPage() {
         // a gated user clears the gate first and then lands on the form.
         const landing = await resolvePostLoginLanding(themeId, returnTo ?? '/');
 
-        // U18 guardian gate runs before the adult terms/privacy gate: a gated
-        // minor must not see the adult consent screens, because the guardian
-        // flow records their consent as guardian-sourced.
-        const guardianStep = await resolveGuardianGateStep(themeId, heldDomains);
-        if (guardianStep) {
-          setGuardianGate({ initialStep: guardianStep, returnTo: landing });
+        // The year of birth comes before the terms/privacy gate: someone aged
+        // 18 or under is signed out at that step and must not accept terms.
+        if (await needsAccountAge(themeId, heldDomains)) {
+          setAgeGate({ returnTo: landing });
           return;
         }
 
@@ -276,6 +255,13 @@ export function OidcCallbackPage() {
         void navigate(landing, { replace: true });
       } catch (err) {
         if (cancelled) return;
+        // Someone aged 18 or under: a page of its own, not an error. The API
+        // holds no session for them, so forget it here too.
+        if (extractCode(err) === 'MINOR_ACCOUNT') {
+          endLocalSession();
+          void navigate(MINOR_ACCOUNT_PATH, { replace: true });
+          return;
+        }
         setErrorCode(extractCode(err));
         setError(extractMessage(err) ?? t('auth.oidc_error_desc'));
       }
@@ -284,7 +270,7 @@ export function OidcCallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [authCfg, brand, completeKeycloakLogin, isConfigLoading, navigate, signOut, t, themeId]);
+  }, [authCfg, brand, completeKeycloakLogin, endLocalSession, isConfigLoading, navigate, signOut, t, themeId]);
 
   /**
    * Accepted the login-time gate. The session exists, so this writes directly.
@@ -304,20 +290,16 @@ export function OidcCallbackPage() {
     void navigate(returnTo, { replace: true });
   };
 
-  // Blocking guardian gate for a minor, so the ward never sees home until the
-  // guardian is verified. `onNotMinor` (DOB says adult) and `onComplete`
-  // (guardian verified) both land the user.
-  if (guardianGate) {
+  // Blocking year-of-birth step. An adult lands; someone aged 18 or under has
+  // been signed out by the API and is asked to hand over to a parent or guardian.
+  if (ageGate) {
     return (
       <AuthShell>
-        <U18GuardianFlow
+        <AccountAgeGate
           inline
           network={themeId}
-          brand={brand === 'standard' ? null : brand}
-          initialStep={guardianGate.initialStep}
-          onComplete={() => navigate(guardianGate.returnTo, { replace: true })}
-          onNotMinor={() => navigate(guardianGate.returnTo, { replace: true })}
-          onLogout={() => {
+          onAdult={() => navigate(ageGate.returnTo, { replace: true })}
+          onSignOut={() => {
             void signOut();
             void navigate('/auth/login', { replace: true });
           }}

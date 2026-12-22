@@ -68,6 +68,25 @@ describe('apiErrorMessage', () => {
   });
 });
 
+describe('apiErrorMessage — child-profile codes (#1095)', () => {
+  it.each([
+    ['MINOR_ACCOUNT', 403, /parent or guardian must sign in/],
+    ['GUARDIAN_MUST_BE_ADULT', 409, /only an adult can confirm/i],
+    ['OWNER_CONTACT_UNVERIFIED', 409, /verified phone number or email/],
+    ['SUBJECT_BIRTH_YEAR_MISMATCH', 409, /year of birth changed/],
+    ['U18_NOT_ALLOWED', 400, /created by their parent or guardian/],
+    ['SUBJECT_NOT_ALLOWED_ON_DOMAIN', 400, /cannot create a child's profile for this role/],
+  ])('%s gets its own plain message, not the status copy', (code, status, expected) => {
+    expect(apiErrorMessage(httpError(status, { error: code, message: 'RAW' }), t)).toMatch(expected);
+  });
+
+  it('reads the code from `code` when `error` is a reason phrase (sign-in refusals)', () => {
+    const err = httpError(403, { code: 'MINOR_ACCOUNT', error: 'Forbidden', message: 'RAW' });
+    expect(readApiError(err).code).toBe('MINOR_ACCOUNT');
+    expect(apiErrorMessage(err, t)).toMatch(/parent or guardian must sign in/);
+  });
+});
+
 describe('isReadableServerMessage', () => {
   it('rejects validator output and HTTP text', () => {
     expect(isReadableServerMessage('must match pattern "^[0-9]{10}$"')).toBe(false);
