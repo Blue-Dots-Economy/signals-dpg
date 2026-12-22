@@ -1,0 +1,69 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { AccountParams, AccountSummary, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
+import { findAccountById } from '@/services/accounts/account_store';
+import { readAccountSummary } from '@/services/accounts/account_summary';
+import { resolveCaller } from '@/services/authz/caller';
+import {
+  ACCOUNT_NOT_FOUND,
+  accountsErrorHandler,
+  canSeeAccount,
+  custodianScope,
+  etagFor,
+  sendRefusal,
+} from './_account_access';
+
+type GetRequest = FastifyRequest<{ Params: AccountParams }>;
+
+/**
+ * GET /api/v1/accounts/{account_id} — one account, ids and status only.
+ *
+ * The signed-in owner reads their own account with every profile. An org reads
+ * an account it onboarded or holds a profile of, with the profiles in its
+ * custody. Anything else is a 404, never a 403.
+ */
+export const get_account: FastifyPluginAsyncZod = async (fastify) => {
+  fastify.route({
+    method: 'GET',
+    url: '/:account_id',
+    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    schema: {
+      operationId: 'getAccount',
+      tags: ['accounts'],
+      summary: 'Read one account',
+      security: [{ apiKeyAuth: [] }, { sessionAuth: [] }],
+      params: AccountParams,
+      response: {
+        200: AccountSummary,
+        400: ProblemOrLegacyResponse,
+        403: ProblemOrLegacyResponse,
+        404: ProblemResponse,
+        500: ProblemOrLegacyResponse,
+        503: ProblemOrLegacyResponse,
+      },
+    },
+    errorHandler: accountsErrorHandler,
+    handler: getAccountHandler,
+  });
+};
+
+async function getAccountHandler(request: GetRequest, reply: FastifyReply) {
+  const caller = resolveCaller(request);
+  if (caller.kind === 'none') {
+    return sendRefusal(request, reply, {
+      status: 400,
+      error: 'MISSING_ACTING_ORG',
+      message: 'x-acting-org-id header is required',
+    });
+  }
+  const account = await findAccountById(request.params.account_id);
+  if (!account || !(await canSeeAccount(caller, account))) return sendRefusal(request, reply, ACCOUNT_NOT_FOUND);
+
+  const summary = await readAccountSummary(
+    account.id,
+    caller.kind === 'owner'
+      ? { includeMinorProfiles: true }
+      : { custodianOrgId: custodianScope(caller), includeMinorProfiles: false },
+  );
+  return reply.code(200).header('etag', etagFor(account.version)).send(summary);
+}
