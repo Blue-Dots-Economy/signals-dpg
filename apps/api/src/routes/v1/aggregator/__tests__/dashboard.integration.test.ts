@@ -398,6 +398,12 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
     await Promise.all(
       all_seeded.map((id) => updateAccount(id, { onboardedByOrgId: agg.org_id }, 'service:integration-test')),
     );
+    // The dashboard recompute attributes profiles by items.custodian_org_id,
+    // so hand the seeded profiles to the aggregator as well.
+    await db
+      .update(itemsTable)
+      .set({ custodian_org_id: agg.org_id })
+      .where(inArray(itemsTable.item_id, [...seeker_item_ids, ...provider_item_ids]));
   });
 
   it.todo(
