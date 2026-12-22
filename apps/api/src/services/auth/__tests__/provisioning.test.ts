@@ -688,8 +688,16 @@ describe('child identity rows', () => {
     expect(result).toEqual({
       ok: true,
       created: false,
-      user: { id: GUARDIAN, email: 'meera@example.org', name: 'Meera', role: 'user' },
+      user: { id: GUARDIAN, email: 'meera@example.org', name: 'Meera', role: null },
     });
+  });
+
+  it('a child session of a guardian with admin rights carries no role', async () => {
+    guardianAccount({ role: 'admin' });
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(result.ok && result.user.role).toBeNull();
   });
 
   it("a child login never writes the token's contact onto the guardian account", async () => {

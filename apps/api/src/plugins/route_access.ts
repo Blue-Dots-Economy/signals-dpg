@@ -58,6 +58,11 @@ declare module 'fastify' {
      * `IDENTITY_CHOICE_REQUIRED` then.
      */
     identity_choice_allowed?: true;
+    /**
+     * Answers a cookie session acting for a child (`request.subject_scope`).
+     * Every other route refuses one with 403 `SESSION_SCOPE_NOT_ALLOWED`.
+     */
+    subject_scope_allowed?: true;
   }
 }
 

@@ -473,7 +473,8 @@ export async function resolveHumanSession(
     name: provisioned.user.name,
     role: provisioned.user.role,
   };
-  request.acting_org_grant = actingOrgGrant(claims);
+  // A child's session acts for no org.
+  if (identityRow?.role !== 'child') request.acting_org_grant = actingOrgGrant(claims);
 
   return { ok: true };
 }

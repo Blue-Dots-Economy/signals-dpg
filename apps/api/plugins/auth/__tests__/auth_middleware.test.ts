@@ -117,7 +117,10 @@ interface FakeReply {
   statusCode: number;
   body: unknown;
   sendCount: number;
+  contentType?: string;
   status(c: number): FakeReply;
+  code(c: number): FakeReply;
+  type(t: string): FakeReply;
   send(b: unknown): FakeReply;
 }
 
@@ -128,6 +131,14 @@ function makeReply(): FakeReply {
     sendCount: 0,
     status(c) {
       this.statusCode = c;
+      return this;
+    },
+    code(c) {
+      this.statusCode = c;
+      return this;
+    },
+    type(t) {
+      this.contentType = t;
       return this;
     },
     send(b) {
@@ -933,7 +944,42 @@ describe('subject scope and identity choice', () => {
     const reply = await run(auth_middleware, scopedRequest({ identity_choice_pending: undefined }));
 
     expect(reply.statusCode).toBe(409);
-    expect(bodyOf(reply).code).toBe('IDENTITY_CHOICE_REQUIRED');
+    expect(reply.contentType).toBe('application/problem+json');
+    expect(bodyOf(reply).error).toBe('IDENTITY_CHOICE_REQUIRED');
+  });
+
+  const childSession = () =>
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { user: { id: 'guardian-1', role: null }, subject_scope: SCOPE });
+      return { ok: true };
+    });
+
+  it.each([
+    ['GET /items', { rbac: { access: 'signed_in' } }],
+    ['GET /item/fetch', { rbac: { access: 'signed_in' } }],
+    ['an owner route', { rbac: { owner: true, capability: 'profiles.view' } }],
+  ])('a child-scoped session gets 403 on %s', async (_name, config) => {
+    childSession();
+
+    const reply = await run(auth_middleware, scopedRequest({ subject_scope: undefined, routeOptions: { config } }));
+
+    expect(reply.statusCode).toBe(403);
+    expect(reply.contentType).toBe('application/problem+json');
+    expect(bodyOf(reply).error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+  });
+
+  it('a child-scoped session reaches a route marked subject_scope_allowed', async () => {
+    childSession();
+
+    const reply = await run(
+      auth_middleware,
+      scopedRequest({
+        subject_scope: undefined,
+        routeOptions: { config: { rbac: { access: 'signed_in' }, subject_scope_allowed: true } },
+      }),
+    );
+
+    expect(reply.sendCount).toBe(0);
   });
 
   it('a session waiting for an identity choice reaches a route marked identity_choice_allowed', async () => {

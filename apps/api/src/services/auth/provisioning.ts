@@ -222,7 +222,8 @@ export async function provisionUserFromClaims(
  * A child's sign-in acts as the guardian's account. The token's contact is
  * the child's, and the guardian account's stored age is not the child's, so
  * neither token sync nor the minor-account refusal applies, and no org
- * membership or signup extras are taken from this token.
+ * membership or signup extras are taken from this token. The session carries
+ * no role: it is a plain participant whatever the guardian account holds.
  */
 async function resolveChildLogin(
   row: IdentityRow,
@@ -252,7 +253,7 @@ async function resolveChildLogin(
   return {
     ok: true,
     created: false,
-    user: { id: guardian.id, email: details?.email ?? '', name: details?.name ?? '', role: guardian.role },
+    user: { id: guardian.id, email: details?.email ?? '', name: details?.name ?? '', role: null },
   };
 }
 

@@ -7,6 +7,7 @@ import { verifyApiKey } from './verify_api_key';
 import { routeRule, type Capability } from '../../src/plugins/route_access';
 import { checkForwardedCapability } from '../../src/services/authz/opa_decision';
 import { callerChannel } from '../../src/services/authz/caller_channel';
+import { sendProblem } from '../../src/utils/problem';
 
 /**
  * Populates `request.user` from whichever credential the caller presented,
@@ -74,12 +75,19 @@ export async function auth_middleware(
   // session behind it) is not an error: the bearer path is tried next.
   const browser = await resolveBrowserSession(request, reply);
   if (browser.ok) {
-    if (request.identity_choice_pending && request.routeOptions?.config?.identity_choice_allowed !== true) {
-      return reply.status(409).send({
-        code: 'IDENTITY_CHOICE_REQUIRED',
-        error: 'Conflict',
-        message: 'Choose who is using the app first',
-      });
+    const routeConfig = request.routeOptions?.config;
+    if (request.identity_choice_pending && routeConfig?.identity_choice_allowed !== true) {
+      return sendProblem(request, reply, 409, 'IDENTITY_CHOICE_REQUIRED', 'Choose who is using the app first');
+    }
+    // A session acting for a child reaches only routes that opt in.
+    if (request.subject_scope && routeConfig?.subject_scope_allowed !== true) {
+      return sendProblem(
+        request,
+        reply,
+        403,
+        'SESSION_SCOPE_NOT_ALLOWED',
+        'This is not available while signed in for a child',
+      );
     }
     // On an owner route a cookie session acts for itself, never for an org.
     if (routeRule(request).owner && request.headers['x-acting-org-id'] !== undefined) {

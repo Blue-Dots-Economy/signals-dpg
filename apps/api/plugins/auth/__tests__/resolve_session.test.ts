@@ -184,6 +184,26 @@ describe('AUTH_PROVIDER=keycloak — token validation', () => {
     });
   });
 
+  it('a child identity row gets no org grant, even when the token names one', async () => {
+    const childRow = {
+      id: '0190aaaa-0000-7000-8000-00000000000b',
+      userId: 'user-1',
+      role: 'child' as const,
+      subjectContactId: 'c-1',
+    };
+    const request = makeRequest();
+
+    const result = await resolveHumanSession(
+      { ...okClaims, signals_acting_orgs: ['org_a'] } as never,
+      request,
+      childRow,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(provisionUserFromClaims).toHaveBeenCalledWith(expect.anything(), request.log, childRow);
+    expect(request.acting_org_grant).toBeUndefined();
+  });
+
   it('surfaces the precise token failure rather than a generic 401', async () => {
     // This began as "does not retry against better-auth" and outlived the
     // fallback: reporting TOKEN_EXPIRED beats a bare 401 for anyone debugging a
