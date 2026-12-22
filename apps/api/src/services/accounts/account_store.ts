@@ -255,6 +255,21 @@ export async function insertChildIdentity(
   }
 }
 
+/** A child row on this account, or null. */
+export async function findChildIdentityOfAccount(
+  id: string,
+  accountId: string,
+  exec: DbOrTx = db,
+): Promise<IdentityRow | null> {
+  if (!isAccountId(id) || !isAccountId(accountId)) return null;
+  const [row] = await exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(and(eq(user_identities.id, id), eq(user_identities.userId, accountId), eq(user_identities.role, 'child')))
+    .limit(1);
+  return row ?? null;
+}
+
 /** The decrypted name on a child row; null for an owner row or an unknown id. */
 export async function readIdentityLabel(id: string, exec: DbOrTx = db): Promise<string | null> {
   if (!isAccountId(id)) return null;
