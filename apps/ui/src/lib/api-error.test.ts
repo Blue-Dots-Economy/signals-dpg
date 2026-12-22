@@ -81,6 +81,10 @@ describe('readApiError — the code (readCode)', () => {
     expect(codeOf({ code: 'identity_choice_required' })).toBe('IDENTITY_CHOICE_REQUIRED');
   });
 
+  it('keeps a readable `error` over a `code` that is not code-shaped', () => {
+    expect(codeOf({ code: 'not a code', error: 'Forbidden' })).toBe('Forbidden');
+  });
+
   it('falls back to `error` when there is no code at all', () => {
     expect(codeOf({ error: 'Forbidden' })).toBe('Forbidden');
     expect(codeOf({})).toBeUndefined();

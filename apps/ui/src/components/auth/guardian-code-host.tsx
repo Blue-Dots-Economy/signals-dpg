@@ -18,8 +18,9 @@ interface OpenAsk {
 /**
  * The dialog behind every guardian-code challenge in a child's own session
  * (#1111). Mounted once; the api-client asks through `guardian-code-prompt`.
- * A refused code stays in the dialog with its message; closing it gives up
- * and the original request fails as it was.
+ * A refused code stays in the dialog with its message; any other answer to
+ * the resend closes it and goes to the caller. Closing it gives up, and the
+ * original request fails as it was.
  *
  * It also shows the fallback notice for any request closed to a child's own
  * session (403 `SESSION_SCOPE_NOT_ALLOWED`): ask a parent or guardian.

@@ -26,6 +26,8 @@ export type GuardianCodePrompt = (ask: GuardianCodeAsk) => Promise<void>;
 let prompt: GuardianCodePrompt | null = null;
 /** One dialog at a time: a second challenge waits for the first to finish. */
 let queue: Promise<unknown> = Promise.resolve();
+/** Challenges open or waiting. */
+let pending = 0;
 
 export function setGuardianCodePrompt(next: GuardianCodePrompt): () => void {
   prompt = next;
@@ -36,9 +38,28 @@ export function setGuardianCodePrompt(next: GuardianCodePrompt): () => void {
 
 /** Null when no dialog is mounted, so the caller keeps the original error. */
 export function askGuardianCode(ask: GuardianCodeAsk): Promise<void> | null {
-  const current = prompt;
-  if (!current) return null;
-  const turn = queue.then(() => current(ask));
-  queue = turn.catch(() => undefined);
+  if (!prompt) return null;
+  pending += 1;
+  const turn = queue.then(() => {
+    // Read at its turn: a host that went away meanwhile cannot answer, and
+    // the request must fail rather than wait forever.
+    const current = prompt;
+    if (!current) throw new Error('No guardian code dialog is mounted.');
+    return current(ask);
+  });
+  queue = turn
+    .finally(() => {
+      pending -= 1;
+    })
+    .catch(() => undefined);
   return turn;
+}
+
+/**
+ * Resolves once no challenge is open or waiting. A request that may need a
+ * code waits here, so the API sends its code only after the guardian has
+ * answered the one before, and two codes never arrive at once.
+ */
+export async function guardianCodeIdle(): Promise<void> {
+  while (pending > 0) await queue;
 }

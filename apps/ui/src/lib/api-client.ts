@@ -8,7 +8,8 @@ import {
   emitSessionScopeRefused,
   emitSessionExpired,
 } from './auth-events';
-import { askGuardianCode } from './guardian-code-prompt';
+import { askGuardianCode, guardianCodeIdle } from './guardian-code-prompt';
+import { readCode } from './api-error';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -28,14 +29,20 @@ interface FailedRequest {
   response?: { status?: number; data?: FailureBody };
 }
 
-/**
- * The machine code: a code-shaped `error`, else the problem body's `code`
- * upper-cased (`resolve_session.ts` sends `{ code, error: 'Unauthorized' }`,
- * a problem body sends `code` in snake_case).
- */
 function failureCode(data: FailureBody | undefined): string | undefined {
-  if (typeof data?.error === 'string' && /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(data.error)) return data.error;
-  return typeof data?.code === 'string' ? data.code.toUpperCase() : undefined;
+  return data ? readCode({ ...data }) : undefined;
+}
+
+/** A refused code: the dialog stays open for another try. */
+const CODE_REFUSALS = new Set(['GUARDIAN_OTP_INVALID', 'GUARDIAN_OTP_THROTTLED', 'GUARDIAN_OTP_RATE_LIMITED']);
+
+/** A write, or a read that reveals private details: either may need a guardian code. */
+function mayNeedGuardianCode(config: InternalAxiosRequestConfig): boolean {
+  const method = (config.method ?? 'get').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') return true;
+  const params: unknown = config.params;
+  if (params instanceof URLSearchParams) return params.has('reveal');
+  return typeof params === 'object' && params !== null && 'reveal' in params;
 }
 
 /**
@@ -49,22 +56,35 @@ async function retryWithGuardianCode(
   client: AxiosInstance,
   config: InternalAxiosRequestConfig,
   sentTo: string | undefined,
-): Promise<{ response: unknown } | null> {
-  let response: unknown;
+): Promise<{ ok: true; response: unknown } | { ok: false; error: unknown } | null> {
+  let outcome: { ok: true; response: unknown } | { ok: false; error: unknown } | null = null;
   const asked = askGuardianCode({
     sentTo,
     reveal: (config.method ?? 'get').toLowerCase() === 'get',
     send: async (otp) => {
-      response = await client.request({
-        ...config,
-        headers: { ...config.headers, 'x-guardian-otp': otp },
-        guardianCodeRetry: true,
-      });
+      try {
+        const response: unknown = await client.request({
+          ...config,
+          headers: { ...config.headers, 'x-guardian-otp': otp },
+          guardianCodeRetry: true,
+        });
+        outcome = { ok: true, response };
+      } catch (err) {
+        // A refused code stays in the dialog. Any other answer (412, field
+        // errors, 409 ...) closes it and goes to the caller, whose own
+        // handling (refetch, field messages) then runs.
+        if (CODE_REFUSALS.has(failureCode((err as FailedRequest | null)?.response?.data) ?? '')) throw err;
+        outcome = { ok: false, error: err };
+      }
     },
   });
   if (!asked) return null;
-  await asked;
-  return { response };
+  try {
+    await asked;
+  } catch {
+    return null;
+  }
+  return outcome;
 }
 import { currentBffSession, getCsrfToken } from './bff-session';
 
@@ -107,6 +127,9 @@ export function createApiClient() {
   // attaches (`withCredentials`). Cookies also go on cross-site requests, so
   // state-changing calls carry a CSRF token the API checks against the session.
   client.interceptors.request.use(async (config) => {
+    // A child session (#1111): one guardian code at a time. The dialog's own
+    // resend carries its code and must not wait on itself.
+    if (!config.guardianCodeRetry && mayNeedGuardianCode(config)) await guardianCodeIdle();
     const method = (config.method ?? 'get').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
       let csrf = getCsrfToken();
@@ -142,7 +165,7 @@ export function createApiClient() {
    */
   client.interceptors.response.use(
     (response) => response,
-    (error: unknown) => {
+    async (error: unknown) => {
       // Optional chaining: throwing here on a malformed rejection would hide the real failure.
       const failed = error as FailedRequest | undefined;
       const res = failed?.response;
@@ -152,7 +175,9 @@ export function createApiClient() {
         code === 'NO_ACTIVE_SESSION' ||
         // The person this session was bound to is no longer on the sign-in (#1111).
         code === 'SESSION_IDENTITY_GONE' ||
-        (code === 'UNAUTHORIZED' && getCsrfToken() !== null);
+        // Only the auth layer's `{ code: 'UNAUTHORIZED' }`: a route's own
+        // `{ error: 'UNAUTHORIZED' }` is a refusal, not a dead session.
+        (typeof res?.data?.code === 'string' && res.data.code.toUpperCase() === 'UNAUTHORIZED' && getCsrfToken() !== null);
       if (res?.status === 401 && sessionIsGone) {
         emitSessionExpired();
       }
@@ -178,10 +203,9 @@ export function createApiClient() {
       const config = failed?.config;
       if (res?.status === 428 && code === 'GUARDIAN_OTP_REQUIRED' && config && !config.guardianCodeRetry) {
         const sentTo = typeof res.data?.sent_to === 'string' ? res.data.sent_to : undefined;
-        return retryWithGuardianCode(client, config, sentTo).then(
-          (retried) => (retried ? retried.response : Promise.reject(error)),
-          () => Promise.reject(error),
-        );
+        const retried = await retryWithGuardianCode(client, config, sentTo);
+        if (!retried) return Promise.reject(error);
+        return retried.ok ? retried.response : Promise.reject(retried.error);
       }
       logFailure(error);
       return Promise.reject(error);

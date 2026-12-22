@@ -99,7 +99,7 @@ const CODE_SHAPE = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
  * The machine code. Most routes put it in `error`; sign-in refusals send
  * `{ code, error: 'Forbidden' }`, so `code` is used when `error` is not one.
  */
-function readCode(data: Record<string, unknown>): string | undefined {
+export function readCode(data: Record<string, unknown>): string | undefined {
   if (typeof data.error === 'string' && CODE_SHAPE.test(data.error)) return data.error;
   // A problem body (RFC 9457) without the upper-case `error` alias gives only
   // the snake_case `code`; every branch matches on the upper-case form.
