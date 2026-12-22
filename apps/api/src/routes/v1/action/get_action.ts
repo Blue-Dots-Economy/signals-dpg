@@ -7,12 +7,14 @@ import z, {
   ActionReadResponseSchema,
   GetActionParamsSchema,
   GetActionQuerySchema,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   type GetActionQuery,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { pii_reveal_audit } from '@api/db/postgres/schema';
 import { assertCustody, resolveCaller, type Caller, type CustodyCheck } from '@/services/authz/caller';
+import { isSubjectProfile } from '@/services/authz/subject_scope';
 import { isMinorProfile } from '@/services/minor_profile';
 import { buildActionView, type ActionViewRow } from '@/services/actions/action_view';
 import { normalizeDates, resolveActionContact } from '@/services/actions/action_contact';
@@ -47,7 +49,7 @@ export const get_action: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/:action_id',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'getAction',
       tags: ['actions'],
@@ -61,6 +63,8 @@ export const get_action: FastifyPluginAsyncZod = async (fastify) => {
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemOrLegacyResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         501: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
@@ -204,7 +208,8 @@ async function getActionHandler(request: GetActionRequest, reply: FastifyReply) 
 
 /**
  * Whether the caller acts from one side of the action: an owner owns its
- * profile; an org holds it in custody and it is not a minor's.
+ * profile (a child session only a profile linked to the child); an org
+ * holds it in custody and it is not a minor's.
  */
 async function sideHeld(
   caller: Caller,
@@ -214,7 +219,10 @@ async function sideHeld(
 ): Promise<CustodyCheck> {
   if (caller.kind === 'owner') {
     const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
-    return owner === caller.account_id ? 'ok' : 'not_found';
+    if (owner !== caller.account_id) return 'not_found';
+    if (caller.subject_identity_id === undefined) return 'ok';
+    const itemId = side === 'source' ? action.source_item_id : action.target_item_id;
+    return (await isSubjectProfile(itemId, caller.subject_identity_id)) ? 'ok' : 'not_found';
   }
   const row = await sideItem(action, side);
   if (!row || isMinorProfile(row)) return 'not_found';

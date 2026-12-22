@@ -2,7 +2,7 @@ import { getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { item_actions, items } from '@dpg/database';
-import { ActionListResponseSchema, ListActionsQuerySchema, ProblemOrLegacyResponse, type ListActionsQuery } from '@dpg/schemas';
+import { ActionListResponseSchema, ListActionsQuerySchema, PreconditionRequiredResponse, ProblemOrLegacyResponse, type ListActionsQuery } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { resolveCaller } from '@/services/authz/caller';
 import { actionReadScope } from '@/services/actions/action_scope';
@@ -43,7 +43,7 @@ export const list_actions: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'listActions',
       tags: ['actions'],
@@ -55,6 +55,8 @@ export const list_actions: FastifyPluginAsyncZod = async (fastify) => {
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemOrLegacyResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

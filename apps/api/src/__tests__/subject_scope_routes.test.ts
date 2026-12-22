@@ -17,14 +17,21 @@ const ALLOWED = [
   'GET /api/v1/auth/me',
   'GET /api/v1/auth/identities',
   'POST /api/v1/auth/identities/select',
-  // Each item and account route below filters on the child's identity row;
-  // `subject_scope.integration.test.ts` pins that a child never sees a
-  // sibling's or the guardian's other profiles through it.
+  // Each item, account and action route below filters on the child's identity
+  // row; `item/__tests__/subject_scope.integration.test.ts` and
+  // `action/__tests__/subject_scope_actions.integration.test.ts` pin that a
+  // child never reaches a sibling's or the guardian's other profiles.
   'GET /api/v1/items',
   'GET /api/v1/items/:item_id',
   'POST /api/v1/items',
   'PATCH /api/v1/items/:item_id',
   'POST /api/v1/items/:item_id/lifecycle',
+  'DELETE /api/v1/items/:item_id',
+  'GET /api/v1/actions',
+  'GET /api/v1/actions/:action_id',
+  'POST /api/v1/actions',
+  'POST /api/v1/actions/:action_id/status',
+  'POST /api/v1/actions/status-changes',
   'GET /api/v1/accounts/:account_id',
 ];
 
@@ -63,7 +70,7 @@ describe('routes open to a child-scoped session', () => {
     const names = routes.flatMap((r) => [r.method].flat().map((m) => `${m} ${r.url}`));
     expect(names).toContain('GET /api/v1/item/fetch');
     expect(names).toContain('PATCH /api/v1/accounts/:account_id');
-    expect(names).toContain('DELETE /api/v1/items/:item_id');
+    expect(names).toContain('POST /api/v1/items/:item_id/subject');
 
     await app.close();
     vi.doUnmock('@/plugins/route_access');

@@ -1,4 +1,5 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { profile_contact } from '@api/db/postgres/schema';
@@ -10,9 +11,9 @@ import { isAccountId } from '@/utils/account_id';
  * join is on `subject_identity_id`, never on the contact: siblings on one
  * shared phone have the same contact and must not see each other's profiles.
  */
-export function subjectScopeCondition(identityId: string): SQL {
+export function subjectScopeCondition(identityId: string, itemId: AnyPgColumn = items.item_id): SQL {
   return sql`exists (select 1 from ${profile_contact} where ${and(
-    eq(profile_contact.itemId, items.item_id),
+    eq(profile_contact.itemId, itemId),
     eq(profile_contact.role, 'subject'),
     eq(profile_contact.subjectIdentityId, identityId),
   )})`;
@@ -33,4 +34,13 @@ export async function isSubjectProfile(itemId: string, identityId: string): Prom
     )
     .limit(1);
   return row !== undefined;
+}
+
+/** The ids of the profiles whose `subject` row names this identity row. */
+export async function subjectProfileIds(identityId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ itemId: profile_contact.itemId })
+    .from(profile_contact)
+    .where(and(eq(profile_contact.role, 'subject'), eq(profile_contact.subjectIdentityId, identityId)));
+  return new Set(rows.map((r) => r.itemId));
 }

@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { assertCustody, type Caller } from '@/services/authz/caller';
+import { isSubjectProfile } from '@/services/authz/subject_scope';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import type { PerformActor } from '@/services/actions/perform_actions';
 import type { ActionRow, PartyCheck, PartySide } from '@/services/actions/change_action_status';
@@ -38,7 +39,7 @@ export function actorFromSource(caller: Caller, acting_org: { service_user_id: s
   return async (body: { source_item: ItemKey }): Promise<PerformActor> => {
     const row = await ownership(body.source_item);
     if (!row) return { ok: false, failure: ITEM_NOT_FOUND() };
-    const custody = await assertCustody(caller, row, log);
+    const custody = await assertCustody(caller, { ...row, item_id: body.source_item.item_id }, log);
     if (custody === 'unavailable') return { ok: false, failure: UNAVAILABLE() };
     if (custody === 'not_found') return { ok: false, failure: ITEM_NOT_FOUND() };
     return {
@@ -65,11 +66,15 @@ export function actionAccess(caller: Caller, log: FastifyBaseLogger) {
   const reach = async (action: ActionRow, side: PartySide): Promise<'ok' | 'not_found' | 'unavailable'> => {
     if (caller.kind === 'owner') {
       const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
-      return owner === caller.account_id ? 'ok' : 'not_found';
+      if (owner !== caller.account_id) return 'not_found';
+      if (caller.subject_identity_id === undefined) return 'ok';
+      // A child session acts only on the side of a profile linked to the child.
+      const itemId = sideKey(action, side).item_id;
+      return (await isSubjectProfile(itemId, caller.subject_identity_id)) ? 'ok' : 'not_found';
     }
     const row = await ownership(sideKey(action, side));
     if (!row) return 'not_found';
-    return assertCustody(caller, row, log);
+    return assertCustody(caller, { ...row, item_id: sideKey(action, side).item_id }, log);
   };
 
   const ownerOf = (action: ActionRow, side: PartySide) =>

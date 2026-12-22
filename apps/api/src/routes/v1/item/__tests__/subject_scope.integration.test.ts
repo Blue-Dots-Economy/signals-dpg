@@ -61,6 +61,7 @@ process.env.CREATE_TEST_OTP = 'true';
 process.env.MINOR_SESSIONS_ENABLED = 'true';
 
 const { db } = await import('@api/db/postgres/drizzle_config');
+const { redis } = await import('@api/db/secondary/redis');
 const { consent_record, profile_contact, user_identities } = await import('@api/db/postgres/schema');
 const { items } = await import('@dpg/database');
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
@@ -128,11 +129,15 @@ const session = async (sub: string, identityId?: string): Promise<Headers> => {
 };
 
 type Payload = Record<string, unknown>;
-const inject = (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) =>
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+const inject = (method: Method, url: string, headers: Headers, payload?: Payload) =>
   app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
 
 /** The request, then its repeat with the guardian's code after the 428. */
-const approved = async (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) => {
+const approved = async (method: Method, url: string, headers: Headers, payload?: Payload) => {
+  // Every challenge goes to the one guardian contact; its hourly send limit is not under test here.
+  const sent = await redis.keys('guardian_otp:crl:*');
+  if (sent.length > 0) await redis.del(...sent);
   const first = await inject(method, url, headers, payload);
   expect(first.statusCode, first.body).toBe(428);
   return inject(method, url, { ...headers, 'x-guardian-otp': TEST_OTP }, payload);
@@ -326,6 +331,24 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       const headers = { ...headersA, 'if-match': etag, 'content-type': 'application/merge-patch+json' };
       const patch = await approved('PATCH', `/api/v1/items/${profileA}`, headers, { item_state: itemState });
       expect(patch.statusCode, patch.body).toBe(200);
+    });
+  });
+
+  describe('DELETE /items/{item_id}', () => {
+    it("a child deletes its own draft once the guardian approves, never a sibling's", async () => {
+      // A minor's profile stays a draft until the guardian's profile consent.
+      const draft = await approved('POST', '/api/v1/items', headersA, minorBody());
+      expect(draft.statusCode, draft.body).toBe(201);
+      const draftId: string = draft.json().item_id;
+      const [row] = await db.select({ status: items.lifecycle_status }).from(items).where(eq(items.item_id, draftId));
+      expect(row?.status).toBe('draft');
+
+      const sibling = await approved('DELETE', `/api/v1/items/${draftId}`, { ...headersB, 'if-match': '*' });
+      expect(sibling.statusCode, sibling.body).toBe(404);
+
+      const res = await approved('DELETE', `/api/v1/items/${draftId}`, { ...headersA, 'if-match': '*' });
+      expect(res.statusCode, res.body).toBe(204);
+      expect(await db.select().from(items).where(eq(items.item_id, draftId))).toHaveLength(0);
     });
   });
 
