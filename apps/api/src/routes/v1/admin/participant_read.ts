@@ -17,6 +17,7 @@ import { readActionsForItems, readItemsForUser, servedNetworks } from './_partic
 import { resolveConsentVersion } from '@/services/consent_version';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
+import { is_org_member } from '../action/_resolve_service_participant.js';
 
 /**
  * GET /api/v1/admin/participant
@@ -87,6 +88,15 @@ export const participant_read_handler = async (
     });
   }
   const acting_org = orgCheck.acting_org;
+  if (
+    request.query.include_actions &&
+    !(await is_org_member(acting_org.service_user_id, acting_org.org_id))
+  ) {
+    return reply.code(403).send({
+      error: 'ACTING_ORG_NOT_MEMBER',
+      message: 'the calling service user is not a member of the org named in x-acting-org-id.',
+    });
+  }
 
   const conditions = [];
   if (email_norm) conditions.push(eq(user.email, email_norm));
