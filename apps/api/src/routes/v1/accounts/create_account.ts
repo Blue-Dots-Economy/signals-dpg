@@ -73,7 +73,8 @@ export const create_account: FastifyPluginAsyncZod = async (fastify) => {
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         409: ProblemResponse,
-        422: ProblemResponse,
+        // Also the shared idempotency helper's legacy body (IDEMPOTENCY_KEY_REUSED).
+        422: ProblemOrLegacyResponse,
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,

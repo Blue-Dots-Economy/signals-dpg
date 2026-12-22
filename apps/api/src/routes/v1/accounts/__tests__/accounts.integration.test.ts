@@ -318,6 +318,18 @@ describeIf('accounts resource (integration, #1097)', () => {
       await db.delete(idempotency_key).where(eq(idempotency_key.key, `acc-key-${run}`));
     });
 
+    it('answers 422 IDEMPOTENCY_KEY_REUSED when a key is reused with a different body', async () => {
+      const key = `acc-key-reuse-${run}`;
+      const caller = { ...(await asService(aggA)), 'idempotency-key': key };
+      const first = await send('POST', '', caller, createBody());
+      expect(first.statusCode).toBe(201);
+      accountIds.push(first.json().account_id);
+      const second = await send('POST', '', caller, createBody());
+      expect(second.statusCode, second.body).toBe(422);
+      expect(second.json().error).toBe('IDEMPOTENCY_KEY_REUSED');
+      await db.delete(idempotency_key).where(eq(idempotency_key.key, key));
+    });
+
 
     it('refuses an existing under-18 account to its onboarding org with 422 U18_NOT_ALLOWED', async () => {
       const minorId = randomUUID();
