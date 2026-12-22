@@ -14,6 +14,10 @@ vi.mock('../acting_org.js', () => ({
   }),
 }));
 
+vi.mock('@/config', () => ({
+  authConfig: { service_narrowed_client_ids: ['qr-form'] },
+}));
+
 import { acting_org_preHandler_optional } from '../acting_org_optional.js';
 
 const makeReply = () => {
@@ -76,5 +80,29 @@ describe('acting_org_preHandler_optional', () => {
     } as unknown as FastifyRequest;
     await acting_org_preHandler_optional(req, makeReply());
     expect(stricts).toHaveLength(1);
+  });
+});
+
+describe('acting_org_preHandler_optional: narrowed service client', () => {
+  it('runs the strict preHandler with no header, so the org is required', async () => {
+    stricts.length = 0;
+    const req = {
+      ...makeRequest(),
+      user: { id: 'svc_qr' },
+      service_client_id: 'qr-form',
+    } as unknown as FastifyRequest;
+    await acting_org_preHandler_optional(req, makeReply());
+    expect(stricts).toHaveLength(1);
+  });
+
+  it('leaves another service client without a header untouched', async () => {
+    stricts.length = 0;
+    const req = {
+      ...makeRequest(),
+      user: { id: 'svc' },
+      service_client_id: 'aggregator-dpg',
+    } as unknown as FastifyRequest;
+    await acting_org_preHandler_optional(req, makeReply());
+    expect(stricts).toHaveLength(0);
   });
 });

@@ -158,7 +158,6 @@ describe('requireCapability', () => {
   it.each([
     ['a service token', { user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg' }],
     ['an api key', { user: { id: 'usr_svc' }, api_key_user_id: 'usr_svc' }],
-    ['a narrowed service token', { user: { id: 'usr_svc' }, service_client_id: 'qr-form' }],
   ])('lets %s through without asking OPA', async (_label, fields) => {
     const fetchMock = respond(200, { result: { allow: false, reasons: [], mode: 'enforce' } });
     expect(await requireCapability(requestWith(fields).request, 'profiles.view_pii')).toBe('ok');
@@ -167,6 +166,7 @@ describe('requireCapability', () => {
 
   it.each([
     ['a cookie session owner', { user: { id: 'usr_1' } }],
+    ['a narrowed service token', { user: { id: 'usr_svc' }, service_client_id: 'qr-form' }],
     ['no credential', {}],
   ])('refuses %s without asking OPA', async (_label, fields) => {
     const fetchMock = respond(200, { result: { allow: true, reasons: [], mode: 'enforce' } });

@@ -34,7 +34,8 @@ export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' 
 /**
  * Whether the caller may reach the item. An owner reaches the items their
  * account created; an aggregator reaches items whose custodian is its org or
- * below it in the org tree; a `network_service` org reaches every item.
+ * below it in the org tree; a `network_service` org acting through its own
+ * service token reaches every item.
  * `not_found` is answered as 404 so the item's existence is not disclosed;
  * `unavailable` (the org tree cannot answer) as 503.
  */
@@ -46,7 +47,9 @@ export async function assertCustody(
   if (caller.kind === 'owner') {
     return item.created_by === caller.account_id ? 'ok' : 'not_found';
   }
-  if (caller.org_type === 'network_service') return 'ok';
+  // The network-wide scope belongs to a network_service org's own service
+  // token; any other route to that org is held to custody like an aggregator.
+  if (caller.org_type === 'network_service' && caller.via === 'service') return 'ok';
   if (item.custodian_org_id === null) return 'not_found';
   const reach = await checkOrgReach(
     { callerOrgId: caller.org_id, custodianOrgId: item.custodian_org_id },
