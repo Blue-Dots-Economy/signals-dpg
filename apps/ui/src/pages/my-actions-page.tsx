@@ -309,11 +309,16 @@ export function MyActionsPage() {
   const total = actionsQuery.data?.total ?? 0;
   const counts = actionsQuery.data?.counts;
 
-  // A filter change can shrink the result set below the current page.
+  // A filter change can shrink the result set below the current page, and a
+  // far page the cursor walk could not reach lands on an earlier one: show the
+  // page the answer is. A placeholder answer belongs to the previous page.
   React.useEffect(() => {
+    const data = actionsQuery.data;
+    if (!data || actionsQuery.isPlaceholderData) return;
     const pages = Math.max(1, Math.ceil(total / filter.per));
-    if (actionsQuery.data && filter.page > pages) setFilter({ ...filter, page: pages });
-  }, [total, filter, actionsQuery.data, setFilter]);
+    const shown = Math.min(data.page, pages);
+    if (filter.page > shown) setFilter({ ...filter, page: shown });
+  }, [total, filter, actionsQuery.data, actionsQuery.isPlaceholderData, setFilter]);
 
   const [columns, setColumns] = React.useState<Record<ColumnId, boolean>>(loadColumns);
   const toggleColumn = (id: ColumnId) =>

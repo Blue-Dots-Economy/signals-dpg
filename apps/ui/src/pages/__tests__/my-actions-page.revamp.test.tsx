@@ -79,6 +79,9 @@ const row = (id: string, over: Partial<Action> = {}): Action =>
 let rows: Action[] = [];
 let total = 0;
 let needsCount = 1;
+/** The page the hook answers with; null = the page asked for. */
+let landedPage: number | null = null;
+let placeholder = false;
 const queries: FetchMyActionsQuery[] = [];
 const pages: number[] = [];
 vi.mock('@/hooks/use-actions', () => ({
@@ -86,7 +89,13 @@ vi.mock('@/hooks/use-actions', () => ({
     queries.push(q);
     pages.push(page);
     return {
-      data: { data: rows, total, counts: { all: total, needs_response: needsCount, ready_to_export: 2, sent: 0 } },
+      data: {
+        data: rows,
+        total,
+        counts: { all: total, needs_response: needsCount, ready_to_export: 2, sent: 0 },
+        page: landedPage ?? page,
+      },
+      isPlaceholderData: placeholder,
       isLoading: false,
       isError: false,
       isFetching: false,
@@ -211,6 +220,8 @@ const lastPage = () => pages[pages.length - 1];
 beforeEach(() => {
   rows = [];
   total = 0;
+  landedPage = null;
+  placeholder = false;
   queries.length = 0;
   pages.length = 0;
   vi.clearAllMocks();
@@ -218,6 +229,24 @@ beforeEach(() => {
 });
 
 describe('MyActionsPage — revamp', () => {
+  it('moves to the page the read landed on when the asked page could not be reached', async () => {
+    rows = [row('a1')];
+    total = 10_000;
+    landedPage = 201;
+    renderPage('/my-actions?page=1000&per=10');
+    await waitFor(() => expect(location).toContain('page=201'));
+  });
+
+  it('does not move the page off a placeholder answer from the previous page', async () => {
+    rows = [row('a1')];
+    total = 100;
+    landedPage = 2;
+    placeholder = true;
+    renderPage('/my-actions?page=5&per=10');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(location).toContain('page=5');
+  });
+
   it('builds one query from the URL: all directions, profiles, facets, search, paging, includes', () => {
     total = 100;
     renderPage('/my-actions?profiles=p1,p2&status=accepted&f_seeker.educationCategory=12th&q=meera&page=2&per=25');

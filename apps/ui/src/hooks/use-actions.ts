@@ -12,12 +12,11 @@ import {
   updateActionStatus,
   updateActionStatusBulk,
   type FetchMyActionsQuery,
-  type FetchMyActionsResponse,
   type UpdateActionStatusPayload,
   type UpdateActionStatusResponse,
   type Action,
 } from '@/lib/action-api';
-import { fetchActionsPage } from '@/lib/action-pages';
+import { fetchActionsPage, type ActionsPage as NumberedActionsPage } from '@/lib/action-pages';
 import type { BulkEnvelope } from '@/lib/bulk';
 import { useAuth } from '@/contexts/auth-context';
 import { queryKeys } from '@/lib/query-keys';
@@ -271,7 +270,7 @@ export function useReceivedActions(
  */
 export function useOwnedActionsPage(query: FetchMyActionsQuery, page: number, enabled = true) {
   const { isAuthenticated } = useAuth();
-  return useQuery<FetchMyActionsResponse>({
+  return useQuery<NumberedActionsPage>({
     queryKey: [...actionKeys.list(query), page],
     queryFn: ({ signal }) => fetchActionsPage(query, page, signal),
     placeholderData: keepPreviousData,
