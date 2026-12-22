@@ -1693,6 +1693,15 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": [
+                      "bulk",
+                      "link",
+                      "voice",
+                      "self"
+                    ]
                   }
                 },
                 "required": [
@@ -1838,6 +1847,11 @@
                         "pending",
                         "verified"
                       ]
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -1851,7 +1865,8 @@
                     "item_locations",
                     "created_by",
                     "created_at",
-                    "updated_at"
+                    "updated_at",
+                    "version"
                   ],
                   "additionalProperties": false
                 }
@@ -2107,33 +2122,13 @@
                     "type",
                     "title",
                     "status",
+                    "detail",
                     "code",
                     "request_id",
-                    "detail",
                     "error",
                     "message"
                   ],
                   "additionalProperties": false
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error",
-                    "message"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  }
                 }
               }
             }
@@ -2200,33 +2195,13 @@
                     "type",
                     "title",
                     "status",
+                    "detail",
                     "code",
                     "request_id",
-                    "detail",
                     "error",
                     "message"
                   ],
                   "additionalProperties": false
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error",
-                    "message"
-                  ],
-                  "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  }
                 }
               }
             }
