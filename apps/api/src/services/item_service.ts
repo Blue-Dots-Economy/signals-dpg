@@ -417,6 +417,40 @@ async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<v
 }
 
 /**
+ * Refuse a second profile of the same (account, network, domain, type) held by
+ * the same custodian org, inside the caller's transaction and under the
+ * per-owner lock, so two concurrent creates cannot both pass. Another org may
+ * still create its own profile under the same account.
+ *
+ * @throws {ItemServiceError} 409 PROFILE_EXISTS with the held `item_id`.
+ */
+export async function assertNoHeldProfile(
+  exec: DbOrTx,
+  scope: ProfileScope & { custodian_org_id: string },
+): Promise<void> {
+  await lockProfileOwner(exec, scope.created_by);
+  const [held] = await exec
+    .select({ item_id: items.item_id })
+    .from(items)
+    .where(
+      and(
+        eq(items.item_network, scope.item_network),
+        eq(items.item_domain, scope.item_domain),
+        eq(items.item_type, scope.item_type),
+        eq(items.created_by, scope.created_by),
+        eq(items.custodian_org_id, scope.custodian_org_id),
+        ne(items.lifecycle_status, 'retired'),
+      ),
+    )
+    .limit(1);
+  if (held) {
+    throw new ItemServiceError(409, 'PROFILE_EXISTS', 'The caller already holds this profile for the account.', {
+      item_id: held.item_id,
+    });
+  }
+}
+
+/**
  * `MAX_WARDS_PER_GUARDIAN`: the owner's live and draft minor profiles,
  * counted under the same per-owner lock as the profile cap (#1095).
  */
