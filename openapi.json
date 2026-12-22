@@ -9205,7 +9205,8 @@
                 },
                 "required": [
                   "action_status"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
