@@ -93,9 +93,9 @@ import type { AuthRuntimeConfig } from './types';
 
 | Entity                    | Convention           | Example                            |
 | ------------------------- | -------------------- | ---------------------------------- |
-| Files                     | snake_case           | `fetch_items.ts`, `item_routes.ts` |
+| Files                     | snake_case           | `list_items.ts`, `items_routes.ts` |
 | Functions/variables       | camelCase            | `createItem`, `fetchItemsHandler`  |
-| Route handlers (exported) | snake_case           | `create_item`, `fetch_items`       |
+| Route handlers (exported) | snake_case           | `post_items`, `list_items`         |
 | Handler internals         | camelCase            | `createItemHandler`                |
 | Env vars                  | SCREAMING_SNAKE_CASE | `POSTGRES_HOST`, `API_PORT`        |
 | Zod schemas               | PascalCase           | `CreateItemBodySchema`             |
@@ -134,11 +134,20 @@ Routes use `fastify-type-provider-zod` with Zod for validation.
 
 ```
 apps/api/src/routes/v1/item/
-├── item_routes.ts    # Registers sub-routes
-├── create_item.ts    # Route + handler
-├── fetch_items.ts    # Route + handler
-└── update_item.ts    # Route + handler
+├── items_routes.ts         # Registers /items sub-routes (group auth hooks)
+├── post_items.ts           # POST /items: route + handler
+├── list_items.ts           # GET /items
+├── get_item.ts             # GET /items/{item_id}
+├── patch_item.ts           # PATCH /items/{item_id}
+├── delete_draft_item.ts    # DELETE /items/{item_id}
+├── post_item_lifecycle.ts  # POST /items/{item_id}/lifecycle
+└── _item_create.ts         # Helpers shared with /admin/participant (no route)
 ```
+
+Item and action routes live at `/api/v1/items` and `/api/v1/actions` (#1060).
+The old `/api/v1/item/*` and `/api/v1/action/*` routes were removed in #1105,
+except `POST /item/custodian`, `POST /action/export` and the deprecated
+`POST /action/perform` alias for service callers (the voice bot).
 
 ### Route pattern
 
