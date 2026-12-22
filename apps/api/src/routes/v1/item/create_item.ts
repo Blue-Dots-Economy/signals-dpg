@@ -21,6 +21,7 @@ import {
   liveLimitMessage,
   ItemServiceError,
   resolveGoLiveGates,
+  type DbOrTx,
 } from '@/services/item_service';
 import { isIdempotencyConflict, saveResponse, type IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
@@ -33,17 +34,21 @@ import { getAccountAge } from '@/services/account_age';
 import { isMinorBirthYear } from '@/services/minor_profile';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
+import { recordParticipantConsent, type RecordParticipantConsentArgs } from '@/services/participant_consent';
 
 type CreateItemRequest = FastifyRequest<{
   Body: z.infer<typeof CreateItemBodySchema>;
 }>;
+
+/** The body fields a profile create reads, shared by `/item/create` and `POST /items`. */
+export type ProfileCreateBody = Omit<z.infer<typeof CreateItemBodySchema>, 'created_by'>;
 
 /**
  * Thrown inside the create transaction when the consent row cannot be written,
  * so the item insert rolls back with it (fail-closed — no PII item without a
  * consent record).
  */
-class ConsentWriteError extends Error {}
+export class ConsentWriteError extends Error {}
 
 // Callback-style: registering a route is synchronous, so there is nothing to
 // await (an async plugin with no await is Sonar S7503).
@@ -80,9 +85,9 @@ export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, d
  * aggregator's create sends the onboarding email instead, which still applies.
  */
 function notifyCreated(
-  request: CreateItemRequest,
+  request: FastifyRequest,
   userId: string,
-  body: CreateItemRequest['body'],
+  body: ProfileCreateBody,
   created: { itemId: string; blockedByLiveLimit: boolean; lifecycleStatus: string }
 ) {
   const actingOrgType = request.acting_org?.org_type ?? null;
@@ -111,11 +116,11 @@ function createdBody(c: { itemType: string; itemId: string; blockedByLiveLimit: 
 }
 
 /** Maps a create-item failure to its HTTP status + error body, logging where appropriate. */
-function mapCreateItemError(
+export function mapCreateItemError(
   err: unknown,
-  log: CreateItemRequest['log'],
+  log: FastifyRequest['log'],
   body: unknown,
-): { status: number; body: { error: string; message: string } } {
+): { status: number; body: { error: string; message: string } & Record<string, unknown> } {
   if (err instanceof ConsentWriteError) {
     log.error({ err }, 'consent write failed; item creation rolled back (fail-closed)');
     return {
@@ -166,7 +171,7 @@ function mapCreateItemError(
  * gates go-live on `consent_required` AND a profile_creation consent version is
  * configured (nothing to accept ⇒ not demanded).
  */
-async function selfCreateNeedsConsent(body: CreateItemRequest['body']): Promise<boolean> {
+export async function selfCreateNeedsConsent(body: ProfileCreateBody): Promise<boolean> {
   const gates = await resolveGoLiveGates(body.item_network, body.item_domain);
   if (!gates.includes('consent_required')) return false;
   const requiredVersion = await resolveConsentVersion({
@@ -182,7 +187,7 @@ async function selfCreateNeedsConsent(body: CreateItemRequest['body']): Promise<
  * age stays draft until guardian consent (fail-closed).
  */
 async function resolveSelfConsentPromotes(
-  body: CreateItemRequest['body'],
+  body: ProfileCreateBody,
   userId: string,
 ): Promise<boolean> {
   if (body.consent == null) return false;
@@ -202,9 +207,9 @@ type SubjectFieldsError = { status: 400 | 422; body: { error: string; message: s
  * a domain that requires guardian consent, and only for a subject aged 18 or
  * under this year (the same rule as `isMinor`).
  */
-async function subjectFieldsError(
-  request: CreateItemRequest,
-  body: CreateItemRequest['body'],
+export async function subjectFieldsError(
+  request: FastifyRequest,
+  body: ProfileCreateBody,
   isAdminApiCaller: boolean,
 ): Promise<SubjectFieldsError | null> {
   if (body.subject_birth_year == null) {
@@ -228,6 +233,19 @@ async function subjectFieldsError(
         message: "A minor's profile is created by their parent or guardian, signed in to the app.",
       },
     };
+  }
+  return subjectValuesError(body);
+}
+
+/** The subject fields' own checks, whoever the caller is: the domain takes a minor's profile and the year is a minor's. */
+export async function subjectValuesError(body: ProfileCreateBody): Promise<SubjectFieldsError | null> {
+  if (body.subject_birth_year == null) {
+    return body.subject_contact == null
+      ? null
+      : {
+          status: 400,
+          body: { error: 'SUBJECT_BIRTH_YEAR_REQUIRED', message: 'subject_contact needs subject_birth_year' },
+        };
   }
   const networkConfig = await getNetworkConfigById(body.item_network);
   if (!guardianConsentRequired(networkConfig, body.item_domain)) {
@@ -355,6 +373,67 @@ async function createItem(
     );
   }
 
+  const outcome = await createProfile(request, {
+    body,
+    ownerId: userId,
+    consentUserId: callerId,
+    consent: { kind: 'self' },
+    idemScope,
+    response: async (_tx, c) => createdBody(c),
+  });
+  if (outcome.ok) return reply.code(201).send(outcome.body);
+  if (outcome.reason === 'partition_failed') {
+    return reply.code(500).send({
+      error: 'PARTITION_SETUP_FAILED',
+      message: 'Failed to prepare storage for item type',
+    });
+  }
+  const mapped = mapCreateItemError(outcome.err, request.log, body);
+  return reply.code(mapped.status).send(mapped.body);
+}
+
+/** What `createItemInternal` reports about the row it inserted. */
+export type CreatedItem = Awaited<ReturnType<typeof createItemInternal>>;
+
+export interface ProfileCreateInput<B> {
+  body: ProfileCreateBody;
+  /** The account that owns the profile (`items.created_by`). */
+  ownerId: string;
+  /** The account the profile_creation consent row is recorded against. */
+  consentUserId: string;
+  /** The org that becomes the custodian; without one, the inherit rule applies. */
+  custodianOrgId?: string;
+  sourceId?: string;
+  /**
+   * How a `consent` block is recorded. `self` is the owner's own acceptance,
+   * written beside the item. `participant` records it through the
+   * `/admin/participant` ledger path (terms and privacy first, then the
+   * promotion), for an org acting for the person.
+   */
+  consent: { kind: 'self' } | { kind: 'participant'; channel: RecordParticipantConsentArgs['channel'] };
+  idemScope: IdempotencyScope | null;
+  /** Runs first inside the create transaction (a refusal throws and rolls back). */
+  beforeInsert?: (tx: DbOrTx) => Promise<void>;
+  /** The 201 body, built inside the transaction so the Idempotency-Key replay stores the same one. */
+  response: (tx: DbOrTx, created: CreatedItem) => Promise<B>;
+}
+
+export type ProfileCreateOutcome<B> =
+  | { ok: true; created: CreatedItem; body: B }
+  | { ok: false; reason: 'partition_failed' }
+  | { ok: false; reason: 'error'; err: unknown };
+
+/**
+ * The profile create shared by `/item/create` and `POST /items`: storage,
+ * locations, then item + consent in one transaction, then event, cache and
+ * owner notice after commit. The caller has already decided who owns it and
+ * maps a failure to its own error shape.
+ */
+export async function createProfile<B>(
+  request: FastifyRequest,
+  input: ProfileCreateInput<B>,
+): Promise<ProfileCreateOutcome<B>> {
+  const { body, ownerId } = input;
   try {
     await ensureItemPartition(
       db,
@@ -371,11 +450,7 @@ async function createItem(
       },
       'Failed to ensure item partition'
     );
-
-    return reply.code(500).send({
-      error: 'PARTITION_SETUP_FAILED',
-      message: 'Failed to prepare storage for item type',
-    });
+    return { ok: false, reason: 'partition_failed' };
   }
 
   // Caller-resolved coordinates skip the geocoder, so they are held to the
@@ -383,8 +458,7 @@ async function createItem(
   try {
     await assertSuppliedLocationsInCountry(body.item_locations);
   } catch (err) {
-    const mapped = mapCreateItemError(err, request.log, body);
-    return reply.code(mapped.status).send(mapped.body);
+    return { ok: false, reason: 'error', err };
   }
 
   // Backend geocoding: resolve coordinates from the schema's location field when
@@ -399,14 +473,17 @@ async function createItem(
     log: request.log,
   });
 
-  const selfConsentPromotes = await resolveSelfConsentPromotes(body, userId);
+  const selfConsentPromotes =
+    input.consent.kind === 'self' ? await resolveSelfConsentPromotes(body, ownerId) : false;
 
   try {
     // Item + consent in one transaction: a consent-write failure rolls the item
     // back (never a PII item without a consent row). Event and cache
     // invalidation happen only after commit.
     const actor = requestActor(request);
-    const created = await db.transaction(async (tx) => {
+    const { created, responseBody } = await db.transaction(async (tx) => {
+      if (input.beforeInsert) await input.beforeInsert(tx);
+
       // Tag the user with the default aggregator before the item is
       // classified: `classify_item` reads the tag through `owner_required`, so
       // otherwise a new signup's first profile lands in `draft`.
@@ -416,7 +493,7 @@ async function createItem(
       // makes it a no-op for an already-owned user. Uses the request's network
       // because deriving it from the bare domain is ambiguous when two served
       // networks declare the same domain.
-      await tagUserWithDefaultAggregator(tx, userId, body.item_network, body.item_domain, actor);
+      await tagUserWithDefaultAggregator(tx, ownerId, body.item_network, body.item_domain, actor);
 
       const c = await createItemInternal(tx, {
         item_network: body.item_network,
@@ -424,7 +501,7 @@ async function createItem(
         item_type: body.item_type,
         item_state: body.item_state ?? {},
         item_locations,
-        created_by: userId,
+        created_by: ownerId,
         // A consent block on create is the profile_creation acceptance (the
         // only create-time category), so classify with it now. Admin/bulk
         // callers omit it and stay draft until /consent/profile-accept; a
@@ -433,11 +510,30 @@ async function createItem(
         ...(body.subject_birth_year == null
           ? {}
           : { subject_birth_year: body.subject_birth_year, subject_contact: body.subject_contact }),
+        ...(input.custodianOrgId === undefined ? {} : { acting_aggregator_org_id: input.custodianOrgId }),
+        ...(input.sourceId === undefined ? {} : { source_id: input.sourceId }),
         actor,
         log: request.log,
       });
 
-      if (body.consent) {
+      let blockedByConsentPromotion = false;
+      if (body.consent && input.consent.kind === 'participant') {
+        try {
+          const recorded = await recordParticipantConsent(tx, {
+            compliance: [{ key: 'profile_creation', value: true }],
+            userId: ownerId,
+            itemId: c.itemId,
+            network: body.item_network,
+            brand: body.consent.brand ?? null,
+            channel: input.consent.channel,
+            acceptedAt: new Date(),
+            actor,
+          });
+          blockedByConsentPromotion = recorded.blockedByLiveLimit;
+        } catch (err) {
+          throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
+        }
+      } else if (body.consent) {
         // Version is derived server-side from the loaded consent config, never
         // trusted from the client (the ledger stores only category + version).
         const profileVersion = await resolveConsentVersion({
@@ -454,7 +550,7 @@ async function createItem(
           await tx.insert(consent_record).values({
             level: 'item',
             consentCategory: 'profile_creation',
-            userId: callerId,
+            userId: input.consentUserId,
             itemId: c.itemId,
             network: body.item_network,
             brand: body.consent.brand ?? null,
@@ -467,8 +563,10 @@ async function createItem(
         }
       }
 
-      await saveResponse(tx, idemScope, 201, createdBody(c));
-      return c;
+      const done = { ...c, blockedByLiveLimit: c.blockedByLiveLimit || blockedByConsentPromotion };
+      const built = await input.response(tx, done);
+      await saveResponse(tx, input.idemScope, 201, built);
+      return { created: done, responseBody: built };
     });
 
     await publishItemEvent(
@@ -486,13 +584,12 @@ async function createItem(
       request.log.warn({ err }, 'cache invalidation after create failed'),
     );
 
-    notifyCreated(request, userId, body, created);
+    notifyCreated(request, ownerId, body, created);
 
-    return reply.code(201).send(createdBody(created));
+    return { ok: true, created, body: responseBody };
   } catch (err) {
     // A concurrent request with the same key won; withIdempotencyKey answers it.
     if (isIdempotencyConflict(err)) throw err;
-    const mapped = mapCreateItemError(err, request.log, body);
-    return reply.code(mapped.status).send(mapped.body);
+    return { ok: false, reason: 'error', err };
   }
 }
