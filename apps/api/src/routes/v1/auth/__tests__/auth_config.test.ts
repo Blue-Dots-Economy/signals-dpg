@@ -24,7 +24,7 @@ const mockKeycloakConfig = {
   ui_client_id: 'signals-ui',
 };
 
-const mockApiConfig = { minor_bulk_actions_enabled: true };
+const mockApiConfig = { minor_bulk_actions_enabled: true, minor_sessions_enabled: false };
 
 vi.mock('@/config', () => ({
   apiConfig: mockApiConfig,
@@ -92,6 +92,14 @@ describe('GET /api/v1/auth/config', () => {
     expect((await get()).json().minorBulkActionsEnabled).toBe(false);
     mockApiConfig.minor_bulk_actions_enabled = true;
     expect((await get()).json().minorBulkActionsEnabled).toBe(true);
+  });
+
+  it('tells the UI whether minors may sign in on their own (MINOR_SESSIONS_ENABLED)', async () => {
+    mockApiConfig.minor_sessions_enabled = false;
+    expect((await get()).json().minor_sessions_enabled).toBe(false);
+    mockApiConfig.minor_sessions_enabled = true;
+    expect((await get()).json().minor_sessions_enabled).toBe(true);
+    mockApiConfig.minor_sessions_enabled = false;
   });
 
   it('withholds Keycloak details when the mode is on but no URL is configured', async () => {

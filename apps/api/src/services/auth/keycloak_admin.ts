@@ -378,7 +378,7 @@ export class KeycloakAdminClient {
     id: string,
     name: string,
     values: string[],
-    options: { clearName?: boolean } = {}
+    options: { clearName?: boolean; addRequiredAction?: string } = {}
   ): Promise<void> {
     const path = `/users/${encodeURIComponent(id)}`;
     const read = await this.request(path, { method: 'GET' });
@@ -389,9 +389,14 @@ export class KeycloakAdminClient {
     const { [name]: _previous, ...others } = user.attributes ?? {};
     const attributes = values.length > 0 ? { ...others, [name]: values } : others;
     const names = options.clearName ? { firstName: '', lastName: '' } : {};
+    const existing = user.requiredActions ?? [];
+    const actions =
+      options.addRequiredAction === undefined || existing.includes(options.addRequiredAction)
+        ? {}
+        : { requiredActions: [...existing, options.addRequiredAction] };
     const write = await this.request(path, {
       method: 'PUT',
-      body: JSON.stringify({ ...user, ...names, attributes }),
+      body: JSON.stringify({ ...user, ...names, ...actions, attributes }),
     });
     if (!write.ok) {
       throw new KeycloakAdminError(`Failed to update Keycloak user ${id}`, write.status, await safeText(write));
@@ -413,7 +418,10 @@ export class KeycloakAdminClient {
 }
 
 const UserRepresentationSchema = z
-  .object({ attributes: z.record(z.string(), z.array(z.string())).optional() })
+  .object({
+    attributes: z.record(z.string(), z.array(z.string())).optional(),
+    requiredActions: z.array(z.string()).optional(),
+  })
   .loose();
 
 async function safeText(res: Response): Promise<string> {

@@ -21787,6 +21787,9 @@
                     },
                     "minorBulkActionsEnabled": {
                       "type": "boolean"
+                    },
+                    "minor_sessions_enabled": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -21794,7 +21797,8 @@
                     "loginChannels",
                     "authProvider",
                     "keycloak",
-                    "minorBulkActionsEnabled"
+                    "minorBulkActionsEnabled",
+                    "minor_sessions_enabled"
                   ],
                   "additionalProperties": false
                 }

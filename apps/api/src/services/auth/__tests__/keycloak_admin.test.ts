@@ -530,6 +530,33 @@ describe('setUserAttribute', () => {
     expect(puts).toEqual([{ id: USER_ID, firstName: '', lastName: '', attributes: {} }]);
   });
 
+  it('adds a required action in the same write, keeping existing ones and not repeating it', async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return json({ id: USER_ID, requiredActions: ['VERIFY_EMAIL'], attributes: { signals_minor_signup: ['true'] } });
+    };
+
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', [], {
+      clearName: true,
+      addRequiredAction: 'UPDATE_PROFILE',
+    });
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', [], { addRequiredAction: 'VERIFY_EMAIL' });
+
+    expect(puts[0]).toEqual({
+      id: USER_ID,
+      firstName: '',
+      lastName: '',
+      requiredActions: ['VERIFY_EMAIL', 'UPDATE_PROFILE'],
+      attributes: {},
+    });
+    expect(puts[1]?.requiredActions).toEqual(['VERIFY_EMAIL']);
+  });
+
   it('throws when the user is missing or the write fails', async () => {
     handler = (url) => (url === TOKEN_URL ? json({ access_token: 'admin-token', expires_in: 300 }) : json({}, 404));
     await expect(makeClient().setUserAttribute(USER_ID, 'x', ['1'])).rejects.toThrow(KeycloakAdminError);
