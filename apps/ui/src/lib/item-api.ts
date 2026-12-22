@@ -13,6 +13,10 @@ export interface CreateItemPayload {
   item_state: Record<string, unknown>;
   item_locations?: ItemLocation[];
   consent?: { category: 'profile_creation'; version: number; brand?: string | null };
+  /** A child's profile held by the signed-in parent or guardian: the child's birth year. */
+  subject_birth_year?: number;
+  /** The child's own phone or email, optional; needs `subject_birth_year`. */
+  subject_contact?: { phone?: string; email?: string };
 }
 
 export interface CreateItemResponse {
@@ -52,6 +56,8 @@ export interface Item {
   verification_status?: 'pending' | 'verified';
   /** Owner reads only (`/item/fetch`): the participant's own verification view. */
   verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
+  /** Owner reads only (`/item/fetch`): the profile is a child's, held by this account. */
+  subject_is_minor?: boolean;
   // Set only on discover BFF items: the cosine relevance score, rescaled by
   // `fetchDiscover` from the wire's ~0-1 to 0-100 (see `toPercentScale`).
   // `distanceMeters` mirrors the discover response shape and is unused.

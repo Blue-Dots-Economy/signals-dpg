@@ -49,7 +49,7 @@ export function readApiError(err: unknown): ApiErrorInfo {
   }
   return {
     status: response.status,
-    code: typeof data.error === 'string' ? data.error : undefined,
+    code: readCode(data),
     message: typeof data.message === 'string' ? data.message : undefined,
     fields,
     network: false,
@@ -80,9 +80,69 @@ export function isReadableServerMessage(message: string | undefined): message is
  * field. Status-level failures get shared copy; a 4xx keeps the server's own
  * sentence when it is readable, else `fallback`.
  */
+const CODE_SHAPE = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
+
+/**
+ * The machine code. Most routes put it in `error`; sign-in refusals send
+ * `{ code, error: 'Forbidden' }`, so `code` is used when `error` is not one.
+ */
+function readCode(data: Record<string, unknown>): string | undefined {
+  if (typeof data.error === 'string' && CODE_SHAPE.test(data.error)) return data.error;
+  if (typeof data.code === 'string' && CODE_SHAPE.test(data.code)) return data.code;
+  return typeof data.error === 'string' ? data.error : undefined;
+}
+
+/**
+ * Codes whose meaning is about the person, not the request, so they get their
+ * own plain message in every language. Checked before the status, because some
+ * are 403s that would otherwise read as "no permission".
+ */
+const CODE_MESSAGES: Readonly<Record<string, readonly [key: string, english: string]>> = {
+  MINOR_ACCOUNT: [
+    'errors.minor_account',
+    'If you are 18 or under, a parent or guardian must sign in with their own phone number or email and create your profile.',
+  ],
+  GUARDIAN_MUST_BE_ADULT: [
+    'errors.guardian_must_be_adult',
+    "Only an adult can confirm for a child. Add your year of birth to your account, then try again.",
+  ],
+  OWNER_CONTACT_UNVERIFIED: [
+    'errors.owner_contact_unverified',
+    'We need a verified phone number or email on your account to send you a code. Sign in with your phone or email, then try again.',
+  ],
+  SUBJECT_BIRTH_YEAR_MISMATCH: [
+    'errors.subject_birth_year_mismatch',
+    "The child's year of birth changed after you confirmed. Confirm again with the new year.",
+  ],
+  U18_NOT_ALLOWED: [
+    'errors.u18_not_allowed',
+    "A profile for someone aged 18 or under is created by their parent or guardian, signed in to the app.",
+  ],
+  SUBJECT_NOT_ALLOWED_ON_DOMAIN: [
+    'errors.subject_not_allowed_on_domain',
+    "You cannot create a child's profile for this role.",
+  ],
+  INVALID_SUBJECT_BIRTH_YEAR: [
+    'errors.invalid_subject_birth_year',
+    "A child's profile is only for someone aged 18 or under. Check the year of birth.",
+  ],
+  GUARDIAN_WARD_LIMIT: [
+    'errors.guardian_ward_limit',
+    "You have reached the most children's profiles one account can hold.",
+  ],
+};
+
+/** The plain message for a code in `CODE_MESSAGES`, else undefined. */
+export function codeMessage(code: string | undefined, t: TFunction): string | undefined {
+  const entry = code ? CODE_MESSAGES[code] : undefined;
+  return entry ? t(entry[0], entry[1]) : undefined;
+}
+
 export function apiErrorMessage(err: unknown, t: TFunction, fallback?: string): string {
   const info = readApiError(err);
   const generic = fallback ?? t('errors.generic', 'Something went wrong. Please try again.');
+  const known = codeMessage(info.code, t);
+  if (known) return known;
   if (info.network) {
     return t('errors.network', "Couldn't reach the server. Check your connection and try again.");
   }

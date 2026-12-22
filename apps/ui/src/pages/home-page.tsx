@@ -98,10 +98,8 @@ import type { LatLng } from '@/lib/geo/types';
 import { nearestDistanceMeters } from '@/lib/geo/distance';
 import {
   getU18Status,
-  type U18StatusResponse,
 } from '@/lib/consent-api';
 import { useConsentConfig } from '@/hooks/use-consent-config';
-import { useConsentGate } from '@/hooks/use-consent-gate';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { ProfileConsentModal } from '@/components/consent/profile-consent-modal';
@@ -122,7 +120,7 @@ import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
 import { MinorBulkNoteDialog } from '@/components/actions/minor-bulk-note-dialog';
 import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
 import { GuardianOtpPurpose } from '@/components/consent/u18/guardian-otp-purpose';
-import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
+import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 
 type TriggerAction = Parameters<React.ComponentProps<typeof ActionHandler>['children']>[0];
@@ -370,7 +368,7 @@ function computeProfileConsentRequired(
   return Boolean(profileStatement) && domainNeedsProfileConsent(domains, itemDomain);
 }
 
-/** Whether the ward's domain requires the U18 guardian gate (needs an authenticated user on a gated domain). */
+/** Whether the active profile's domain is guardian-gated (needs an authenticated user). */
 function computeRequiresGuardianGate(
   user: unknown,
   network: DotNetworkSchema | null | undefined,
@@ -379,33 +377,18 @@ function computeRequiresGuardianGate(
   return Boolean(user && network && wardDomain && isGuardianConsentRequiredDomain(network, wardDomain));
 }
 
-/** Derives the U18 guardian-flow display state from the stored status and gate signals. */
-function deriveU18GuardianState(p: {
-  status: U18StatusResponse | null;
-  statusLoading: boolean;
-  gateLoading: boolean;
-  dismissed: boolean;
+/**
+ * Whether to ask the account holder's year of birth: on a guardian-gated
+ * domain, once the stored status has loaded and has none. A failed status read
+ * asks too; the server stays the control either way.
+ */
+function computeAskAccountAge(p: {
   requiresGate: boolean;
-  neededConsentCount: number;
-}): {
-  resolvedAdult: boolean;
-  initialStep: 'dob' | 'guardian';
-  birthUnresolved: boolean;
-  minorNeedsGuardian: boolean;
-  showFlow: boolean;
-} {
-  const resolvedAdult = p.status?.hasBirthData === true && p.status.isMinor === false;
-  const initialStep: 'dob' | 'guardian' = p.status?.hasBirthData ? 'guardian' : 'dob';
-  const birthUnresolved = !p.statusLoading && p.status?.hasBirthData !== true;
-  const minorNeedsGuardian = p.status?.isMinor === true && p.status?.guardianVerified !== true;
-  const showFlow =
-    p.requiresGate &&
-    !p.gateLoading &&
-    !p.dismissed &&
-    !p.statusLoading &&
-    !resolvedAdult &&
-    (p.neededConsentCount > 0 || birthUnresolved || minorNeedsGuardian);
-  return { resolvedAdult, initialStep, birthUnresolved, minorNeedsGuardian, showFlow };
+  statusLoading: boolean;
+  hasBirthData: boolean | undefined;
+  dismissed: boolean;
+}): boolean {
+  return p.requiresGate && !p.statusLoading && !p.dismissed && p.hasBirthData !== true;
 }
 
 /** Pick the single-domain value on a specific domain tab, else the "All"-tab aggregate. */
@@ -873,68 +856,43 @@ export function HomePage() {
     pendingConsentProfileId,
   ]);
 
-  // U18 guardian consent gate. The domain comes from the ward's own profile
-  // item. Only wards in a `guardian_consent_required` domain who still need
-  // terms/privacy consent go through the guardian flow (the guardian OTP
-  // verify records those categories).
+  // Year-of-birth gate on a guardian-gated domain. The account holder must be
+  // a known adult to confirm for a child (`GUARDIAN_MUST_BE_ADULT`), and an
+  // account with no age stays draft. A minor cannot hold an account at all.
   const wardDomain = myItem?.item_domain ?? null;
   const requiresGuardianGate = computeRequiresGuardianGate(user, network, wardDomain);
-  const {
-    needed: u18NeededConsent,
-    isLoading: u18GateLoading,
-    refetch: refetchU18Gate,
-  } = useConsentGate();
-  const [guardianFlowDismissed, setGuardianFlowDismissed] = React.useState(false);
+  const [ageGateDismissed, setAgeGateDismissed] = React.useState(false);
 
-  // Re-evaluate when the network or ward domain changes.
+  // Re-evaluate when the network or profile domain changes.
   React.useEffect(() => {
-    setGuardianFlowDismissed(false);
+    setAgeGateDismissed(false);
   }, [network?.id, wardDomain]);
 
-  // Stored U18 status (birth year captured once). Stored birth data skips the
-  // DOB step, and a stored adult never enters the guardian flow.
-  const [u18Status, setU18Status] = React.useState<U18StatusResponse | null>(null);
+  const [hasBirthData, setHasBirthData] = React.useState<boolean | undefined>(undefined);
   const [u18StatusLoading, setU18StatusLoading] = React.useState(false);
-  // Bumped after the guardian flow completes so the stored status is re-read;
-  // a stale one would re-trigger the DOB step at the next profile creation.
-  const [u18StatusReload, setU18StatusReload] = React.useState(0);
   React.useEffect(() => {
-    // Fetch even with no profile yet, or the first profile creation cannot
-    // tell the ward is a minor.
     if (!user || !network) {
-      setU18Status(null);
+      setHasBirthData(undefined);
       return;
     }
     let cancelled = false;
     setU18StatusLoading(true);
     getU18Status(network.id)
-      .then((s) => { if (!cancelled) setU18Status(s); })
-      // On failure u18Status stays null → initialStep 'dob'; a transient error
-      // never leaves a minor ungated.
-      .catch(() => { if (!cancelled) setU18Status(null); })
+      .then((s) => { if (!cancelled) setHasBirthData(s.hasBirthData); })
+      .catch(() => { if (!cancelled) setHasBirthData(undefined); })
       .finally(() => { if (!cancelled) setU18StatusLoading(false); });
     return () => { cancelled = true; };
-  }, [user, network, network?.id, u18StatusReload]);
+  }, [user, network, network?.id]);
 
-  // U18 guardian-flow display state (see `deriveU18GuardianState`):
-  //  - resolvedAdult: stored data says adult, so no guardian gate.
-  //  - initialStep: skip the DOB step when birth data is already stored.
-  //  - birthUnresolved: run the DOB step even when terms/privacy are satisfied,
-  //    or a bulk/form ward who accepted at login is never asked and the server
-  //    cannot detect a minor.
-  //  - minorNeedsGuardian: gate an unverified minor even when terms/privacy
-  //    are satisfied, or they land with no way to attach a guardian.
-  const {
-    initialStep: u18InitialStep,
-    showFlow: showU18GuardianFlow,
-  } = deriveU18GuardianState({
-    status: u18Status,
-    statusLoading: u18StatusLoading,
-    gateLoading: u18GateLoading,
-    dismissed: guardianFlowDismissed,
+  const askAccountAge = computeAskAccountAge({
     requiresGate: requiresGuardianGate,
-    neededConsentCount: u18NeededConsent.length,
+    statusLoading: u18StatusLoading,
+    hasBirthData,
+    dismissed: ageGateDismissed,
   });
+
+  // The active profile is a child's, held by this account.
+  const activeIsChild = myItem?.subject_is_minor === true;
 
   // Acting domain: ?as= test override → served binding → active profile →
   // network default. Drives the connect-action source domain.
@@ -1250,8 +1208,8 @@ export function HomePage() {
     [network, currentDomain, myItem]
   );
 
-  // Bulk off for minors (#917): say "one at a time" before anything is sent.
-  const minorBulkBlocked = useMinorBulkBlocked(network, wardDomain);
+  // Bulk off for children's profiles (#917): say "one at a time" before anything is sent.
+  const minorBulkBlocked = useMinorBulkBlocked(network, myItem ? [myItem] : []);
 
   const handleBulkConnect = React.useCallback(
     async (actionType: string, formData: Record<string, unknown>, confirmed = false) => {
@@ -1261,10 +1219,10 @@ export function HomePage() {
         return;
       }
       setBulkConnectDraft(formData);
-      // Minor ward: confirm before the bulk perform below sends the guardian OTP.
+      // A child's profile: confirm before the bulk perform below sends the guardian OTP.
       if (
         !confirmed &&
-        u18Status?.isMinor === true &&
+        activeIsChild &&
         !!wardDomain &&
         isGuardianConsentRequiredDomain(network, wardDomain)
       ) {
@@ -1374,7 +1332,7 @@ export function HomePage() {
       browseSelection.exitSelect,
       browseSelection.setSelected,
       promptCompleteDraftProfile,
-      u18Status,
+      activeIsChild,
       wardDomain,
       t,
     ],
@@ -1636,37 +1594,26 @@ export function HomePage() {
 
   // Render function rather than an element to keep HomePage's cognitive
   // complexity within bounds (Sonar S3776).
-  const renderU18GuardianFlowModal = () =>
-    showU18GuardianFlow && network ? (
-      <U18GuardianFlow
+  const renderAccountAgeGate = () =>
+    askAccountAge && network ? (
+      <AccountAgeGate
         network={network.id}
-        brand={brand === 'standard' ? null : brand}
-        purpose={{ kind: 'profile' }}
-        // Skip the DOB step when birth data is already stored.
-        initialStep={u18InitialStep}
-        onComplete={() => {
-          setGuardianFlowDismissed(true);
-          // Re-read stored U18 status so a later profile creation does not
-          // re-ask the DOB.
-          setU18StatusReload((n) => n + 1);
-          void refetchU18Gate();
+        onAdult={() => {
+          setAgeGateDismissed(true);
+          setHasBirthData(true);
         }}
-        onNotMinor={() => {
-          setGuardianFlowDismissed(true);
-          setU18StatusReload((n) => n + 1);
-        }}
-        onLogout={() => { void signOut(); }}
+        onSignOut={() => { void signOut(); }}
       />
     ) : null;
 
   const profileConsentModal = (
     <ProfileConsentModal
-      // The U18 gate takes priority, and `guardianActive` hides this while a
-      // guardian dialog is open.
-      open={Boolean(pendingConsentProfileId) && !showU18GuardianFlow && !guardianActive}
+      // The year-of-birth gate takes priority, and `guardianActive` hides this
+      // while a guardian dialog is open.
+      open={Boolean(pendingConsentProfileId) && !askAccountAge && !guardianActive}
       statement={profileStatement}
       profileLabel={pendingProfileLabel}
-      minor={u18Status?.isMinor === true}
+      minor={myItems.find((p) => p.item_id === pendingConsentProfileId)?.subject_is_minor === true}
       onAccept={async () => {
         const pending = pendingConsentProfileId;
         if (!pending || !network?.id || !profileDoc) return;
@@ -1688,10 +1635,7 @@ export function HomePage() {
             item_type: profile.item_type,
           },
           version: profileDoc.current_version,
-          isMinor: u18Status?.isMinor === true,
-          // Guardian capture may reclassify the ward; re-sync U18 status so a
-          // retry uses it.
-          onGuardianStatusChanged: () => setU18StatusReload((n) => n + 1),
+          isMinor: profile.subject_is_minor === true,
           onDone: () => {
             setActiveProfileId(pending);
             setStoredActiveProfileId(network.id, pending);
@@ -1822,7 +1766,7 @@ export function HomePage() {
           </div>
         </div>
         </div>
-        {renderU18GuardianFlowModal()}
+        {renderAccountAgeGate()}
         {profileConsentModal}
         {consentAcceptDialogs}
         {bulkGuardianConfirmModal}
@@ -2099,10 +2043,10 @@ export function HomePage() {
         />
       )}
       <ActionHandler
-          // Minor on a guardian-gated domain: confirm before the guardian OTP
-          // is dispatched (the server issues it on the first submit).
+          // A child's profile on a guardian-gated domain: confirm before the
+          // guardian OTP is dispatched (the server issues it on the first submit).
           guardianConfirmRequired={
-            u18Status?.isMinor === true &&
+            activeIsChild &&
             !!network &&
             !!wardDomain &&
             isGuardianConsentRequiredDomain(network, wardDomain)
@@ -2411,7 +2355,7 @@ export function HomePage() {
         </ActionHandler>
       </div>
     </PageShell>
-    {renderU18GuardianFlowModal()}
+    {renderAccountAgeGate()}
     {profileConsentModal}
     {consentAcceptDialogs}
         {bulkGuardianConfirmModal}

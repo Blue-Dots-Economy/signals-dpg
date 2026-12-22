@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 import { apiConfig } from './api-config';
-import { emitSessionExpired } from './auth-events';
+import { emitMinorAccount, emitSessionExpired } from './auth-events';
 import { currentBffSession, getCsrfToken } from './bff-session';
 
 /**
@@ -89,6 +89,11 @@ export function createApiClient() {
         (code === 'UNAUTHORIZED' && getCsrfToken() !== null);
       if (res?.status === 401 && sessionIsGone) {
         emitSessionExpired();
+      }
+      // The account belongs to someone aged 18 or under (#1095): the API
+      // refuses it on every request, so the app shows why instead of an error.
+      if (res?.status === 403 && code === 'MINOR_ACCOUNT') {
+        emitMinorAccount();
       }
       logFailure(error);
       return Promise.reject(error);

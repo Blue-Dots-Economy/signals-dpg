@@ -13,7 +13,7 @@ export interface SignupDobStepProps {
 /**
  * Birth-year step used only by the legacy OTP login page (`OtpLoginPage`),
  * whose OTP endpoints the API does not serve; the Keycloak panel does not use
- * it. Collects the age only; the caller routes minors to the guardian flow.
+ * it. Collects the age only; the caller shows a minor the hand-over notice.
  */
 export function SignupDobStep({ onSubmit, existing = false }: SignupDobStepProps) {
   const { t } = useTranslation();
@@ -70,7 +70,7 @@ export function SignupDobStep({ onSubmit, existing = false }: SignupDobStepProps
           <p className="text-sm text-muted-foreground">
             {t(
               'auth.signup_dob_how_desc',
-              "Select your birth year. If you are over 18, we'll take you to the account creation page. If you are a minor, under 18, we'll first collect consent from your guardian.",
+              'Pick your year of birth. If you are 19 or older, you go on to create your account. If you are 18 or under, a parent or guardian signs in with their own phone or email and creates your profile.',
             )}
           </p>
         </div>

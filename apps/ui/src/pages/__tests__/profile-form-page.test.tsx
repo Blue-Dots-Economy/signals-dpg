@@ -232,7 +232,7 @@ describe('ProfileFormPage inside PageShell (Task 3)', () => {
     createItemMock.mockResolvedValue({ item_id: 'new-1' });
     updateItemMock.mockResolvedValue({ item_id: 'item-1' });
     acceptMock.mockResolvedValue(undefined);
-    getU18StatusMock.mockResolvedValue({ isMinor: false });
+    getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
     consentConfigResult = { config: null, isLoading: false };
   });
 
@@ -306,7 +306,7 @@ describe('ProfileFormPage inline consent on edit-of-draft (Task 5)', () => {
     createItemMock.mockResolvedValue({ item_id: 'new-1' });
     updateItemMock.mockResolvedValue({ item_id: 'item-1' });
     acceptMock.mockResolvedValue(undefined);
-    getU18StatusMock.mockResolvedValue({ isMinor: false });
+    getU18StatusMock.mockResolvedValue({ hasBirthData: true, isMinor: false });
     // A profile_creation statement is configured, so consent is relevant.
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
     paramsMock = { id: 'item-1' };
@@ -378,8 +378,11 @@ describe('ProfileFormPage inline consent on edit-of-draft (Task 5)', () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/?network=blue_dot'));
   });
 
-  it('edit-of-draft submit (minor, gated) routes through the guardian flow', async () => {
-    getU18StatusMock.mockResolvedValue({ isMinor: true });
+  it("edit-of-draft submit of a child's profile routes through the guardian code", async () => {
+    editItemResult = {
+      ...draftEditResult('draft'),
+      data: { ...draftEditResult('draft').data, subject_is_minor: true } as unknown as Item,
+    };
 
     await renderPage('/profile/item-1');
 

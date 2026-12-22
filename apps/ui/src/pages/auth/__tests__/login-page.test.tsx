@@ -46,23 +46,6 @@ vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
   useNavigate: () => navigateMock,
 }));
-// Stub the pre-auth guardian flow so we can assert LoginPage's gating wiring
-// (does it render the flow, with which props, and does it hold back the OTP?)
-// without pulling in the child's internals — those have their own tests.
-const signupGuardianOnComplete = vi.fn();
-vi.mock('@/components/consent/u18/signup-guardian-flow', () => ({
-  SignupGuardianFlow: (props: { domain: string; age: number; onComplete: () => void }) => {
-    signupGuardianOnComplete.mockImplementation(props.onComplete);
-    return (
-      <div
-        data-testid="signup-guardian-flow"
-        data-domain={props.domain}
-        data-age={String(props.age)}
-      />
-    );
-  },
-}));
-
 // A gated domain ("seeker") + an ungated one ("provider") for the U18 tests.
 const GATED_NETWORK_DOMAINS = [
   { id: 'seeker', description: 'Job seeker', guardian_consent_required: true },
@@ -322,8 +305,8 @@ describe('LoginPage', () => {
     });
   });
 
-  describe('U18 gated DOB step + guardian gate (option A)', () => {
-    it('a gated domain shows the DOB step; a minor then sees the guardian flow BEFORE their own OTP', async () => {
+  describe('U18 gated DOB step', () => {
+    it('a gated domain shows the DOB step; a minor is asked to hand over to a parent or guardian, and no code is sent', async () => {
       fetchAuthConfig.mockResolvedValue({ selfSignupAllowed: true, loginChannels: ['phone', 'email'] });
       checkUser.mockResolvedValue({ userExists: false });
       fetchNetworkConfig.mockResolvedValue({ id: 'blue_dot', domains: GATED_NETWORK_DOMAINS });
@@ -342,32 +325,24 @@ describe('LoginPage', () => {
       expect(await screen.findByText(/to create an account/i)).toBeInTheDocument();
       expect(requestOtp).not.toHaveBeenCalled();
 
-      // Pick a minor birth year + Continue → guardian flow renders, OTP still held.
       await pickBirthYear(2015);
       await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
 
-      const flow = await screen.findByTestId('signup-guardian-flow');
-      expect(flow).toHaveAttribute('data-domain', 'seeker');
-      expect(flow).toHaveAttribute('data-age', String(CURRENT_YEAR - 2015));
+      expect(
+        await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
+      ).toBeInTheDocument();
       expect(requestOtp).not.toHaveBeenCalled();
       expect(navigateMock).not.toHaveBeenCalled();
+      // Kept on this device so the guardian's profile form opens on "My child".
+      expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2015');
+      sessionStorage.removeItem('pendingChildBirthYear');
 
-      // Guardian verified → the ward's OTP is sent + navigation runs, carrying
-      // the age and no adult consent (recorded guardian-sourced).
-      signupGuardianOnComplete();
-      await waitFor(() => expect(requestOtp).toHaveBeenCalled());
-      await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(
-        '/auth/otp',
-        expect.objectContaining({
-          state: expect.objectContaining({
-            signupExtras: expect.objectContaining({ domain: 'seeker', age: CURRENT_YEAR - 2015 }),
-            pendingConsent: null,
-          }),
-        }),
-      ));
+      // Back to an empty form for the parent's or guardian's own number.
+      await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
+      expect(await screen.findByLabelText(/mobile/i)).toHaveValue('');
     });
 
-    it('an ADULT in a gated domain clears the DOB step and proceeds to OTP without the guardian flow', async () => {
+    it('an ADULT in a gated domain clears the DOB step and proceeds to OTP', async () => {
       fetchAuthConfig.mockResolvedValue({ selfSignupAllowed: true, loginChannels: ['phone', 'email'] });
       checkUser.mockResolvedValue({ userExists: false });
       fetchNetworkConfig.mockResolvedValue({ id: 'blue_dot', domains: GATED_NETWORK_DOMAINS });
@@ -387,7 +362,6 @@ describe('LoginPage', () => {
       await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
 
       await waitFor(() => expect(requestOtp).toHaveBeenCalled());
-      expect(screen.queryByTestId('signup-guardian-flow')).toBeNull();
       await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(
         '/auth/otp',
         expect.objectContaining({
