@@ -11,6 +11,7 @@ import {
 } from '@/services/guardian_otp';
 import { getOwnerOtpContact } from '@/services/owner_contact';
 import { sendProblem } from '@/utils/problem';
+import { scopedWriteMessage } from './scoped_write_action';
 
 export const GUARDIAN_OTP_HEADER = 'x-guardian-otp';
 
@@ -43,11 +44,24 @@ function gatedTarget(request: FastifyRequest): string | null {
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
+/** JSON with object keys sorted at every level, so one logical body has one digest. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : Number(a > b)));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
 /**
  * A child session's writes need the guardian (R-O12). The first request gets
  * 428 `GUARDIAN_OTP_REQUIRED` and a code sent to the guardian account's own
  * verified contact; the repeat carries it in `x-guardian-otp`. A code is bound
- * to the session, method, route and target, and is used once. On success
+ * to the session, method, route, target and (for a write) the body, so it
+ * approves exactly the request the guardian was asked about, and is used once. On success
  * `request.guardian_approved` is set, which the action gate takes as the
  * guardian's answer, so no second code is asked for.
  *
@@ -63,7 +77,8 @@ export async function scoped_write_gate(request: FastifyRequest, reply: FastifyR
 
   const route = request.routeOptions?.url ?? request.url;
   const session = sha256(request.cookies?.[SESSION_COOKIE] ?? '');
-  const scope = `sw:${session}:${request.method}:${route}:${target === '' ? '-' : sha256(target)}`;
+  const body = SAFE_METHODS.has(request.method) ? '-' : sha256(canonicalJson(request.body));
+  const scope = `sw:${session}:${request.method}:${route}:${target === '' ? '-' : sha256(target)}:${body}`;
 
   const header = request.headers[GUARDIAN_OTP_HEADER];
   const otp = typeof header === 'string' && header.trim() !== '' ? header.trim() : null;
@@ -98,12 +113,13 @@ async function challenge(request: FastifyRequest, reply: FastifyReply, scope: st
     );
     return;
   }
+  const { scenario, variables } = await scopedWriteMessage(request, request.user.id, contact.name);
   const { sentTo } = await issueGuardianOtp({
     scope,
     contact: contact.contact,
     contactType: contact.contactType,
-    scenario: { kind: 'scoped_write' },
-    variables: {},
+    scenario,
+    variables,
     log: request.log,
   });
   const code = 'guardian_otp_required';
