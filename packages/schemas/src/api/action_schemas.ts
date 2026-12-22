@@ -2,6 +2,8 @@ import { action_events, item_actions } from '@dpg/database';
 import { createSelectSchema } from 'drizzle-zod';
 import z from 'zod';
 import { ItemLocationsArray, ItemResponseSchema } from './item_schemas';
+import { ProblemWithErrors } from './problem';
+import { BulkItemErrorSchema, BulkSummarySchema } from './bulk_schemas';
 
 const ActionItemRefSchema = z.object({
   item_network: z.string().min(1),
@@ -62,6 +64,66 @@ export const UpdateActionStatusBodySchema = z.object({
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
 });
+
+/** `POST /api/v1/actions` (X1) entry: the action; the owner comes from the source item. */
+export const CreateActionBodySchema = PerformActionBodySchema.omit({ acting_as_user_id: true });
+export type CreateActionBody = z.infer<typeof CreateActionBodySchema>;
+
+/**
+ * X1 body: one action, or an array of them answered per item. Array entries
+ * are checked one by one, so a bad entry fails only itself.
+ */
+export const CreateActionsBodySchema = z.union([CreateActionBodySchema, z.array(z.unknown())]);
+
+export const CreatedActionSchema = z.object({
+  action_id: z.string(),
+  action_type: z.string(),
+  action_status: z.string(),
+  update_count: z.number().int().nonnegative(),
+  source_item_id: z.string(),
+  target_item_id: z.string(),
+});
+
+export const ActionIdParams = z.object({ action_id: z.uuid() });
+
+/** A failed entry of an `/actions` batch: `code` is the snake_case form of `error`. */
+const ActionBatchErrorSchema = BulkItemErrorSchema.extend({ code: z.string() });
+
+const actionBatch = <T extends z.ZodRawShape>(success: T) =>
+  z.object({
+    results: z.array(
+      z.union([
+        z.object({ index: z.number().int().nonnegative(), status: z.literal('success') }).extend(success),
+        ActionBatchErrorSchema,
+      ]),
+    ),
+    summary: BulkSummarySchema,
+  });
+
+/**
+ * Problem details for an action create or status change: `errors[]` names the
+ * failing requirement fields, and `sent_to` is the masked contact a guardian
+ * OTP went to (on `guardian_otp_required`).
+ */
+export const ActionProblemResponse = ProblemWithErrors.extend({ sent_to: z.string().optional() });
+
+/** `POST /api/v1/actions/{action_id}/status` (X2) body. */
+export const ChangeActionStatusBodySchema = UpdateActionStatusBodySchema.omit({ action_id: true });
+
+/** `POST /api/v1/actions/status-changes` (X3) body: entries carry `action_id`, checked one by one. */
+export const ChangeActionStatusesBodySchema = z.array(z.unknown());
+
+export const ChangedActionStatusSchema = z.object({
+  action_id: z.string(),
+  action_type: z.string(),
+  action_status: z.string(),
+  update_count: z.number().int().nonnegative(),
+});
+
+/** `POST /actions` with an array body: one result per entry. */
+export const CreatedActionsBatchSchema = actionBatch(CreatedActionSchema.shape);
+/** `POST /actions/status-changes`: one result per entry. */
+export const ChangedActionStatusesBatchSchema = actionBatch(ChangedActionStatusSchema.shape);
 
 export const StoreEventBodySchema = z.object({
   origin_instance_domain: z.url(),
