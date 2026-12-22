@@ -229,7 +229,11 @@ jobs:
         # The network config must declare every network in SERVED_DOMAINS:
         # the loader default is yellow_dot, so blue_dot is loaded explicitly
         # (path relative to apps/api), with both domains as in local setup.
+        # API_DOMAIN must be a full URL here: the API builds item and
+        # instance URLs from it (getCurrentApiBaseUrl), and the suites call
+        # back into the API on API_PORT.
         env:
+          API_DOMAIN: http://localhost:2742
           NETWORK_CONFIG_LOCAL_FILE: ../../examples/schemas/blue_dot/network.json
           SERVED_DOMAINS: blue_dot/seeker,blue_dot/provider
         run: |
