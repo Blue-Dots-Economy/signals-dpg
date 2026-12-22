@@ -132,6 +132,13 @@ describe('guardianBulkActionGate with MINOR_BULK_ACTIONS_ENABLED=false (#917)', 
     expect(verifyGuardianOtp).not.toHaveBeenCalled();
   });
 
+  it("blocks a batch even when a child session's write was approved", async () => {
+    setting.enabled = false;
+    const map = await guardianBulkActionGate({ items: [row(0), row(1)], guardianApproved: true });
+    expect(map.get(0)).toEqual({ status: 'minor_bulk_blocked' });
+    expect(map.get(1)).toEqual({ status: 'minor_bulk_blocked' });
+  });
+
   it('leaves a lone gated row to the per-action gate', async () => {
     for (const enabled of [false, true]) {
       setting.enabled = enabled;

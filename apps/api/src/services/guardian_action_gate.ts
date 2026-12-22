@@ -277,13 +277,14 @@ export async function guardianBulkActionGate(args: {
       for (const item of bucket) results.set(item.index, r);
     };
 
-    if (args.guardianApproved) {
-      assign({ status: 'verified' });
+    if (bucket.length > 1 && smsOwners.has(ownerUserId)) {
+      assign({ status: 'minor_bulk_blocked' });
       continue;
     }
 
-    if (bucket.length > 1 && smsOwners.has(ownerUserId)) {
-      assign({ status: 'minor_bulk_blocked' });
+    // After the bulk block: an approval never lifts MINOR_BULK_ACTIONS_ENABLED=false.
+    if (args.guardianApproved) {
+      assign({ status: 'verified' });
       continue;
     }
 
