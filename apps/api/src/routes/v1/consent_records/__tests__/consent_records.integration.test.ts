@@ -441,6 +441,22 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(rows[0]?.idempotencyKey).toBe(headers['idempotency-key']);
     });
 
+    it('answers 405 with Allow to PATCH, PUT and DELETE: records never change (§2h)', async () => {
+      const owner = await seedParticipant();
+      const headers = await ownerSession(owner);
+      const id = (await send('POST', '', headers, terms())).json().consent_record_id;
+      for (const method of ['PATCH', 'PUT', 'DELETE'] as const) {
+        const one = await app.inject({ method, url: `/api/v1/consent-records/${id}`, headers });
+        expect(one.statusCode, one.body).toBe(405);
+        expect(one.headers.allow).toBe('GET');
+        expect(one.json().code).toBe('method_not_allowed');
+        const all = await app.inject({ method, url: '/api/v1/consent-records', headers });
+        expect(all.statusCode).toBe(405);
+        expect(all.headers.allow).toBe('GET, POST');
+      }
+      expect(await rowsOf(owner)).toHaveLength(1);
+    });
+
     it('concurrent requests with one Idempotency-Key write one row and give one answer', async () => {
       const owner = await seedParticipant();
       const headers = { ...(await ownerSession(owner)), 'idempotency-key': randomUUID() };
