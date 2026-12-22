@@ -13,6 +13,12 @@ vi.mock('@api/db/secondary/redis', () => ({
       return 'OK';
     }),
     del: vi.fn(async (key: string) => (store.delete(key) ? 1 : 0)),
+    incr: vi.fn(async (key: string) => {
+      const next = Number(store.get(key) ?? '0') + 1;
+      store.set(key, String(next));
+      return next;
+    }),
+    expire: vi.fn(async () => 1),
   },
 }));
 
@@ -236,6 +242,47 @@ describe('startMinorSignup', () => {
     apiConfig.minor_sessions_enabled = false;
     expect(await startMinorSignup(startInput(), log)).toMatchObject({ ok: false, code: 'MINOR_SESSIONS_DISABLED' });
     expect(store.size).toBe(0);
+  });
+});
+
+describe('sign-ups naming one child contact (R1)', () => {
+  it('allows three proven sign-ups for one child contact a day, then refuses with the rate-limit code', async () => {
+    for (let i = 0; i < 3; i++) {
+      const { signupId } = await started();
+      expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+      for (const key of pendingLinks()) store.delete(key);
+    }
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
+      ok: false,
+      code: 'SIGNUP_RATE_LIMITED',
+    });
+    expect(pendingLinks()).toEqual([]);
+  });
+
+  it('counts a sign-up once, however often its guardian step is retried', async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-unknown', null));
+    const { signupId } = await started();
+    for (let i = 0; i < 4; i++) {
+      expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({
+        code: 'GUARDIAN_ADULT_CONFIRMATION_REQUIRED',
+      });
+    }
+    expect(await confirmGuardian(signupId, { adult_confirmed: true }, log)).toMatchObject({ ok: true });
+  });
+
+  it('counts by the normalised child contact, on the shared path too', async () => {
+    const shared = { minor: { email: ' Kid@Example.com ' }, guardian: { email: 'kid@example.com' } };
+    for (let i = 0; i < 3; i++) {
+      const { signupId } = await started(shared);
+      expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+      for (const key of pendingLinks()) store.delete(key);
+    }
+    const { signupId } = await started({ ...shared, minor: { email: 'KID@example.com' } });
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
+      ok: false,
+      code: 'SIGNUP_RATE_LIMITED',
+    });
   });
 });
 

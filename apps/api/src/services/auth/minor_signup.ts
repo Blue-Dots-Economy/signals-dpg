@@ -133,6 +133,8 @@ const SignupRecordSchema = z.object({
   shared: z.boolean(),
   /** Own contact only: the guardian's OTP was answered, so a retry needs no new one. */
   guardian_verified: z.boolean(),
+  /** Set once this sign-up has counted against its child contact's daily limit. */
+  child_counted: z.boolean().optional(),
 });
 type SignupRecord = z.infer<typeof SignupRecordSchema>;
 
@@ -414,9 +416,45 @@ export async function confirmGuardian(
   if (!signupId || !record) return refuse('MINOR_SIGNUP_NOT_FOUND', MESSAGES.NOT_FOUND);
   const proved = await proveGuardianOtp(signupId, record, input.otp);
   if (proved) return proved;
+  const limited = await countChildSignup(signupId, record, log);
+  if (limited) return limited;
   return record.shared
     ? linkSharedContact(signupId, record, input.adult_confirmed === true, log)
     : confirmOwnContactGuardian(signupId, record, input, log);
+}
+
+/** Sign-ups that may name one child contact per day (R1). */
+const CHILD_SIGNUPS_PER_DAY = 3;
+const CHILD_SIGNUP_WINDOW_SEC = 24 * 60 * 60;
+
+/**
+ * Counts this sign-up, once, against its child contact. A pending link holds
+ * the child's login for 15 minutes, so without a cap one guardian could
+ * restart sign-ups and keep a contact that has no account locked out. Like
+ * the other sign-up limits it fails open: a Redis outage must not block a
+ * sign-up.
+ */
+async function countChildSignup(
+  signupId: string,
+  record: SignupRecord,
+  log: FastifyBaseLogger,
+): Promise<MinorSignupRefusal | null> {
+  if (record.child_counted) return null;
+  const key = `msu-child:${contactValue(record.minor)}`;
+  let count: number;
+  try {
+    count = await redis.incr(key);
+    if (count === 1) await redis.expire(key, CHILD_SIGNUP_WINDOW_SEC);
+  } catch (err) {
+    log.error({ err }, 'minor sign-up: child contact limit check failed; allowing the request');
+    return null;
+  }
+  if (count > CHILD_SIGNUPS_PER_DAY) {
+    return refuse('SIGNUP_RATE_LIMITED', 'Too many sign-up attempts. Please try again later.');
+  }
+  record.child_counted = true;
+  await redis.set(signupKey(signupId), JSON.stringify(record), 'KEEPTTL');
+  return null;
 }
 
 /**
