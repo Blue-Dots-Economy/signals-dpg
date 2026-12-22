@@ -1,5 +1,6 @@
 import z from '@dpg/schemas';
 import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
+import { narrowed_rate_limit } from '@/middleware/public_rate_limit';
 
 /**
  * Permissions a route may name. The names follow aggregator-dpg's permission
@@ -97,12 +98,26 @@ export function assertRouteAccess(route: RouteOptions): void {
   if (decl === undefined) {
     throw new Error(`route ${where} has no config.rbac declaration`);
   }
-  if (!RouteAccessSchema.safeParse(decl).success) {
+  const parsed = RouteAccessSchema.safeParse(decl);
+  if (!parsed.success) {
     throw new Error(`route ${where} has an invalid config.rbac declaration`);
   }
+  if ('narrowed_service' in parsed.data) attachNarrowedRateLimit(route);
 }
 
-/** Refuses to register any later route without a valid access declaration. */
+/**
+ * Every `narrowed_service` route gets the per-org limit for narrowed callers,
+ * last in its preHandler chain so it runs after auth and acting_org.
+ */
+function attachNarrowedRateLimit(route: RouteOptions): void {
+  const existing = route.preHandler === undefined ? [] : [route.preHandler].flat();
+  route.preHandler = [...existing, narrowed_rate_limit()];
+}
+
+/**
+ * Refuses to register any later route without a valid access declaration, and
+ * adds the narrowed-caller rate limit to `narrowed_service` routes.
+ */
 export function registerRouteAccess(app: FastifyInstance): void {
   app.addHook('onRoute', assertRouteAccess);
 }
