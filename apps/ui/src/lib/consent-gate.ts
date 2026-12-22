@@ -1,8 +1,9 @@
 /**
- * The terms/privacy gate after sign-in, shared by every caller (OTP page,
- * OIDC callback, `use-consent-gate`) so the U18 document variant is applied
- * consistently. State comes from `GET /consent-records?latest=true`; an
- * acceptance is written with `POST /consent-records` (signals-dpg#1061).
+ * The account's own terms/privacy gate, read and written for `AccountGateHost`
+ * (through `lib/post-login-gates`). The account holder is always an adult, so
+ * only the adult documents are asked; rows about a profile do not count.
+ * State comes from `GET /consent-records?latest=true`; an acceptance is
+ * written with `POST /consent-records` (signals-dpg#1061).
  *
  * @module lib/consent-gate
  */

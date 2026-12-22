@@ -1,4 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/auth-context';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -53,6 +55,7 @@ export function useAccountGatePending(): boolean {
 
 export function AccountGateHost() {
   const { signOut } = useAuth();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { accountId, active, key, gate } = useAccountGate();
 
@@ -66,6 +69,20 @@ export function AccountGateHost() {
 
   if (gate.isError) {
     return <AccountGateError busy={gate.isFetching} onRetry={recheck} onSignOut={leave} />;
+  }
+  if (gate.isPending) {
+    // Covers the page until the gate decides, so nothing under it can be used first.
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={t('consent.gate_checking', 'Checking your account')}
+        data-testid="account-gate-loading"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-background"
+      >
+        <Loader2 aria-hidden="true" className="size-6 animate-spin text-muted-foreground" />
+      </div>
+    );
   }
   if (gate.data?.kind === 'age') {
     return <AccountAgeGate accountId={accountId} onAdult={recheck} onSignOut={leave} />;

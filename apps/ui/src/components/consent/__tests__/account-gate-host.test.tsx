@@ -72,6 +72,20 @@ describe('AccountGateHost (signals-dpg#1061)', () => {
     expect(screen.getByTestId('pending')).toHaveTextContent('true');
   });
 
+  it('covers the page with a labelled loading state until the gate decides', async () => {
+    let resolve: (v: unknown) => void = () => undefined;
+    loadAccountGate.mockReturnValue(new Promise((r) => { resolve = r; }));
+    renderAt('/');
+
+    const loading = await screen.findByRole('status', { name: 'Checking your account' });
+    expect(loading).toHaveClass('fixed', 'inset-0');
+    expect(screen.getByTestId('pending')).toHaveTextContent('true');
+
+    resolve({ kind: 'clear' });
+    await waitFor(() => expect(screen.queryByTestId('account-gate-loading')).toBeNull());
+    expect(screen.getByTestId('pending')).toHaveTextContent('false');
+  });
+
   it('asks the year of birth first, then re-reads and asks for the terms', async () => {
     loadAccountGate.mockResolvedValueOnce({ kind: 'age' }).mockResolvedValueOnce(OUTSTANDING);
     renderAt('/');
