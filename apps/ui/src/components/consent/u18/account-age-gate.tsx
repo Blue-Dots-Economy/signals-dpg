@@ -26,7 +26,7 @@ export interface AccountAgeGateProps {
  * refuses later sign-ins (`MINOR_ACCOUNT`), so this shows the notice to ask a
  * parent or guardian to sign in instead.
  */
-export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: AccountAgeGateProps) {
+export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: Readonly<AccountAgeGateProps>) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { endLocalSession } = useAuth();

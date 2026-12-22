@@ -175,28 +175,26 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
   );
 
   const dialogs = (
-    <>
-      <GuardianOtpDialog
-        open={!!guardian}
-        onOpenChange={(open) => {
-          if (!open) setGuardian(null);
-        }}
-        purpose={{ kind: 'profile' }}
-        sentTo={guardianSentTo}
-        onLogout={() => {
-          void signOut();
-        }}
-        onSubmitOtp={async (otp) => {
-          const pending = guardian;
-          if (!pending) return;
-          // Throws on an invalid/expired code; GuardianOtpDialog shows the
-          // inline error and stays open, so do not catch here.
-          const res = await verifyProfileConsentOtp({ ...pending.ref, otp });
-          recordAndFinish(pending.ref.network, pending.ref.item_id, pending.onDone, true, res?.message);
-          setGuardian(null);
-        }}
-      />
-    </>
+    <GuardianOtpDialog
+      open={!!guardian}
+      onOpenChange={(open) => {
+        if (!open) setGuardian(null);
+      }}
+      purpose={{ kind: 'profile' }}
+      sentTo={guardianSentTo}
+      onLogout={() => {
+        void signOut();
+      }}
+      onSubmitOtp={async (otp) => {
+        const pending = guardian;
+        if (!pending) return;
+        // Throws on an invalid/expired code; GuardianOtpDialog shows the
+        // inline error and stays open, so do not catch here.
+        const res = await verifyProfileConsentOtp({ ...pending.ref, otp });
+        recordAndFinish(pending.ref.network, pending.ref.item_id, pending.onDone, true, res?.message);
+        setGuardian(null);
+      }}
+    />
   );
 
   return { accept, dialogs, isPending, guardianActive: !!guardian };

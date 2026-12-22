@@ -40,20 +40,8 @@ import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
 import { getServedScope } from '@/lib/served-binding';
 import type { DotNetworkDomain } from '@/engine/types';
 import { formatDomainLabel } from '@/lib/domain-icons';
+import { hasEmailShape } from '@/lib/email-shape';
 import { SessionExpiredNotice } from './session-expired-notice';
-
-/**
- * `local@rest` with an inner dot in `rest`. Scanned with string operations
- * because the equivalent regex backtracks super-linearly.
- */
-function hasEmailShape(value: string): boolean {
-  if (/\s/.test(value)) return false;
-  const at = value.indexOf('@');
-  if (at < 1 || value.includes('@', at + 1)) return false;
-  const rest = value.slice(at + 1);
-  const dot = rest.indexOf('.', 1);
-  return dot !== -1 && dot < rest.length - 1;
-}
 
 /** Sign-up fields the API can reject, each flagged when it did. */
 interface SignupServerErrors {

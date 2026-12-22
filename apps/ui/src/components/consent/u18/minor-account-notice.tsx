@@ -16,7 +16,7 @@ export interface MinorAccountNoticeProps {
  * holds no account: a parent or guardian signs in and creates the profile
  * (`MINOR_ACCOUNT` from the API).
  */
-export function MinorAccountNotice({ onRestart }: MinorAccountNoticeProps) {
+export function MinorAccountNotice({ onRestart }: Readonly<MinorAccountNoticeProps>) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-5" data-testid="minor-account-notice">

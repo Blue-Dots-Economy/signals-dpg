@@ -473,6 +473,27 @@ function OtpLoginPage() {
   // Hide the signup form while the DOB step or the notice is shown.
   const showSignupForm = !signupDobGate && !minorNotice;
 
+  // The DOB step or the minor notice replaces the signup form while shown.
+  let gateStep: React.ReactNode = null;
+  if (signupDobGate) {
+    gateStep = (
+      <SignupDobStep existing={signupDobGate.exists} onSubmit={(age) => { void handleSignupDob(age); }} />
+    );
+  } else if (minorNotice) {
+    gateStep = (
+      <MinorAccountNotice
+        onRestart={() => {
+          // Back to an empty form for the parent's or guardian's own contact.
+          setMinorNotice(false);
+          setUserExists(null);
+          setPhoneNumber('');
+          setEmail('');
+          setName('');
+        }}
+      />
+    );
+  }
+
   return (
     <>
       {consentGate && (
@@ -486,20 +507,7 @@ function OtpLoginPage() {
         />
       )}
       <AuthShell>
-        {signupDobGate ? (
-          <SignupDobStep existing={signupDobGate.exists} onSubmit={(age) => { void handleSignupDob(age); }} />
-        ) : minorNotice ? (
-          <MinorAccountNotice
-            onRestart={() => {
-              // Back to an empty form for the parent's or guardian's own contact.
-              setMinorNotice(false);
-              setUserExists(null);
-              setPhoneNumber('');
-              setEmail('');
-              setName('');
-            }}
-          />
-        ) : !showSignupForm ? null : (
+        {gateStep ?? (showSignupForm && (
         <>
         {/* Back link */}
         <button
@@ -655,7 +663,7 @@ function OtpLoginPage() {
           </button>
         </form>
         </>
-        )}
+        ))}
       </AuthShell>
     </>
   );

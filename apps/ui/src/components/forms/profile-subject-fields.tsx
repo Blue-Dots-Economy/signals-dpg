@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PhoneInput, isAcceptedPhone, storedPhone } from '@/components/auth/phone-input';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
+import { hasEmailShape } from '@/lib/email-shape';
 import { MINOR_MAX_AGE, birthYearFromAge } from '@/lib/guardian-consent';
 
 /** Who a new profile is for: the signed-in person, or their child. */
@@ -16,15 +17,13 @@ export function childSubject(birthYear?: number): ProfileSubject {
   return { kind: 'child', birthYear, phone: '', email: '' };
 }
 
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 /** Field problems for the child's details, by field; empty when ready to send. */
 export function subjectErrors(subject: ProfileSubject): { birthYear?: true; phone?: true; email?: true } {
   if (subject.kind === 'self') return {};
   return {
     ...(subject.birthYear === undefined ? { birthYear: true as const } : {}),
     ...(subject.phone && !isAcceptedPhone(subject.phone) ? { phone: true as const } : {}),
-    ...(subject.email && !EMAIL_SHAPE.test(subject.email.trim()) ? { email: true as const } : {}),
+    ...(subject.email && !hasEmailShape(subject.email.trim()) ? { email: true as const } : {}),
   };
 }
 
