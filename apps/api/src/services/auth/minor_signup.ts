@@ -2,13 +2,14 @@
  * Minor-led sign-up: a child signs up and gets their own sign-in on their
  * guardian's account (a `child` row in `user_identities`).
  *
- *   1. `startMinorSignup`: checks the child's side, stores the sign-up and,
- *      unless the child shares the guardian's contact, sends the guardian an OTP.
- *   2. `confirmGuardian`: own contact: verifies that OTP, checks the guardian
- *      account and creates it when there is none, then makes sure the child has
- *      a Keycloak user and writes the pending link. Shared contact: only writes
- *      the link; the Keycloak login on the shared contact is the only proof, so
- *      every guardian check waits for step 3.
+ *   1. `startMinorSignup`: checks the request, stores the sign-up and sends
+ *      the guardian an OTP. It looks up no contact, so it answers the same
+ *      whatever the contacts hold.
+ *   2. `confirmGuardian`: verifies that OTP first. Own contact: checks the
+ *      child's contact and the guardian account, creates the account when there
+ *      is none, makes sure the child has a Keycloak user and writes the pending
+ *      link. Shared contact: the OTP proved the contact, so it writes the link;
+ *      the guardian checks wait for step 3.
  *   3. `completeMinorSignup` (from the OIDC callback): with the link and a
  *      matching sign-up cookie, re-checks everything under advisory locks and
  *      creates the child row.
@@ -185,7 +186,7 @@ export interface StartMinorSignupInput {
 }
 
 export type StartMinorSignupResult =
-  | { ok: true; signupId: string; shared: boolean; guardianSentTo?: string }
+  | { ok: true; signupId: string; shared: boolean; guardianSentTo: string }
   | MinorSignupRefusal;
 
 /**
@@ -217,12 +218,9 @@ export async function startMinorSignup(
   }
   if (!isMinorBirthYear(input.minor_birth_year)) return refuse('NOT_A_MINOR', MESSAGES.NOT_A_MINOR);
 
+  // No contact is looked up here: the answer must be the same whatever the
+  // contacts hold. Those checks run after the guardian OTP is proved.
   const shared = sameContact(minor, guardian);
-  if (!shared) {
-    // On a shared contact the account is the guardian's, which is expected.
-    if (await findAccountByContact(minor)) return refuse('CONTACT_HAS_ACCOUNT', MESSAGES.CONTACT_HAS_ACCOUNT);
-    if (await findChildIdentityByContact(minor)) return refuse('CHILD_ALREADY_LINKED', MESSAGES.CHILD_ALREADY_LINKED);
-  }
 
   const signupId = randomBytes(24).toString('base64url');
   const record: SignupRecord = {
@@ -236,9 +234,7 @@ export async function startMinorSignup(
     guardian_verified: false,
   };
   await redis.set(signupKey(signupId), JSON.stringify(record), 'EX', MINOR_SIGNUP_TTL_SEC);
-  // Shared: the Keycloak login OTP on that contact proves both people.
-  if (shared) return { ok: true, signupId, shared };
-
+  // Shared too: the OTP proves the contact before any link or realm user exists.
   try {
     const { sentTo } = await issueGuardianOtp({
       scope: otpScope(signupId),
@@ -349,9 +345,37 @@ export async function confirmGuardian(
   if (!gate.ok) return gate;
   const record = signupId ? await readJson(signupKey(signupId), SignupRecordSchema) : null;
   if (!signupId || !record) return refuse('MINOR_SIGNUP_NOT_FOUND', MESSAGES.NOT_FOUND);
+  const proved = await proveGuardianOtp(signupId, record, input.otp);
+  if (proved) return proved;
   return record.shared
     ? linkSharedContact(signupId, record, input.adult_confirmed === true, log)
     : confirmOwnContactGuardian(signupId, record, input, log);
+}
+
+/**
+ * Verifies the guardian OTP once per sign-up; a verified record needs no new
+ * code on a retry. Null when proved, else the refusal.
+ */
+async function proveGuardianOtp(
+  signupId: string,
+  record: SignupRecord,
+  otp: string | undefined,
+): Promise<MinorSignupRefusal | null> {
+  if (record.guardian_verified) return null;
+  if (!otp) return refuse('OTP_REQUIRED', 'Enter the code sent to the parent or guardian.');
+  try {
+    await assertVerifyAttemptAllowed(otpScope(signupId));
+  } catch (err) {
+    const refusal = otpRefusal(err);
+    if (refusal) return refusal;
+    throw err;
+  }
+  if (!(await verifyGuardianOtp({ scope: otpScope(signupId), otp }))) {
+    return refuse('INVALID_OTP', 'OTP is invalid or expired');
+  }
+  record.guardian_verified = true;
+  await redis.set(signupKey(signupId), JSON.stringify(record), 'KEEPTTL');
+  return null;
 }
 
 async function linkSharedContact(
@@ -361,8 +385,7 @@ async function linkSharedContact(
   log: FastifyBaseLogger,
 ): Promise<ConfirmGuardianResult> {
   // The login on this contact signs in as the guardian's account, or as the
-  // realm user that becomes it. Nothing about that account is checked or
-  // revealed before the login proves the contact.
+  // realm user that becomes it. The guardian checks run at the callback.
   const account = await findAccountByContact(record.guardian);
   const sub = account ? account.id : await ensureRealmUser(record.guardian, uuidv7, log);
   if (!sub) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
@@ -385,20 +408,10 @@ async function confirmOwnContactGuardian(
   input: ConfirmGuardianInput,
   log: FastifyBaseLogger,
 ): Promise<ConfirmGuardianResult> {
-  if (!record.guardian_verified) {
-    if (!input.otp) return refuse('OTP_REQUIRED', 'Enter the code sent to the parent or guardian.');
-    try {
-      await assertVerifyAttemptAllowed(otpScope(signupId));
-    } catch (err) {
-      const refusal = otpRefusal(err);
-      if (refusal) return refusal;
-      throw err;
-    }
-    if (!(await verifyGuardianOtp({ scope: otpScope(signupId), otp: input.otp }))) {
-      return refuse('INVALID_OTP', 'OTP is invalid or expired');
-    }
-    record.guardian_verified = true;
-    await redis.set(signupKey(signupId), JSON.stringify(record), 'KEEPTTL');
+  // The child's contact: only now, with the guardian contact proved.
+  if (await findAccountByContact(record.minor)) return refuse('CONTACT_HAS_ACCOUNT', MESSAGES.CONTACT_HAS_ACCOUNT);
+  if (await findChildIdentityByContact(record.minor)) {
+    return refuse('CHILD_ALREADY_LINKED', MESSAGES.CHILD_ALREADY_LINKED);
   }
 
   // A contact a child signs in with is not a guardian's.

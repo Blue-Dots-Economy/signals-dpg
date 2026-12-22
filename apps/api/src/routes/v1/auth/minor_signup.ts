@@ -48,12 +48,12 @@ const StartBody = z.object({
 const StartResponse = z.object({
   /** The child and the guardian use the same phone or email. */
   shared: z.boolean(),
-  /** Where the guardian's code went, masked. Absent when shared: the login OTP proves both. */
-  guardian_sent_to: z.string().optional(),
+  /** Where the guardian's code went, masked. Sent on a shared contact too. */
+  guardian_sent_to: z.string(),
 });
 
 const GuardianBody = z.object({
-  /** The guardian's code. Own contact only, and only until it has been accepted once. */
+  /** The guardian's code, needed until it has been accepted once for this sign-up. */
   otp: z.string().regex(/^\d{6}$/).optional(),
   /** The guardian confirms they are 18 or over. Needed when their account has no known adult age. */
   adult_confirmed: z.boolean().optional(),
@@ -126,7 +126,7 @@ export const auth_minor_signup: FastifyPluginAsyncZod = async function (fastify)
       reply.setCookie(MINOR_SIGNUP_COOKIE, result.signupId, minorSignupCookieOptions());
       return reply.code(200).send({
         shared: result.shared,
-        ...(result.guardianSentTo ? { guardian_sent_to: result.guardianSentTo } : {}),
+        guardian_sent_to: result.guardianSentTo,
       });
     },
   });

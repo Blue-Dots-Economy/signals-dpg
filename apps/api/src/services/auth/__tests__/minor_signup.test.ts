@@ -156,10 +156,19 @@ async function started(overrides: Record<string, unknown> = {}) {
 const pendingLinks = () => [...store.keys()].filter((k) => k.startsWith('minorlink:'));
 
 describe('startMinorSignup', () => {
-  it('refuses a child contact with an account', async () => {
+  it('answers the same whatever the child contact holds, and reads no account', async () => {
+    const plain = await started();
     byPhone.set(CHILD_PHONE, account('a-child', 15));
-    expect(await startMinorSignup(startInput(), log)).toMatchObject({ ok: false, code: 'CONTACT_HAS_ACCOUNT' });
-    expect(otp.issueGuardianOtp).not.toHaveBeenCalled();
+    const withAccount = await started();
+    accounts.findChildIdentityByContact.mockResolvedValue({ id: 'row', role: 'child' });
+    const linked = await started();
+
+    const shape = ({ signupId: _id, ...rest }: typeof plain) => rest;
+    expect(shape(withAccount)).toEqual(shape(plain));
+    expect(shape(linked)).toEqual(shape(plain));
+    expect(otp.issueGuardianOtp).toHaveBeenCalledTimes(3);
+    expect(accounts.findAccountByPhone).not.toHaveBeenCalled();
+    expect(accounts.findChildIdentityByContact).not.toHaveBeenCalled();
   });
 
   it('refuses age 19 with NOT_A_MINOR', async () => {
@@ -180,25 +189,38 @@ describe('startMinorSignup', () => {
     expect(answers[1]).toEqual(answers[0]);
     expect(answers[2]).toEqual(answers[0]);
     expect(answers[0]).toEqual({ ok: true, shared: false, guardianSentTo: '+91******02' });
-    expect(accounts.findAccountByPhone).not.toHaveBeenCalledWith(GUARDIAN_PHONE, expect.anything());
-    expect(accounts.findAccountByPhone.mock.calls.every(([phone]) => phone === CHILD_PHONE)).toBe(true);
+    expect(accounts.findAccountByPhone).not.toHaveBeenCalled();
   });
 
-  it('own-phone child already linked is CHILD_ALREADY_LINKED', async () => {
-    accounts.findChildIdentityByContact.mockResolvedValue({ id: 'row', role: 'child' });
-    expect(await startMinorSignup(startInput(), log)).toMatchObject({ ok: false, code: 'CHILD_ALREADY_LINKED' });
-  });
-
-  it('shared contact sends no Signals OTP', async () => {
+  it('shared contact: the guardian OTP proves the contact before any link', async () => {
     byPhone.set(GUARDIAN_PHONE, account('g1', 40));
     const result = await started({ minor: { phone: GUARDIAN_PHONE } });
-    expect(result).toMatchObject({ ok: true, shared: true });
-    expect(result.guardianSentTo).toBeUndefined();
+    expect(result).toEqual({ ok: true, signupId: result.signupId, shared: true, guardianSentTo: '+91******02' });
+    expect(otp.issueGuardianOtp).toHaveBeenCalledWith(expect.objectContaining({ contact: GUARDIAN_PHONE }));
 
-    expect(await confirmGuardian(result.signupId, {}, log)).toEqual({ ok: true, next: 'login', loginHint: GUARDIAN_PHONE });
-    expect(otp.issueGuardianOtp).not.toHaveBeenCalled();
-    expect(otp.verifyGuardianOtp).not.toHaveBeenCalled();
+    expect(await confirmGuardian(result.signupId, { otp: '123456' }, log)).toEqual({
+      ok: true,
+      next: 'login',
+      loginHint: GUARDIAN_PHONE,
+    });
     expect(pendingLinks()).toEqual(['minorlink:g1']);
+  });
+
+  it('shared contact: confirm without a proved OTP writes no link and creates no realm user', async () => {
+    const result = await started({ minor: { phone: GUARDIAN_PHONE } });
+
+    expect(await confirmGuardian(result.signupId, { adult_confirmed: true }, log)).toMatchObject({
+      ok: false,
+      code: 'OTP_REQUIRED',
+    });
+    otp.verifyGuardianOtp.mockResolvedValue(false);
+    expect(await confirmGuardian(result.signupId, { otp: '000000', adult_confirmed: true }, log)).toMatchObject({
+      ok: false,
+      code: 'INVALID_OTP',
+    });
+    expect(pendingLinks()).toEqual([]);
+    expect(realm.findRealmUserIds).not.toHaveBeenCalled();
+    expect(realm.createParticipantKeycloakIdentity).not.toHaveBeenCalled();
   });
 
   it('refuses while MINOR_SESSIONS_ENABLED is off', async () => {
@@ -345,11 +367,39 @@ describe('confirmGuardian (own contact)', () => {
 
   it('refuses a guardian contact that a child signs in with', async () => {
     const { signupId } = await started();
-    accounts.findChildIdentityByContact.mockResolvedValue({ id: 'row', role: 'child' });
+    accounts.findChildIdentityByContact.mockImplementation(async (value: { phone?: string }) =>
+      value.phone === GUARDIAN_PHONE ? { id: 'row', role: 'child' } : null,
+    );
     expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
       ok: false,
       code: 'GUARDIAN_MUST_BE_ADULT',
     });
+  });
+
+  it('a child contact with an account is CONTACT_HAS_ACCOUNT, only after the OTP', async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    byPhone.set(CHILD_PHONE, account('a-child', 15));
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, {}, log)).toMatchObject({ ok: false, code: 'OTP_REQUIRED' });
+    expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({
+      ok: false,
+      code: 'CONTACT_HAS_ACCOUNT',
+    });
+    expect(pendingLinks()).toEqual([]);
+    expect(realm.createParticipantKeycloakIdentity).not.toHaveBeenCalled();
+  });
+
+  it('own-phone child already linked is CHILD_ALREADY_LINKED, only after the OTP', async () => {
+    byPhone.set(GUARDIAN_PHONE, account('g-adult', 40));
+    accounts.findChildIdentityByContact.mockImplementation(async (value: { phone?: string }) =>
+      value.phone === CHILD_PHONE ? { id: 'row', role: 'child' } : null,
+    );
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456' }, log)).toMatchObject({
+      ok: false,
+      code: 'CHILD_ALREADY_LINKED',
+    });
+    expect(pendingLinks()).toEqual([]);
   });
 
   it('an unknown sign-up is MINOR_SIGNUP_NOT_FOUND', async () => {
@@ -366,7 +416,7 @@ describe('completeMinorSignup (shared contact)', () => {
     if (guardian) byPhone.set(GUARDIAN_PHONE, guardian);
     realm.findRealmUserIds.mockResolvedValue(['kc-guardian']);
     const { signupId } = await started({ minor: { phone: GUARDIAN_PHONE }, minor_birth_year: YEAR - 15 });
-    expect(await confirmGuardian(signupId, { adult_confirmed: adultConfirmed }, log)).toMatchObject({ ok: true });
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: adultConfirmed }, log)).toMatchObject({ ok: true });
     return { signupId, sub: guardian ? guardian.id : 'kc-guardian' };
   }
 
