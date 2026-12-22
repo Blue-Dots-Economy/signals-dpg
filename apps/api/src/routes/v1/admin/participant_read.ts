@@ -15,7 +15,8 @@ import z, {
 } from '@dpg/schemas';
 import { readActionsForItems, readItemsForUser, servedNetworks } from './_participant_items.js';
 import { resolveConsentVersion } from '@/services/consent_version';
-import { isMinor } from '@/services/minor';
+import { guardianConsentRequired, isMinor } from '@/services/minor';
+import { getNetworkConfigById } from '@/network_configs';
 
 /**
  * GET /api/v1/admin/participant
@@ -184,7 +185,7 @@ export const participant_read_handler = async (
     age,
   );
   const actionsByItem = request.query.include_actions
-    ? await readActionsForItems(itemsList.map((i) => i.item_id))
+    ? await readActionsForItems(await itemIdsWithVisibleActions(itemsList, age))
     : undefined;
   const itemsWithConsent = itemsList.map((i) => {
     const withConsent = { ...i, profile_consent_accepted: consentedItemIds.has(i.item_id) };
@@ -270,6 +271,20 @@ function resolveReadableActingOrg(
     };
   }
   return { ok: true, acting_org };
+}
+
+/** Items whose actions may be listed: none for a minor, none in a guardian domain when the age is unknown. */
+async function itemIdsWithVisibleActions(
+  itemsList: ReadonlyArray<{ item_id: string; item_network: string; item_domain: string }>,
+  age: number | null,
+): Promise<string[]> {
+  if (age !== null && isMinor(age)) return [];
+  if (age !== null) return itemsList.map((i) => i.item_id);
+  const visible: string[] = [];
+  for (const i of itemsList) {
+    if (!guardianConsentRequired(await getNetworkConfigById(i.item_network), i.item_domain)) visible.push(i.item_id);
+  }
+  return visible;
 }
 
 /**

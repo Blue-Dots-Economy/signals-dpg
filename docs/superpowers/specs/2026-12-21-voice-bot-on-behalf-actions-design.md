@@ -38,7 +38,11 @@ The bot cannot read or change a minor's actions through any of the new paths:
 - **Always** means for every status (accept, reject and cancel) and in every domain. It is not limited to domains where the app asks for a guardian's approval.
 - This is stricter than `perform`, which blocks the bot for a minor only in those guardian domains.
 - A minor acts only in the app, where the guardian flow exists.
-- A participant with no age recorded is treated the same way as on the participant lookup: not refused for that reason alone. In a guardian domain, the existing guardian check still refuses them on `update-status`.
+- **No age on file** is treated the same way as `perform`: refused only where the profile is in a guardian domain (the seeker domain in every current network), allowed in other domains.
+  - `fetch`: refused with 400 `U18_NOT_ALLOWED` when the participant has any profile in a guardian domain.
+  - `update-status`: the row is refused with `MINOR_ACTION_CHANNEL_BLOCKED` when the participant's own profile on that action is in a guardian domain.
+  - In practice this almost never happens: a guardian-domain profile cannot go live without an age, and an action needs live profiles, so such a participant has no actions. The bot should ask for the age before acting.
+- `GET /admin/participant?include_actions=true` returns no actions for a minor's profiles, or for a profile in a guardian domain whose owner has no age on file. The profiles themselves are listed as today: an aggregator still gets them for the participants it onboarded.
 
 ## 1. `GET /api/v1/admin/participant`
 
@@ -112,8 +116,8 @@ x-acting-org-id: <bot org>
   - `received`: someone sent it to the participant.
 - `counterparty_item` only points to the other profile. **It has no name or contact details of the other party.** For those, the bot uses `fetch` (section 2).
 - Newest first, at most 100 actions per profile (agreed). If a profile has more, the item also gets `"actions_truncated": true`.
-- The same profiles as today: an aggregator still sees only its own profiles, and now their actions.
-- Minors: no change (see "Minors are always refused").
+- The same profiles as today: an aggregator still sees only the participants it onboarded, and now their actions too.
+- Minors: no actions are returned, even to the aggregator that onboarded them (see "Minors are always refused").
 
 ## 2. `GET /api/v1/action/fetch`
 
@@ -171,13 +175,16 @@ x-acting-org-id: <bot org>
 |---|---|
 | `acting_as_user_id` sent without `x-acting-org-id` (for example from the app) | 400 `CANNOT_OVERRIDE_SELF` |
 | The acting org is an aggregator | 403 `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| The calling key's user is not a member of the org in `x-acting-org-id` | 403 `ACTING_ORG_NOT_MEMBER` |
 | Participant not found | 404 `USER_NOT_FOUND` |
-| Participant is under 18 | 400 `U18_NOT_ALLOWED` |
+| Participant is under 18, or has no age on file and a profile in a guardian domain | 400 `U18_NOT_ALLOWED` |
 | `item_id` is not the participant's | 403 `FORBIDDEN_ITEM` (as today) |
 
 **Who may use it:** only the voice bot's org (`network_service`). On the ALIMCO branch, `voice` orgs are allowed too, because that release has that org type.
 
-Aggregators cannot read a participant's actions today, and this change does not give them that. An aggregator key could call this API directly whatever aggregator-dpg's code does, so the limit is enforced in Signals.
+This API stays closed to aggregators: an aggregator key could call it directly whatever aggregator-dpg's code does, so the limit is enforced in Signals. An aggregator sees actions only through `include_actions` on the participant lookup (section 1), and only for the adult participants it onboarded.
+
+**Org membership:** the user behind the key must be a member of the org named in `x-acting-org-id`. This check is made only on these on-behalf paths; the shared acting-org check used by every other API is unchanged.
 
 **Not changed:** the Excel export and the contact-details API stay app-only. The bot never gets the other party's phone or email.
 
@@ -268,14 +275,16 @@ x-acting-org-id: <bot org>
 |---|---|
 | `acting_as_user_id` sent without `x-acting-org-id` | `CANNOT_OVERRIDE_SELF` |
 | The acting org is an aggregator | `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| The calling key's user is not a member of the org in `x-acting-org-id` | `ACTING_ORG_NOT_MEMBER` |
 | Participant not found | `USER_NOT_FOUND` |
-| Participant is under 18 | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| Participant is under 18, or has no age on file and their profile on this action is in a guardian domain | `MINOR_ACTION_CHANNEL_BLOCKED` |
 | `accepted` sent without `consent` | `CONSENT_REQUIRED` (as today) |
 | Participant is not the receiver (accept or reject) | `NOT_TARGET_ITEM_OWNER` (as today) |
 | Participant is not the sender (cancel) | `NOT_SOURCE_ITEM_OWNER` (as today) |
 | Cancel after the receiver answered | `RECEIVER_ALREADY_ACTED` (as today) |
 
 - **Every status** the app allows can be set.
+- **Same status again:** if the action already has the status sent (for example the bot retries an accept), nothing is changed: no update, no consent record, no notification. The row succeeds with the action as it is. This applies only to on-behalf rows; the app behaves as today.
 - **Consent on accept:** the bot sends the same `consent` field the app sends, and that the bot already sends on `perform`. It is saved as the participant's consent, together with the status change. If saving the consent fails, the status change is undone.
 - **Notifications:** the other party gets the same email or SMS as when the participant acts in the app.
 - **Who acted:** see "Recording that the bot made the change" below.

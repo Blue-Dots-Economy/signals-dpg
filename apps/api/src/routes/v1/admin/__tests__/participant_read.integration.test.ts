@@ -510,6 +510,25 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     expect(item.actions[0].updated_at).toBe('2026-06-01T00:01:39.000Z');
   });
 
+  it("include_actions=true gives an aggregator a minor's items but none of their actions", async () => {
+    const { user } = authSchema;
+    await db.update(user).set({ age: 15 }).where(eq(user.id, actor.user_id));
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/participant?email=${encodeURIComponent(actor.email)}&include_actions=true`,
+        headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id },
+      });
+      expect(res.statusCode).toBe(200);
+      const item = res.json().items[0];
+      expect(item.item_id).toBe(actor.item_id);
+      expect(item.actions).toEqual([]);
+      expect(item).not.toHaveProperty('actions_truncated');
+    } finally {
+      await db.update(user).set({ age: 30 }).where(eq(user.id, actor.user_id));
+    }
+  });
+
   it('lookup of non-existent user returns user_id: null', async () => {
     const res = await app.inject({
       method: 'GET',

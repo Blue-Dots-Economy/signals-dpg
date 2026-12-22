@@ -451,6 +451,8 @@ where each one stands. Without the flag the response is unchanged.
   started the action and `received` when it is the target.
 - No counterparty name or contact details. Use `GET /api/v1/action/fetch` with
   `acting_as_user_id` (below) for the list the participant sees in the app.
+- No actions for a minor's items, or for an item in a guardian domain whose
+  owner has no age on file: `actions` is `[]`. The items are listed as before.
 
 ### Consent (`compliance`), age, and activation
 
@@ -986,14 +988,25 @@ participant with `metadata: { "via": "action_update_on_behalf", "acting_org_id":
 and every update made this way is logged with the acting org, the service user
 and the participant.
 
-**Minors are always refused** on both, in every domain.
+Sending the status the action already has (for example retrying an accept) is
+a no-op: the row succeeds with the action unchanged, and no consent row,
+event or notification is written.
+
+The user behind the key must be a member of the org in `x-acting-org-id`.
+
+**Minors are always refused** on both, in every domain. A participant with **no
+age on file** is refused only for a guardian domain, as on `perform`: on
+`fetch` when they hold any profile in one, on `update-status` when their own
+profile on that action is in one. Ask for the age first.
 
 | Case | `fetch` | `update-status` (per row) |
 |---|---|---|
 | No `x-acting-org-id` | `400 CANNOT_OVERRIDE_SELF` | `CANNOT_OVERRIDE_SELF` |
 | `aggregator` acting org | `403 ACTING_ORG_TYPE_NOT_ALLOWED` | `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| Key's user not a member of the acting org | `403 ACTING_ORG_NOT_MEMBER` | `ACTING_ORG_NOT_MEMBER` |
 | Participant not found | `404 USER_NOT_FOUND` | `USER_NOT_FOUND` |
 | Participant under 18 | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| No age on file, guardian domain | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
 | `item_id` not the participant's | `403 FORBIDDEN_ITEM` | — |
 | Accept without consent | — | `CONSENT_REQUIRED` |
 | Not the receiver / not the sender | — | `NOT_TARGET_ITEM_OWNER` / `NOT_SOURCE_ITEM_OWNER` |

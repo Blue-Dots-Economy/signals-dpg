@@ -35,7 +35,12 @@ import {
   type GateResult,
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow, actionConsentRow } from '@/services/guardian_consent_rows';
-import { lookup_participant_age, resolve_service_participant } from './_resolve_service_participant.js';
+import {
+  is_guardian_domain,
+  is_org_member,
+  lookup_participant_age,
+  resolve_service_participant,
+} from './_resolve_service_participant.js';
 
 const BulkUpdateActionStatusBodySchema = z.array(z.unknown());
 
@@ -183,11 +188,13 @@ export const update_action_status_handler = async (
 
       let actorId = callerId;
       let actingOrgId: string | null = null;
+      let participantAgeUnknown = false;
       if (body.acting_as_user_id) {
         const participant = await resolve_service_participant({
           acting_org: request.acting_org,
           acting_as_user_id: body.acting_as_user_id,
           lookup_participant: lookup_participant_age,
+          is_org_member,
         });
         if (!participant.ok) throw new BulkItemFailure(participant.error, participant.message);
         if (participant.is_minor) {
@@ -196,6 +203,7 @@ export const update_action_status_handler = async (
         }
         actorId = participant.user_id;
         actingOrgId = participant.audit.performed_by_org_id;
+        participantAgeUnknown = participant.age_unknown;
       }
 
       const [existingAction] = await db
@@ -227,11 +235,32 @@ export const update_action_status_handler = async (
         );
       }
 
+      const cancelStatuses = interaction.metric_categories?.cancel ?? [];
+      const isCancellation = cancelStatuses.includes(body.action_status);
+      if (participantAgeUnknown) {
+        const ownNetwork = isCancellation ? existingAction.source_item_network : existingAction.target_item_network;
+        const ownDomain = isCancellation ? existingAction.source_item_domain : existingAction.target_item_domain;
+        if (await is_guardian_domain(ownNetwork, ownDomain)) {
+          const blocked = guardianGateFailure({ status: 'external_minor_blocked', reason: 'age_unknown' });
+          if (blocked) throw blocked;
+        }
+      }
+      const participantOwnsSide = isCancellation
+        ? existingAction.source_item_owner === actorId
+        : existingAction.target_item_owner === actorId;
+      if (actingOrgId && participantOwnsSide && existingAction.action_status === body.action_status) {
+        return {
+          action_id: existingAction.action_id,
+          action_type: existingAction.action_type,
+          action_status: existingAction.action_status,
+          update_count: existingAction.update_count,
+        };
+      }
+
       // Cancellation is terminal: once the source owner has withdrawn a
       // request, it is dead. No further transition (accept/reject or a repeat
       // cancel) is allowed by either party — otherwise the receiver could
       // "accept" an application the applicant already pulled.
-      const cancelStatuses = interaction.metric_categories?.cancel ?? [];
       if (cancelStatuses.includes(existingAction.action_status)) {
         throw new BulkItemFailure(
           'ACTION_CANCELLED',
@@ -246,8 +275,6 @@ export const update_action_status_handler = async (
       // request — and is only allowed while the receiver has not yet acted
       // (update_count === 0). Withdrawal is de-escalation, so it is not gated
       // on either side's liveness.
-      const isCancellation = cancelStatuses.includes(body.action_status);
-
       if (isCancellation) {
         if (existingAction.source_item_owner !== actorId) {
           throw new BulkItemFailure(
