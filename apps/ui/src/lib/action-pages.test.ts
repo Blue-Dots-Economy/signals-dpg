@@ -110,14 +110,77 @@ describe('fetchActionsPage', () => {
 });
 
 /** A 400 problem as `GET /actions` answers a cursor it cannot read. */
-const invalidCursor = () =>
+const invalidCursor = (
+  data: unknown = { code: 'invalid_cursor', error: 'INVALID_CURSOR', message: 'bad cursor' },
+) =>
   new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
     status: 400,
     statusText: '',
     headers: {},
     config: { headers: new AxiosHeaders() },
-    data: { code: 'invalid_cursor', error: 'INVALID_CURSOR', message: 'bad cursor' },
+    data,
   });
+
+describe('fetchActionsPage: walk edges', () => {
+  it('uses 20 rows a page when the query sets no limit', async () => {
+    serve(100);
+    const res = await fetchActionsPage({ ownership_role: 'all' }, 3);
+    expect(fetchMyActions.mock.calls[0]![0]).toMatchObject({ limit: 40, cursor: undefined });
+    expect(res.data[0]?.action_id).toBe('a40');
+    expect(res.page).toBe(3);
+  });
+
+  it('treats a step that came back short as the end, even with a next cursor', async () => {
+    // A server that hands back fewer rows than asked (with a cursor) must not
+    // be taken as a full step: the walk lands on the page holding the last row.
+    fetchMyActions.mockImplementation(async (q) => {
+      const from = q.cursor ? Number(q.cursor.slice(1)) : 0;
+      const take = from === 0 && q.limit === 30 ? 15 : Math.min(q.limit ?? 20, 15 - from);
+      return { data: Array.from({ length: Math.max(0, take) }, (_, i) => row(from + i)), next_cursor: `c${from + take}` };
+    });
+    const res = await fetchActionsPage({ ...QUERY, include: undefined }, 4);
+    expect(res.page).toBe(2);
+    expect(res.data[0]?.action_id).toBe('a10');
+  });
+
+  it('stays on the page it reached when the head read gives no cursor for the last page', async () => {
+    fetchMyActions.mockImplementation(async (q) => {
+      if (!q.cursor && q.limit === 30) return { data: Array.from({ length: 15 }, (_, i) => row(i)) };
+      return { data: Array.from({ length: Math.min(q.limit ?? 20, 15) }, (_, i) => row(i)) };
+    });
+    const res = await fetchActionsPage({ ...QUERY, include: undefined }, 4);
+    expect(res.page).toBe(1);
+    expect(fetchMyActions.mock.calls.at(-1)![0].cursor).toBeUndefined();
+  });
+});
+
+describe('fetchActionsPage: remembered filters', () => {
+  /** QUERY with a different `q`, so each is its own filter. */
+  const other = (n: number): FetchMyActionsQuery => ({ ...QUERY, q: `name${n}` });
+
+  it('keeps cursors for the last 20 filters it read', async () => {
+    serve(35);
+    await fetchActionsPage(QUERY, 2);
+    for (let n = 0; n < 19; n++) await fetchActionsPage(other(n), 1);
+    fetchMyActions.mockClear();
+
+    await fetchActionsPage(QUERY, 2);
+
+    expect(fetchMyActions.mock.calls.map((c) => c[0].cursor)).toEqual(['c10']);
+  });
+
+  it('forgets the oldest filter once more than 20 have been read', async () => {
+    serve(35);
+    await fetchActionsPage(QUERY, 2);
+    for (let n = 0; n < 20; n++) await fetchActionsPage(other(n), 1);
+    fetchMyActions.mockClear();
+
+    await fetchActionsPage(QUERY, 2);
+
+    // Walked from page 1 again: the page-2 cursor was evicted.
+    expect(fetchMyActions.mock.calls[0]![0].cursor).toBeUndefined();
+  });
+});
 
 describe('fetchActionsPage: rejected cursors', () => {
   it('forgets the filter\'s cursors on INVALID_CURSOR and reads again from page 1', async () => {
@@ -144,6 +207,31 @@ describe('fetchActionsPage: rejected cursors', () => {
       throw invalidCursor();
     });
     await expect(fetchActionsPage(QUERY, 1)).rejects.toMatchObject({ response: { status: 400 } });
+    expect(fetchMyActions).toHaveBeenCalledTimes(2);
+  });
+
+  it('also recognises INVALID_CURSOR from the error alias alone', async () => {
+    serve(35);
+    await fetchActionsPage(QUERY, 2);
+    const ok = fetchMyActions.getMockImplementation()!;
+    const refused = invalidCursor({ error: 'INVALID_CURSOR' });
+    fetchMyActions.mockImplementationOnce(async () => {
+      throw refused;
+    });
+    fetchMyActions.mockImplementation(ok);
+
+    await expect(fetchActionsPage(QUERY, 2)).resolves.toMatchObject({ page: 2 });
+  });
+
+  it('rethrows a 400 that is not about the cursor, or has no body, without retrying', async () => {
+    const otherCode = invalidCursor({ code: 'invalid_query', error: 'INVALID_QUERY' });
+    fetchMyActions.mockRejectedValueOnce(otherCode);
+    await expect(fetchActionsPage(QUERY, 1)).rejects.toBe(otherCode);
+
+    const noBody = invalidCursor(null);
+    fetchMyActions.mockRejectedValueOnce(noBody);
+    await expect(fetchActionsPage(QUERY, 1)).rejects.toBe(noBody);
+
     expect(fetchMyActions).toHaveBeenCalledTimes(2);
   });
 

@@ -232,6 +232,40 @@ describe('performAction: POST /actions with one object', () => {
     });
   });
 
+  it('skips errors[] entries that are not pointer/detail pairs, and leaves fields unset when none fit', async () => {
+    mockPost.mockRejectedValueOnce(
+      problem(422, 'REQUIREMENTS_INVALID', {
+        errors: [null, { pointer: '/requirements_snapshot/a' }, { pointer: 3, detail: 'x' }],
+      }),
+    );
+    const err = await performAction(PAYLOAD).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BulkSingleError);
+    expect((err as BulkSingleError).response.data.fields).toBeUndefined();
+
+    mockPost.mockRejectedValueOnce(problem(422, 'REQUIREMENTS_INVALID', { errors: 'not a list' }));
+    const err2 = await performAction(PAYLOAD).catch((e: unknown) => e);
+    expect((err2 as BulkSingleError).response.data.fields).toBeUndefined();
+  });
+
+  it('says "Request failed" when a problem carries no message', async () => {
+    mockPost.mockRejectedValue(problem(409, 'ACTION_EXISTS', { message: undefined }));
+
+    await expect(performAction(PAYLOAD)).rejects.toMatchObject({ code: 'ACTION_EXISTS', message: 'Request failed' });
+  });
+
+  it('rethrows an HTTP failure with no body untouched', async () => {
+    const empty = new AxiosError('Request failed', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status: 500,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: null,
+    });
+    mockPost.mockRejectedValue(empty);
+
+    await expect(performAction(PAYLOAD)).rejects.toBe(empty);
+  });
+
   it('rethrows a failure that is not an action problem untouched', async () => {
     const unauthorized = new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
       status: 401,
@@ -398,6 +432,30 @@ describe('getActionContactDetails: GET /actions/{id}?reveal=contact', () => {
       code: 'INTERNAL_SERVER_ERROR',
       status: 502,
       message: 'HTTP error 502',
+    });
+  });
+
+  it('throws when the read comes back without a contact part', async () => {
+    mockGet.mockResolvedValue({ data: { action_id: 'a1' } });
+
+    await expect(getActionContactDetails('a1')).rejects.toThrow('The action read came back without its contact.');
+  });
+
+  it('reads a failure with no body as INTERNAL_SERVER_ERROR', async () => {
+    mockGet.mockRejectedValue(
+      new AxiosError('boom', 'ERR_BAD_RESPONSE', undefined, undefined, {
+        status: 503,
+        statusText: '',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: null,
+      }),
+    );
+
+    await expect(getActionContactDetails('a1')).rejects.toMatchObject({
+      code: 'INTERNAL_SERVER_ERROR',
+      status: 503,
+      message: 'HTTP error 503',
     });
   });
 
