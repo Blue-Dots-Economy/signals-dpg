@@ -136,6 +136,16 @@ describe('GET /api/v1/auth/me', () => {
     });
   });
 
+  it("a child session reports the child's name and none of the guardian's contact details", async () => {
+    behaviour = 'child';
+    const res = await get();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ email: '', name: 'Ravi' });
+    expect(res.body).not.toContain('asha@example.org');
+    expect(res.body).not.toContain('Asha');
+  });
+
   it('401s when the middleware rejects the request', async () => {
     behaviour = 'rejects';
 

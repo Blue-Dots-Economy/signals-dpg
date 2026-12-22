@@ -20,9 +20,11 @@ const MeResponse = z.object({
    */
   first_login: z.boolean(),
   /**
-   * Set when this browser session acts for a child of the account holder: the
-   * account fields above are the guardian's, and only that child's profiles
-   * are in reach. `label` is the child's name.
+   * Set when this browser session acts for a child of the account holder:
+   * `id` and `role` are the guardian account's, `name` is the child's,
+   * `email` is empty (the guardian's contact details are not the child's to
+   * read), and only that child's profiles are in reach. `label` is the
+   * child's name.
    */
   session_scope: z
     .object({ kind: z.literal('child'), identity_id: z.string().uuid(), label: z.string() })
@@ -105,8 +107,8 @@ export const auth_me: FastifyPluginAsyncZod = function (fastify) {
 
       return reply.code(200).send({
         id: request.user.id,
-        email: request.user.email ?? '',
-        name: request.user.name ?? '',
+        email: sessionScope ? '' : (request.user.email ?? ''),
+        name: sessionScope ? sessionScope.label : (request.user.name ?? ''),
         role: request.user.role ?? null,
         first_login: await firstLoginOf(request),
         session_scope: sessionScope,
