@@ -534,6 +534,25 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       expect(again.statusCode, again.body).toBe(403);
     });
 
+    it("the guardian creates a ward's draft with no inline consent, then the sign-off takes it live (J22)", async () => {
+      const { consent: _inline, ...noConsent } = minorBody({ subject_contact: { email: `ward2-${run}@signals.local` } });
+      const created = await inject('POST', '/api/v1/items', guardianHeaders, noConsent);
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json().lifecycle_status).toBe('draft');
+      const wardId = created.json().item_id as string;
+      const res = await approved('POST', '/api/v1/guardian-sign-offs', guardianHeaders, signOff(wardId));
+      expect(res.statusCode, res.body).toBe(201);
+      const [row] = await db.select({ s: items.lifecycle_status }).from(items).where(eq(items.item_id, wardId));
+      expect(row?.s).toBe('live');
+    });
+
+    it('an adult profile from the guardian still needs inline consent', async () => {
+      const { consent: _inline, subject_birth_year: _y, ...adult } = minorBody();
+      const res = await inject('POST', '/api/v1/items', guardianHeaders, adult);
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().code).toBe('consent_required');
+    });
+
     it("refuses a stale version before any code, and an adult's profile", async () => {
       const stale = await refusedBeforeCode(guardianHeaders, { ...signOff(unlinkedWard), statements: [{ category: 'profile_creation', version: 99 }] });
       expect(stale.statusCode, stale.body).toBe(409);

@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
+import { isMinorProfile } from '@/services/minor_profile';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { and, eq } from 'drizzle-orm';
 import z, {
@@ -213,6 +214,12 @@ async function ownerPlan(
   // and the guardian accepts as themselves before it goes live. A consent
   // block sent from the child session is ignored.
   if (scoped) return { ownerId: self, consentUserId: self, consent: { kind: 'none' }, subjectIdentity: scoped };
+
+  // A guardian creating their ward's profile gives no consent inline: it stays
+  // draft, and the guardian sign-off records consent and lets it go live.
+  if (isMinorProfile({ subject_birth_year: body.subject_birth_year ?? null })) {
+    return { ownerId: self, consentUserId: self, consent: { kind: 'none' } };
+  }
 
   // The UI's consent gate is client-side only, so this is the server-side one.
   if (!body.consent && (await selfCreateNeedsConsent(body))) {
