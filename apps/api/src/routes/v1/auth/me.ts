@@ -126,6 +126,8 @@ export const auth_me: FastifyPluginAsyncZod = function (fastify) {
  * welcome tour beats replaying it on every visit.
  */
 async function firstLoginOf(request: FastifyRequest): Promise<boolean> {
+  // The marker belongs to the account holder; a child's session leaves it alone.
+  if (request.subject_scope) return false;
   const sessionId = request.cookies?.[SESSION_COOKIE];
   if (!sessionId || typeof request.headers['x-api-key'] === 'string' || request.service_client_id) {
     return false;

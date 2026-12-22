@@ -169,6 +169,18 @@ describe('GET /api/v1/auth/me — first_login', () => {
     expect(claimAppFirstLogin).toHaveBeenCalledTimes(1);
   });
 
+  it("a child session never sets the guardian's first-app-login marker", async () => {
+    via = 'browser';
+    behaviour = 'child';
+    session = {};
+
+    const res = await get();
+
+    expect(res.json().first_login).toBe(false);
+    expect(claimAppFirstLogin).not.toHaveBeenCalled();
+    expect(updateSession).not.toHaveBeenCalled();
+  });
+
   it('a later session (marker already set) is not a first login', async () => {
     via = 'browser';
     session = {};
