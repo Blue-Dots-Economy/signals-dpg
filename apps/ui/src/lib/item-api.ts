@@ -70,7 +70,7 @@ export interface Item {
   version?: number;
   /** Owner reads only: the participant's own verification view. */
   verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
-  /** Owner reads only (`/item/fetch`): the profile is a child's, held by this account. */
+  /** Owner reads only: the profile is a child's, held by this account. */
   subject_is_minor?: boolean;
   // Set only on discover BFF items: the cosine relevance score, rescaled by
   // `fetchDiscover` from the wire's ~0-1 to 0-100 (see `toPercentScale`).
