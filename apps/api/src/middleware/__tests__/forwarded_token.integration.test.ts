@@ -76,7 +76,7 @@ const { resolveServicePrincipal } = await import('@/utils/service_principal');
 const { keycloakConfig } = await import('@/config');
 type RouteAccess = import('@/plugins/route_access').RouteAccess;
 const { admin_routes } = await import('@/routes/v1/admin/admin_routes');
-const { default: item_routes } = await import('@/routes/v1/item/item_routes');
+const { user_domains } = await import('@/routes/v1/user/user_domains');
 
 const orgIds: string[] = [];
 const accountIds: string[] = [];
@@ -159,7 +159,7 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
-    await app.register(item_routes, { prefix: '/api/v1/item' });
+    await app.register(user_domains, { prefix: '/api/v1/user' });
     app.get(
       '/probe',
       {
@@ -264,13 +264,13 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     expect(res.json().error).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
   });
 
-  it('refuses a real signed_in item route', async () => {
+  it('refuses a real signed_in route', async () => {
     const res = await app.inject({
       method: 'GET',
-      url: '/api/v1/item/fetch?item_network=blue_dot&item_domain=seeker',
+      url: '/api/v1/user/domains',
       headers: { authorization: `Bearer ${await coordinatorToken(coordinatorOrg)}` },
     });
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode, res.body).toBe(403);
     expect(res.json().code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
   });
 

@@ -1,6 +1,6 @@
 /**
  * U18 Phase 5b Task 3 — integration test for the guardian action gate wired
- * into POST /api/v1/action/update-status (the accept hot path).
+ * into POST /api/v1/actions/{action_id}/status (the accept hot path).
  *
  * Network: blue_dot   Action: apply   Interaction: seeker -> provider
  *   - blue_dot's `seeker` and `provider` domains are both
@@ -9,12 +9,12 @@
  *     and reveals_pii_on_status: ["accepted"] — the adult receiver-consent
  *     gate (unrelated to the guardian gate) still requires
  *     `consent: { acknowledged: true, version: 1 }` on every
- *     /action/update-status call that transitions to "accepted", so every
+ *     status change that transitions to "accepted", so every
  *     accept payload below includes it (mirrors consent_flow.integration.test.ts).
  *
  * The party who must clear the guardian gate at accept is the ACCEPTING
  * party (the target-item owner — the provider here), per the handler
- * comment in update_action_status.ts. So this suite seeds a MINOR provider
+ * comment in services/actions/change_action_status.ts. So this suite seeds a MINOR provider
  * (the ward accepting an application) and an ADULT provider, each accepting
  * a distinct `apply` action from the same adult seeker.
  *
@@ -52,7 +52,7 @@
  * describe.skip'd so CI without a live DB stays green.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -73,6 +73,23 @@ vi.mock('@/utils/notificationClient', () => ({
   }),
 }));
 
+// A header names a signed-in owner for the /actions routes (no Keycloak);
+// without it the real middleware runs, so the api-key seeding still works.
+vi.mock('@api/plugins/auth/auth_middleware', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@api/plugins/auth/auth_middleware')>();
+  const withTestUser =
+    (next: typeof real.auth_middleware) => async (request: FastifyRequest, reply: FastifyReply) => {
+      const id = request.headers['x-test-user'];
+      if (typeof id !== 'string') return next(request, reply);
+      Object.assign(request, { user: { id, email: `${id}@example.test`, name: 'T', role: 'user' } });
+    };
+  return {
+    ...real,
+    auth_middleware: withTestUser(real.auth_middleware),
+    auth_middleware_if_enabled: withTestUser(real.auth_middleware_if_enabled),
+  };
+});
+
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
 const skip_reason = !pg_url
@@ -89,7 +106,7 @@ const PROVIDER_ITEM_TYPE = 'job_posting_1.0';
 const ACTION_TYPE = 'apply';
 const CONSENT_VERSION = 1; // apply.initiate/accept.current_version in blue_dot consent.json
 
-describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/${ACTION_TYPE})${
+describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/${ACTION_TYPE})${
   can_run ? '' : ` — ${skip_reason}`
 }`, () => {
   let app: FastifyInstance;
@@ -136,28 +153,26 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   const performApply = async (apikey: string, sourceItemId: string, targetItemId: string) => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: { 'x-api-key': apikey, 'content-type': 'application/json' },
-      payload: [
-        {
-          action_type: ACTION_TYPE,
-          source_item: {
-            item_network: NETWORK,
-            item_domain: SEEKER_DOMAIN,
-            item_type: SEEKER_ITEM_TYPE,
-            item_id: sourceItemId,
-          },
-          target_item: {
-            item_network: NETWORK,
-            item_domain: PROVIDER_DOMAIN,
-            item_type: PROVIDER_ITEM_TYPE,
-            item_id: targetItemId,
-            item_instance_url: base_url,
-          },
-          requirements_snapshot: {},
-          consent: { acknowledged: true, version: CONSENT_VERSION },
+      payload: {
+        action_type: ACTION_TYPE,
+        source_item: {
+          item_network: NETWORK,
+          item_domain: SEEKER_DOMAIN,
+          item_type: SEEKER_ITEM_TYPE,
+          item_id: sourceItemId,
         },
-      ],
+        target_item: {
+          item_network: NETWORK,
+          item_domain: PROVIDER_DOMAIN,
+          item_type: PROVIDER_ITEM_TYPE,
+          item_id: targetItemId,
+          item_instance_url: base_url,
+        },
+        requirements_snapshot: {},
+        consent: { acknowledged: true, version: CONSENT_VERSION },
+      },
     });
     if (res.statusCode !== 201) {
       throw new Error(`seed perform failed: ${res.statusCode} ${res.body}`);
@@ -165,14 +180,12 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     return res.json().results[0].action_id as string;
   };
 
-  const acceptPayload = (actionId: string, guardian_otp?: string) => [
-    {
-      action_id: actionId,
-      action_status: 'accepted',
-      consent: { acknowledged: true, version: CONSENT_VERSION },
-      ...(guardian_otp ? { guardian_otp } : {}),
-    },
-  ];
+  const acceptPayload = (guardian_otp?: string) => ({
+    action_status: 'accepted',
+    consent: { acknowledged: true, version: CONSENT_VERSION },
+    ...(guardian_otp ? { guardian_otp } : {}),
+  });
+  const ownerHeaders = (userId: string) => ({ 'x-test-user': userId, 'content-type': 'application/json' });
 
   // The accept-side gate needs the accepting (provider) domain to be
   // guardian-gated; blue_dot's example network gates only `seeker`.
@@ -198,12 +211,14 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     setAccountAge = account_age_mod.setAccountAge;
 
     const action_routes_mod = await import('../action_routes.js');
+    const actions_routes_mod = await import('../actions_routes.js');
     const network_routes_mod = await import('../../network/network_routes.js');
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
     await app.register(action_routes_mod.default, { prefix: '/api/v1/action' });
+    await app.register(actions_routes_mod.default, { prefix: '/api/v1/actions' });
     await app.register(network_routes_mod.default, { prefix: '/api/v1/network' });
     try {
       await app.listen({ port: listen_port, host: '127.0.0.1' });
@@ -370,7 +385,7 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     if (app) await app.close();
   });
 
-  it('minor provider accepting without guardian_otp -> per-item GUARDIAN_OTP_REQUIRED (not an HTTP 428), OTP nonce present in Redis', async () => {
+  it('minor provider accepting without guardian_otp -> 422 guardian_otp_required, OTP nonce present in Redis', async () => {
     if (!providerGated) {
       // eslint-disable-next-line no-console
       console.warn(`u18_update_action_status: ${NETWORK}/${PROVIDER_DOMAIN} is not guardian-gated; skipped.`);
@@ -378,23 +393,13 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
     }
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
-      headers: { 'x-api-key': minor_provider_raw_key, 'content-type': 'application/json' },
-      payload: acceptPayload(minor_action_id),
+      url: `/api/v1/actions/${minor_action_id}/status`,
+      headers: ownerHeaders(minor_provider_user_id),
+      payload: acceptPayload(),
     });
 
-    // A single-item batch that fails is reported as 422 with a per-item
-    // error in `results[]` — the same bulk envelope every other error in
-    // this handler uses — never a bare HTTP 428 (Fix 1: the guardian gate
-    // now throws a per-item BulkItemFailure instead of calling
-    // reply.code(428).send(...) mid-loop).
-    expect(res.statusCode).toBe(422);
-    const body = res.json();
-    expect(body.summary).toEqual({ total: 1, succeeded: 0, failed: 1 });
-    expect(body.results[0]).toMatchObject({
-      status: 'error',
-      error: 'GUARDIAN_OTP_REQUIRED',
-    });
+    expect(res.statusCode, res.body).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'guardian_otp_required' });
 
     const scope = guardianScope(minor_provider_user_id, minor_provider_item_id, seeker_item_id);
     expect(await redis.get(`guardian_otp:code:${scope}`)).not.toBeNull();
@@ -421,19 +426,13 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
-      headers: { 'x-api-key': minor_provider_raw_key, 'content-type': 'application/json' },
-      payload: acceptPayload(minor_action_id, otp!),
+      url: `/api/v1/actions/${minor_action_id}/status`,
+      headers: ownerHeaders(minor_provider_user_id),
+      payload: acceptPayload(otp!),
     });
 
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
-    expect(body.results[0]).toMatchObject({
-      status: 'success',
-      action_id: minor_action_id,
-      action_status: 'accepted',
-    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ action_id: minor_action_id, action_status: 'accepted' });
 
     const rows = await db
       .select()
@@ -476,19 +475,13 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
   it('adult provider on their own profile accepting -> 200 directly, no guardian challenge (no adult regression)', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
-      headers: { 'x-api-key': adult_provider_raw_key, 'content-type': 'application/json' },
-      payload: acceptPayload(adult_action_id),
+      url: `/api/v1/actions/${adult_action_id}/status`,
+      headers: ownerHeaders(adult_provider_user_id),
+      payload: acceptPayload(),
     });
 
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
-    expect(body.results[0]).toMatchObject({
-      status: 'success',
-      action_id: adult_action_id,
-      action_status: 'accepted',
-    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ action_id: adult_action_id, action_status: 'accepted' });
 
     // No guardian consent row should exist for the adult provider.
     const guardianRows = await db
@@ -509,23 +502,9 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       console.warn(`u18_update_action_status: ${NETWORK}/${PROVIDER_DOMAIN} is not guardian-gated; skipped.`);
       return;
     }
-    // /action/update-status is self-acted only: one HTTP call has exactly
-    // one caller identity (the apikey), so a literal mix of a minor's own
-    // item and a DIFFERENT adult's own item cannot be constructed in one
-    // call — each item's `target_item_owner` must equal that single
-    // caller. This test instead reproduces the same hazard class the
-    // Phase 5b review flagged, using two items owned by the same (minor)
-    // caller: one item transitions to "accepted" (reveals_pii_on_status,
-    // guardian-gated, no guardian_otp supplied -> blocked) and the other
-    // transitions to "rejected" (not in reveals_pii_on_status, so neither
-    // the adult consent gate nor the guardian gate apply -> commits
-    // normally). Before Fix 1, a blocked item's mid-loop
-    // reply.code(428).send(...) + `reply.sent` guard meant a LATER item in
-    // the same runBulk loop could still run and commit while the whole
-    // call answered with a blanket 428 that never surfaced that commit to
-    // the caller. After the fix, both items are reported in the same
-    // per-item results array and the aggregate status (207) reflects the
-    // mix honestly.
+    // One caller, two of its actions: the accept is guardian-gated and has no
+    // code, the reject is not gated. Each entry is reported on its own and the
+    // reject still commits.
     const gated_action_id = await performApply(
       seeker_raw_key,
       seeker_item_id,
@@ -539,8 +518,8 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
-      headers: { 'x-api-key': minor_provider_raw_key, 'content-type': 'application/json' },
+      url: '/api/v1/actions/status-changes',
+      headers: ownerHeaders(minor_provider_user_id),
       payload: [
         {
           action_id: gated_action_id,
@@ -555,13 +534,13 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       ],
     });
 
-    expect(res.statusCode).toBe(207);
+    expect(res.statusCode, res.body).toBe(200);
     const body = res.json();
     expect(body.summary).toEqual({ total: 2, succeeded: 1, failed: 1 });
     expect(body.results[0]).toMatchObject({
       index: 0,
       status: 'error',
-      error: 'GUARDIAN_OTP_REQUIRED',
+      code: 'guardian_otp_required',
     });
     expect(body.results[1]).toMatchObject({
       index: 1,
@@ -581,8 +560,7 @@ describeIf(`U18 guardian action gate — POST /action/update-status (${NETWORK}/
       .limit(1);
     expect(gatedRow).toMatchObject({ action_status: 'created', update_count: 0 });
 
-    // The other item DID commit — the trailing item is no longer hidden
-    // behind a batch-wide HTTP status.
+    // The other item did commit.
     const [otherRow] = await db
       .select({
         action_status: itemActionsTable.action_status,

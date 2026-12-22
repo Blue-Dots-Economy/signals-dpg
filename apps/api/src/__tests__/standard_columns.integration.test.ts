@@ -57,8 +57,8 @@ describeIf('standard columns on real writes (integration)', () => {
     dbmod = await import('@dpg/database');
     const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
     const { getCurrentApiBaseUrl } = await import('@/config');
-    const { post_item_lifecycle } = await import('@/routes/v1/item/post_item_lifecycle');
-    const { change_action_status } = await import('@/routes/v1/action/change_action_status');
+    const { default: items_routes } = await import('@/routes/v1/item/items_routes');
+    const { default: actions_routes } = await import('@/routes/v1/action/actions_routes');
 
     for (const id of accountIds) await seedAccount(id, { accountType: 'participant' });
     await dbmod.ensureItemPartition(db, NETWORK, SEEKER.domain);
@@ -85,8 +85,8 @@ describeIf('standard columns on real writes (integration)', () => {
     app = Fastify();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
-    await app.register(post_item_lifecycle, { prefix: '/items' });
-    await app.register(change_action_status, { prefix: '/actions' });
+    await app.register(items_routes, { prefix: '/items' });
+    await app.register(actions_routes, { prefix: '/actions' });
     await app.ready();
   });
 

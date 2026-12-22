@@ -660,22 +660,13 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
     });
   });
 
+  // signals-dpg#1105: the old reads are gone; GET /actions replaces them.
   describe('old routes', () => {
-    it('GET /action/fetch and /action/{id}/contact-details answer as before', async () => {
+    it('GET /action/fetch and /action/{id}/contact-details answer 404', async () => {
       const app1 = await application({ status: 'accepted' });
       const headers = await ownerSession(app1.employer);
-      const list = await get(headers, '/api/v1/action/fetch?limit=5&offset=0');
-      expect(list.statusCode, list.body).toBe(200);
-      expect(list.json()).toMatchObject({
-        meta: { total: 1, limit: 5, offset: 0, applied: { sort: 'recent' } },
-        actions: [{ action_id: app1.actionId, source_item_name: 'Sita Devi', ownership_roles: ['received'] }],
-      });
-      const contact = await get(headers, `/api/v1/action/${app1.actionId}/contact-details`);
-      expect(contact.statusCode, contact.body).toBe(200);
-      expect(contact.json()).toMatchObject({ revealed: true, other_actor: { item: { item_id: app1.sourceId } } });
-      const outsider = await get(await ownerSession(await participant()), `/api/v1/action/${app1.actionId}/contact-details`);
-      expect(outsider.statusCode).toBe(403);
-      expect(outsider.json()).toMatchObject({ error: 'NOT_ACTION_PARTICIPANT' });
+      expect((await get(headers, '/api/v1/action/fetch?limit=5')).statusCode).toBe(404);
+      expect((await get(headers, `/api/v1/action/${app1.actionId}/contact-details`)).statusCode).toBe(404);
     });
   });
 });

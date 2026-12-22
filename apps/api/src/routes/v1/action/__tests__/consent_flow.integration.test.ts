@@ -5,7 +5,7 @@
  *
  * Network: purple_dot   Action: connect   Interaction: seeker→provider
  *   - reveals_pii_on_status: ["accepted"] → /action/perform gate (initiator)
- *   - reveals_pii_on_status: ["accepted"] → /action/update-status gate when
+ *   - reveals_pii_on_status: ["accepted"] → POST /actions/{id}/status gate when
  *     transitioning to "accepted" (receiver)
  *
  * Requirements: purple_dot connect has an empty requirement_schema
@@ -20,7 +20,7 @@
  * describe.skip'd so CI without a live DB stays green.
  */
 
-import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -31,6 +31,12 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { deleteAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
+
+// No Keycloak here: the participant's realm identity is reported as created.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -99,6 +105,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
 
     const { admin_routes } = await import('../../admin/admin_routes.js');
     const action_routes_mod = await import('../action_routes.js');
+    const actions_routes_mod = await import('../actions_routes.js');
     const network_routes_mod = await import('../../network/network_routes.js');
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
@@ -106,6 +113,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
     app.setSerializerCompiler(serializerCompiler);
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
     await app.register(action_routes_mod.default, { prefix: '/api/v1/action' });
+    await app.register(actions_routes_mod.default, { prefix: '/api/v1/actions' });
     await app.register(network_routes_mod.default, {
       prefix: '/api/v1/network',
     });
@@ -464,7 +472,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
     expect(initiateRow?.source).toBe('action');
   });
 
-  it('rejects /action/update-status to "accepted" with 422 when receiver consent is missing, then accepts with consent and persists snapshot', async () => {
+  it('rejects POST /actions/{id}/status to "accepted" with 422 when receiver consent is missing, then accepts with consent and persists snapshot', async () => {
     // First, create a fresh action (with initiator consent) that bob will
     // later update-status. We create a new action rather than reusing the
     // one from the previous test to keep test isolation clean.
@@ -509,48 +517,41 @@ describeIf(`consent flow integration (purple_dot/connect)${
     // so update-status to "accepted" requires receiver consent.
     const rejectRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
+      url: `/api/v1/actions/${action_id}/status`,
       headers: {
         'x-api-key': bob_raw_key,
         'content-type': 'application/json',
       },
-      payload: [
-        {
-          action_id,
-          action_status: 'accepted',
-          // consent intentionally omitted
-        },
-      ],
+      payload: {
+        action_status: 'accepted',
+        // consent intentionally omitted
+      },
     });
 
     expect(rejectRes.statusCode).toBe(422);
-    const rejectBody = rejectRes.json();
-    expect(rejectBody.results[0]).toMatchObject({ status: 'error', error: 'CONSENT_REQUIRED' });
+    expect(rejectRes.json()).toMatchObject({ code: 'consent_required' });
 
     // Step 2: Bob accepts WITH consent — must succeed.
     const acceptRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
+      url: `/api/v1/actions/${action_id}/status`,
       headers: {
         'x-api-key': bob_raw_key,
         'content-type': 'application/json',
       },
-      payload: [
-        {
-          action_id,
-          action_status: 'accepted',
-          consent: {
-            acknowledged: true,
-            version: CONSENT_VERSION,
-          },
+      payload: {
+        action_status: 'accepted',
+        consent: {
+          acknowledged: true,
+          version: CONSENT_VERSION,
         },
-      ],
+      },
     });
 
-    expect(acceptRes.statusCode).toBe(200);
+    expect(acceptRes.statusCode, acceptRes.body).toBe(200);
     const acceptBody = acceptRes.json();
-    expect(acceptBody.results[0].action_id).toBe(action_id);
-    expect(acceptBody.results[0].action_status).toBe('accepted');
+    expect(acceptBody.action_id).toBe(action_id);
+    expect(acceptBody.action_status).toBe('accepted');
 
     // Query the event row written by update-status (update_count === 1).
     const eventRows = await db

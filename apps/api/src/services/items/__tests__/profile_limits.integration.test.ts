@@ -81,12 +81,12 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
     primary = (await resolveBindings()).primary;
     await database_pkg.ensureItemPartition(db, primary.network, primary.domain);
 
-    const item_routes_mod = await import('../../../routes/v1/item/item_routes.js');
+    const items_routes_mod = await import('../../../routes/v1/item/items_routes.js');
     const network_routes_mod = await import('../../../routes/v1/network/network_routes.js');
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
-    await app.register(item_routes_mod.default, { prefix: '/api/v1/item' });
+    await app.register(items_routes_mod.default, { prefix: '/api/v1/items' });
     await app.register(network_routes_mod.default, { prefix: '/api/v1/network' });
     // Schemas resolve through the instance URL, which points at this port.
     await app.listen({ port: listen_port, host: '127.0.0.1' });
@@ -187,13 +187,13 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
   const lifecycle = (itemId: string, action: 'pause' | 'unpause') =>
     app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${itemId}/lifecycle`,
       headers: {
         'x-api-key': ns.raw_key,
         'x-acting-org-id': ns.org_id,
         'content-type': 'application/json',
       },
-      payload: { item_id: itemId, action },
+      payload: { action },
     });
 
   const statuses = async (owner: string) =>
@@ -248,7 +248,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
 
     const unpause = await lifecycle(live.itemId, 'unpause');
     expect(unpause.statusCode).toBe(409);
-    expect(unpause.json()).toMatchObject({ error: 'PROFILE_LIMIT_REACHED', limit_type: 'live' });
+    expect(unpause.json()).toMatchObject({ code: 'profile_limit_reached' });
     expect(await statusOf(live.itemId)).toBe('paused');
   });
 

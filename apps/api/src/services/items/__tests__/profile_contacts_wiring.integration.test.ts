@@ -11,10 +11,10 @@
  *   pnpm --filter api test:integration src/services/items/__tests__/profile_contacts_wiring.integration.test.ts
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import Fastify, { type FastifyInstance, type FastifyBaseLogger } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyBaseLogger, type FastifyRequest } from 'fastify';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
 import { eq, inArray, sql } from 'drizzle-orm';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { phoneLookupHash } from '@dpg/auth';
 import {
   generateMinimalItemState,
@@ -30,6 +30,17 @@ const { named, syncSpy } = vi.hoisted(() => ({
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => undefined,
 }));
+
+// Auth is stubbed: a header names the signed-in owner, so the item routes see
+// an owner session without Keycloak. The links are what this suite checks.
+vi.mock('@api/plugins/auth/auth_middleware', () => {
+  const stub = async (request: FastifyRequest) => {
+    const id = request.headers['x-test-user'];
+    if (typeof id === 'string') Object.assign(request, { user: { id, email: `${id}@example.test`, name: 'T', role: 'user' } });
+  };
+  return { auth_middleware: stub, auth_middleware_if_enabled: stub };
+});
+vi.mock('@/middleware/acting_org_optional', () => ({ acting_org_preHandler_optional: async () => undefined }));
 
 vi.mock('@/network_configs', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/network_configs')>();
@@ -77,7 +88,6 @@ describeIf('named-contact links on every item write (integration)', () => {
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const owners: string[] = [];
-  const apikeys: string[] = [];
   const phones: string[] = [];
 
   beforeAll(async () => {
@@ -95,11 +105,11 @@ describeIf('named-contact links on every item write (integration)', () => {
     named.domain = primary.domain;
     named.field = phoneField ?? null;
 
-    const item_routes_mod = await import('../../../routes/v1/item/item_routes.js');
+    const items_routes_mod = await import('../../../routes/v1/item/items_routes.js');
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
-    await app.register(item_routes_mod.default, { prefix: '/api/v1/item' });
+    await app.register(items_routes_mod.default, { prefix: '/api/v1/items' });
     // Schemas resolve through the instance URL, which points at this port.
     await app.listen({ port: listen_port, host: '127.0.0.1' });
   });
@@ -109,7 +119,6 @@ describeIf('named-contact links on every item write (integration)', () => {
       if (owners.length > 0) {
         await db.delete(schema.consent_record).where(inArray(schema.consent_record.userId, owners));
         await db.delete(itemsTable).where(inArray(itemsTable.created_by, owners));
-        await db.delete(schema.apikey).where(inArray(schema.apikey.id, apikeys));
         await Promise.all(owners.map((id) => accountStore.deleteAccount(id)));
       }
       if (phones.length > 0) {
@@ -127,10 +136,9 @@ describeIf('named-contact links on every item write (integration)', () => {
     syncSpy.mockClear();
   });
 
-  /** An adult participant (email only) with an API key; returns its id and key. */
+  /** An adult participant (email only); `key` is the stubbed auth header value. */
   async function newCaller(): Promise<{ id: string; key: string }> {
     const id = randomUUID();
-    const key = `sk_signals_${randomBytes(24).toString('hex')}`;
     const result = await accountStore.createAccount({
       id,
       accountType: 'participant',
@@ -145,24 +153,7 @@ describeIf('named-contact links on every item write (integration)', () => {
     });
     if (!result.ok) throw new Error(`seed failed: ${result.code}`);
     owners.push(id);
-    const keyId = `key_${randomUUID()}`;
-    const now = new Date();
-    await db.insert(schema.apikey).values({
-      id: keyId,
-      name: keyId,
-      key: createHash('sha256').update(key).digest('base64url'),
-      userId: id,
-      referenceId: id,
-      configId: 'default',
-      start: key.slice(0, 6),
-      prefix: 'sk_signals_',
-      enabled: true,
-      rateLimitEnabled: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-    apikeys.push(keyId);
-    return { id, key };
+    return { id, key: id };
   }
 
   const stateWith = (phone: string): Record<string, unknown> => ({
@@ -174,12 +165,17 @@ describeIf('named-contact links on every item write (integration)', () => {
     return phone;
   };
 
-  const headers = (key: string) => ({ 'x-api-key': key, 'content-type': 'application/json' });
+  const headers = (key: string) => ({ 'x-test-user': key, 'content-type': 'application/json' });
+  const patchHeaders = (key: string) => ({
+    'x-test-user': key,
+    'content-type': 'application/merge-patch+json',
+    'if-match': '"1"',
+  });
 
   const createViaRoute = async (key: string, phone: string): Promise<string> => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/create',
+      url: '/api/v1/items',
       headers: headers(key),
       payload: { item_network: primary.network, item_domain: primary.domain, item_type: primary.item_type, item_state: stateWith(phone), consent: { category: 'profile_creation', version: 1 } },
     });
@@ -242,8 +238,8 @@ describeIf('named-contact links on every item write (integration)', () => {
     const itemId = await createViaRoute(key, first);
     const res = await app.inject({
       method: 'PATCH',
-      url: `/api/v1/item/${itemId}`,
-      headers: headers(key),
+      url: `/api/v1/items/${itemId}`,
+      headers: patchHeaders(key),
       payload: { item_state: { [phoneField ?? '']: second } },
     });
     expect(res.statusCode).toBe(200);
@@ -261,8 +257,8 @@ describeIf('named-contact links on every item write (integration)', () => {
     syncSpy.mockClear();
     const res = await app.inject({
       method: 'PATCH',
-      url: `/api/v1/item/${itemId}`,
-      headers: headers(key),
+      url: `/api/v1/items/${itemId}`,
+      headers: patchHeaders(key),
       payload: { item_state: { [other ?? '']: generateMinimalItemState(primary.schema)[other ?? ''] } },
     });
     expect(res.statusCode).toBe(200);
@@ -286,9 +282,9 @@ describeIf('named-contact links on every item write (integration)', () => {
     const itemId = await createViaRoute(key, phone);
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${itemId}/lifecycle`,
       headers: headers(key),
-      payload: { item_id: itemId, action: 'retire' },
+      payload: { action: 'retire' },
     });
     expect(res.statusCode).toBe(200);
     expect(await linksOf(itemId)).toEqual([]);
@@ -299,8 +295,10 @@ describeIf('named-contact links on every item write (integration)', () => {
     const { key } = await newCaller();
     const phone = tracked(freshPhone());
     const itemId = await createViaRoute(key, phone);
-    const res = await app.inject({ method: 'DELETE', url: `/api/v1/item/${itemId}`, headers: { 'x-api-key': key } });
-    expect(res.statusCode).toBe(204);
+    // DELETE /items/{item_id} removes drafts only.
+    await db.update(itemsTable).set({ lifecycle_status: 'draft' }).where(eq(itemsTable.item_id, itemId));
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/items/${itemId}`, headers: { 'x-test-user': key, 'if-match': '"1"' } });
+    expect(res.statusCode, res.body).toBe(204);
     expect(await linksOf(itemId)).toEqual([]);
     expect(await contactIdOf(phone)).toBeNull();
   });

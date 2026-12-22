@@ -1,6 +1,6 @@
 /**
  * U18 Phase 5b Task 2 — integration test for the guardian action gate wired
- * into POST /api/v1/action/perform (the bulk initiate hot path).
+ * into POST /api/v1/action/perform (the deprecated alias the voice bot uses).
  *
  * Network: blue_dot   Action: apply   Interaction: seeker -> provider
  *   - blue_dot's `seeker` and `provider` domains are both
@@ -162,34 +162,33 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     return rows.length;
   };
 
-  const buildPayload = (sourceItemId: string, guardian_otp?: string) => [
-    {
-      action_type: ACTION_TYPE,
-      source_item: {
-        item_network: NETWORK,
-        item_domain: SOURCE_DOMAIN,
-        item_type: SOURCE_ITEM_TYPE,
-        item_id: sourceItemId,
-      },
-      target_item: {
-        item_network: NETWORK,
-        item_domain: TARGET_DOMAIN,
-        item_type: TARGET_ITEM_TYPE,
-        item_id: target_item_id,
-        item_instance_url: base_url,
-      },
-      requirements_snapshot: {},
-      consent: { acknowledged: true, version: CONSENT_VERSION },
-      ...(guardian_otp ? { guardian_otp } : {}),
+  const buildPayload = (sourceItemId: string, guardian_otp?: string) => ({
+    action_type: ACTION_TYPE,
+    source_item: {
+      item_network: NETWORK,
+      item_domain: SOURCE_DOMAIN,
+      item_type: SOURCE_ITEM_TYPE,
+      item_id: sourceItemId,
     },
-  ];
+    target_item: {
+      item_network: NETWORK,
+      item_domain: TARGET_DOMAIN,
+      item_type: TARGET_ITEM_TYPE,
+      item_id: target_item_id,
+      item_instance_url: base_url,
+    },
+    requirements_snapshot: {},
+    consent: { acknowledged: true, version: CONSENT_VERSION },
+    ...(guardian_otp ? { guardian_otp } : {}),
+  });
 
   // Same body as buildPayload but carrying `acting_as_user_id` — the on-behalf
   // (EXTERNAL) shape. Combined with the network_service api-key + x-acting-org-id
   // headers below, this drives `channel: 'external'` in the gate (#395).
-  const onBehalfPayload = (sourceItemId: string, actingAsUserId: string) => [
-    { ...buildPayload(sourceItemId)[0], acting_as_user_id: actingAsUserId },
-  ];
+  const onBehalfPayload = (sourceItemId: string, actingAsUserId: string) => ({
+    ...buildPayload(sourceItemId),
+    acting_as_user_id: actingAsUserId,
+  });
 
   beforeAll(async () => {
     const drizzle_mod = await import('@api/db/postgres/drizzle_config');
@@ -441,7 +440,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   it("minor's profile without guardian_otp -> per-item GUARDIAN_OTP_REQUIRED, OTP sent to the owner's own email", async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: { 'x-api-key': minor_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(minor_item_id),
     });
@@ -466,7 +465,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: { 'x-api-key': minor_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(minor_item_id, otp!),
     });
@@ -506,7 +505,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   it("a minor sharing the guardian's email -> OTP to that same owner contact", async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: { 'x-api-key': minor_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(shared_item_id),
     });
@@ -521,7 +520,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   it('adult owner of their own profile -> 201 directly, no guardian challenge (no adult regression)', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: { 'x-api-key': adult_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(adult_item_id),
     });
@@ -550,7 +549,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     const before = await countActionsForOwner(minor_user_id);
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: {
         'x-api-key': ns_org.raw_key,
         'x-acting-org-id': ns_org.org_id,
@@ -575,7 +574,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   it('adult ward via EXTERNAL on-behalf -> 201 (adults unaffected on external channels) (#395)', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform/bulk',
+      url: '/api/v1/action/perform',
       headers: {
         'x-api-key': ns_org.raw_key,
         'x-acting-org-id': ns_org.org_id,
