@@ -13,6 +13,15 @@ import {
 } from './_resolve_acting_actor.js';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { performActions } from '@/services/actions/perform_actions';
+import { ACTION_WRITES_DEPRECATED_AT, ACTION_WRITES_SUNSET_AT, deprecatedRoute } from '@/utils/deprecation';
+
+// Replaced by POST /api/v1/actions; kept for the voice bot, which sends
+// `acting_as_user_id`.
+const deprecated = deprecatedRoute({
+  deprecatedAt: ACTION_WRITES_DEPRECATED_AT,
+  sunsetAt: ACTION_WRITES_SUNSET_AT,
+  successor: '/api/v1/actions',
+});
 
 const BulkPerformActionBodySchema = z.array(z.unknown());
 
@@ -23,8 +32,10 @@ export const perform_action: FastifyPluginAsyncZod = async function (fastify) {
     config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
+    onRequest: deprecated,
     schema: {
       tags: ['action'],
+      deprecated: true,
       body: PerformActionBodySchema,
       response: {
         201: BulkPerformActionResponseSchema,
@@ -41,8 +52,10 @@ export const perform_action: FastifyPluginAsyncZod = async function (fastify) {
     config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
+    onRequest: deprecated,
     schema: {
       tags: ['action'],
+      deprecated: true,
       body: BulkPerformActionBodySchema,
       response: {
         201: BulkPerformActionResponseSchema,
