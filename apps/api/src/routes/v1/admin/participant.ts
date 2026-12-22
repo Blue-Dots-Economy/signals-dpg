@@ -29,6 +29,7 @@ import {
   promoteEligibleDraftsForUser,
 } from '@/services/participant_consent';
 import { getNetworkConfigById } from '@/network_configs';
+import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { isMinorProfile } from '@/services/minor_profile';
 import { updateAccount, type AccountRow } from '@/services/accounts/account_store';
@@ -833,6 +834,14 @@ export const participant_handler = async (
     newUserPhoneFailure(body.phone_number, existing) ??
     (await checkAgeGates(ctx, body.age ?? existing?.age ?? null));
   if (gateFailure) return failureReply(reply, gateFailure);
+
+  // Spec §2g: after the holder withdrew platform terms or privacy, an org's own
+  // write is refused until the holder gives it again. A voice call is the
+  // holder speaking on their own number, so it may give it again.
+  if (existing && body.channel !== 'voice') {
+    const withdrawn = await withdrawnConsentRefusal(existing.id, body.network ?? 'blue_dot');
+    if (withdrawn) return failureReply(reply, withdrawn);
+  }
 
   if (verdict.kind === 'account_only') {
     return existing
