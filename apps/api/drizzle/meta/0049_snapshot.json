@@ -1,6 +1,6 @@
 {
-  "id": "4e6ee4ff-abe8-4e4a-9268-940a243f359b",
-  "prevId": "36f5f1a7-5ad4-437c-a972-3f560ef59bc3",
+  "id": "369c37bd-a2a9-47d1-9b75-3f832427a071",
+  "prevId": "c37997e7-30f9-431d-91fd-2b5d5ae333fc",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -954,21 +954,6 @@
           "with": {},
           "method": "btree",
           "where": "\"user_identities\".\"role\" = 'child'",
-          "concurrently": false
-        },
-        "user_identities_user_idx": {
-          "name": "user_identities_user_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
           "concurrently": false
         },
         "user_identities_user_role_idx": {

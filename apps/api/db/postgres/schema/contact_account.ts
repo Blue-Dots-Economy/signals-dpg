@@ -112,7 +112,7 @@ export const user_identities = pgTable(
     uniqueIndex('user_identities_child_name_unique')
       .on(t.provider, t.subject, t.labelHash)
       .where(sql`${t.role} = 'child'`),
-    index('user_identities_user_idx').on(t.userId),
+    // Leads with user_id, so it also serves the user_id foreign key.
     index('user_identities_user_role_idx').on(t.userId, t.role),
     index('user_identities_subject_contact_idx').on(t.subjectContactId),
   ],

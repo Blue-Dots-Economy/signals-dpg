@@ -1,3 +1,4 @@
+DROP INDEX "user_identities_user_idx";--> statement-breakpoint
 ALTER TABLE "user_identities" DROP CONSTRAINT "user_identities_pkey";--> statement-breakpoint
 ALTER TABLE "user_identities" ADD COLUMN "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL;--> statement-breakpoint
 ALTER TABLE "user_identities" ADD COLUMN "role" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
