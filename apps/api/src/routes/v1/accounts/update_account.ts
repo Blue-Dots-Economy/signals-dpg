@@ -8,7 +8,7 @@ import z, {
   ProblemResponse,
 } from '@dpg/schemas';
 import { findAccountById } from '@/services/accounts/account_store';
-import { readAccountSummary } from '@/services/accounts/account_summary';
+import { readAccountSummary, readHeldItems } from '@/services/accounts/account_summary';
 import { StaleAccountVersionError, writeExistingAccountState } from '@/services/accounts/onboard_account';
 import { resolveCaller } from '@/services/authz/caller';
 import { requestActor } from '@/utils/audit_actor';
@@ -117,6 +117,12 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
     log: request.log,
   });
   if (gate) return sendRefusal(request, reply, gate);
+
+  // Read the held profiles first: it fills this request's custody cache, so an
+  // org tree that cannot answer refuses the call before anything is written.
+  if ((await readHeldItems(account.id, access.scope)) === 'unavailable') {
+    return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
+  }
 
   let written: Awaited<ReturnType<typeof writeExistingAccountState>>;
   try {

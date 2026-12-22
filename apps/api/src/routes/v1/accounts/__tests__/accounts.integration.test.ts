@@ -625,6 +625,22 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect((await findAccountById(id))?.age).toBe(33);
     });
 
+    it('answers 503 before writing when the org tree cannot answer', async () => {
+      const { id } = await createAccountVia(await asService(aggA));
+      await seedItem(id, aggB);
+      orgTreeDown = true;
+      try {
+        const res = await send('PATCH', `/${id}`, { ...(await asService(aggA)), 'if-match': '"1"' }, { age: 36 });
+        expect(res.statusCode).toBe(503);
+        expect(res.json().error).toBe('PERMISSIONS_UNAVAILABLE');
+      } finally {
+        orgTreeDown = false;
+      }
+      const row = await findAccountById(id);
+      expect(row?.version).toBe(1);
+      expect(row?.age).toBeNull();
+    });
+
     it('compares If-Match strongly and accepts *', async () => {
       const { id } = await createAccountVia(await asService(aggA));
       const caller = await asService(aggA);
