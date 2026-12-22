@@ -45,10 +45,28 @@ const STATUS: Record<string, number> = {
   PERMISSIONS_UNAVAILABLE: 503,
   OTP_PROVIDER_UNAVAILABLE: 503,
   NO_OTP_PROVIDER: 503,
+  // Refusals of the action itself, by this instance or the target instance.
+  CONSENT_REQUIRED: 422,
+  GUARDIAN_OTP_REQUIRED: 422,
+  GUARDIAN_OTP_INVALID: 422,
+  GUARDIAN_MUST_BE_ADULT: 422,
+  MINOR_ACTION_CHANNEL_BLOCKED: 422,
+  MINOR_BULK_ACTION_BLOCKED: 422,
+  SELF_ACTION_NOT_ALLOWED: 422,
+  INVALID_TARGET_ITEM: 422,
+  INVALID_TARGET_INSTANCE: 422,
+  INVALID_ACTION_EVENT: 422,
+  PAIR_CAP_REACHED: 422,
+  REQUIREMENTS_INVALID: 422,
 };
 
+/**
+ * A code not listed here came back from the relay or the target instance
+ * (a peer-auth refusal, `TARGET_INSTANCE_ERROR`, …): a fault between
+ * instances, not of the caller's request, so it is a 502.
+ */
 export function standardFailure(error: string): StandardFailure {
-  return RENAMED[error] ?? { status: STATUS[error] ?? 422, error };
+  return RENAMED[error] ?? { status: STATUS[error] ?? 502, error };
 }
 
 const ErrorExtras = z.object({
