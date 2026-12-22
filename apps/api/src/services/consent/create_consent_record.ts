@@ -33,6 +33,7 @@ import {
   type ConsentVariant,
 } from './ledger';
 import type { DbOrTx } from '@/services/db_types';
+import { CONSENT_WITHDRAWN, accountConsentWithdrawn } from './account_consent_gate';
 
 export type ConsentRefusal = {
   ok: false;
@@ -231,6 +232,10 @@ async function resolveTarget(body: CreateConsentRecordBody, ctx: ConsentWriteCon
     if (body.decision === 'given') {
       const gate = await accountAgeRefusal(account, body.network, ctx);
       if (gate) return gate;
+      // A withdrawal is the holder's to undo, not an org's (as on POST /accounts).
+      if (ctx.caller.kind === 'org' && (await accountConsentWithdrawn(account.id, body.network, ctx.exec ?? db))) {
+        return refuse(CONSENT_WITHDRAWN.status, CONSENT_WITHDRAWN.error, CONSENT_WITHDRAWN.message);
+      }
     }
     const variant = account.age !== null && isMinor(account.age) ? 'u18' : 'adult';
     return { account, item: null, givenBy: 'self', variant };

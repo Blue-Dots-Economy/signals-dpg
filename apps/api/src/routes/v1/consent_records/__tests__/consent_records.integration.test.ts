@@ -514,6 +514,18 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(res.statusCode).toBe(404);
     });
 
+    it('refuses an org giving account consent again after the holder withdrew it; the holder can', async () => {
+      const person = await seedParticipant({ org: aggA, age: 30 });
+      const caller = await asService(aggA);
+      expect((await send('POST', '', caller, terms({ account_id: person }))).statusCode).toBe(201);
+      const holder = await ownerSession(person);
+      expect((await send('POST', '', holder, terms({ decision: 'withdrawn', version: undefined }))).statusCode).toBe(201);
+      const again = await send('POST', '', caller, terms({ account_id: person }));
+      expect(again.statusCode, again.body).toBe(422);
+      expect(again.json().code).toBe('consent_required');
+      expect((await send('POST', '', holder, terms())).statusCode).toBe(201);
+    });
+
     it('refuses an org withdrawing account consent (422)', async () => {
       const person = await seedParticipant({ org: aggA });
       const res = await send('POST', '', await asService(aggA), terms({ account_id: person, decision: 'withdrawn' }));
