@@ -53,7 +53,7 @@ import { ActionModal } from '@/components/actions/action-modal';
 import { CheckSquare, List } from 'lucide-react';
 import { getRuntimeEnv } from '@/lib/runtime-env';
 import { formatDomainLabel, pluralizeDomainLabel } from '@/lib/domain-icons';
-import { ACTION_CONSENT_SENTINEL, guardianOtpErrorOf, type PerformActionPayload } from '@/lib/action-api';
+import { ACTION_CONSENT_SENTINEL, actionErrorCode, guardianOtpErrorOf, type PerformActionPayload } from '@/lib/action-api';
 import { ActionAbortedError } from '@/lib/action-abort';
 import { BrowseEmptyState } from '@/components/browse-empty-state';
 import { useAuth } from '@/contexts/auth-context';
@@ -1792,8 +1792,8 @@ export function HomePage() {
         // Still failing (wrong/expired code, throttled): throw a classified
         // error so GuardianOtpDialog shows it inline and stays open.
         const firstFail = env2.results.find((r) => r.status === 'error');
-        const failed = firstFail as { error?: string; message?: string } | undefined;
-        const code = guardianOtpErrorOf(failed) ?? failed?.error ?? 'UNKNOWN';
+        const failed = firstFail as { code?: string; error?: string; message?: string } | undefined;
+        const code = guardianOtpErrorOf(failed) ?? actionErrorCode(failed) ?? 'UNKNOWN';
         throw new BulkSingleError(code, failed?.message ?? '', 422);
       }}
     />

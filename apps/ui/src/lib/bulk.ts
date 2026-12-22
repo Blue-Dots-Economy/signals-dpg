@@ -11,6 +11,8 @@ interface BulkItemError {
   index: number;
   status: 'error';
   error: string;
+  /** `/actions` batches: the snake_case form of the standard `error` code. */
+  code?: string;
   message: string;
   /** Per-field messages, keyed by dotted path, for a failed schema check. */
   fields?: Record<string, string>;

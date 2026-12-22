@@ -1,22 +1,19 @@
 import axios from 'axios';
 import { createApiClient } from './api-client';
-import { unwrapBulkSingle, postBulkEnvelope, type BulkEnvelope } from './bulk';
+import { BulkSingleError, postBulkEnvelope, type BulkEnvelope } from './bulk';
 
+/** The codes `GET /actions/{action_id}?reveal=contact` refuses with. */
 export type ContactDetailsErrorCode =
   | 'UNAUTHORIZED'
   | 'ACTION_NOT_FOUND'
-  | 'NOT_ACTION_PARTICIPANT'
-  | 'PII_NOT_REVEALED'
+  | 'CONTACT_NOT_REVEALABLE'
   | 'CROSS_INSTANCE_REVEAL_NOT_SUPPORTED'
-  | 'OTHER_ITEM_NOT_FOUND'
+  | 'ITEM_NOT_FOUND'
+  | 'REVEAL_AUDIT_FAILED'
+  | 'INTERNAL_ERROR'
   | 'INTERNAL_SERVER_ERROR';
 
-export interface ContactDetailsErrorBody {
-  error: ContactDetailsErrorCode;
-  message: string;
-}
-
-export interface ContactDetailsOtherActorItem {
+export interface ContactDetailsItem {
   item_id: string;
   item_network: string;
   item_domain: string;
@@ -26,27 +23,24 @@ export interface ContactDetailsOtherActorItem {
   item_state: Record<string, unknown>;
   item_locations: Array<{ lat: number; lng: number; label?: string }>;
   verification_status?: 'pending' | 'verified';
-  created_by: string;
   created_at: string;
   updated_at: string;
 }
 
-export interface ContactDetailsResponse {
-  action_id: string;
-  action_status: string;
+/** The `contact` part of `GET /actions/{action_id}?reveal=contact`. */
+export interface ActionContact {
   /** false → `item` is the masked pre-reveal view (a party is not live/paused). */
   revealed: boolean;
   /** When not revealed: `self` = viewer's own profile not live; `other` = counterparty's. */
   reveal_blocked_reason?: 'self' | 'other' | 'retired';
-  other_actor: {
-    item: ContactDetailsOtherActorItem;
-  };
+  item: ContactDetailsItem;
 }
 
 /** Error thrown by getActionContactDetails on a non-2xx response. */
 export interface ContactDetailsError extends Error {
   status: number;
-  code: ContactDetailsErrorCode;
+  /** A `ContactDetailsErrorCode`, or another code the API added since. */
+  code: string;
 }
 
 const apiClient = createApiClient();
@@ -54,7 +48,7 @@ const apiClient = createApiClient();
 /**
  * Actions always go to the same-origin API: the session is an origin-scoped
  * cookie, so a request to the item's recorded `item_instance_url` would carry no
- * session and return 401. `POST /action/perform` needs the source item to be
+ * session and return 401. `POST /actions` needs the source item to be
  * local anyway; the API forwards cross-instance hops to the target instance over
  * the HMAC-signed peer route, since the browser holds no peer credential.
  */
@@ -79,10 +73,7 @@ export interface TargetItemRef extends ItemRef {
  */
 export const ACTION_CONSENT_SENTINEL = '__consent' as const;
 
-/**
- * Body for `POST /api/v1/action/perform`. Use `performActionsBulk` for
- * `/api/v1/action/perform/bulk`.
- */
+/** One action for `POST /api/v1/actions` (`performAction`, or one entry of `performActionsBulk`). */
 export interface PerformActionPayload {
   action_type: string;
   source_item: ItemRef;
@@ -100,7 +91,10 @@ export interface PerformActionResponse {
   target_item_id: string;
 }
 
-/** Body for `POST /api/v1/action/update-status` (target user's response). */
+/**
+ * A status change (target user's response). `action_id` goes in the path of
+ * `POST /actions/{action_id}/status`, and in each entry of `/actions/status-changes`.
+ */
 export interface UpdateActionStatusPayload {
   action_id: string;
   action_status: string;
@@ -127,14 +121,15 @@ export interface FetchMyActionsQuery {
   /** Search on unmasked names only (see the server's `q`). */
   q?: string;
   /** Opt-in response parts. */
-  include?: Array<'counts' | 'column_fields'>;
+  include?: Array<'counts' | 'column_fields' | 'total'>;
   // Server default is 'recent'.
   sort?: 'recent' | 'oldest' | 'match_score' | 'distance';
   // Non-PII item_state facet selections on the counterparty item (OR within a
   // field, AND across fields). `domain` limits a selection to that domain.
   facets?: Array<{ domain?: string; field: string; values: string[] }>;
   limit?: number;
-  offset?: number;
+  /** `next_cursor` of the previous page, for the same filters and sort. */
+  cursor?: string;
 }
 
 export interface Action {
@@ -184,62 +179,19 @@ export interface OwnedActionCounts {
   sent: number;
 }
 
+/** `GET /api/v1/actions`: one page; `next_cursor` is absent on the last. */
 export interface FetchMyActionsResponse {
-  meta: {
-    total: number;
-    limit: number;
-    offset: number;
-    counts?: OwnedActionCounts;
-  };
-  actions: Action[];
-}
-
-/** Action event (status history). */
-export interface ActionEvent {
-  event_id: string;
-  action_type: string;
-  action_id: string;
-  update_count: number;
-  action_status: string;
-  source_item_id: string;
-  source_item_network: string;
-  source_item_domain: string;
-  source_item_type: string;
-  source_item_owner: string | null;
-  source_item_locations?: Array<{ lat: number; lng: number; label?: string }>;
-  target_item_id: string;
-  target_item_network: string;
-  target_item_domain: string;
-  target_item_type: string;
-  target_item_owner: string | null;
-  target_item_locations?: Array<{ lat: number; lng: number; label?: string }>;
-  event_payload: Record<string, unknown>;
-  remarks: string | null;
-  origin_instance_domain: string;
-  created_at: string;
-  ownership_roles: ('initiated' | 'received')[];
-}
-
-export interface FetchActionEventsResponse {
-  meta: {
-    total: number;
-    limit: number;
-    offset: number;
-  };
-  events: ActionEvent[];
-}
-
-export interface FetchActionEventsQuery {
-  action_type: string;
-  action_id: string;
-  update_count?: number;
-  limit?: number;
-  offset?: number;
+  data: Action[];
+  next_cursor?: string;
+  /** `include=total` only: every matching row. */
+  total?: number;
+  /** `include=counts` only. */
+  counts?: OwnedActionCounts;
 }
 
 /**
- * Guardian-OTP error codes a bulk result entry's `error` can carry
- * (perform_action / update_action_status), so `action-modal` can branch on them.
+ * Guardian-OTP error codes an action failure can carry (a problem, or one
+ * entry of a batch), so `action-modal` can branch on them.
  */
 export type GuardianOtpErrorCode =
   | 'GUARDIAN_OTP_REQUIRED'
@@ -265,18 +217,26 @@ const GUARDIAN_OTP_CODE_ALIASES: Record<string, GuardianOtpErrorCode> = {
   OTP_PROVIDER_UNAVAILABLE: 'OTP_PROVIDER_UNAVAILABLE',
 };
 /**
- * Classifies a bulk result entry's `error` as a `GuardianOtpErrorCode`, or
- * `null` if it is not one (including a success entry with no `error`).
+ * The upper-case code of an action failure: a problem body or a batch entry
+ * carries the snake_case `code`, older bodies only the `error` alias.
  */
-export function guardianOtpErrorOf(
-  entry: { error?: string } | null | undefined,
-): GuardianOtpErrorCode | null {
-  const code = entry?.error;
+export function actionErrorCode(entry: unknown): string | undefined {
+  if (typeof entry !== 'object' || entry === null) return undefined;
+  const { code, error } = entry as { code?: unknown; error?: unknown };
+  if (typeof code === 'string' && code) return code.toUpperCase();
+  return typeof error === 'string' && error ? error : undefined;
+}
+
+/**
+ * Classifies a failure (a problem body or a batch entry) as a
+ * `GuardianOtpErrorCode`, or `null` if it is not one (including a success
+ * entry, which has no code).
+ */
+export function guardianOtpErrorOf(entry: unknown): GuardianOtpErrorCode | null {
+  const code = actionErrorCode(entry);
   if (code === undefined) return null;
-  if ((GUARDIAN_OTP_ERROR_CODES as readonly string[]).includes(code)) {
-    return code as GuardianOtpErrorCode;
-  }
-  return GUARDIAN_OTP_CODE_ALIASES[code] ?? null;
+  const known = GUARDIAN_OTP_ERROR_CODES.find((c) => c === code);
+  return known ?? GUARDIAN_OTP_CODE_ALIASES[code] ?? null;
 }
 
 /** A minor's multi-request send or accept refused by the API (bulk turned off for minors). */
@@ -289,88 +249,128 @@ export function guardianSentToFromThrown(err: unknown): string | undefined {
 }
 
 /**
- * Classifies a thrown error as a `GuardianOtpErrorCode`, or `null`. Single-item
+ * Classifies a thrown error as a `GuardianOtpErrorCode`, or `null`. The action
  * calls throw a `BulkSingleError` with the code on `.code`; a raw axios error
- * carries it on `response.data.error`.
+ * carries it in its body. A 428 is the child-session guardian code, which goes
+ * in a header rather than the body, so it is not one of these: the caller shows
+ * its message instead.
  */
 export function guardianOtpErrorFromThrown(err: unknown): GuardianOtpErrorCode | null {
+  const status = (err as { response?: { status?: unknown } } | null | undefined)?.response?.status;
+  if (status === 428) return null;
   if (axios.isAxiosError(err)) {
-    return guardianOtpErrorOf(err.response?.data as { error?: string } | undefined);
+    return guardianOtpErrorOf(err.response?.data);
   }
-  const code = (err as { code?: string } | null | undefined)?.code;
-  return guardianOtpErrorOf({ error: code });
+  return guardianOtpErrorOf({ code: (err as { code?: unknown } | null | undefined)?.code });
 }
 
 /**
- * Starts an action on the source item's instance, which forwards it to the target.
+ * The `errors[]` of an action problem, as the `fields` the action form reads:
+ * `/requirements_snapshot/a/b` is the form's `a.b`.
+ */
+function requirementFields(errors: unknown): Record<string, string> | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  const fields: Record<string, string> = {};
+  for (const entry of errors) {
+    const pointer = (entry as { pointer?: unknown } | null)?.pointer;
+    const detail = (entry as { detail?: unknown } | null)?.detail;
+    if (typeof pointer !== 'string' || typeof detail !== 'string') continue;
+    const match = /^\/requirements_snapshot\/(.+)$/.exec(pointer);
+    if (match?.[1]) fields[match[1].replaceAll('/', '.')] = detail;
+  }
+  return Object.keys(fields).length > 0 ? fields : undefined;
+}
+
+/**
+ * Runs a single-action call, turning an action problem (RFC 9457) into a
+ * `BulkSingleError` with the code upper-cased, its field messages and the
+ * masked guardian contact, so the action modals read every failure one way.
+ * Any other failure (no body, no `code`) is rethrown untouched.
+ */
+async function singleAction<T>(request: Promise<{ data: T }>): Promise<T> {
+  try {
+    return (await request).data;
+  } catch (err) {
+    if (!axios.isAxiosError(err) || !err.response) throw err;
+    const body = (err.response.data ?? {}) as { code?: unknown; message?: unknown; errors?: unknown; sent_to?: unknown };
+    const code = typeof body.code === 'string' ? actionErrorCode(body) : undefined;
+    if (code === undefined) throw err;
+    throw new BulkSingleError(
+      code,
+      typeof body.message === 'string' ? body.message : 'Request failed',
+      err.response.status,
+      requirementFields(body.errors),
+      typeof body.sent_to === 'string' ? body.sent_to : undefined,
+    );
+  }
+}
+
+const withGuardianOtp = <T extends object>(payload: T, guardianOtp?: string) =>
+  guardianOtp ? { ...payload, guardian_otp: guardianOtp } : payload;
+
+/**
+ * Starts an action on the source item's instance, which forwards it to the
+ * target: `POST /api/v1/actions` with one object, answered `201` with the action.
  *
  * @param _sourceInstanceUrl - Ignored; the action always goes to this origin
  *   (see `actionClient`).
- * @param guardianOtp - Guardian OTP to resubmit with after a
- *   `GUARDIAN_OTP_REQUIRED` per-item error. Sent as `guardian_otp`.
+ * @param guardianOtp - Guardian OTP to resubmit with after
+ *   `GUARDIAN_OTP_REQUIRED`. Sent as `guardian_otp`.
  */
 export async function performAction(
   payload: PerformActionPayload,
   _sourceInstanceUrl?: string,
   guardianOtp?: string,
 ): Promise<PerformActionResponse> {
-  const client = actionClient();
-
-  const body = guardianOtp ? { ...payload, guardian_otp: guardianOtp } : payload;
-
-  return unwrapBulkSingle(
-    client.post<BulkEnvelope<PerformActionResponse>>('/api/v1/action/perform', body),
-  );
+  return singleAction(actionClient().post<PerformActionResponse>('/api/v1/actions', withGuardianOtp(payload, guardianOtp)));
 }
 
 /**
- * Target user's response to an action (accept, reject, complete).
+ * Target user's response to an action (accept, reject, complete):
+ * `POST /api/v1/actions/{action_id}/status`.
  *
- * @param guardianOtp - Guardian OTP to resubmit with after a
- *   `GUARDIAN_OTP_REQUIRED` per-item error. Sent as `guardian_otp`.
+ * @param guardianOtp - Guardian OTP to resubmit with after
+ *   `GUARDIAN_OTP_REQUIRED`. Sent as `guardian_otp`.
  */
 export async function updateActionStatus(
   payload: UpdateActionStatusPayload,
   guardianOtp?: string,
 ): Promise<UpdateActionStatusResponse> {
-  const body = guardianOtp ? { ...payload, guardian_otp: guardianOtp } : payload;
-  return unwrapBulkSingle(
-    apiClient.post<BulkEnvelope<UpdateActionStatusResponse>>('/api/v1/action/update-status', [body]),
+  const { action_id, ...change } = payload;
+  return singleAction(
+    apiClient.post<UpdateActionStatusResponse>(
+      `/api/v1/actions/${encodeURIComponent(action_id)}/status`,
+      withGuardianOtp(change, guardianOtp),
+    ),
   );
 }
 
 /**
- * Performs several actions in one call to `/perform/bulk`. Returns the full
- * envelope so callers can surface partial success (207).
+ * Performs several actions in one `POST /api/v1/actions` with an array body.
+ * Returns the whole result envelope, one entry per action, so callers can
+ * show partial success.
  */
 export async function performActionsBulk(
   payloads: PerformActionPayload[],
   _sourceInstanceUrl?: string,
   guardianOtp?: string,
 ): Promise<BulkEnvelope<PerformActionResponse>> {
-  const client = actionClient();
-  const body = guardianOtp
-    ? payloads.map((payload) => ({ ...payload, guardian_otp: guardianOtp }))
-    : payloads;
+  // One guardian OTP on every entry clears a minor's whole batch.
+  const body = payloads.map((payload) => withGuardianOtp(payload, guardianOtp));
   return postBulkEnvelope<PerformActionResponse>(
-    client.post<BulkEnvelope<PerformActionResponse>>('/api/v1/action/perform/bulk', body),
+    actionClient().post<BulkEnvelope<PerformActionResponse>>('/api/v1/actions', body),
   );
 }
 
-/**
- * Updates several action statuses in one call; all are on the caller's
- * instance. Returns the full envelope.
- */
+/** Bulk status change (`POST /api/v1/actions/status-changes`): returns the whole result envelope. */
 export async function updateActionStatusBulk(
   payloads: UpdateActionStatusPayload[],
   guardianOtp?: string,
 ): Promise<BulkEnvelope<UpdateActionStatusResponse>> {
-  const body = guardianOtp
-    ? payloads.map((payload) => ({ ...payload, guardian_otp: guardianOtp }))
-    : payloads;
+  // One guardian OTP on every entry clears a minor's whole batch.
+  const body = payloads.map((payload) => withGuardianOtp(payload, guardianOtp));
   return postBulkEnvelope<UpdateActionStatusResponse>(
-    // One guardian OTP on every payload clears a minor's whole batch.
-    apiClient.post<BulkEnvelope<UpdateActionStatusResponse>>('/api/v1/action/update-status', body),
+    apiClient.post<BulkEnvelope<UpdateActionStatusResponse>>('/api/v1/actions/status-changes', body),
   );
 }
 
@@ -386,7 +386,7 @@ function appendRepeated(params: URLSearchParams, key: string, value: string | st
 }
 
 /**
- * Appends `facets` in the `qs` bracket notation `/action/fetch` parses
+ * Appends `facets` in the `qs` bracket notation `/actions` parses
  * (`facets[0][field]=..&facets[0][values][0]=..`) via `fastify-qs`. Do not
  * JSON-encode it: the query string parser would not read it.
  */
@@ -401,7 +401,7 @@ function appendFacets(params: URLSearchParams, facets: FetchMyActionsQuery['face
   });
 }
 
-/** Fetches the caller's actions; `ownership_role` defaults to 'all'. */
+/** One page of the caller's actions (`GET /api/v1/actions`); `ownership_role` defaults to 'all'. */
 export async function fetchMyActions(
   query: FetchMyActionsQuery = {},
   signal?: AbortSignal
@@ -420,30 +420,9 @@ export async function fetchMyActions(
   if (query.sort) params.set('sort', query.sort);
   appendFacets(params, query.facets);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
-  if (query.offset !== undefined) params.set('offset', String(query.offset));
+  if (query.cursor) params.set('cursor', query.cursor);
 
-  const response = await apiClient.get<FetchMyActionsResponse>('/api/v1/action/fetch', {
-    params,
-    signal,
-  });
-  return response.data;
-}
-
-export async function fetchActionEvents(
-  query: FetchActionEventsQuery,
-  signal?: AbortSignal
-): Promise<FetchActionEventsResponse> {
-  const params = new URLSearchParams();
-
-  params.set('action_type', query.action_type);
-  params.set('action_id', query.action_id);
-  if (query.update_count !== undefined) {
-    params.set('update_count', String(query.update_count));
-  }
-  if (query.limit !== undefined) params.set('limit', String(query.limit));
-  if (query.offset !== undefined) params.set('offset', String(query.offset));
-
-  const response = await apiClient.get<FetchActionEventsResponse>('/api/v1/action/fetch-events', {
+  const response = await apiClient.get<FetchMyActionsResponse>('/api/v1/actions', {
     params,
     signal,
   });
@@ -451,30 +430,30 @@ export async function fetchActionEvents(
 }
 
 /**
- * Contact details for the other party in an action. Succeeds only when the
- * action status has PII reveal enabled; throws a `ContactDetailsError` otherwise.
+ * The counterparty's profile on an action, with its contact when the action's
+ * status reveals it (`GET /api/v1/actions/{action_id}?reveal=contact`). A
+ * masked view comes back with `revealed: false`; a refusal throws a
+ * `ContactDetailsError` carrying the problem's code.
  */
-export async function getActionContactDetails(
-  actionId: string
-): Promise<ContactDetailsResponse> {
+export async function getActionContactDetails(actionId: string): Promise<ActionContact> {
   try {
-    const response = await apiClient.get<ContactDetailsResponse>(
-      `/api/v1/action/${actionId}/contact-details`,
+    const response = await apiClient.get<{ contact?: ActionContact }>(
+      `/api/v1/actions/${encodeURIComponent(actionId)}`,
       {
-        headers: {
-          'Cache-Control': 'no-store',
-        },
-      }
+        params: new URLSearchParams({ reveal: 'contact' }),
+        headers: { 'Cache-Control': 'no-store' },
+      },
     );
-    return response.data;
+    const contact = response.data.contact;
+    if (!contact) throw new Error('The action read came back without its contact.');
+    return contact;
   } catch (err) {
     if (axios.isAxiosError(err) && err.response) {
-      const body = err.response.data as Partial<ContactDetailsErrorBody>;
-      const message = body.message ?? `HTTP error ${err.response.status}`;
-      const code: ContactDetailsErrorCode = body.error ?? 'INTERNAL_SERVER_ERROR';
+      const body = (err.response.data ?? {}) as { code?: unknown; error?: unknown; message?: unknown };
+      const message = typeof body.message === 'string' ? body.message : `HTTP error ${err.response.status}`;
       const typed = new Error(message) as ContactDetailsError;
       typed.status = err.response.status;
-      typed.code = code;
+      typed.code = actionErrorCode(body) ?? 'INTERNAL_SERVER_ERROR';
       throw typed;
     }
     throw err;

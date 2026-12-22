@@ -80,11 +80,13 @@ let rows: Action[] = [];
 let total = 0;
 let needsCount = 1;
 const queries: FetchMyActionsQuery[] = [];
+const pages: number[] = [];
 vi.mock('@/hooks/use-actions', () => ({
-  useOwnedActionsPage: (q: FetchMyActionsQuery) => {
+  useOwnedActionsPage: (q: FetchMyActionsQuery, page: number) => {
     queries.push(q);
+    pages.push(page);
     return {
-      data: { actions: rows, meta: { total, limit: q.limit, offset: q.offset, counts: { all: total, needs_response: needsCount, ready_to_export: 2, sent: 0 } } },
+      data: { data: rows, total, counts: { all: total, needs_response: needsCount, ready_to_export: 2, sent: 0 } },
       isLoading: false,
       isError: false,
       isFetching: false,
@@ -204,11 +206,13 @@ function renderPage(url = '/my-actions') {
   );
 }
 const lastQuery = () => queries[queries.length - 1];
+const lastPage = () => pages[pages.length - 1];
 
 beforeEach(() => {
   rows = [];
   total = 0;
   queries.length = 0;
+  pages.length = 0;
   vi.clearAllMocks();
   exportActionsMock.mockResolvedValue({ blob: new Blob(), filename: 'f.xlsx', rowCount: 1, skipped: 0, exportId: 'x' });
 });
@@ -224,9 +228,10 @@ describe('MyActionsPage — revamp', () => {
       facets: [{ domain: 'seeker', field: 'educationCategory', values: ['12th'] }],
       q: 'meera',
       limit: 25,
-      offset: 25,
-      include: ['counts', 'column_fields'],
+      include: ['counts', 'column_fields', 'total'],
     });
+    expect(lastQuery()).not.toHaveProperty('offset');
+    expect(lastPage()).toBe(2);
   });
 
   it('shows the counterparty, direction, match % and the needs-review strip with summary facts', () => {
@@ -263,7 +268,8 @@ describe('MyActionsPage — revamp', () => {
     renderPage();
     expect(screen.getByText('Showing 1–10 of 35')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(lastQuery().offset).toBe(10));
+    await waitFor(() => expect(lastPage()).toBe(2));
+    expect(lastQuery()).not.toHaveProperty('cursor');
   });
 
   it('bulk Accept sends only received pending rows to the bulk dialog', async () => {

@@ -304,10 +304,10 @@ export function MyActionsPage() {
 
   const query = React.useMemo(() => toFetchQuery(filter), [filter]);
   const isBootstrapping = availableNetworkIds === null || !network || myItemsLoading;
-  const actionsQuery = useOwnedActionsPage(query, !isBootstrapping && liveItems.length > 0);
-  const rows = React.useMemo(() => actionsQuery.data?.actions ?? [], [actionsQuery.data]);
-  const total = actionsQuery.data?.meta.total ?? 0;
-  const counts = actionsQuery.data?.meta.counts;
+  const actionsQuery = useOwnedActionsPage(query, filter.page, !isBootstrapping && liveItems.length > 0);
+  const rows = React.useMemo(() => actionsQuery.data?.data ?? [], [actionsQuery.data]);
+  const total = actionsQuery.data?.total ?? 0;
+  const counts = actionsQuery.data?.counts;
 
   // A filter change can shrink the result set below the current page.
   React.useEffect(() => {
@@ -331,7 +331,7 @@ export function MyActionsPage() {
   // matching", which exports by filter instead of by ids.
   const [picked, setPicked] = React.useState<Map<string, Action>>(new Map());
   const [allMatching, setAllMatching] = React.useState(false);
-  const filterKey = JSON.stringify({ ...query, limit: 0, offset: 0 });
+  const filterKey = JSON.stringify({ ...query, limit: 0 });
   React.useEffect(() => {
     setPicked(new Map());
     setAllMatching(false);

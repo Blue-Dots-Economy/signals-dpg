@@ -106,10 +106,13 @@ const OWNERSHIP_ROLE: Record<Direction, NonNullable<FetchMyActionsQuery['ownersh
   sent: 'initiated',
 };
 
-/** Filter → `GET /action/fetch` query. */
+/**
+ * Filter → `GET /actions` query. The page is not in it: `fetchActionsPage`
+ * turns `f.page` into a cursor. `total` sizes the page list.
+ */
 export function toFetchQuery(
   f: MyActionsFilter,
-  include: FetchMyActionsQuery['include'] = ['counts', 'column_fields'],
+  include: FetchMyActionsQuery['include'] = ['counts', 'column_fields', 'total'],
 ): FetchMyActionsQuery {
   return {
     ownership_role: OWNERSHIP_ROLE[f.direction],
@@ -120,7 +123,6 @@ export function toFetchQuery(
     q: f.q.trim() || undefined,
     sort: f.sort,
     limit: f.per,
-    offset: (f.page - 1) * f.per,
     include,
   };
 }

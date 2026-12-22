@@ -76,11 +76,14 @@ describe('URL round-trip', () => {
 });
 
 describe('toFetchQuery', () => {
-  it('maps direction to ownership_role and pages by offset', () => {
+  it('maps direction to ownership_role and asks for the total; the page is not in the query', () => {
     const q = toFetchQuery({ ...EMPTY_FILTER, direction: 'sent', page: 2, per: 25, q: '  asha ' });
-    expect(q).toMatchObject({ ownership_role: 'initiated', limit: 25, offset: 25, q: 'asha' });
+    expect(q).toMatchObject({ ownership_role: 'initiated', limit: 25, q: 'asha' });
+    expect(q).not.toHaveProperty('offset');
+    expect(q).not.toHaveProperty('cursor');
+    expect(q).toEqual(toFetchQuery({ ...EMPTY_FILTER, direction: 'sent', page: 5, per: 25, q: 'asha' }));
     expect(q.item_ids).toBeUndefined();
-    expect(q.include).toEqual(['counts', 'column_fields']);
+    expect(q.include).toEqual(['counts', 'column_fields', 'total']);
   });
 });
 

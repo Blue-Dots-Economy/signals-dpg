@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { updaterConfigMessage } from './updater-config-message';
 import { toast } from 'sonner';
 import {
+  actionErrorCode,
   guardianOtpErrorOf,
   MINOR_BULK_ACTION_BLOCKED,
   type Action,
@@ -161,7 +162,7 @@ export function BulkStatusDialog({
       const failedResults = env.results.filter((r) => r.status === 'error');
       // Minor with bulk turned off: no OTP was sent; keep the selection so
       // each request can be done on its own.
-      if (failedResults.some((r) => (r as { error?: string }).error === MINOR_BULK_ACTION_BLOCKED)) {
+      if (failedResults.some((r) => actionErrorCode(r) === MINOR_BULK_ACTION_BLOCKED)) {
         onOpenChange(false);
         onSettled(env.summary.succeeded, env.summary.total, failedResults.map((r) => ids[r.index]));
         setMinorBulkNoteOpen(true);
@@ -254,9 +255,9 @@ export function BulkStatusDialog({
         // Still failing (wrong code, throttled): throw a classified error so
         // GuardianOtpDialog shows it inline and stays open.
         const failed = env2.results.find((r) => r.status === 'error') as
-          | { error?: string; message?: string }
+          | { code?: string; error?: string; message?: string }
           | undefined;
-        const code = guardianOtpErrorOf(failed) ?? failed?.error ?? 'UNKNOWN';
+        const code = guardianOtpErrorOf(failed) ?? actionErrorCode(failed) ?? 'UNKNOWN';
         throw new BulkSingleError(code, failed?.message ?? '', 422);
       }}
     />

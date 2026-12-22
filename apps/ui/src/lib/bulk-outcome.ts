@@ -1,5 +1,5 @@
 import { bulkFailureIndices, firstBulkError, type BulkEnvelope } from './bulk';
-import { guardianOtpErrorOf, MINOR_BULK_ACTION_BLOCKED, type PerformActionPayload } from './action-api';
+import { actionErrorCode, guardianOtpErrorOf, MINOR_BULK_ACTION_BLOCKED, type PerformActionPayload } from './action-api';
 
 /**
  * The meaning of a completed bulk action, as one value. Kept out of `bulk.ts`
@@ -34,7 +34,7 @@ export function resolveBulkOutcome<T>(
 
   const failedResults = env.results.filter((r) => r.status === 'error');
   // No OTP was sent for a blocked batch, so this outranks the guardian case.
-  if (failedResults.some((r) => (r as { error?: string }).error === MINOR_BULK_ACTION_BLOCKED)) {
+  if (failedResults.some((r) => actionErrorCode(r) === MINOR_BULK_ACTION_BLOCKED)) {
     return { kind: 'minor_bulk_blocked', failedIds: failedResults.map((r) => targets[r.index].item_id) };
   }
   const guardianResults = failedResults.filter(
