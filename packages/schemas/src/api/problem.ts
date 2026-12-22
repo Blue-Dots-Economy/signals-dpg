@@ -39,4 +39,21 @@ export const ProblemOrLegacyResponse = ProblemDetails.partial()
   .extend({ error: z.string(), message: z.string() })
   .meta({ [ALSO_LEGACY_JSON]: true });
 
+/** One input behind a problem: `pointer` names the field, or `item_id` the record. */
+export const ProblemError = z.object({
+  code: z.string(),
+  pointer: z.string().optional(),
+  detail: z.string().optional(),
+  item_id: z.string().optional(),
+});
+export type ProblemError = z.infer<typeof ProblemError>;
+
+/**
+ * `ProblemOrLegacyResponse` that may also name the inputs behind it in
+ * `errors[]` (G3), for a status that shared code still answers in the older shape.
+ */
+export const ProblemOrLegacyWithErrors = ProblemDetails.partial()
+  .extend({ error: z.string(), message: z.string(), errors: z.array(ProblemError).optional() })
+  .meta({ [ALSO_LEGACY_JSON]: true });
+
 export const PROBLEM_TYPE_BASE = 'https://docs.bluedotseconomy.org/errors/';
