@@ -374,6 +374,30 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(terms_out.json()).toMatchObject({ category: 'platform_terms', decision: 'withdrawn', version: 1 });
     });
 
+    it('withdrawn terms stop writes with 422 consent_required until given again (§2g)', async () => {
+      const owner = await seedParticipant();
+      const headers = await ownerSession(owner);
+      const itemId = await seedItem(owner);
+      await send('POST', '', headers, [terms(), privacy()]);
+      const patch = () =>
+        app.inject({
+          method: 'PATCH',
+          url: `/api/v1/items/${itemId}`,
+          headers: { ...headers, 'content-type': 'application/merge-patch+json', 'if-match': '*' },
+          payload: JSON.stringify({ item_state: { name: 'Asha K' } }),
+        });
+
+      const out = await send('POST', '', headers, terms({ decision: 'withdrawn', version: undefined }));
+      expect(out.statusCode, out.body).toBe(201);
+      const refused = await patch();
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json().code).toBe('consent_required');
+
+      const back = await send('POST', '', headers, terms());
+      expect(back.statusCode, back.body).toBe(201);
+      expect((await patch()).json().code).not.toBe('consent_required');
+    });
+
     it('refuses to withdraw action consent (422)', async () => {
       const owner = await seedParticipant();
       const itemId = await seedItem(owner);
