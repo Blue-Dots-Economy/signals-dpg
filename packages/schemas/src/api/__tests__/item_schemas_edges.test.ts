@@ -4,7 +4,6 @@ import {
   FetchItemsBodySchema,
   FetchItemsCountBodySchema,
   UpdateItemBodySchema,
-  UpdateItemParamsSchema,
   MarkerResponseSchema,
   MarkersQuerySchema,
   ItemLocationsArray,
@@ -139,14 +138,7 @@ describe('UpdateItemBodySchema', () => {
   });
 });
 
-describe('UpdateItemParamsSchema / MarkerResponseSchema / ItemLocationsArray', () => {
-  it('requires a uuid itemId param', () => {
-    expect(
-      UpdateItemParamsSchema.safeParse({ itemId: '3f6f1b52-2a6f-4d2a-9d1a-1b0a9c7e5d21' }).success,
-    ).toBe(true);
-    expect(UpdateItemParamsSchema.safeParse({ itemId: '42' }).success).toBe(false);
-  });
-
+describe('MarkerResponseSchema / ItemLocationsArray', () => {
   it('allows a null item_instance_url on a marker but requires a url otherwise', () => {
     const marker = {
       item_id: '3f6f1b52-2a6f-4d2a-9d1a-1b0a9c7e5d21',

@@ -334,24 +334,6 @@ export const OwnedActionEventSchema = ActionEventSelectSchema.extend({
   ownership_roles: ActionOwnershipTagSchema.array().min(1),
 });
 
-export const ActionContactDetailsParamsSchema = z.object({
-  action_id: z.uuid(),
-});
-
-export const ActionContactDetailsResponseSchema = z.object({
-  action_id: z.uuid(),
-  action_status: z.string().min(1),
-  // true: `item` carries the revealed contact PII; false: the masked view.
-  revealed: z.boolean(),
-  // When not revealed, whose profile blocked it: `self` = the viewer's own
-  // profile is not live; `other` = the counterparty's is not; `retired` = the
-  // counterparty retired theirs.
-  reveal_blocked_reason: z.enum(['self', 'other', 'retired']).optional(),
-  other_actor: z.object({
-    item: ItemResponseSchema,
-  }),
-});
-
 /** A query list sent as a comma list, repeated, or both, as an array of `values`. */
 const listParam = <T extends readonly [string, ...string[]]>(values: T) =>
   z

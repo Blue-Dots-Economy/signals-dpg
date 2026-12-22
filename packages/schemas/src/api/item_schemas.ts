@@ -247,10 +247,6 @@ export const MarkerResponseSchema = z.object({
   item_locations: ItemLocationsArray,
 });
 
-export const UpdateItemParamsSchema = z.object({
-  itemId: z.uuid(),
-});
-
 export const UpdateItemBodySchema = ItemInsertSchema.omit({
   created_by: true,
   item_network: true,

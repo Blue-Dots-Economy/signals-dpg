@@ -40,15 +40,3 @@ export const BulkPerformActionResponseSchema = bulkEnvelope({
   target_item_id: z.string(),
 });
 
-export const BulkUpdateActionStatusResponseSchema = bulkEnvelope({
-  action_id: z.string(),
-  action_type: z.string(),
-  action_status: z.string(),
-  update_count: z.number().int().nonnegative(),
-});
-
-/** Request-level (non-array / empty / over-limit) error body. */
-export const BulkRequestErrorSchema = z.object({
-  error: z.string(),
-  message: z.string(),
-});
