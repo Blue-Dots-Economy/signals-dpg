@@ -7,14 +7,14 @@ import {
   bigserial,
   jsonb,
   index,
-  uniqueIndex,
 } from 'drizzle-orm/pg-core';
-import { sql } from 'drizzle-orm';
 import { users } from './contact_account.js';
+import { organization } from './auth.js';
 
 /**
- * Append-only consent ledger. One row per consent
- * event. Latest event per (subject, type) wins by `seq`, never by timestamp.
+ * Insert-only consent ledger: one row per consent given or withdrawn, never
+ * updated or deleted (a trigger refuses both). The latest row per key wins by
+ * `seq`, never by timestamp; see `services/consent/ledger.ts`.
  *
  * Levels: `user` (terms/privacy — keyed on user_id) and `item`
  * (profile_creation + action — keyed on item_id, plus action_id for actions).
@@ -42,6 +42,14 @@ export const consent_record = pgTable(
     acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    decision: text('decision').notNull().default('given'), // given | withdrawn
+    givenBy: text('given_by').notNull().default('self'), // self | guardian
+    variant: text('variant'), // adult | u18; null on rows written before #1061
+    actorAccountId: uuid('actor_account_id').references(() => users.id),
+    actorClientId: text('actor_client_id'),
+    onBehalfOrgId: text('on_behalf_org_id').references(() => organization.id),
+    channel: text('channel'),
+    idempotencyKey: text('idempotency_key'),
   },
   (table) => [
     index('consent_record_user_idx').on(
@@ -53,12 +61,17 @@ export const consent_record = pgTable(
     ),
     index('consent_record_item_idx').on(table.itemId, table.consentCategory),
     index('consent_record_action_idx').on(table.actionId),
-    // Item-level profile_creation: at most one acceptance per (user, item,
-    // source). `source` is in the key so a ward's self-consent ('profile') and
-    // their guardian's ('guardian') co-exist; a double-submit of the same
-    // source hits 23505. Partial, because terms/privacy/action stay append-only.
-    uniqueIndex('consent_record_profile_creation_unique')
-      .on(table.userId, table.itemId, table.source)
-      .where(sql`level = 'item' AND consent_category = 'profile_creation'`),
+    index('consent_record_latest_idx').on(
+      table.userId,
+      table.network,
+      table.consentCategory,
+      table.itemId,
+      table.actionType,
+      table.actionStage,
+      table.givenBy,
+      table.seq
+    ),
+    index('consent_record_actor_account_idx').on(table.actorAccountId),
+    index('consent_record_on_behalf_org_idx').on(table.onBehalfOrgId),
   ]
 );
