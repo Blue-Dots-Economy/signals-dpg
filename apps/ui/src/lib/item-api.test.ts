@@ -182,6 +182,15 @@ describe('getItem', () => {
     expect(res?.etag).toBe('"7"');
   });
 
+  it('refuses to hand back an item it could not tag: no ETag and no version', async () => {
+    // A made-up "0" would answer every save with 412, again after each reload.
+    const { api, get } = await loadItemApi();
+    const { version: _dropped, ...untagged } = item('i-1');
+    get.mockResolvedValue({ data: untagged, headers: {} });
+
+    await expect(api.getItem('i-1')).rejects.toThrow(/no ETag and no version/);
+  });
+
   it('answers null for an item the caller cannot see (404)', async () => {
     const { api, get } = await loadItemApi();
     get.mockRejectedValue({ response: { status: 404, data: { error: 'ITEM_NOT_FOUND', code: 'item_not_found' } } });

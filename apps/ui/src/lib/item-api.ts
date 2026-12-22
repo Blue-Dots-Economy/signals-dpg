@@ -185,6 +185,16 @@ export async function fetchAllItems(
   return all;
 }
 
+/**
+ * The tag a write of this read must send as `If-Match`. Never a made-up one:
+ * a wrong tag answers every save with 412, again after each reload.
+ */
+function editTag(header: unknown, version: number | undefined): string {
+  if (typeof header === 'string' && header !== '') return header;
+  if (typeof version === 'number') return `"${version}"`;
+  throw new Error('The item read carried no ETag and no version, so it cannot be saved safely.');
+}
+
 function isNotFound(err: unknown): boolean {
   if (typeof err !== 'object' || err === null || !('response' in err)) return false;
   const { response } = err;
@@ -211,9 +221,7 @@ export async function getItem(
       params,
       signal,
     });
-    const header: unknown = response.headers?.etag;
-    const etag = typeof header === 'string' && header !== '' ? header : `"${response.data.version ?? 0}"`;
-    return { ...toItem(response.data), etag };
+    return { ...toItem(response.data), etag: editTag(response.headers?.etag, response.data.version) };
   } catch (err) {
     if (isNotFound(err)) return null;
     throw err;
