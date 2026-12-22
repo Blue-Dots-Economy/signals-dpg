@@ -121,6 +121,7 @@ import { MinorBulkNoteDialog } from '@/components/actions/minor-bulk-note-dialog
 import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
 import { GuardianOtpPurpose } from '@/components/consent/u18/guardian-otp-purpose';
 import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
+import { ChildHome } from './child-home';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 
 type TriggerAction = Parameters<React.ComponentProps<typeof ActionHandler>['children']>[0];
@@ -549,6 +550,14 @@ function resolveRelevanceApplied(
 }
 
 export function HomePage() {
+  const { user } = useAuth();
+  // A child signed in as themselves (#1111) reaches only `/items` and
+  // `/actions`: browse, map and the account steps are closed to them.
+  if (user?.sessionScope) return <ChildHome />;
+  return <BrowseHomePage />;
+}
+
+function BrowseHomePage() {
   const { t } = useTranslation();
   const { user, signOut, isLoading: authLoading } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();

@@ -7,7 +7,8 @@ import type { Item } from '@/lib/item-api';
 import { useMyItems } from './use-my-items';
 
 vi.mock('@/lib/item-api', () => ({ fetchAllItems: vi.fn() }));
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
+let sessionScope: { kind: 'child'; identity_id: string; label: string } | null = null;
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { id: 'u1', sessionScope } }) }));
 import { fetchAllItems } from '@/lib/item-api';
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -27,7 +28,10 @@ const network = {
 } as unknown as DotNetworkSchema;
 
 describe('useMyItems', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionScope = null;
+  });
 
   it('flattens my items across the network domains', async () => {
     vi.mocked(fetchAllItems).mockImplementation(async (q) =>
@@ -68,5 +72,32 @@ describe('useMyItems', () => {
     const first = result.current.data;
     rerender();
     expect(result.current.data).toBe(first);
+  });
+});
+
+describe("useMyItems — a child's own session (#1111)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
+  });
+
+  it('reads the whole network in one reveal, so the guardian is asked once', async () => {
+    vi.mocked(fetchAllItems).mockResolvedValue([item('a', 'student')]);
+    const { result } = renderHook(() => useMyItems(network), { wrapper });
+    await waitFor(() => expect(result.current.data.length).toBe(1));
+    expect(fetchAllItems).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchAllItems).mock.calls[0]![0]).toEqual({
+      item_network: 'blue_dot',
+      account_id: 'u1',
+      reveal: ['private_state'],
+      include: ['verification'],
+    });
+  });
+
+  it('a refused or cancelled guardian code is an error, not an empty list', async () => {
+    vi.mocked(fetchAllItems).mockRejectedValue({ response: { status: 428, data: { error: 'GUARDIAN_OTP_REQUIRED' } } });
+    const { result } = renderHook(() => useMyItems(network), { wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toEqual([]);
   });
 });

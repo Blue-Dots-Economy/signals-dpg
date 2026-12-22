@@ -128,6 +128,7 @@ function useNetwork(net: DotNetworkSchema): void {
 }
 
 const getServedScope = vi.fn();
+const getUserDomainsMock = vi.fn((): Promise<string[]> => Promise.resolve(userDomainsResult));
 const navigateMock = vi.fn();
 const signOutMock = vi.fn();
 
@@ -262,9 +263,11 @@ vi.mock('@/theme/theme-provider', async () => {
   };
 });
 
+/** Set to a child's scope to render the page in that child's own session (#1111). */
+let sessionScope: { kind: 'child'; identity_id: string; label: string } | null = null;
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    user: { email: 'a@example.com', phoneNumber: null, name: 'Asha' },
+    user: { email: 'a@example.com', phoneNumber: null, name: 'Asha', sessionScope },
     signOut: () => signOutMock(),
   }),
 }));
@@ -275,7 +278,7 @@ vi.mock('@/lib/served-binding', async (orig) => ({
 }));
 
 vi.mock('@/lib/user-api', () => ({
-  getUserDomains: () => Promise.resolve(userDomainsResult),
+  getUserDomains: () => getUserDomainsMock(),
 }));
 
 vi.mock('@/lib/consent-api', () => ({
@@ -337,6 +340,7 @@ beforeEach(() => {
   consentConfigResult = { config: null, isLoading: false };
   paramsMock = {};
   userDomainsResult = [];
+  sessionScope = null;
   getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
   createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0' });
   updateItemMock.mockResolvedValue({});
@@ -1030,6 +1034,52 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     await waitFor(() => expect(issueOtpMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
     await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+    expect(createItemMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProfileFormPage in a child's own session (#1111)", () => {
+  const CHILD_YEAR = new Date().getFullYear() - 14;
+
+  beforeEach(() => {
+    sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
+    useNetwork(buildNetwork([GATED_SEEKER]));
+    consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
+    sessionStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem('pendingChildBirthYear');
+  });
+
+  it('hides the subject contact, prefills the birth year and creates with it, with no pre-create code', async () => {
+    await renderPage();
+
+    expect(await screen.findByRole('combobox', { name: /your year of birth/i })).toHaveTextContent(String(CHILD_YEAR));
+    expect(screen.queryByRole('radio', { name: /my child/i })).toBeNull();
+    expect(screen.queryByLabelText(/child's (mobile|phone|email)/i)).toBeNull();
+
+    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+
+    await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
+    expect(createItemMock.mock.calls[0][0]).toMatchObject({ subject_birth_year: CHILD_YEAR });
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_contact');
+    expect(issueOtpMock).not.toHaveBeenCalled();
+    expect(finalizeMock).not.toHaveBeenCalled();
+    // Routes a child session cannot call are not asked.
+    expect(getU18StatusMock).not.toHaveBeenCalled();
+    expect(getUserDomainsMock).not.toHaveBeenCalled();
+  });
+
+  it('asks for the year when none was kept from sign-up', async () => {
+    sessionStorage.removeItem('pendingChildBirthYear');
+    await renderPage();
+    await ui().click(await screen.findByRole('checkbox', { name: /agree/i }));
+    await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+
+    expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
     expect(createItemMock).not.toHaveBeenCalled();
   });
 });

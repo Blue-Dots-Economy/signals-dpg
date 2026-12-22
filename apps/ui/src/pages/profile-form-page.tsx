@@ -43,6 +43,7 @@ import { getUserDomains } from '@/lib/user-api';
 import { isGuardianConsentRequiredDomain, toastGuardianSendError } from '@/lib/guardian-consent';
 import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
 import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
+import { OwnBirthYearField } from '@/components/forms/own-birth-year-field';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import {
   getU18Status,
@@ -261,7 +262,8 @@ export function ProfileFormPage() {
   // guard). Empty falls back to the served set.
   const [userDomains, setUserDomainsState] = React.useState<string[]>([]);
   React.useEffect(() => {
-    if (isEdit || !user) return;
+    // A child session cannot read the account's roles; the served set applies.
+    if (isEdit || !user || user.sessionScope) return;
     let cancelled = false;
     getUserDomains()
       .then((d) => { if (!cancelled) setUserDomainsState(d); })
@@ -344,9 +346,20 @@ export function ProfileFormPage() {
   const needsConsent =
     !!statement && isDraft && !(existingItem && alreadyConsented?.has(existingItem.item_id));
 
+  // A child signed in as themselves (#1111): every profile they create is
+  // about them, so there is no "Me / My child" choice and no child contact,
+  // only their own year of birth. Their writes carry the guardian's code
+  // through the api-client, not the pre-create code below.
+  const childSession = user?.sessionScope ?? null;
+  const ownBirthYear = childSession && subject.kind === 'child' ? subject.birthYear : undefined;
+
   // A child's profile is offered only on a create on a guardian-gated domain.
   const subjectChoiceShown = Boolean(
-    !isEdit && network && selectedDomain && isGuardianConsentRequiredDomain(network, selectedDomain),
+    !childSession &&
+      !isEdit &&
+      network &&
+      selectedDomain &&
+      isGuardianConsentRequiredDomain(network, selectedDomain),
   );
   const childSelected = subjectChoiceShown && subject.kind === 'child';
   const childBirthYear = childSelected && subject.kind === 'child' ? subject.birthYear : undefined;
@@ -613,6 +626,7 @@ export function ProfileFormPage() {
 
         createPayload.item_locations = item_locations;
         if (childSelected) Object.assign(createPayload, subjectPayload(subject));
+        if (childSession && ownBirthYear !== undefined) createPayload.subject_birth_year = ownBirthYear;
 
         if (consentRequired && profileDoc) {
           createPayload.consent = {
@@ -843,7 +857,8 @@ export function ProfileFormPage() {
     consentPending ||
     (needsConsent && !consentChecked) ||
     (!isEdit && minorGatedCreate && !guardianVerifiedForCreate) ||
-    (childSelected && Object.keys(subjectErrors(subject)).length > 0);
+    (childSelected && Object.keys(subjectErrors(subject)).length > 0) ||
+    (!isEdit && childSession !== null && ownBirthYear === undefined);
   // Only a request in flight disables Submit; a click otherwise shows what is missing.
   const submitDisabled = isSubmitting || consentPending;
   const consentError =
@@ -979,6 +994,15 @@ export function ProfileFormPage() {
                 <AlertTitle>{formError.title}</AlertTitle>
                 {formError.description && <AlertDescription>{formError.description}</AlertDescription>}
               </Alert>
+            )}
+
+            {childSession && !isEdit && (
+              <OwnBirthYearField
+                value={ownBirthYear}
+                showError={gateAttempted}
+                disabled={isSubmitting}
+                onChange={(year) => setSubject(childSubject(year))}
+              />
             )}
 
             {subjectChoiceShown && (
