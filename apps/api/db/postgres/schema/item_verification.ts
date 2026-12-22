@@ -39,6 +39,9 @@ export const item_verification = pgTable(
     signatureCheckedAt: timestamp('signature_checked_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text('created_by'),
+    updatedBy: text('updated_by'),
+    version: integer('version').notNull().default(1),
   },
   (table) => [
     uniqueIndex('item_verification_active_idx')

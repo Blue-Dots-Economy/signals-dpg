@@ -22,9 +22,11 @@ const {
   BASE_URL,
   updateSetSpy,
   updateWhereSpy,
+  insertValuesSpy,
   computeActionMatchScoreSpy,
   ownersShareContactSpy,
 } = vi.hoisted(() => ({
+  insertValuesSpy: vi.fn(),
   ownersShareContactSpy: vi.fn(async (_exec: unknown, _a: string, _b: string) => false),
   BASE_URL: 'http://source.local',
   updateSetSpy: vi.fn(),
@@ -142,18 +144,21 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
       })),
     })),
     insert: vi.fn(() => ({
-      values: vi.fn(() => ({
-        returning: vi.fn(async () => [
-          {
-            action_id: 'act_1',
-            action_type: 'connect',
-            action_status: 'created',
-            update_count: 0,
-            source_item_id: '11111111-1111-4111-8111-111111111111',
-            target_item_id: '22222222-2222-4222-8222-222222222222',
-          },
-        ]),
-      })),
+      values: vi.fn((arg: unknown) => {
+        insertValuesSpy(arg);
+        return {
+          returning: vi.fn(async () => [
+            {
+              action_id: 'act_1',
+              action_type: 'connect',
+              action_status: 'created',
+              update_count: 0,
+              source_item_id: '11111111-1111-4111-8111-111111111111',
+              target_item_id: '22222222-2222-4222-8222-222222222222',
+            },
+          ]),
+        };
+      }),
     })),
     // Fire-and-forget score persist: db.update(item_actions).set({...}).where(...)
     update: vi.fn(() => ({
@@ -219,6 +224,7 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
   beforeEach(() => {
     updateSetSpy.mockClear();
     updateWhereSpy.mockClear();
+    insertValuesSpy.mockClear();
     computeActionMatchScoreSpy.mockClear();
     ownersShareContactSpy.mockReset();
     ownersShareContactSpy.mockResolvedValue(false);
@@ -241,8 +247,24 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     await vi.waitFor(() => expect(updateSetSpy).toHaveBeenCalled());
 
     expect(computeActionMatchScoreSpy).toHaveBeenCalledTimes(1);
-    expect(updateSetSpy).toHaveBeenCalledWith({ match_score: 6.1 });
+    // A derived column: no version bump and no updated_at (see the route).
+    expect(updateSetSpy).toHaveBeenCalledWith({ match_score: 6.1, updated_by: 'service:signals-dpg-match-score' });
     expect(updateWhereSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('stamps created_by/updated_by as the verified peer, not a body claim, even when an org acted', async () => {
+    const serviceUser = '5ee6e000-0000-4000-8000-0000000000aa';
+    const res = await buildApp().inject({
+      method: 'POST',
+      url: '/action/perform',
+      payload: { ...VALID_BODY, performed_by_org_id: 'org_a', performed_by_service_user_id: serviceUser },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({
+      created_by: 'service:peer',
+      updated_by: 'service:peer',
+      performed_by_service_user_id: serviceUser,
+    });
   });
 
   it('rejects a self-action (source item === target item) with 400 SELF_ACTION_NOT_ALLOWED', async () => {

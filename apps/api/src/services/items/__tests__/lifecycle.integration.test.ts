@@ -94,7 +94,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
       { level: 'user', consentCategory: 'privacy', userId, network, documentVersion: 1, source: 'login', acceptedAt: now },
       { level: 'item', consentCategory: 'profile_creation', userId, itemId, network, documentVersion: 1, source: 'profile', acceptedAt: now },
     ]);
-    await promoteItemOnProfileConsent(db, itemId);
+    await promoteItemOnProfileConsent(db, itemId, 'account:test');
   };
 
   const listen_port = Number(process.env.API_PORT ?? 2742);

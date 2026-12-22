@@ -230,7 +230,7 @@ const itemOwnerColumns = {
 export const ItemActionSelectSchema = createSelectSchema(item_actions, {
   ...itemOwnerColumns,
   performed_by_service_user_id: z.string().nullable(),
-});
+}).omit({ created_by: true, updated_by: true, version: true });
 export const ActionEventSelectSchema = createSelectSchema(action_events, itemOwnerColumns);
 
 export const OwnedItemActionSchema = ItemActionSelectSchema.extend({

@@ -30,6 +30,7 @@ async function buildApp(orgType: 'aggregator' | 'network_service' | null = 'aggr
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
+    Object.assign(req, { service_client_id: 'aggregator-dpg' });
     if (orgType) Object.assign(req, { acting_org: { org_id: 'org-1', org_type: orgType, service_user_id: 'svc' } });
   });
   await app.register(aggregator_verification_attach);
@@ -68,7 +69,9 @@ describe('POST /item/verification/attach', () => {
     const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body({ source: 'bulk_upload', upload_id: 'u1' }) });
     expect(res.statusCode).toBe(201);
     expect(res.json()).toEqual(SUCCESS);
-    expect(attachVerification).toHaveBeenCalledWith(expect.objectContaining({ actingOrgId: 'org-1', source: 'bulk_upload', uploadId: 'u1' }));
+    expect(attachVerification).toHaveBeenCalledWith(
+      expect.objectContaining({ actor: 'service:aggregator-dpg', actingOrgId: 'org-1', source: 'bulk_upload', uploadId: 'u1' }),
+    );
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('blue_dot', 'seeker');
   });
 

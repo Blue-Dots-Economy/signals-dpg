@@ -9,6 +9,7 @@ import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import { invalidateActiveVerification } from '@/services/verification/edit_check';
 import { removeProfileContacts } from '@/services/items/profile_contacts';
+import { requestActor } from '@/utils/audit_actor';
 
 type DeleteItemRequest = FastifyRequest<{
   Params: z.infer<typeof UpdateItemParamsSchema>;
@@ -72,7 +73,7 @@ export const delete_item_handler = async (
           item_domain: items.item_domain,
           item_type: items.item_type,
         });
-      if (deleted.length > 0) await invalidateActiveVerification(tx, itemId, 'deleted');
+      if (deleted.length > 0) await invalidateActiveVerification(tx, itemId, 'deleted', requestActor(request));
       return deleted;
     });
 

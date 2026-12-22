@@ -139,6 +139,7 @@ describe('account columns on users (integration)', () => {
     it('verification attach resolves the item owner instead of failing on the join', async () => {
       const seeded = await seedOwnedItem();
       const outcome = await attachVerification({
+        actor: 'account:test',
         actingOrgId: seeded.orgId,
         itemId: seeded.itemId,
         source: 'individual',

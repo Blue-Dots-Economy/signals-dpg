@@ -44,7 +44,8 @@ const RETIRE_CANCEL_REMARK = 'This profile is retired and no longer available.';
 export async function cancelItemConnections(
   tx: DbOrTx,
   item: { item_id: string; item_network: string; item_domain: string; item_type: string },
-  logger?: WarnLogger,
+  logger: WarnLogger | undefined,
+  actor: string,
 ): Promise<RetireCancelledCounterparty[]> {
   // The full item ref on each side lets the source/target composite indexes
   // serve the query. It does not prune partitions: `partition_network` is not
@@ -122,6 +123,8 @@ export async function cancelItemConnections(
         action_status: cancelStatus,
         remarks: a.remarks ?? RETIRE_CANCEL_REMARK,
         updated_at: sql`now()`,
+        updated_by: actor,
+        version: sql`${item_actions.version} + 1`,
       })
       .where(
         and(

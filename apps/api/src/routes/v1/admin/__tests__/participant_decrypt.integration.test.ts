@@ -290,7 +290,7 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
         headers: { 'x-api-key': v.raw_key, 'x-acting-org-id': v.org_id },
       });
 
-    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id })).toMatchObject({ kind: 'moved' });
+    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id }, 'account:test')).toMatchObject({ kind: 'moved' });
     try {
       const a = (await post(agg_a, { item_ids: [item_id] })).json();
       expect(a.profiles).toEqual([]);
@@ -309,7 +309,7 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
       expect(readB.statusCode).toBe(200);
       expect(readB.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([item_id]);
     } finally {
-      await moveCustodian({ ...key, to_org_id: agg_a.org_id });
+      await moveCustodian({ ...key, to_org_id: agg_a.org_id }, 'account:test');
     }
   });
 
@@ -333,7 +333,7 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
         },
       });
 
-    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id })).toMatchObject({ kind: 'moved' });
+    expect(await moveCustodian({ ...key, to_org_id: agg_b.org_id }, 'account:test')).toMatchObject({ kind: 'moved' });
     try {
       const byB = await update(agg_b);
       expect(byB.statusCode).toBe(200);
@@ -344,7 +344,7 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
       expect(byA.statusCode).toBe(403);
       expect(byA.json().error).toBe('ITEM_NOT_OWNED_BY_USER');
     } finally {
-      await moveCustodian({ ...key, to_org_id: agg_a.org_id });
+      await moveCustodian({ ...key, to_org_id: agg_a.org_id }, 'account:test');
     }
   });
 
@@ -390,12 +390,12 @@ describeIf('POST /api/v1/admin/participant/decrypt (integration)', () => {
       otherDraft = r.rows[0]?.item_id ?? '';
       extra_item_ids.push(otherDraft);
       const { moveCustodian } = await import('@/services/items/move_custodian');
-      await moveCustodian({ ...key(), to_org_id: agg_b.org_id });
+      await moveCustodian({ ...key(), to_org_id: agg_b.org_id }, 'account:test');
     });
 
     afterAll(async () => {
       const { moveCustodian } = await import('@/services/items/move_custodian');
-      await moveCustodian({ ...key(), to_org_id: agg_a.org_id });
+      await moveCustodian({ ...key(), to_org_id: agg_a.org_id }, 'account:test');
     });
 
     it('refuses age with 403, leaving the account and the other drafts unchanged', async () => {

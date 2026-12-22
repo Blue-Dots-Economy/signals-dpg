@@ -365,6 +365,7 @@ describe('finalize', () => {
         network: 'blue_dot',
         brand: 'bd',
         documentVersion: 3,
+        actor: 'account:u1',
       },
     );
     expect(redisMock.set).not.toHaveBeenCalled();
@@ -484,6 +485,7 @@ describe('profile-consent/verify', () => {
         network: 'blue_dot',
         brand: 'bd',
         documentVersion: 3,
+        actor: 'account:u1',
       },
     );
   });

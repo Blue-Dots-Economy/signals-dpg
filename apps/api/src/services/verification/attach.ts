@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import z, { compareCodeUnits } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -26,6 +26,8 @@ export const SignedRecordSchema = z
   .loose();
 
 export type AttachInput = {
+  /** `created_by`/`updated_by` identity of the caller. */
+  actor: string;
   actingOrgId: string;
   itemId: string;
   source: 'individual' | 'bulk_upload';
@@ -170,7 +172,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
     if (active) {
       await tx
         .update(item_verification)
-        .set({ recordStatus: 'superseded', updatedAt: new Date() })
+        .set({ recordStatus: 'superseded', updatedAt: new Date(), updatedBy: input.actor, version: sql`${item_verification.version} + 1` })
         .where(eq(item_verification.recordId, active.recordId));
     }
     const checkedAt = new Date();
@@ -198,11 +200,14 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
         signedRecord: input.signedRecord,
         issuedAt: new Date(record.issuedAt),
         signatureCheckedAt: checkedAt,
+        createdBy: input.actor,
+        updatedBy: input.actor,
       })
       .returning();
     await tx
       .update(items)
-      .set({ verification_status: 'verified' })
+      // No updated_at: verifying is not a profile edit (participant-verification design).
+      .set({ verification_status: 'verified', updated_by: input.actor, version: sql`${items.version} + 1` })
       .where(itemKeyMatch(key));
     const body = successBody(row, active?.recordId ?? null);
     if (input.idempotency) await saveResponse(tx, input.idempotency, 201, body);

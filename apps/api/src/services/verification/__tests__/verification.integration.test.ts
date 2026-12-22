@@ -113,7 +113,7 @@ describeIf('profile verification (real database)', () => {
   }
 
   const attach = (record: Record<string, unknown>) =>
-    attachVerification({ actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: record });
+    attachVerification({ actor: 'account:test', actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: record });
 
   async function saveProfile(next: Record<string, unknown>) {
     const res = await app.inject({
@@ -140,7 +140,7 @@ describeIf('profile verification (real database)', () => {
 
   async function profileRow() {
     const [row] = await db
-      .select({ status: items.verification_status, updatedAt: items.updated_at })
+      .select({ status: items.verification_status, updatedAt: items.updated_at, updatedBy: items.updated_by, version: items.version })
       .from(items)
       .where(eq(items.item_id, itemId));
     return row;
@@ -239,7 +239,7 @@ describeIf('profile verification (real database)', () => {
       { level: 'user', consentCategory: 'privacy', userId, network: binding.network, documentVersion: 1, source: 'login', acceptedAt },
       { level: 'item', consentCategory: 'profile_creation', userId, itemId, network: binding.network, documentVersion: 1, source: 'profile', acceptedAt },
     ]);
-    await promoteItemOnProfileConsent(db, itemId);
+    await promoteItemOnProfileConsent(db, itemId, 'account:test');
   });
 
   afterAll(async () => {
@@ -264,8 +264,11 @@ describeIf('profile verification (real database)', () => {
     const before = await profileRow();
     const record = signedRecord(state);
     expect(await attach(record)).toMatchObject({ ok: true, created: true });
-    await expectConsistent('verified');
-    expect((await profileRow())?.updatedAt).toEqual(before?.updatedAt);
+    const active = await expectConsistent('verified');
+    expect(active).toMatchObject({ createdBy: 'account:test', updatedBy: 'account:test', version: 1 });
+    const after = await profileRow();
+    expect(after?.updatedAt).toEqual(before?.updatedAt);
+    expect(after).toMatchObject({ updatedBy: 'account:test', version: (before?.version ?? 0) + 1 });
     expect(await attach(record)).toMatchObject({ ok: true, created: false });
     expect(await recordRows()).toHaveLength(1);
   });
@@ -296,7 +299,8 @@ describeIf('profile verification (real database)', () => {
     await saveProfile({ ...state, [requiredField]: 'Changed required value' });
     await expectConsistent('pending');
     const invalid = (await recordRows()).find((r) => r.recordId === active?.recordId);
-    expect(invalid).toMatchObject({ recordStatus: 'invalid', statusReason: 'edited', changedFields: [requiredField] });
+    expect(invalid).toMatchObject({ recordStatus: 'invalid', statusReason: 'edited', changedFields: [requiredField], version: (active?.version ?? 0) + 1 });
+    expect(invalid?.updatedBy).toMatch(/^(account|service):/);
     if (!active) throw new Error('no active record before the edit');
     expect(await attach(active.signedRecord)).toMatchObject({ ok: false, status: 409, error: 'RECORD_NOT_ACTIVE', changed_fields: [requiredField] });
   });

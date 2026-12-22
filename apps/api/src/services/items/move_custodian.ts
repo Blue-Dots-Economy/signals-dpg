@@ -25,7 +25,7 @@ export type MoveCustodianOutcome =
  * next dashboard or export recomputes and counts the profile with fresh values.
  * The custody lock of both orgs keeps a concurrent recompute from undoing that.
  */
-export async function moveCustodian(input: MoveCustodianBody): Promise<MoveCustodianOutcome> {
+export async function moveCustodian(input: MoveCustodianBody, actor: string): Promise<MoveCustodianOutcome> {
   return db.transaction(async (tx) => {
     const [target] = await tx
       .select({ type: organization.type })
@@ -63,7 +63,7 @@ export async function moveCustodian(input: MoveCustodianBody): Promise<MoveCusto
 
     await tx
       .update(items)
-      .set({ custodian_org_id: input.to_org_id, updated_at: new Date() })
+      .set({ custodian_org_id: input.to_org_id, updated_at: new Date(), updated_by: actor, version: sql`${items.version} + 1` })
       .where(
         and(
           eq(items.item_network, input.item_network),

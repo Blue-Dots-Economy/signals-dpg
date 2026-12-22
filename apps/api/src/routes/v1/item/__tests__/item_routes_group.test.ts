@@ -651,7 +651,7 @@ describe('delete_item_handler', () => {
     expect(reply.body).toBeUndefined();
     expect(publishItemEvent.mock.calls[0][0]).toEqual({ ...deletedRow, op: 'delete' });
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('yellow_dot', 'student');
-    expect(invalidateActiveVerification).toHaveBeenCalledWith(expect.anything(), 'item-1', 'deleted');
+    expect(invalidateActiveVerification).toHaveBeenCalledWith(expect.anything(), 'item-1', 'deleted', 'account:user-1');
     expect(removeProfileContacts).toHaveBeenCalledWith(expect.anything(), 'item-1');
   });
 

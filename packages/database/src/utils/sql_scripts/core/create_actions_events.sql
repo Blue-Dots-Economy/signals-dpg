@@ -106,6 +106,14 @@ ON item_actions (source_item_owner, action_status, updated_at);
 CREATE INDEX IF NOT EXISTS item_actions_performed_by_service_user_idx
 ON item_actions (performed_by_service_user_id);
 
+-- Table-standard columns and the organization foreign key's index
+-- (signals-dpg#1093, drizzle/0038_item_tables_standard_columns.sql).
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS created_by TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS updated_by TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX IF NOT EXISTS item_actions_performed_by_org_idx
+ON item_actions (performed_by_org_id);
+
 CREATE INDEX IF NOT EXISTS item_actions_status_idx
 ON item_actions (action_status, created_at DESC);
 

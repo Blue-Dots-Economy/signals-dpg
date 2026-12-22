@@ -81,7 +81,7 @@ async function moveCustodianHandler(request: MoveCustodianRequest, reply: Fastif
     return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this key exists on this instance.');
   }
 
-  const outcome = await moveCustodian(body);
+  const outcome = await moveCustodian(body, `service:${principal}`);
   switch (outcome.kind) {
     case 'not_found':
       return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this key exists on this instance.');

@@ -152,6 +152,7 @@ describe('POST /item/custodian', () => {
     const res = await post(SERVICE);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ item_id: ITEM_ID, from_org_id: 'org_a', to_org_id: 'org_b', changed: true });
+    expect(moveCustodian).toHaveBeenCalledWith(BODY, 'service:aggregator-dpg');
     expect(publishItemEvent).toHaveBeenCalledWith(
       { item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0', item_id: ITEM_ID, op: 'upsert' },
       expect.anything(),

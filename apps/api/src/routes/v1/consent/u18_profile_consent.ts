@@ -26,6 +26,7 @@ import {
 } from '@/services/item_service';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
+import { requestActor } from '@/utils/audit_actor';
 
 /**
  * After-commit side effects of a guardian promotion (`draft` → `live`), shared
@@ -234,6 +235,7 @@ const finalize_handler = async (
     await db.transaction(async (tx) => {
       result = await upsertGuardianProfileConsentAndPromote(tx, {
         userId, itemId: body.item_id, network: body.network, brand: body.brand, documentVersion: version,
+        actor: requestActor(request),
       });
     });
   } catch (err) {
@@ -312,6 +314,7 @@ const verify_handler = async (request: VerifyReq, reply: FastifyReply) => {
     await db.transaction(async (tx) => {
       result = await upsertGuardianProfileConsentAndPromote(tx, {
         userId, itemId: body.item_id, network: body.network, brand: body.brand, documentVersion: version,
+        actor: requestActor(request),
       });
     });
   } catch (err) {

@@ -181,7 +181,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
       source: 'profile',
       acceptedAt: new Date(),
     });
-    return db.transaction((tx) => itemService.promoteItemOnProfileConsent(tx, itemId));
+    return db.transaction((tx) => itemService.promoteItemOnProfileConsent(tx, itemId, 'account:test'));
   };
 
   const lifecycle = (itemId: string, action: 'pause' | 'unpause') =>
@@ -243,7 +243,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
 
     expect((await lifecycle(live.itemId, 'pause')).statusCode).toBe(200);
     await expect(
-      db.transaction((tx) => itemService.promoteItemOnProfileConsent(tx, held.itemId)),
+      db.transaction((tx) => itemService.promoteItemOnProfileConsent(tx, held.itemId, 'account:test')),
     ).resolves.toEqual({ promoted: true, blockedByLiveLimit: false });
 
     const unpause = await lifecycle(live.itemId, 'unpause');

@@ -881,6 +881,8 @@ async function seedConnectActions(
       target_item_instance_url: INSTANCE_URL,
       performed_by_org_id: orgId,
       requirements_snapshot: {},
+      created_by: ACTOR,
+      updated_by: ACTOR,
     });
     inserted++;
   }

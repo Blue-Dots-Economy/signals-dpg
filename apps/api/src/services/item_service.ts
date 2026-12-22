@@ -575,6 +575,7 @@ export async function createItemInternal(
       custodian_org_id: params.acting_aggregator_org_id ?? inheritedCustodian(params),
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
+      updated_by: params.actor,
     })
     .onConflictDoNothing({
       target: [
@@ -748,7 +749,8 @@ const NOT_PROMOTED: PromotionResult = { promoted: false, blockedByLiveLimit: fal
  */
 export async function promoteItemOnProfileConsent(
   exec: DbOrTx,
-  itemId: string
+  itemId: string,
+  actor: string,
 ): Promise<PromotionResult> {
   const [item] = await exec
     .select({
@@ -815,7 +817,7 @@ export async function promoteItemOnProfileConsent(
   // Only from draft: retire takes no owner lock, and must not be undone here.
   const flipped = await exec
     .update(items)
-    .set({ lifecycle_status: 'live', updated_at: sql`now()` })
+    .set({ lifecycle_status: 'live', updated_at: sql`now()`, updated_by: actor, version: sql`${items.version} + 1` })
     .where(and(eq(items.item_id, itemId), eq(items.lifecycle_status, 'draft')))
     .returning({ item_id: items.item_id });
   return flipped.length > 0 ? { promoted: true, blockedByLiveLimit: false } : NOT_PROMOTED;
@@ -861,7 +863,7 @@ export async function liveSlotForTransition(
  */
 export async function upsertGuardianProfileConsentAndPromote(
   tx: DbOrTx,
-  args: { userId: string; itemId: string; network: string; brand?: string | null; documentVersion: number },
+  args: { userId: string; itemId: string; network: string; brand?: string | null; documentVersion: number; actor: string },
 ): Promise<PromotionResult> {
   await tx
     .insert(consent_record)
@@ -877,7 +879,7 @@ export async function upsertGuardianProfileConsentAndPromote(
         metadata: { variant: 'u18' } as Record<string, unknown>,
       },
     });
-  return promoteItemOnProfileConsent(tx, args.itemId);
+  return promoteItemOnProfileConsent(tx, args.itemId, args.actor);
 }
 
 /** The existing-item fields `updateItemInternal`'s state/location helpers read. */
@@ -1078,7 +1080,7 @@ export async function updateItemInternal(
   callerId: string,
   isAdmin: boolean,
   body: UpdateItemServiceBody,
-  options: { actor?: string; log?: ContactSyncLog } = {},
+  options: { actor: string; log?: ContactSyncLog },
 ): Promise<UpdateItemInternalResult> {
   const ownershipFilter = isAdmin
     ? eq(items.item_id, itemId)
@@ -1086,6 +1088,8 @@ export async function updateItemInternal(
 
   const updateValues: Record<string, unknown> = {
     updated_at: sql`now()`,
+    updated_by: options.actor,
+    version: sql`${items.version} + 1`,
   };
   let blockedByLiveLimit = false;
   let changed = false;
@@ -1195,7 +1199,7 @@ export async function updateItemInternal(
             itemDomain: existingItem.item_domain,
             ownerAccountId: existingItem.created_by,
             state,
-            actor: options.actor ?? `account:${callerId}`,
+            actor: options.actor,
             delta,
           },
           options.log,
@@ -1216,6 +1220,7 @@ export async function updateItemInternal(
         tx,
         { network: savedRow.item_network, domain: savedRow.item_domain, itemType: savedRow.item_type, itemId: savedRow.item_id },
         verificationState,
+        options.actor,
       );
     }
     return written;

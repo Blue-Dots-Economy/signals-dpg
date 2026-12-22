@@ -21,6 +21,7 @@ import { classify_item, type LifecycleStatus } from '@/services/items/classifier
 import { get_item_schema, type JSONSchemaLike } from '@/services/metrics/schema_lookup';
 
 const BATCH_SIZE = 1000;
+const ACTOR = 'service:backfill_lifecycle';
 
 interface Args {
   network?: string;
@@ -133,7 +134,7 @@ async function main() {
         if (!args.dryRun) {
           await db
             .update(items)
-            .set({ lifecycle_status: next })
+            .set({ lifecycle_status: next, updated_at: sql`now()`, updated_by: ACTOR, version: sql`${items.version} + 1` })
             .where(
               and(
                 eq(items.item_network, row.item_network),

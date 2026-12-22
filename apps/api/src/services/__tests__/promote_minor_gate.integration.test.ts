@@ -181,7 +181,7 @@ describeIf(
 
       // 1. Required fields are complete but no guardian profile_creation row
       //    exists yet → the gate fails closed and the item stays draft.
-      const firstAttempt = await promoteItemOnProfileConsent(db, item_id);
+      const firstAttempt = await promoteItemOnProfileConsent(db, item_id, 'account:test');
       expect(firstAttempt).toBe(false);
 
       const [afterFirst] = await db
@@ -211,7 +211,7 @@ describeIf(
       });
 
       // 3. Now the guardian consent satisfies the gate → promotes to live.
-      const secondAttempt = await promoteItemOnProfileConsent(db, item_id);
+      const secondAttempt = await promoteItemOnProfileConsent(db, item_id, 'account:test');
       expect(secondAttempt).toBe(true);
 
       const [afterSecond] = await db

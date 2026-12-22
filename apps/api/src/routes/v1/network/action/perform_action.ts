@@ -6,7 +6,7 @@ import z, {
 } from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import {
   ensureActionEventPartition,
@@ -122,6 +122,16 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
     handler: perform_network_action_handler,
   });
 };
+
+/**
+ * `created_by`/`updated_by` of an action stored for another instance. The
+ * owner and performer ids in the body are kept in their own columns, not as
+ * the writer.
+ */
+const PEER_ACTOR = 'service:peer';
+
+/** `updated_by` of the background write that stores the match score; no person makes it. */
+const MATCH_SCORE_ACTOR = 'service:signals-dpg-match-score';
 
 export const perform_network_action_handler = async (
   request: PerformNetworkActionRequest,
@@ -331,6 +341,8 @@ export const perform_network_action_handler = async (
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
+          created_by: PEER_ACTOR,
+          updated_by: PEER_ACTOR,
         })
         .returning({
           action_id: item_actions.action_id,
@@ -468,9 +480,12 @@ export const perform_network_action_handler = async (
   )
     .then(async (score) => {
       if (score === null) return;
+      // A derived column, not an edit: no version bump (it would break a
+      // client's If-Match once version is the ETag, #1060) and no updated_at
+      // (My Actions sorts by updated_at, so a late score would reorder rows).
       await db
         .update(item_actions)
-        .set({ match_score: score })
+        .set({ match_score: score, updated_by: MATCH_SCORE_ACTOR })
         .where(
           and(
             eq(item_actions.partition_network, body.target_item.item_network),
