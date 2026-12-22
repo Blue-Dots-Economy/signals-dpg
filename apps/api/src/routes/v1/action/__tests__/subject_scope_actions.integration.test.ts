@@ -192,6 +192,15 @@ const approved = async (method: 'GET' | 'POST', url: string, headers: Headers, p
   return inject(method, url, { ...headers, 'x-guardian-otp': TEST_OTP }, payload);
 };
 
+/** A target the child does not hold: the route's 404 at once, and no code is sent. */
+const refusedUnasked = async (method: 'GET' | 'POST', url: string, headers: Headers, payload?: Payload) => {
+  const before = (await redis.keys('guardian_otp:code:*')).length;
+  const res = await inject(method, url, headers, payload);
+  expect(res.statusCode, res.body).toBe(404);
+  expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+  return res;
+};
+
 const actionIdsOf = (body: string): string[] =>
   (JSON.parse(body) as { data: Array<{ action_id: string }> }).data.map((d) => d.action_id).sort();
 
@@ -313,6 +322,10 @@ describeIf('standard action routes in a child session (integration, minor sessio
       expect(res.statusCode, res.body).toBe(428);
     });
 
+    it("a sibling's action is 404 to a reveal, and the guardian is sent no code", async () => {
+      await refusedUnasked('GET', `/api/v1/actions/${actionB}?reveal=contact`, headersA);
+    });
+
     it('the guardian still sees every action of the account', async () => {
       const res = await inject('GET', '/api/v1/actions', guardianHeaders);
       expect(actionIdsOf(res.body)).toEqual([actionA, actionB, actionG].sort());
@@ -338,8 +351,7 @@ describeIf('standard action routes in a child session (integration, minor sessio
 
     it("refuses a sibling's or the guardian's profile as the source", async () => {
       for (const source of [profileB, guardianProfile]) {
-        const res = await approved('POST', '/api/v1/actions', headersA, createBody(source, jobB));
-        expect(res.statusCode, res.body).toBe(404);
+        const res = await refusedUnasked('POST', '/api/v1/actions', headersA, createBody(source, jobB));
         expect(res.json().error).toBe('ITEM_NOT_FOUND');
       }
     });
@@ -347,9 +359,9 @@ describeIf('standard action routes in a child session (integration, minor sessio
 
   describe('POST /actions/{action_id}/status and /actions/status-changes', () => {
     it("refuses a sibling's and the guardian's actions", async () => {
-      for (const id of [actionB, actionG]) {
-        const res = await approved('POST', `/api/v1/actions/${id}/status`, headersA, { action_status: 'cancelled' });
-        expect(res.statusCode, res.body).toBe(404);
+      for (const id of [actionB, actionG, randomUUID()]) {
+        const res = await refusedUnasked('POST', `/api/v1/actions/${id}/status`, headersA, { action_status: 'cancelled' });
+        expect(res.json().error).toBe('ACTION_NOT_FOUND');
       }
       const batch = await approved('POST', '/api/v1/actions/status-changes', headersA, [
         { action_id: actionB, action_status: 'cancelled' },

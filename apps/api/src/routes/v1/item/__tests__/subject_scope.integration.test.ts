@@ -143,6 +143,15 @@ const approved = async (method: Method, url: string, headers: Headers, payload?:
   return inject(method, url, { ...headers, 'x-guardian-otp': TEST_OTP }, payload);
 };
 
+/** A target the child does not hold: the route's 404 at once, and no code is sent. */
+const refusedUnasked = async (method: Method, url: string, headers: Headers, payload?: Payload) => {
+  const before = (await redis.keys('guardian_otp:code:*')).length;
+  const res = await inject(method, url, headers, payload);
+  expect(res.statusCode, res.body).toBe(404);
+  expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+  return res;
+};
+
 const minorBody = (extra: Record<string, unknown> = {}) => ({
   item_network: network,
   item_domain: domain,
@@ -318,12 +327,13 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
   });
 
   describe('PATCH /items/{item_id} and POST /items/{item_id}/lifecycle', () => {
-    it("a sibling's profile is 404 even with the guardian's code", async () => {
+    it("a sibling's or an unknown profile is 404, and the guardian is sent no code", async () => {
       const etag = await etagOf(guardianHeaders, profileB);
-      const patch = await approved('PATCH', `/api/v1/items/${profileB}`, { ...headersA, 'if-match': etag, 'content-type': 'application/merge-patch+json' }, { item_state: itemState });
+      const patch = await refusedUnasked('PATCH', `/api/v1/items/${profileB}`, { ...headersA, 'if-match': etag, 'content-type': 'application/merge-patch+json' }, { item_state: itemState });
       expect(patch.statusCode, patch.body).toBe(404);
-      const lifecycle = await approved('POST', `/api/v1/items/${profileB}/lifecycle`, { ...headersA, 'if-match': etag }, { action: 'pause' });
+      const lifecycle = await refusedUnasked('POST', `/api/v1/items/${profileB}/lifecycle`, { ...headersA, 'if-match': etag }, { action: 'pause' });
       expect(lifecycle.statusCode, lifecycle.body).toBe(404);
+      await refusedUnasked('POST', `/api/v1/items/${randomUUID()}/lifecycle`, { ...headersA, 'if-match': etag }, { action: 'pause' });
     });
 
     it("the child's own profile updates once the guardian approves", async () => {
@@ -343,7 +353,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       const [row] = await db.select({ status: items.lifecycle_status }).from(items).where(eq(items.item_id, draftId));
       expect(row?.status).toBe('draft');
 
-      const sibling = await approved('DELETE', `/api/v1/items/${draftId}`, { ...headersB, 'if-match': '*' });
+      const sibling = await refusedUnasked('DELETE', `/api/v1/items/${draftId}`, { ...headersB, 'if-match': '*' });
       expect(sibling.statusCode, sibling.body).toBe(404);
 
       const res = await approved('DELETE', `/api/v1/items/${draftId}`, { ...headersA, 'if-match': '*' });
