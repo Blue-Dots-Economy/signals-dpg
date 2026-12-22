@@ -229,9 +229,19 @@ export async function changeActionStatuses(
         );
       }
 
-      const party = await options.resolveParty(existingAction, isCancellation ? 'source' : 'target');
+      const partySide: PartySide = isCancellation ? 'source' : 'target';
+      const party = await options.resolveParty(existingAction, partySide);
       if (!party.ok) throw party.failure;
       const partyUserId = party.userId;
+
+      // An org may not act for a minor, nor on an action a minor's profile is
+      // party to, at any status: the external-channel gate on both sides. The
+      // side the org acts for is also refused for an owner of unknown age, as
+      // on create; the other side only for a minor's profile.
+      if (options.channel === 'external') {
+        const blocked = await externalSideBlocked(existingAction, partySide, options.log);
+        if (blocked) throw blocked;
+      }
 
       if (isCancellation) {
         if (existingAction.update_count > 0) {
@@ -624,3 +634,30 @@ const changedOf = (row: ChangedActionStatus): ChangedActionStatus => ({
   action_status: row.action_status,
   update_count: row.update_count,
 });
+
+async function externalSideBlocked(
+  action: ActionRow,
+  partySide: PartySide,
+  log: StatusChangeOptions['log'],
+): Promise<BulkItemFailure | null> {
+  const sides = [
+    { side: 'source' as const, owner: action.source_item_owner, domain: action.source_item_domain, network: action.source_item_network, item: action.source_item_id, other: action.target_item_id },
+    { side: 'target' as const, owner: action.target_item_owner, domain: action.target_item_domain, network: action.target_item_network, item: action.target_item_id, other: action.source_item_id },
+  ];
+  for (const s of sides) {
+    if (s.owner === null) continue;
+    const gate = await guardianActionGate({
+      ownerUserId: s.owner,
+      network: s.network,
+      sourceDomain: s.domain,
+      actionType: action.action_type,
+      sourceItemId: s.item,
+      targetItemId: s.other,
+      channel: 'external',
+      log,
+    });
+    if (gate.status !== 'external_minor_blocked') continue;
+    if (s.side === partySide || gate.reason === 'minor') return guardianGateFailure(gate);
+  }
+  return null;
+}
