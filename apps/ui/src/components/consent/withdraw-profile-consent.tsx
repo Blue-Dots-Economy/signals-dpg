@@ -16,6 +16,9 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip
 import { apiErrorMessage } from '@/lib/api-error';
 import { withdrawConsent } from '@/lib/consent-api';
 import { queryKeys } from '@/lib/query-keys';
+import { brandOrNull } from '@/lib/consent-gate';
+import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
+import { useNetworkTheme } from '@/theme/theme-provider';
 import type { Item } from '@/lib/item-api';
 
 export interface WithdrawProfileConsentProps {
@@ -33,6 +36,7 @@ export interface WithdrawProfileConsentProps {
 export function WithdrawProfileConsent({ profile, disabled = false, onWithdrawn }: Readonly<WithdrawProfileConsentProps>) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const { brand } = useNetworkTheme();
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const label = t('consent.withdraw_btn', 'Withdraw consent');
@@ -40,12 +44,18 @@ export function WithdrawProfileConsent({ profile, disabled = false, onWithdrawn 
   const withdraw = async () => {
     setBusy(true);
     try {
-      await withdrawConsent({ network: profile.item_network, category: 'profile_creation', item_id: profile.item_id });
-      queryClient.setQueryData<Set<string>>(queryKeys.profileConsent(profile.item_network), (prev) => {
-        const next = new Set(prev ?? []);
-        next.delete(profile.item_id);
-        return next;
+      const b = brandOrNull(brand);
+      await withdrawConsent({
+        network: profile.item_network,
+        ...(b ? { brand: b } : {}),
+        category: 'profile_creation',
+        item_id: profile.item_id,
       });
+      // Marked withdrawn, not dropped: a dropped id reads as "never answered"
+      // and home would prompt for consent again at once.
+      queryClient.setQueryData<ProfileConsentDecisions>(queryKeys.profileConsent(profile.item_network), (prev) =>
+        withProfileDecision(prev, profile.item_id, 'withdrawn'),
+      );
       toast.success(t('consent.withdraw_done', 'Consent withdrawn — your profile is paused and hidden from the network.'));
       setOpen(false);
       onWithdrawn();

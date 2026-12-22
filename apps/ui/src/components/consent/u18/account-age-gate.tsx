@@ -2,10 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { DobStep } from './dob-step';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@/contexts/auth-context';
 import { useAuthConfig } from '@/hooks/use-auth-config';
-import { leaveForMinorSignup, MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
+import { useLeaveAsMinor } from '@/hooks/use-leave-as-minor';
 
 export interface AccountAgeGateProps {
   /** The signed-in account the age is recorded on. */
@@ -30,8 +28,7 @@ export interface AccountAgeGateProps {
  */
 export function AccountAgeGate({ accountId, onAdult, onSignOut, inline = false }: Readonly<AccountAgeGateProps>) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { endLocalSession } = useAuth();
+  const leaveAsMinor = useLeaveAsMinor();
 
   const title = t('u18.step_title_year', 'What is your year of birth?');
   const minorSignup = useAuthConfig().config?.minor_sessions_enabled === true;
@@ -54,17 +51,7 @@ export function AccountAgeGate({ accountId, onAdult, onSignOut, inline = false }
             onAdult();
             return;
           }
-          // Forget the session here with no "session expired" redirect. With
-          // minor sign-up on, end it on the server and at Keycloak and open
-          // minor sign-up; otherwise a page that needs no session keeps the
-          // reason on screen and offers the sign-out.
-          endLocalSession();
-          // A sign-out that did not finish lands on the notice, which retries.
-          if (!minorSignup) void navigate(MINOR_ACCOUNT_PATH, { replace: true });
-          else
-            void leaveForMinorSignup().then((ok) => {
-              if (!ok) void navigate(MINOR_ACCOUNT_PATH, { replace: true });
-            });
+          leaveAsMinor();
         }}
       />
       <div className="text-center">

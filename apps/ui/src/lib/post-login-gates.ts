@@ -1,7 +1,10 @@
 /**
- * The account-level steps after sign-in, shared by the OTP page and the OIDC
- * callback (signals-dpg#1061): the year of birth, then terms and privacy.
- * Both are asked once a session exists; nothing is looked up before sign-in.
+ * The account-level steps every signed-in page waits on (signals-dpg#1061):
+ * the year of birth, then terms and privacy. Read by `AccountGateHost` on
+ * every signed-in route, so a reload or a direct link is gated too.
+ *
+ * Fails closed: a failed read rejects, and the host shows a blocking error
+ * with Retry and Sign out rather than letting the person in unrecorded.
  *
  * @module lib/post-login-gates
  */
@@ -11,49 +14,35 @@ import { resolveHeldDomains } from '@/lib/domain-gate';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 import { fetchNetworkConfig } from '@/lib/network-api';
 
+export type AccountGateStep =
+  | { kind: 'age' }
+  | { kind: 'consent'; outstanding: OutstandingConsent }
+  | { kind: 'clear' };
+
 /**
- * Whether to ask the account holder's year of birth before landing: none is
- * stored and they hold a profile on a guardian-gated domain. Someone aged 18
- * or under is refused at sign-in (`MINOR_ACCOUNT`) once an age is stored, so
- * there is nothing else to gate.
- *
- * Best-effort: a failed lookup returns false and the user lands. The home-page
- * gate is a backstop and the server-side gates are the real control.
- *
- * `heldDomains` is the caller's already-resolved held-domain list, if any.
+ * Whether the year of birth is still needed: no age stored, and the account
+ * holds a profile on a domain where a child's profile needs a guardian. A
+ * user with no such profile is asked when it matters (creating one).
  */
-export async function needsAccountAge(
-  accountId: string,
-  network: string,
-  heldDomains: string[] | null,
-): Promise<boolean> {
-  try {
-    const { ageKnown } = await getAccountAge(accountId);
-    if (ageKnown) return false;
-
-    // Judged on domains the user already holds a profile in, as home-page
-    // does; a user with no profile is asked when it matters.
-    const held = heldDomains ?? (await resolveHeldDomains(network));
-    if (held.length === 0) return false;
-
-    const networkCfg = await fetchNetworkConfig(network);
-    return held.some((domainId) => isGuardianConsentRequiredDomain(networkCfg, domainId));
-  } catch {
-    return false;
-  }
+export async function needsAccountAge(accountId: string, network: string): Promise<boolean> {
+  const { ageKnown } = await getAccountAge(accountId);
+  if (ageKnown) return false;
+  const held = await resolveHeldDomains(network);
+  if (held.length === 0) return false;
+  const networkCfg = await fetchNetworkConfig(network);
+  return held.some((domainId) => isGuardianConsentRequiredDomain(networkCfg, domainId));
 }
 
 /**
- * Terms/privacy still owed by the signed-in account, or null. Fails open: a
- * failed read lands the user, and the gate asks again on the next sign-in.
+ * The next account step. The age comes first: someone aged 18 or under is
+ * signed out there and must never be asked to accept terms.
  */
-export async function outstandingAccountConsent(
+export async function loadAccountGate(
+  accountId: string,
   network: string,
   brand: string | null,
-): Promise<OutstandingConsent | null> {
-  try {
-    return await loadOutstandingConsent(network, brand);
-  } catch {
-    return null;
-  }
+): Promise<AccountGateStep> {
+  if (await needsAccountAge(accountId, network)) return { kind: 'age' };
+  const outstanding = await loadOutstandingConsent(network, brand);
+  return outstanding ? { kind: 'consent', outstanding } : { kind: 'clear' };
 }

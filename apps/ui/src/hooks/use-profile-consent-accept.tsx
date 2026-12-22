@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
 import { queryKeys } from '@/lib/query-keys';
+import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
 import { guardianSignOff, recordConsent, staleConsentVersion } from '@/lib/consent-api';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 import type { DotNetworkSchema } from '@/engine/types';
@@ -54,9 +55,9 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
   // profile shows in the same render the caller closes the prompt, and
   // refreshes my-items (draft → live leaves the list stale).
   const recordAndFinish = (args: ProfileConsentAcceptArgs, forChild: boolean, liveLimitMessage?: string) => {
-    queryClient.setQueryData<Set<string>>(
+    queryClient.setQueryData<ProfileConsentDecisions>(
       queryKeys.profileConsent(args.network),
-      (prev) => new Set([...(prev ?? []), args.item.item_id]),
+      (prev) => withProfileDecision(prev, args.item.item_id, 'given'),
     );
     void queryClient.invalidateQueries({ queryKey: queryKeys.myItems(args.network) });
     // The live profile limit kept it in draft: never claim it is live.

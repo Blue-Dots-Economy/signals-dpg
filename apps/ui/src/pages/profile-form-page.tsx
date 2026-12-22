@@ -36,6 +36,7 @@ import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
 import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
 import { OwnBirthYearField } from '@/components/forms/own-birth-year-field';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
+import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
 import { getAccountAge } from '@/lib/account-api';
 import { takePendingChildBirthYear } from '@/lib/pending-child-profile';
 import {
@@ -316,7 +317,7 @@ export function ProfileFormPage() {
   // cache read of the set home-page's gate populates), so re-opening it does
   // not re-prompt.
   const alreadyConsented = network
-    ? queryClient.getQueryData<Set<string>>(queryKeys.profileConsent(network.id))
+    ? queryClient.getQueryData<ProfileConsentDecisions>(queryKeys.profileConsent(network.id))
     : undefined;
 
   // Create, or editing a draft. A live profile edit never re-captures consent.
@@ -326,7 +327,7 @@ export function ProfileFormPage() {
   const needsConsent =
     !!statement &&
     isDraft &&
-    !(existingItem && alreadyConsented?.has(existingItem.item_id)) &&
+    !(existingItem && alreadyConsented?.get(existingItem.item_id) === 'given') &&
     !childSession;
 
   // A child signed in as themselves (#1111): every profile they create is
@@ -617,9 +618,9 @@ export function ProfileFormPage() {
           // Optimistically add the item to the profileConsent cache: the query
           // is stale-while-revalidate, so a plain invalidate would let the home
           // gate read the old set and re-prompt.
-          queryClient.setQueryData<Set<string>>(
+          queryClient.setQueryData<ProfileConsentDecisions>(
             queryKeys.profileConsent(network.id),
-            (prev) => new Set([...(prev ?? []), created.item_id]),
+            (prev) => withProfileDecision(prev, created.item_id, 'given'),
           );
         }
         const keptDraft = created.lifecycle_status === 'draft';

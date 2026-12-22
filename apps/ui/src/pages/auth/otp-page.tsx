@@ -13,11 +13,7 @@ import { evaluateDomainGate, resolveHeldDomains } from '@/lib/domain-gate';
 import { toast } from 'sonner';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
 import { setAccountAge } from '@/lib/account-api';
-import { needsAccountAge, outstandingAccountConsent } from '@/lib/post-login-gates';
-import type { OutstandingConsent } from '@/lib/consent-gate';
-import { AccountConsentGate } from '@/components/consent/account-consent-gate';
-import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
-import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
+import { useLeaveAsMinor } from '@/hooks/use-leave-as-minor';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { setStoredSignupDomain, type SignupExtras } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
@@ -39,23 +35,15 @@ function getAuthIdentifier(state: AuthState): AuthIdentifier {
 export function OtpPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { verifyOtp, signOut, endLocalSession } = useAuth();
+  const { verifyOtp, signOut } = useAuth();
   const { t } = useTranslation();
-  const { themeId, brand } = useNetworkTheme();
+  const { themeId } = useNetworkTheme();
   const [isLoading, setIsLoading] = useState(false);
-  /** Year of birth still unknown on a guardian-gated domain: asked before landing. */
-  const [ageGate, setAgeGate] = useState<{ accountId: string } | null>(null);
-  /** Terms/privacy still owed: asked after sign-in (signals-dpg#1061). */
-  const [consentGate, setConsentGate] = useState<OutstandingConsent | null>(null);
   const { countdown, restart: restartCountdown } = useResendCountdown(60);
   const [inlineError, setInlineError] = useState<{ title: string; description: string } | null>(null);
-  // Someone aged 18 or under: the API holds no session for them. Forget it
-  // here too (no sign-out call, no "session expired") and open the page that
-  // says why.
-  const refuseMinor = () => {
-    endLocalSession();
-    void navigate(MINOR_ACCOUNT_PATH, { replace: true });
-  };
+  // Someone aged 18 or under (`MINOR_ACCOUNT`, or their own age refused):
+  // the session ends and the page that says why opens.
+  const refuseMinor = useLeaveAsMinor();
 
   const state = location.state as AuthState | null;
   const identifierLabel = state?.email ?? state?.phoneNumber;
@@ -76,16 +64,6 @@ export function OtpPage() {
     });
     const landing = await resolvePostLoginLanding(themeId, state.redirectTo ?? '/');
     void navigate(landing, { replace: true });
-  };
-
-  // Terms/privacy after the age: someone aged 18 or under never reaches them.
-  const askConsentThenFinish = async () => {
-    const outstanding = await outstandingAccountConsent(themeId, brand);
-    if (outstanding) {
-      setConsentGate(outstanding);
-      return;
-    }
-    await finishSignIn();
   };
 
   const handleOtpComplete = async (otp: string) => {
@@ -154,11 +132,9 @@ export function OtpPage() {
         }
       }
 
-      if (await needsAccountAge(accountId, themeId, null)) {
-        setAgeGate({ accountId });
-        return;
-      }
-      await askConsentThenFinish();
+      // The year of birth and terms/privacy still owed are asked by the
+      // signed-in app shell (`AccountGateHost`), on landing and on every reload.
+      await finishSignIn();
     } catch (err) {
       setInlineError({
         title: t('auth.post_verify_failed_title', "Couldn't finish signing in"),
@@ -191,36 +167,8 @@ export function OtpPage() {
 
   if (!identifierLabel) return null;
 
-  if (ageGate) {
-    return (
-      <AuthShell>
-        <AccountAgeGate
-          inline
-          accountId={ageGate.accountId}
-          onAdult={() => {
-            setAgeGate(null);
-            void askConsentThenFinish();
-          }}
-          onSignOut={() => {
-            void signOut();
-            void navigate('/auth/login', { replace: true });
-          }}
-        />
-      </AuthShell>
-    );
-  }
-
   return (
     <>
-    {consentGate && (
-      <AccountConsentGate
-        outstanding={consentGate}
-        onDone={() => {
-          setConsentGate(null);
-          void finishSignIn();
-        }}
-      />
-    )}
     <AuthShell>
       {/* Back */}
       <button

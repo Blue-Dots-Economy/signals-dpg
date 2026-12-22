@@ -45,9 +45,10 @@ vi.mock('sonner', async (orig) => ({
 const startKeycloakLogin = vi.fn(async () => {});
 const completeKeycloakLogin = vi.fn(async (): Promise<unknown> => ({ id: 'user-1' }));
 
+let signedInUser: { id: string; sessionScope: unknown } | null = null;
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    user: null,
+    user: signedInUser,
     isLoading: false,
     isAuthenticated: false,
     isKeycloakLogin: keycloakEnabled,
@@ -150,6 +151,7 @@ vi.mock('@/lib/login-profiles', () => ({
 
 const { LoginPage } = await import('../login-page.js');
 const { OidcCallbackPage } = await import('../oidc-callback-page.js');
+const { AccountGateHost } = await import('@/components/consent/account-gate-host');
 
 /**
  * The callback page reads `returnTo` off `window.location`,
@@ -157,11 +159,12 @@ const { OidcCallbackPage } = await import('../oidc-callback-page.js');
  * after it has done the code exchange (AUTH-VULN-03/04). MemoryRouter never
  * touches the real URL, so keep the two in step here.
  */
-const wrap = (ui: React.ReactElement, path: string) => {
+const wrap = (ui: React.ReactElement, path: string, shell?: React.ReactElement) => {
   window.history.replaceState({}, '', path);
   return (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={[path]}>
+      {shell}
       <Routes>
         <Route path="/" element={<div>home</div>} />
         <Route path="/auth/login" element={ui} />
@@ -188,6 +191,7 @@ const pickDomain = async (name: RegExp = /^provider$/i) =>
   userEvent.click(await screen.findByRole('button', { name }));
 
 beforeEach(() => {
+  signedInUser = null;
   keycloakEnabled = false;
   configLoading = false;
   signupAllowed = true;
@@ -930,30 +934,42 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
   });
 });
 
-describe('OidcCallbackPage — login-time consent re-prompt', () => {
+/**
+ * Sign-in through the callback with the app shell's account gate mounted, as
+ * in `app.tsx`: the callback lands, and the gate asks for what is owed on the
+ * landing page (and would on any reload).
+ */
+describe('Keycloak sign-in, then the account gate (signals-dpg#1061)', () => {
   const given = (category: string, version: number) => ({ network: 'blue_dot', category, version, decision: 'given' });
+  const renderSignIn = () =>
+    render(
+      wrap(
+        <>
+          <OidcCallbackPage />
+        </>,
+        CALLBACK_PATH,
+        <AccountGateHost />,
+      ),
+    );
 
   beforeEach(() => {
     keycloakEnabled = true;
+    signedInUser = { id: 'user-1', sessionScope: null };
     fetchConsentConfigs.mockResolvedValue(CONSENT_CONFIGS);
   });
 
-  it('gates a returning user whose accepted version is stale', async () => {
-    // A migrated user, or anyone who signed up before a version bump, is
-    // re-prompted once the session exists.
+  it('gates a returning user whose accepted version is stale, on the page they land on', async () => {
     listConsent.mockResolvedValue([given('platform_terms', 1), given('privacy', 1)]);
+    renderSignIn();
 
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
+    expect(await screen.findByText('home')).toBeTruthy();
     expect(await screen.findByTestId('consent-modal')).toBeTruthy();
-    // Held on the callback — not landed yet.
-    expect(screen.queryByText('home')).toBeNull();
   });
 
-  it('records each document at the version shown and lands the user', async () => {
-    listConsent.mockResolvedValue([given('platform_terms', 1), given('privacy', 1)]);
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+  it('records each document at the version shown and closes the gate', async () => {
+    listConsent.mockResolvedValueOnce([given('platform_terms', 1), given('privacy', 1)]);
+    listConsent.mockResolvedValue([given('platform_terms', 2), given('privacy', 2)]);
+    renderSignIn();
     await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
 
     await waitFor(() => expect(recordConsent).toHaveBeenCalledTimes(2));
@@ -961,51 +977,61 @@ describe('OidcCallbackPage — login-time consent re-prompt', () => {
       ['platform_terms', 2],
       ['privacy', 2],
     ]);
-    expect(await screen.findByText('home')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('consent-modal')).toBeNull());
   });
 
-  it('asks again with the current document when a version changed on screen (409)', async () => {
+  it('a 409 naming a version this app cannot read yet stops with Retry and Sign out, never a loop', async () => {
     listConsent.mockResolvedValue([]);
     recordConsent.mockRejectedValueOnce({
       isAxiosError: true,
       response: { status: 409, data: { error: 'CONSENT_VERSION_STALE', current_version: 3 } },
     });
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+    renderSignIn();
     await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
 
-    // The documents are read again and the gate stays up.
-    await waitFor(() => expect(listConsent).toHaveBeenCalledTimes(2));
-    expect(await screen.findByTestId('consent-modal')).toBeTruthy();
-    expect(screen.queryByText('home')).toBeNull();
+    // The documents were read again, still at v2, so the gate does not ask again.
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(recordConsent).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 
   it('does not gate when the current versions are already accepted', async () => {
     listConsent.mockResolvedValue([given('platform_terms', 2), given('privacy', 2)]);
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+    renderSignIn();
 
     expect(await screen.findByText('home')).toBeTruthy();
+    await waitFor(() => expect(listConsent).toHaveBeenCalled());
     expect(screen.queryByTestId('consent-modal')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('fails open when the read errors — never blocks a completed login', async () => {
+  it('fails closed when the read errors: blocking Retry and Sign out, not the app', async () => {
     listConsent.mockRejectedValue(new Error('consent service down'));
+    renderSignIn();
 
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
-    expect(await screen.findByText('home')).toBeTruthy();
+    expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 
-  it('lands the user even when recording the acceptance fails', async () => {
+  it('fails closed when recording fails: the gate does not let the person through', async () => {
     listConsent.mockResolvedValue([]);
     recordConsent.mockRejectedValueOnce(new Error('write failed'));
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+    renderSignIn();
     await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
 
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
+  it("asks nothing in a child's own session", async () => {
+    signedInUser = { id: 'user-1', sessionScope: { kind: 'child', identity_id: 'i1' } };
+    listConsent.mockResolvedValue([]);
+    renderSignIn();
+
     expect(await screen.findByText('home')).toBeTruthy();
+    expect(listConsent).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 });
 

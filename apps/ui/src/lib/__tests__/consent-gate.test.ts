@@ -27,7 +27,7 @@ import {
   buildOutstandingConsent,
   loadOutstandingConsent,
   recordGateConsent,
-  recordedVariant,
+  reloadMatchesStale,
   consentDocumentSet,
   currentGateVersions,
   outstandingGateCategories,
@@ -114,25 +114,19 @@ describe('buildOutstandingConsent', () => {
     ).toBeNull();
   });
 
-  it('records the U18 versions and passes the variant through to the modal', () => {
+  it('always asks the account holder for the adult versions, even where u18 copy exists', () => {
     const out = buildOutstandingConsent({
       config: withU18(),
       network: 'blue_dot',
       brand: 'acme',
       accepted: { terms: [], privacy: [] },
-      variant: 'u18',
     });
 
     expect(out).not.toBeNull();
-    expect(out?.variant).toBe('u18');
-    expect(out?.pendingConsent).toEqual({
-      network: 'blue_dot',
-      brand: 'acme',
-      items: [
-        { category: 'terms', version: 7 },
-        { category: 'privacy', version: 8 },
-      ],
-    });
+    expect(out?.variant).toBe('adult');
+    expect(out?.pendingConsent.brand).toBe('acme');
+    expect(out?.pendingConsent.items.map((i) => i.category)).toEqual(['terms', 'privacy']);
+    expect(out?.pendingConsent.items.map((i) => i.version)).not.toContain(7);
   });
 
   it("normalises the 'standard' brand to null, matching what the API stores", () => {
@@ -209,7 +203,7 @@ function row(over: Partial<ConsentRecord>): ConsentRecord {
   } as ConsentRecord;
 }
 
-describe('acceptedGateVersions / recordedVariant', () => {
+describe('acceptedGateVersions', () => {
   it('collects the given versions per gate document for the network', () => {
     const rows = [
       row({ category: 'platform_terms', version: 2 }),
@@ -223,9 +217,12 @@ describe('acceptedGateVersions / recordedVariant', () => {
     expect(acceptedGateVersions([row({ decision: 'withdrawn' })], 'blue_dot')).toEqual({ terms: [], privacy: [] });
   });
 
-  it('takes the variant the server stamped on the terms row', () => {
-    expect(recordedVariant([row({ variant: 'u18' })], 'blue_dot')).toBe('u18');
-    expect(recordedVariant([], 'blue_dot')).toBe('adult');
+  it("ignores rows about a profile: a child's u18 terms are not the account's own", () => {
+    const rows = [
+      row({ category: 'platform_terms', version: 7, variant: 'u18', item_id: 'child-1' }),
+      row({ category: 'privacy', version: 3 }),
+    ];
+    expect(acceptedGateVersions(rows, 'blue_dot')).toEqual({ terms: [], privacy: [3] });
   });
 
   it('brandOrNull drops the standard brand', () => {
@@ -287,7 +284,7 @@ describe('recordGateConsent', () => {
 
   it('records each document as its own consent record', async () => {
     recordConsent.mockResolvedValue({});
-    await expect(recordGateConsent(pending)).resolves.toBe('recorded');
+    await expect(recordGateConsent(pending)).resolves.toEqual({ kind: 'recorded' });
     expect(recordConsent).toHaveBeenNthCalledWith(1, { network: 'blue_dot', brand: 'acme', category: 'platform_terms', version: 2 });
     expect(recordConsent).toHaveBeenNthCalledWith(2, { network: 'blue_dot', brand: 'acme', category: 'privacy', version: 3 });
   });
@@ -303,12 +300,41 @@ describe('recordGateConsent', () => {
     recordConsent.mockRejectedValue(
       new AxiosError('x', '409', cfg, null, { status: 409, statusText: '', headers: {}, config: cfg, data: { error: 'CONSENT_VERSION_STALE', current_version: 4 } }),
     );
-    await expect(recordGateConsent(pending)).resolves.toBe('stale');
+    await expect(recordGateConsent(pending)).resolves.toEqual({ kind: 'stale', category: 'terms', currentVersion: 4 });
+  });
+
+  it('names the document that went stale', async () => {
+    const cfg = { headers: new AxiosHeaders() };
+    recordConsent
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(
+        new AxiosError('x', '409', cfg, null, { status: 409, statusText: '', headers: {}, config: cfg, data: { error: 'CONSENT_VERSION_STALE' } }),
+      );
+    await expect(recordGateConsent(pending)).resolves.toEqual({ kind: 'stale', category: 'privacy', currentVersion: 0 });
   });
 
   it('rethrows any other failure', async () => {
     const err = new Error('down');
     recordConsent.mockRejectedValue(err);
     await expect(recordGateConsent(pending)).rejects.toBe(err);
+  });
+});
+
+describe('reloadMatchesStale', () => {
+  const reloaded = (version: number) => ({
+    config: config(),
+    variant: 'adult' as const,
+    pendingConsent: { network: 'blue_dot', brand: null, items: [{ category: 'terms' as const, version }] },
+  });
+  it('matches when the reloaded document is at the version the server named', () => {
+    expect(reloadMatchesStale(reloaded(4), { category: 'terms', currentVersion: 4 })).toBe(true);
+  });
+  it('does not match when it is still the old version', () => {
+    expect(reloadMatchesStale(reloaded(3), { category: 'terms', currentVersion: 4 })).toBe(false);
+  });
+  it('matches when nothing is owed, the document is no longer owed, or no version was named', () => {
+    expect(reloadMatchesStale(null, { category: 'terms', currentVersion: 4 })).toBe(true);
+    expect(reloadMatchesStale(reloaded(3), { category: 'privacy', currentVersion: 4 })).toBe(true);
+    expect(reloadMatchesStale(reloaded(3), { category: 'terms', currentVersion: 0 })).toBe(true);
   });
 });

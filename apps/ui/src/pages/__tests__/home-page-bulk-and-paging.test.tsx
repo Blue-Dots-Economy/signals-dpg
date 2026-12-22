@@ -204,7 +204,6 @@ const consentConfigFixture: ConsentConfigDocument = {
 };
 
 const ADULT_STATUS: AccountAge = { ageKnown: true, isMinor: false };
-const NO_BIRTH_DATA_STATUS: AccountAge = { ageKnown: false, isMinor: false };
 
 // ─── mutable mock state (only read from inside mock function bodies) ──────────
 
@@ -342,6 +341,10 @@ async function scrollSentinelIntoView(): Promise<void> {
 
 // ─── module mocks ────────────────────────────────────────────────────────────
 
+// The year of birth and terms are the app shell's gate (`AccountGateHost`, tested
+// on its own); the page only waits for it.
+const accountGate = vi.hoisted(() => ({ pending: false }));
+vi.mock('@/components/consent/account-gate-host', () => ({ useAccountGatePending: () => accountGate.pending }));
 vi.mock('@/hooks/use-network-config', () => ({
   useNetworkConfig: (id: string | null) => ({
     config: id ? (state.resolved[id] ?? null) : null,
@@ -375,9 +378,6 @@ vi.mock('@/hooks/use-consent-config', () => ({
   useConsentConfig: () => ({ config: state.consentConfig, isLoading: false }),
 }));
 
-vi.mock('@/hooks/use-consent-gate', () => ({
-  useConsentGate: () => ({ needed: [], isLoading: false, refetch: vi.fn() }),
-}));
 
 vi.mock('@/hooks/use-profile-consent-accept', () => ({
   useProfileConsentAccept: () => ({
@@ -1118,37 +1118,31 @@ describe('HomePage — bulk turned off for minors (#917)', () => {
   });
 });
 
-describe('HomePage — year-of-birth gate vs the profile consent prompt', () => {
-  /** Guarded domain + un-consented profile + no stored birth data. */
-  function guardedWardWithUnconsentedProfile(): void {
+describe('HomePage — the account gate vs the profile consent prompt', () => {
+  function unconsentedProfile(): void {
     state.networks = [blueDotGuarded];
     state.resolved = { blue_dot: blueDotGuarded };
-    state.u18Status = NO_BIRTH_DATA_STATUS;
     state.consentConfig = consentConfigFixture;
     state.myItems = [myProfile];
     state.browse = { provider: { pages: [[provider1]], total: 1 } };
   }
 
-  it('asks the year of birth and suppresses the consent prompt while it is up', async () => {
-    guardedWardWithUnconsentedProfile();
+  afterEach(() => {
+    accountGate.pending = false;
+  });
+
+  it('holds the profile consent prompt while the account gate is up', async () => {
+    unconsentedProfile();
+    accountGate.pending = true;
     renderHome('/?view=list&domain=provider');
 
-    const flow = await screen.findByTestId('account-age-gate');
-    expect(flow).toHaveAttribute('data-account', 'u1');
-    // The ordinary consent prompt must not stack on top of the gate.
+    expect((await screen.findAllByText('Acme Welding')).length).toBeGreaterThan(0);
     expect(screen.queryByText('Confirm your profile consent')).not.toBeInTheDocument();
   });
 
-  it('reveals the consent prompt once the step resolves the account holder as an adult', async () => {
-    guardedWardWithUnconsentedProfile();
+  it('shows the profile consent prompt once the account gate is done', async () => {
+    unconsentedProfile();
     renderHome('/?view=list&domain=provider');
-
-    const flow = await screen.findByTestId('account-age-gate');
-    fireEvent.click(within(flow).getByRole('button', { name: 'resolved as adult' }));
-
-    await waitFor(() =>
-      expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument(),
-    );
     expect(await screen.findByText('Confirm your profile consent')).toBeInTheDocument();
   });
 

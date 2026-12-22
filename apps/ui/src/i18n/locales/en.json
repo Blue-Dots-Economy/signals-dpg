@@ -934,5 +934,7 @@
   "consent.withdraw_desc": "The profile is paused: it is hidden from the network and nothing is deleted. To show it again, give consent again.",
   "consent.withdraw_confirm": "Withdraw consent",
   "consent.withdraw_done": "Consent withdrawn — your profile is paused and hidden from the network.",
-  "consent.withdraw_failed": "Could not withdraw consent. Try again."
+  "consent.withdraw_failed": "Could not withdraw consent. Try again.",
+  "consent.gate_error_title": "We could not save your agreement",
+  "consent.gate_error_desc": "Check your connection and try again. You can use the app once this is done."
 }
