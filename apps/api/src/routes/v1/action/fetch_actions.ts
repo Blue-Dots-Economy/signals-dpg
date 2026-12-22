@@ -15,6 +15,7 @@ import { resolve_display_name } from '@/services/metrics/resolve_display_name';
 import { resolveAllowedFacetFilters, type FacetSelection } from '@/utils/facet_guard';
 import { nearestDistanceMeters } from '@/utils/geo_distance';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
+import { lookup_participant_age, resolve_service_participant } from './_resolve_service_participant.js';
 
 type FetchOwnedActionsRequest = FastifyRequest<{
   Querystring: z.infer<typeof FetchOwnedActionsQuerySchema>;
@@ -62,13 +63,32 @@ const fetch_actions_handler = async (
   request: FetchOwnedActionsRequest,
   reply: FastifyReply
 ) => {
-  const userId = request.user?.id;
+  const callerId = request.user?.id;
 
-  if (!userId) {
+  if (!callerId) {
     return reply.code(401).send({
       error: 'UNAUTHORIZED',
       message: 'Authenticated user is required to fetch actions',
     });
+  }
+
+  let userId = callerId;
+  if (request.query.acting_as_user_id) {
+    const participant = await resolve_service_participant({
+      acting_org: request.acting_org,
+      acting_as_user_id: request.query.acting_as_user_id,
+      lookup_participant: lookup_participant_age,
+    });
+    if (!participant.ok) {
+      return reply.code(participant.status).send({ error: participant.error, message: participant.message });
+    }
+    if (participant.is_minor) {
+      return reply.code(400).send({
+        error: 'U18_NOT_ALLOWED',
+        message: "an under-18 participant's actions cannot be read through this channel; use the app",
+      });
+    }
+    userId = participant.user_id;
   }
 
   const {

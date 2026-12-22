@@ -104,21 +104,6 @@ export async function readItemsForUser(user_id: string) {
   });
 }
 
-const ActionRow = z.object({
-  item_id: z.string(),
-  direction: z.enum(['sent', 'received']),
-  action_id: z.string(),
-  action_type: z.string(),
-  action_status: z.string(),
-  counterparty_network: z.string(),
-  counterparty_domain: z.string(),
-  counterparty_type: z.string(),
-  counterparty_id: z.string(),
-  counterparty_instance_url: z.string(),
-  remarks: z.string().nullable(),
-  created_at: z.coerce.date(),
-  updated_at: z.coerce.date(),
-});
 
 /**
  * Actions on each of `itemIds`, either side, newest `updated_at` first, at most
@@ -131,6 +116,22 @@ export async function readActionsForItems(
 ): Promise<Map<string, { actions: ParticipantActionSnapshot[]; truncated: boolean }>> {
   const byItem = new Map<string, { actions: ParticipantActionSnapshot[]; truncated: boolean }>();
   if (itemIds.length === 0) return byItem;
+
+  const ActionRow = z.object({
+    item_id: z.string(),
+    direction: z.enum(['sent', 'received']),
+    action_id: z.string(),
+    action_type: z.string(),
+    action_status: z.string(),
+    counterparty_network: z.string(),
+    counterparty_domain: z.string(),
+    counterparty_type: z.string(),
+    counterparty_id: z.string(),
+    counterparty_instance_url: z.string(),
+    remarks: z.string().nullable(),
+    created_at: z.coerce.date(),
+    updated_at: z.coerce.date(),
+  });
 
   const networks = servedNetworks();
   const side = (ownSide: SQL): SQL =>
