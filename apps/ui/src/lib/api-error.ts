@@ -40,6 +40,19 @@ export function readApiError(err: unknown): ApiErrorInfo {
     );
     if (Object.keys(fields).length === 0) fields = undefined;
   }
+  // A problem body (RFC 9457) names each bad `item_state` field in `errors[]`
+  // by JSON pointer: `/item_state/address/city` is the form's `address.city`.
+  if (!fields && Array.isArray(data.errors)) {
+    for (const entry of data.errors) {
+      if (typeof entry !== 'object' || entry === null || !('pointer' in entry) || !('detail' in entry)) continue;
+      const { pointer, detail } = entry;
+      if (typeof pointer !== 'string' || typeof detail !== 'string') continue;
+      const match = /^\/item_state\/(.+)$/.exec(pointer);
+      if (!match) continue;
+      fields ??= {};
+      fields[match[1]!.replaceAll('/', '.')] = detail;
+    }
+  }
   // Fastify's request-schema 400: "body/guardianEmail Invalid email, body/name …".
   if (!fields && typeof data.message === 'string') {
     for (const m of data.message.matchAll(/(?:^|, )body\/([\w./]+) ([^,]+)/g)) {
@@ -49,7 +62,14 @@ export function readApiError(err: unknown): ApiErrorInfo {
   }
   return {
     status: response.status,
-    code: typeof data.error === 'string' ? data.error : undefined,
+    // The upper-case `error` alias is the code every branch matches on; a
+    // problem body without it gives only the snake_case `code`.
+    code:
+      typeof data.error === 'string'
+        ? data.error
+        : typeof data.code === 'string'
+          ? data.code.toUpperCase()
+          : undefined,
     message: typeof data.message === 'string' ? data.message : undefined,
     fields,
     network: false,

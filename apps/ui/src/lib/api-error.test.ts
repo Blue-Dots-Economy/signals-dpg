@@ -24,6 +24,31 @@ describe('readApiError', () => {
     });
   });
 
+  it('reads a problem body: the upper-case code and the item_state pointers in errors[]', () => {
+    const info = readApiError(
+      httpError(422, {
+        type: 'https://x/invalid_item_state',
+        code: 'invalid_item_state',
+        error: 'INVALID_ITEM_STATE',
+        message: 'Item state is invalid',
+        errors: [
+          { code: 'invalid', pointer: '/item_state/phone', detail: 'bad phone' },
+          { code: 'invalid', pointer: '/item_state/address/city', detail: 'too short' },
+          { code: 'profile_exists', item_id: 'i-1' },
+        ],
+      }),
+    );
+    expect(info).toMatchObject({
+      status: 422,
+      code: 'INVALID_ITEM_STATE',
+      fields: { phone: 'bad phone', 'address.city': 'too short' },
+    });
+  });
+
+  it('upper-cases a snake_case code when the problem body has no error alias', () => {
+    expect(readApiError(httpError(412, { code: 'version_mismatch', message: 'm' })).code).toBe('VERSION_MISMATCH');
+  });
+
   it('turns a Fastify request-schema message into fields', () => {
     const info = readApiError(
       httpError(400, { message: 'body/guardianEmail Invalid email, body/name Too small' }),
