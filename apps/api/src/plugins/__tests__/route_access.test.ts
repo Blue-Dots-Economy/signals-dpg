@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import Fastify from 'fastify';
 import { config as loadEnv } from 'dotenv';
 import { fileURLToPath } from 'node:url';
-import { registerRouteAccess, type RouteAccess } from '../route_access.js';
+import type { FastifyRequest } from 'fastify';
+import { registerRouteAccess, routeRule, type RouteAccess } from '../route_access.js';
 
 // Sets `config.rbac` before the access hook runs, so invalid shapes can be
 // tested without a type cast.
@@ -44,11 +45,26 @@ describe('route access declarations', () => {
     { access: 'signed_in' },
     { access: 'service' },
     { capability: 'profiles.view' },
+    { owner: true, capability: 'profiles.view' },
+    { owner: true, capability: 'profiles.view', narrowed_service: true },
+    { capability: 'profiles.onboard', narrowed_service: true },
   ])('starts with a valid rule %o', async (rbac) => {
     const app = appWith(rbac);
     await app.ready();
     expect((await app.inject({ method: 'GET', url: '/probe' })).statusCode).toBe(200);
     await app.close();
+  });
+
+  it.each([
+    ['owner false', { owner: false, capability: 'profiles.view' }],
+    ['owner without a capability', { owner: true }],
+    ['narrowed_service false', { capability: 'profiles.view', narrowed_service: false }],
+    ['narrowed_service alone', { narrowed_service: true }],
+    ['owner on an access rule', { access: 'signed_in', owner: true }],
+    ['narrowed_service on an access rule', { access: 'service', narrowed_service: true }],
+    ['an extra key on an owner rule', { owner: true, capability: 'profiles.view', scope: 'x' }],
+  ])('refuses to start on %s', async (_label, rbac) => {
+    await expect(appWith(rbac).ready()).rejects.toThrow('invalid config.rbac');
   });
 
   it('every route of the real app declares a rule', { timeout: 15_000 }, async () => {
@@ -62,5 +78,42 @@ describe('route access declarations', () => {
     const app = await buildApp();
     await expect(app.ready()).resolves.toBeDefined();
     await app.close();
+  });
+});
+
+const requestWith = (rbac: unknown): FastifyRequest =>
+  // A partial request: routeRule reads only the route config.
+  ({ routeOptions: { config: { rbac } } }) as unknown as FastifyRequest;
+
+describe('routeRule', () => {
+  it.each([
+    [{ capability: 'profiles.view' }, { capability: 'profiles.view', owner: false, narrowedService: false }],
+    [
+      { owner: true, capability: 'profiles.view' },
+      { capability: 'profiles.view', owner: true, narrowedService: false },
+    ],
+    [
+      { owner: true, capability: 'profiles.view', narrowed_service: true },
+      { capability: 'profiles.view', owner: true, narrowedService: true },
+    ],
+    [
+      { capability: 'profiles.onboard', narrowed_service: true },
+      { capability: 'profiles.onboard', owner: false, narrowedService: true },
+    ],
+    [{ access: 'signed_in' }, { owner: false, narrowedService: false }],
+  ])('reads %o', (rbac, expected) => {
+    expect(routeRule(requestWith(rbac))).toEqual(expected);
+  });
+
+  it.each([
+    ['no declaration', undefined],
+    ['an unknown capability', { capability: 'profiles.everything' }],
+    ['mixed keys', { access: 'public', owner: true, capability: 'profiles.view' }],
+  ])('gives no capability, owner or narrowed flag for %s', (_label, rbac) => {
+    expect(routeRule(requestWith(rbac))).toEqual({ owner: false, narrowedService: false });
+  });
+
+  it('gives no capability when the request has no route options', () => {
+    expect(routeRule({} as unknown as FastifyRequest)).toEqual({ owner: false, narrowedService: false });
   });
 });

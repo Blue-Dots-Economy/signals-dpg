@@ -4,7 +4,7 @@ import { findAccountById, readContact } from '../../src/services/accounts/accoun
 import { resolveKeycloakSession, sendAuthFailure } from './resolve_session';
 import { resolveBrowserSession } from './resolve_browser_session';
 import { verifyApiKey } from './verify_api_key';
-import { RouteAccessSchema, type Capability } from '../../src/plugins/route_access';
+import { routeRule, type Capability } from '../../src/plugins/route_access';
 import { checkCapability } from '../../src/services/authz/opa_decision';
 
 /**
@@ -76,7 +76,7 @@ export async function auth_middleware(
   if (keycloak.ok) {
     const forwarded = request.forwarded_user;
     if (!forwarded) return;
-    const capability = routeCapability(request);
+    const { capability } = routeRule(request);
     if (capability === undefined) {
       return reply.status(403).send({
         code: 'FORWARDED_ROUTE_NOT_ALLOWED',
@@ -93,16 +93,6 @@ export async function auth_middleware(
     error: 'Unauthorized',
     message: 'Missing or invalid authentication',
   });
-}
-
-/**
- * The capability the route declares (`config.rbac`), i.e. it acts for an org
- * and runs acting_org. A forwarded coordinator token (#1054) is allowed only
- * there; every other rule, or none, gives `undefined` and is refused.
- */
-function routeCapability(request: FastifyRequest): Capability | undefined {
-  const parsed = RouteAccessSchema.safeParse(request.routeOptions?.config?.rbac);
-  return parsed.success && 'capability' in parsed.data ? parsed.data.capability : undefined;
 }
 
 /**
