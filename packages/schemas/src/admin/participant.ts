@@ -142,6 +142,9 @@ export const ParticipantItemSnapshot = z.object({
   item_locations: ItemLocationsArray,
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
+});
+
+export const ParticipantItemWithActionsSnapshot = ParticipantItemSnapshot.extend({
   actions: z.array(ParticipantActionSnapshot).optional(),
   actions_truncated: z.literal(true).optional(),
 });
@@ -228,7 +231,7 @@ export const GetParticipantResponse = z.object({
    * aggregator-not-entitled branches report all `false`.
    */
   compliance: z.array(ParticipantComplianceEntry),
-  items: z.array(ParticipantItemSnapshot).describe(PARTICIPANT_ITEMS_ORDER),
+  items: z.array(ParticipantItemWithActionsSnapshot).describe(PARTICIPANT_ITEMS_ORDER),
 });
 
 export type UpsertParticipantRequest = z.infer<typeof UpsertParticipantRequest>;
