@@ -188,16 +188,19 @@ jobs:
             if [ "$i" = 30 ]; then echo "::error::Redis never became ready"; docker logs ci-redis; exit 1; fi
           done
 
-      - name: Apply schema (Drizzle push, then the raw SQL bundle)
-        # Mirrors local dev (scripts/db_init.ts): the Drizzle-owned tables go in
-        # first, then the bundle adds the partitioned/vector layer that FKs to
-        # them. The real image has pgvector + postgis, so unlike schema-parity
-        # nothing needs stripping here.
+      - name: Apply schema (deploy migration runner)
+        # Builds the schema the same way a deployment does: the apps/api/drizzle/
+        # ledger owns every table, including items/actions/events and the
+        # columns added after the raw SQL bundle (db/postgres/schema.sql) was
+        # last regenerated. drizzle-kit push + schema.sql leaves those columns
+        # out, and the integration suites then fail on insert.
         run: |
-          pnpm --filter api exec drizzle-kit push --force
           sudo apt-get update && sudo apt-get install -y postgresql-client
-          psql "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB" \
-            -v ON_ERROR_STOP=1 -f apps/api/db/postgres/schema.sql
+          psql "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+            -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' -c 'CREATE EXTENSION IF NOT EXISTS cube' \
+            -c 'CREATE EXTENSION IF NOT EXISTS earthdistance' -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+            -c 'CREATE EXTENSION IF NOT EXISTS postgis'
+          pnpm --filter api db:migrate:deploy
 
       - name: Tables follow the table standard
         # docs/standards/table-standard.md. Fails on any break not in the
@@ -223,6 +226,12 @@ jobs:
         # reporting rather than going stale on one flaky suite.
         # reportOnFailure: vitest writes no coverage when any test fails, so
         # without it one failing suite drops every integration-tested line.
+        # The network config must declare every network in SERVED_DOMAINS:
+        # the loader default is yellow_dot, so blue_dot is loaded explicitly
+        # (path relative to apps/api), with both domains as in local setup.
+        env:
+          NETWORK_CONFIG_LOCAL_FILE: ../../examples/schemas/blue_dot/network.json
+          SERVED_DOMAINS: blue_dot/seeker,blue_dot/provider
         run: |
           pnpm --filter api exec vitest run \
             --config vitest.integration.config.ts \
