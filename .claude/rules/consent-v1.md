@@ -57,3 +57,11 @@ Persisting `age` re-promotes all the user's eligible drafts
 (`promoteEligibleDraftsForUser`). `GET /admin/participant` surfaces consent
 status. It never records `source='guardian'` — U18 promotion still requires the
 guardian OTP flow.
+
+**`adult_declaration` (#1111, user-level).** In the minor-led sign-up a guardian of
+unknown age confirms they are an adult; that confirmation is a user-level consent
+row of type `adult_declaration`, `source='guardian'`, version from
+`u18_documents.adult_declaration` in `consent.json` (resolved server-side; a
+network without the document cannot record one, so the sign-up fails). The
+guardian-eligibility check (`isEligibleGuardian`) accepts a declaration only when
+the account's age is unknown: a stored age always wins.

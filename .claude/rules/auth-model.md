@@ -6,6 +6,8 @@ paths:
   - "apps/api/src/routes/v1/admin/**"
   - "apps/api/src/routes/auth/**"
   - "apps/api/src/routes/v1/auth/**"
+  - "apps/api/src/services/auth/**"
+  - "apps/api/src/services/authz/**"
 ---
 
 # Auth model
@@ -72,3 +74,16 @@ Two things that are easy to get wrong here:
 The HMAC is computed over the **raw request bytes** (captured by `plugins/raw_body.ts`), never a re-serialization of `request.body`. A preHandler runs after Zod, which strips undeclared keys and injects defaults, so re-serializing produced a different string from the one the sender signed — that mismatch has silently broken federation twice (`lifecycle_filter`, then `order_by`).
 
 **Replay:** the signed string is `timestamp.targetPath.sha256(body)` with a ±300s window and no nonce, so a captured signed request can be replayed within that window. That was inert while every peer route was a read; it now covers a write, where the action pair cap absorbs the duplicate. Binding an idempotency key into the signed string would close it properly.
+
+## A minor's own session on the guardian's account (#1111)
+
+Behind `MINOR_SESSIONS_ENABLED` (default `false`). A minor still has no account: the child signs in as themselves and acts **on the guardian's account**, limited to their own profiles.
+
+- **Identity rows.** `user_identities` has an `id` and a `role`. Each account has one `owner` row (the account holder's sign-in). A `child` row maps a child's sign-in to the guardian's account and carries `subject_contact_id` (the child's contact) and an encrypted `label` (the child's name). A child on their own phone or email has their own Keycloak `sub`; siblings on the guardian's shared contact share the guardian's `sub`, one row each. `findAccountBySubject` reads the owner row only.
+- **Sign-up.** `POST /api/v1/auth/minor-signup` (public) then `POST /api/v1/auth/minor-signup/guardian`, which takes the guardian's OTP. A guardian of unknown age must confirm they are an adult (`adult_confirmed`), recorded as a user-level `adult_declaration` consent row; a known age always wins over a declaration. A child's own realm user is marked `signals_minor_signup` and never becomes an account: a marked `sub` with no pending link is refused `MINOR_SIGNUP_EXPIRED`. Sign-ups naming one child contact are limited per guardian and child contact. `POST /api/v1/items/{item_id}/subject` lets the guardian hand an existing profile to a child.
+- **Binding and the chooser.** The browser session stores the bound `identityId`; a row that no longer belongs to the token's `sub` ends the session with 401 `SESSION_IDENTITY_GONE`. One row binds on its own. Several rows (a shared contact) answer 409 `IDENTITY_CHOICE_REQUIRED` until the person picks one: `GET /api/v1/auth/identities` lists them, `POST /api/v1/auth/identities/select` binds one.
+- **Scoped session.** A child row sets `request.user` to the guardian's account and `request.subject_scope = { identity_id }`. It skips token sync, the stored-age `MINOR_ACCOUNT` check (the account's age is the guardian's), org membership and signup extras; a banned guardian is still refused. Custody and lists add `EXISTS profile_contact(role 'subject', subject_identity_id = scope)` (`services/authz/subject_scope.ts`), so siblings never see each other's or the guardian's profiles.
+- **Deny by default.** A scoped session gets 403 `SESSION_SCOPE_NOT_ALLOWED` on every route that does not set `config.subject_scope_allowed: true`. The list is pinned by `src/__tests__/subject_scope_routes.test.ts`; no `/item/`, `/action/`, `/admin/` or `/aggregator/` route may join it. Adding a route to it is a security change: it must scope its reads and writes to the child's profiles.
+- **Guardian code per write.** Every allowlisted route gets `scoped_write_gate`. In a child session each unsafe request, and each read asking to `reveal`, needs a fresh guardian OTP in `x-guardian-otp`: without one the answer is 428 `GUARDIAN_OTP_REQUIRED` with the masked `sent_to`; a wrong or reused code is 403 `GUARDIAN_OTP_INVALID`. The code is bound to session, method, route template and the sha256 of the canonical `{ params, query, body }`, so it approves exactly one request and a different target or body is refused without using it up. A target the child does not hold is 404 before any code is sent. The approval does not lift the external-channel block or `MINOR_BULK_ACTIONS_ENABLED`.
+- **Own-age refusal kept.** An owner row whose stored age is a minor's is still refused `MINOR_ACCOUNT`. With the flag on, `/auth/signup` refuses a minor age with 422 `USE_MINOR_SIGNUP` (nothing parked), and `u18_dob` stores a minor answer but no longer ends the session, so the UI can route to minor sign-up.
+- **Rollout.** Turn the flag on only after every pod runs this release. Once child rows exist, rolling back to a release without them is unsafe unless those rows are deleted first. Shared-contact risk (accepted): whoever holds the shared phone receives the guardian code, so a sibling holding it can approve another sibling's write.
