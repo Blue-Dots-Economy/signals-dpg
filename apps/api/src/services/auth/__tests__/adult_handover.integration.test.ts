@@ -4,7 +4,7 @@
  * actions move to a new account on the child's contact, the under-18 gate
  * turns off and the guardian is notified. A second sign-in changes nothing.
  *
- *   MINOR_SESSIONS_ENABLED=true pnpm --filter api test:integration src/services/auth/__tests__/adult_handover.integration.test.ts
+ *   pnpm --filter api test:integration src/services/auth/__tests__/adult_handover.integration.test.ts
  */
 import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,6 @@ import { GUARDIAN_HANDOVER } from '@dpg/notification';
 import { ensureActionPartition, ensureItemPartition } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics, profile_contact, user_identities, users } from '@api/db/postgres/schema';
-import { apiConfig } from '@/config';
 import {
   createAccount,
   findAccountBySubject,
@@ -57,7 +56,8 @@ const log = {
 } as unknown as FastifyBaseLogger;
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
-const describeIf = pg_url && apiConfig.minor_sessions_enabled ? describe : describe.skip;
+// The handover itself does not read MINOR_SESSIONS_ENABLED (the binding that calls it does), so this runs in CI.
+const describeIf = pg_url ? describe : describe.skip;
 
 let seq = 0;
 const freshPhone = (): string => {
