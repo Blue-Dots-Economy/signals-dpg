@@ -17,6 +17,7 @@ Run everything from the exchange-adapter folder:
 ```bash
 cd <parent>/exchange-adapter
 F=deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml
+F2=deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0_v2.yaml
 mkdir -p /tmp/mapdemo
 ```
 
@@ -31,12 +32,12 @@ schema() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(js
 schema $S/network.a.json job_posting_1.0 > /tmp/mapdemo/a-job-posting.json
 schema $S/network.b.json job_posting_2.0 > /tmp/mapdemo/b-job-posting.json
 
-rec() { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$0"' "SELECT json_build_object('item_state', item_state::jsonb - 'contactPhone' - 'contactEmail', 'item_locations', (SELECT jsonb_agg(l - 'label') FROM jsonb_array_elements(item_locations::jsonb) l)) FROM items WHERE item_state->>'jobRole'='$1'"; }
+rec() { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$0"' "SELECT json_build_object('item_state', item_state::jsonb - 'contactPhone' - 'contactEmail', 'item_locations', (SELECT jsonb_agg(l - 'label') FROM jsonb_array_elements(item_locations::jsonb) l)) FROM items WHERE item_state->>'jobRole'='$1' AND item_id::text LIKE '19000000-%'"; }
 rec Tailor > /tmp/mapdemo/tailor.json
 rec Nurse  > /tmp/mapdemo/nurse.json
 ```
 
-**Check:** `cat /tmp/mapdemo/nurse.json` shows `"employmentType": "SHIFT_BASED"` and `"employerName": "Mysuru Hospital"`.
+**Check:** `cat /tmp/mapdemo/nurse.json` shows `"employmentType": "APPRENTICESHIP"` and `"employerName": "Mysuru Hospital"`.
 
 ## 2. The two schemas, side by side
 
@@ -100,12 +101,12 @@ A YAML file with two parts: `required` (checks before converting; a record that 
 
 | Difference (step 2) | Lines | What the mapping does |
 |---|---|---|
-| A record without the basics | 10–14 | `required`: skip a record with no `item_state` or no `jobRole` |
-| Same name in both schemas | 18–19, 25 | `$renamed` lists B's fields that change; every other field is copied as it is |
-| 8 renamed fields | 27–33, 35 | `jobProviderName: $s.employerName`, `role: $s.jobRole`, … |
-| `employmentType` → `natureOfJob` | 20–22, 34 | `$types` turns each of B's values into A's (`FULL_TIME` → `Full-time`) |
-| `salary` object → `salaryMin`, `salaryMax` | 36–37 | Takes `min` and `max`; `currency` is not kept |
-| `sector` → `isGovernmentJob` | 38 | `GOVERNMENT` → true, anything else → false |
+| A record without the basics | 11–15 | `required`: skip a record with no `item_state` or no `jobRole` |
+| Same name in both schemas | 19–20, 26 | `$renamed` lists B's fields that change; every other field is copied as it is |
+| 8 renamed fields | 28–34, 36 | `jobProviderName: $s.employerName`, `role: $s.jobRole`, … |
+| `employmentType` → `natureOfJob` | 21–23, 35 | `$types` turns each of B's values into A's (`FULL_TIME` → `Full-time`) |
+| `salary` object → `salaryMin`, `salaryMax` | 37–38 | Takes `min` and `max`; `currency` is not kept |
+| `sector` → `isGovernmentJob` | 39 | `GOVERNMENT` → true, anything else → false |
 
 ## 4. Dry run
 
@@ -113,7 +114,7 @@ Runs the mapping on one record and checks the result against A's schema, as A do
 
 ```bash
 MT() { docker run --rm -v "$PWD":/src -v /tmp/mapdemo:/m -w /src golang:1.26 \
-  go run ./cmd/maptest -mapping $F -record /m/$1.json -schema /m/a-job-posting.json; }
+  go run ./cmd/maptest -mapping ${MAP:-$F} -record /m/$1.json -schema /m/a-job-posting.json; }
 MT tailor
 MT nurse
 ```
@@ -129,49 +130,51 @@ does not fit the target schema:
   - natureOfJob is required
 ```
 
-`SHIFT_BASED` is not in `$types`, so Nurse gets no `natureOfJob`, which A requires. This is why Nurse is on B's portal but not on A's.
+`APPRENTICESHIP` is a valid value in B's schema, but this mapping leaves it out of `$types` on purpose, so Nurse gets no `natureOfJob`, which A requires. This is why Nurse is on B's portal but not on A's.
 
-## 5. Change the mapping and see it on A
+## 5. Fix the mapping and see it on A
 
-In `$F`, line 22, add `SHIFT_BASED` to `$types`:
-
-```
-               "FLEXIBLE": "Flexible", "NOT_AVAILABLE": "Not Available", "SHIFT_BASED": "Flexible"};
-```
+`$F2` (`job_posting_2.0_v2.yaml`) is the same mapping with `APPRENTICESHIP` added to `$types`:
 
 ```bash
-MT nurse
+diff $F $F2
+MAP=$F2 MT nurse
 ```
 
-**Check:** `fits the target schema`, with `"natureOfJob":"Flexible"`.
+**Check:** `diff` shows the `$types` line (and the header comment), then `fits the target schema`, with `"natureOfJob":"Apprenticeship"`.
 
-A keeps a mapping it has used for up to an hour, so restart A's Adapter before syncing:
+Admit B again with the new file. A uses a new file name immediately, so no restart is needed. In the shell from `EXCHANGE_DEMO_RUNBOOK.md` step 1.6 (in `signals-dpg/local-setup`):
 
 ```bash
-docker restart exchange-a-adapter
-curl -s localhost:8092/health          # repeat until it answers
+M2=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml
+HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M2
 curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
-docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -1
+sleep 10; docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -1
 ```
+
+`P2` and `A1` are set in `EXCHANGE_DEMO_RUNBOOK.md` step 6.4.
 
 **Check:**
+- `admitted exchange-b.local as source …` and `… via https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml`.
 - The sync call answers `202`. A `409` means a sync is already running; try again a few seconds later.
-- The log line ends `accepted=1 unchanged=2 deleted=0 rejected=0 skipped=0`.
-- A's portal (http://localhost:5173, Providers) lists **Nurse, Mysuru Hospital** with **Nature of Job: Flexible**, marked with the globe icon. Indexing takes a few seconds.
+- The log line ends `accepted=1 … deleted=0 rejected=0 skipped=0`.
+- A's portal (http://localhost:5173, Providers) lists **Nurse, Mysuru Hospital** with **Nature of Job: Apprenticeship**, marked with the globe icon.
 
 ## 6. Put the mapping back
 
+Admit B again with the original file, so the next demo starts with the rejection again:
+
 ```bash
-git checkout -- $F
-docker restart exchange-a-adapter
+M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
+HA admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
 curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
-docker logs exchange-a-adapter 2>&1 | grep -E "record rejected|exchange synced" | tail -2
+sleep 10; docker logs exchange-a-adapter 2>&1 | grep -E "record rejected|exchange synced" | tail -2
 ```
 
 **Check:**
 - `record rejected … reason=SCHEMA_INVALID fields=[natureOfJob: required]`
-- `exchange synced … accepted=0 unchanged=2 deleted=1 rejected=1`: Nurse is removed from A
-- A's portal lists Tailor and Driver only; it can take up to 45 seconds (search cache)
+- `exchange synced … deleted=1 rejected=1`: Nurse is removed from A
+- A's portal no longer lists Nurse, Mysuru Hospital; it can take up to 45 seconds (search cache)
 
 ## 7. Generating a mapping from the two schemas
 
@@ -181,7 +184,7 @@ Step 2's output shows what can be generated and what needs a person:
 |---|---|---|
 | The 8 renamed fields | Yes | Same label in both schemas |
 | `employmentType` values | Yes | Same values once case and `_`/`-` are ignored (`FULL_TIME` ↔ `Full-time`) |
-| `SHIFT_BASED` | No | A has no such value; a person chooses one, or leaves such postings out |
+| `APPRENTICESHIP` | Yes | Same value on both sides (`Apprenticeship`); `$F` leaves it out on purpose for the demo |
 | `salary` → `salaryMin`, `salaryMax` | Partly | Sub-field labels (Minimum, Maximum) suggest it; a person confirms |
 | `sector` → `isGovernmentJob` | No | Depends on meaning (`GOVERNMENT` = yes); a person writes it |
 

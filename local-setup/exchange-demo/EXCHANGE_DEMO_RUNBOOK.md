@@ -361,7 +361,7 @@ FROM \"user\" u, (VALUES
   '{\"employerName\":\"Karnataka Transport\",\"jobRole\":\"Driver\",\"numberOfOpenings\":2,\"employmentType\":\"CONTRACT\",\"salary\":{\"min\":200000,\"max\":260000,\"currency\":\"INR\"},\"sector\":\"GOVERNMENT\",\"workLocation\":\"M***\",\"contactPersonName\":\"S***\",\"contactPhone\":\"944***\"}',
   '[{\"lat\":12.30,\"lng\":76.64}]'),
  ('19000000-0000-4000-8000-000000000003',
-  '{\"employerName\":\"Mysuru Hospital\",\"jobRole\":\"Nurse\",\"numberOfOpenings\":3,\"employmentType\":\"SHIFT_BASED\",\"sector\":\"PRIVATE\",\"workLocation\":\"M***\",\"contactPersonName\":\"A***\"}',
+  '{\"employerName\":\"Mysuru Hospital\",\"jobRole\":\"Nurse\",\"numberOfOpenings\":3,\"employmentType\":\"APPRENTICESHIP\",\"sector\":\"PRIVATE\",\"workLocation\":\"M***\",\"contactPersonName\":\"A***\"}',
   '[{\"lat\":12.32,\"lng\":76.66}]')
 ) AS v(id, state, loc)
 WHERE u.email = 'exchange-adapter-svc@signals.local'
@@ -385,7 +385,7 @@ curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d
 docker logs exchange-a-adapter 2>&1 | grep 'exchange synced' | tail -1
 ```
 
-**Check:** `exchange synced networkId=exchange-b.local schemaPack=…job_posting_2.0… accepted=2 … rejected=1`, with only the three test postings on B. Each other live job posting on B adds one to `accepted` or `rejected`. The Nurse posting is rejected: `SHIFT_BASED` has no entry in the mapping, so it has no `natureOfJob`, which A's schema requires.
+**Check:** `exchange synced networkId=exchange-b.local schemaPack=…job_posting_2.0… accepted=2 … rejected=1`, with only the three test postings on B. Each other live job posting on B adds one to `accepted` or `rejected`. The Nurse posting is rejected: the mapping leaves out `APPRENTICESHIP` on purpose, so it has no `natureOfJob`, which A's schema requires. `EXCHANGE_MAPPING_DEMO_RUNBOOK.md` step 5 fixes the mapping.
 
 ```bash
 sqlA "SELECT item_type, item_state->>'role' AS role, item_state->>'natureOfJob' AS type, item_state->>'hiringManagerName' AS manager, item_state ? 'hiringManagerPhoneNumber' AS has_phone, item_locations, item_schema_url FROM items WHERE item_network = 'exchange-b.local'"

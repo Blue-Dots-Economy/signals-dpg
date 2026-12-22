@@ -92,7 +92,7 @@ Compare the same posting (**Tailor, Mysuru Textiles**) in B's portal (http://loc
 |---|---|
 | **Each portal uses its own card layout** | A's card shows **Government Job**; B's card does not show **Sector** |
 | **Where a posting comes from** | On A, the card has a globe icon; hovering it shows **from exchange-b.local**. On B, the same posting has no icon (it is B's own). |
-| **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `SHIFT_BASED` has no matching value in A's list, so A rejects it |
+| **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `APPRENTICESHIP` is left out of the mapping on purpose, so A rejects it. Admitting B again with `job_posting_2.0_v2.yaml` fixes it |
 | **Copies are read-only** | On A, the copied postings have no Apply or other actions |
 | **Filter by source** | On A, Filters → Source picks **This exchange**, **Other exchanges** or both for job postings |
 
@@ -129,7 +129,7 @@ response: |
     $renamed := ["employerName", "workLocation", "contactPersonName", "contactPhone", "contactEmail",
                  "jobRole", "numberOfOpenings", "employmentType", "externalJobId", "salary", "sector"];
     $types := {"FULL_TIME": "Full-time", "PART_TIME": "Part-time", "CONTRACT": "Contract",
-               "INTERNSHIP": "Internship", "FREELANCE": "Freelance", "APPRENTICESHIP": "Apprenticeship",
+               "INTERNSHIP": "Internship", "FREELANCE": "Freelance",
                "FLEXIBLE": "Flexible", "NOT_AVAILABLE": "Not Available"};
     {
       "item_state": $merge([
@@ -169,7 +169,7 @@ response: |
 | `item_locations` | Map points passed through unchanged |
 | Output | A posting in A's field names, stored as `job_posting_1.0` |
 
-A value with no entry in `$types` gives no `natureOfJob`. A's schema requires `natureOfJob`, so A rejects that posting as `SCHEMA_INVALID`. The demo data includes one such posting (`employmentType: SHIFT_BASED`), so a sync reports `accepted=2 … rejected=1`.
+A value with no entry in `$types` gives no `natureOfJob`. A's schema requires `natureOfJob`, so A rejects that posting as `SCHEMA_INVALID`. The mapping leaves out `APPRENTICESHIP` on purpose and the demo data includes one such posting, so a sync reports `accepted=2 … rejected=1`.
 
 ## What is shared and what never leaves B
 
