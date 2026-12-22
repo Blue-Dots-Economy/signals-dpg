@@ -82,6 +82,27 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
     .optional(),
 });
 
+/**
+ * `POST /items` (signals-dpg#1060, I1). `created_by` is not taken (G8): the
+ * owner is the signed-in account, and an org caller names the account with
+ * `account_id`. `source_id` (the partner's batch id) is taken from org callers
+ * only. Unknown fields are refused rather than ignored.
+ */
+export const CreateItemsBody = CreateItemBodySchema.omit({ created_by: true })
+  .extend({
+    account_id: z.string().min(1).optional(),
+    source_id: z.string().min(1).max(200).optional(),
+  })
+  .strict();
+export type CreateItemsBody = z.infer<typeof CreateItemsBody>;
+
+/** The created item as `POST /items` answers it: private fields masked, timestamps as ISO strings. */
+export const CreatedItemResponse = ItemResponseSchema.extend({
+  created_at: z.iso.datetime(),
+  updated_at: z.iso.datetime(),
+});
+export type CreatedItemResponse = z.infer<typeof CreatedItemResponse>;
+
 const FetchItemsSchemaBase = z.object({
   item_id: z.uuid().optional(),
   item_network: z.string().min(1),
