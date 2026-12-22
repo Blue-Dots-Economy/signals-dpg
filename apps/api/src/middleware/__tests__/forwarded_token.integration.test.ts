@@ -71,6 +71,7 @@ const { seedAccount } = await import('@/services/accounts/__tests__/seed_account
 const { deleteAccount } = await import('@/services/accounts/account_store');
 const { auth_middleware } = await import('@api/plugins/auth/auth_middleware');
 const { acting_org_preHandler } = await import('../acting_org');
+const { acting_org_preHandler_optional } = await import('../acting_org_optional');
 const { resolveServicePrincipal } = await import('@/utils/service_principal');
 const { keycloakConfig } = await import('@/config');
 type RouteAccess = import('@/plugins/route_access').RouteAccess;
@@ -81,6 +82,8 @@ const orgIds: string[] = [];
 const accountIds: string[] = [];
 let serviceUserId = '';
 let coordinatorOrg = '';
+let serviceOrgId = '';
+let narrowedOrg = '';
 let otherOrg = '';
 let networkOrg = '';
 let app: FastifyInstance;
@@ -128,6 +131,7 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     await seedAccount(serviceUserId, { accountType: 'service' });
     accountIds.push(serviceUserId);
     const serviceOrg = await seedOrg(SERVICE_CLIENT, 'network_service');
+    serviceOrgId = serviceOrg;
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
       organizationId: serviceOrg,
@@ -138,7 +142,8 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     const narrowedUserId = randomUUID();
     await seedAccount(narrowedUserId, { accountType: 'service' });
     accountIds.push(narrowedUserId);
-    const narrowedOrg = await seedOrg(NARROWED_CLIENT, 'network_service');
+    // The QR form's token acts only for an aggregator org.
+    narrowedOrg = await seedOrg(NARROWED_CLIENT, 'aggregator');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
       organizationId: narrowedOrg,
@@ -172,8 +177,8 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     const probeRoute = (url: string, rbac: RouteAccess) =>
       app.get(
         url,
-        { config: { rbac }, preHandler: [auth_middleware] },
-        async (request) => ({ user_id: request.user?.id })
+        { config: { rbac }, preHandler: [auth_middleware, acting_org_preHandler_optional] },
+        async (request) => ({ user_id: request.user?.id, acting_org: request.acting_org ?? null })
       );
     probeRoute('/probe-owner', { owner: true, capability: 'profiles.view' });
     probeRoute('/probe-owner-narrowed', {
@@ -305,11 +310,24 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
       expect(res.json().code).toBe('SERVICE_ROUTE_NOT_ALLOWED');
     });
 
-    it('lets a narrowed service client through a narrowed_service route', async () => {
+    it('lets a narrowed service client acting for an aggregator through a narrowed_service route', async () => {
       opaInputs = [];
-      const res = await call(await serviceToken(NARROWED_CLIENT), undefined, '/probe-owner-narrowed');
+      const res = await call(await serviceToken(NARROWED_CLIENT), narrowedOrg, '/probe-owner-narrowed');
       expect(res.statusCode).toBe(200);
+      expect(res.json().acting_org.org_type).toBe('aggregator');
       expect(opaInputs).toEqual([]);
+    });
+
+    it('refuses a narrowed service client acting for a network_service org', async () => {
+      const res = await call(await serviceToken(NARROWED_CLIENT), serviceOrgId, '/probe-owner-narrowed');
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
+    });
+
+    it('refuses a narrowed service client acting for no org', async () => {
+      const res = await call(await serviceToken(NARROWED_CLIENT), undefined, '/probe-owner-narrowed');
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe('MISSING_ACTING_ORG');
     });
   });
 
