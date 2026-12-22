@@ -467,7 +467,7 @@ describe('POST /api/v1/action/update-status — uncovered branches', () => {
           stage: 'accept',
           channel: 'self',
           otp: '123456',
-          wardUserId: TARGET_OWNER,
+          ownerUserId: TARGET_OWNER,
           // The accepting minor's own item is the SOURCE of the gate scope.
           sourceItemId: EXISTING_ACTION.target_item_id,
           targetItemId: EXISTING_ACTION.source_item_id,
@@ -565,7 +565,7 @@ describe('POST /api/v1/action/update-status — uncovered branches', () => {
       expect(vi.mocked(guardianBulkActionGate).mock.calls[0][0].items).toEqual([
         expect.objectContaining({
           index: 0,
-          wardUserId: TARGET_OWNER,
+          ownerUserId: TARGET_OWNER,
           sourceItemId: EXISTING_ACTION.target_item_id,
           targetItemId: EXISTING_ACTION.source_item_id,
         }),

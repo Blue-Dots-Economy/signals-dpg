@@ -2,10 +2,9 @@
  * Phase 5a Task 2 — integration test for the guardian-OTP-gated
  * profile-consent routes (`POST /u18/profile-consent/issue` + `/verify`).
  *
- * Seeds a minor ward (via the real `/u18/dob` + `/u18/guardian` endpoints, so
- * `minor_guardian` + the guardian's own contact are populated exactly the way
- * production traffic would populate them) and a DRAFT profile item owned by
- * that ward with a complete `item_state` (so the classifier would call it
+ * Seeds a guardian (an adult account with a verified email) and a DRAFT
+ * minor's profile it owns (`subject_birth_year`, #1095) with a complete
+ * `item_state` (so the classifier would call it
  * `live` once profile_creation consent exists). The item is seeded via
  * `createItemInternal` (the same helper `create_item` uses) rather than a raw
  * `db.insert`, because `promoteItemOnProfileConsent` re-fetches the item's
@@ -16,7 +15,7 @@
  *
  * Flow under test:
  *   1. POST /u18/profile-consent/issue → 200 { otpSent: true }.
- *   2. Read the OTP from redis (`guardian_otp:code:<userId>:profile:<itemId>`).
+ *   2. Read the OTP from the recorded send (Redis holds only its hash).
  *   3. POST /u18/profile-consent/verify with that OTP → 200
  *      { verified: true, promoted: true }; item flips to `live`; a
  *      guardian-source `profile_creation` consent_record row exists.
@@ -39,15 +38,21 @@ import {
 } from 'fastify-type-provider-zod';
 import { and, eq } from 'drizzle-orm';
 
-// Guardian OTP send → no-op (no real notifier). Mocked before app import.
+// Guardian OTP send -> recorded, no real notifier. Only the code's hash is in
+// Redis, so the test reads the code from the recorded send. Mocked before app import.
+const { sentOtps } = vi.hoisted(() => ({ sentOtps: [] as string[] }));
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => ({
-    send: async () => ({ ok: true, status: 202, body: { notification_event_id: 'ne', correlation_id: 'c' } }),
+    send: async (event: { variables?: { message?: string } }) => {
+      if (event.variables?.message) sentOtps.push(event.variables.message);
+      return { ok: true, status: 202, body: { notification_event_id: 'ne', correlation_id: 'c' } };
+    },
   }),
 }));
 
 import { db } from '@api/db/postgres/drizzle_config';
-import { minor_guardian, consent_record } from '@api/db/postgres/schema';
+import { consent_record } from '@api/db/postgres/schema';
+import { setAccountAge } from '@/services/account_age';
 import { items, ensureItemPartition } from '@dpg/database';
 import { redis } from '@api/db/secondary/redis';
 import { buildU18TestApp } from './u18_test_helpers';
@@ -99,7 +104,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.delete(consent_record).where(eq(consent_record.userId, ctx.userId));
-  await db.delete(minor_guardian).where(eq(minor_guardian.userId, ctx.userId));
   if (itemId && servedNetwork && servedDomain && servedItemType) {
     await db
       .delete(items)
@@ -132,15 +136,12 @@ afterAll(async () => {
     await redis.del(`guardian_otp:rl:${ctx.userId}:profile:${preSeededItemId}`);
     await redis.del(`guardian_otp:vrl:${ctx.userId}:profile:${preSeededItemId}`);
   }
-  await redis.del(`guardian_otp:code:${ctx.userId}:guardian`);
-  await redis.del(`guardian_otp:rl:${ctx.userId}:guardian`);
-  await redis.del(`guardian_otp:vrl:${ctx.userId}:guardian`);
   await ctx.close();
   if (networkApp) await networkApp.close();
 });
 
 describe('U18 profile-consent issue/verify (integration)', () => {
-  it('sets up a minor ward + a draft, complete profile item owned by them', async () => {
+  it("sets up a guardian account + a draft, complete minor's profile it owns", async () => {
     if (apiConfig.served_domains.length === 0) {
       throw new Error(
         'u18_profile_consent integration suite requires SERVED_DOMAINS to have at least one entry',
@@ -165,29 +166,11 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       return;
     }
 
-    // Ward is a clear minor (born 2012).
-    const dobRes = await ctx.app.inject({
-      method: 'POST', url: '/api/v1/consent/u18/dob',
-      headers: { 'x-api-key': ctx.rawKey },
-      payload: { network: servedNetwork, age: 14 },
-    });
-    expect(dobRes.statusCode).toBe(200);
-    expect(dobRes.json().isMinor).toBe(true);
+    // The caller is the guardian: an adult whose own verified email gets the OTP.
+    await setAccountAge(ctx.userId, 40);
 
-    // Guardian details (encrypted at rest) so getGuardianContactPlaintext resolves.
-    const guardianRes = await ctx.app.inject({
-      method: 'POST', url: '/api/v1/consent/u18/guardian',
-      headers: { 'x-api-key': ctx.rawKey },
-      payload: {
-        network: servedNetwork, guardianName: 'Parent', guardianEmail: 'parent@example.com',
-        guardianDeclarationAccepted: true,
-      },
-    });
-    expect(guardianRes.statusCode).toBe(200);
-    expect(guardianRes.json().otpSent).toBe(true);
-
-    // Draft item, owned by the ward, with a complete item_state (so the
-    // classifier would call it `live` once consent exists).
+    // Draft minor's profile owned by the guardian, with a complete item_state
+    // (so the classifier would call it `live` once consent exists).
     await ensureItemPartition(db, servedNetwork, servedDomain);
     const item_state = generateMinimalItemState(bindings.primary.schema);
     const created = await createItemInternal(db, {
@@ -196,6 +179,7 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       item_type: servedItemType,
       item_state,
       created_by: ctx.userId,
+      subject_birth_year: new Date().getUTCFullYear() - 14,
       actor: `account:${ctx.userId}`,
     });
     itemId = created.itemId;
@@ -218,13 +202,13 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ otpSent: true });
+    expect(res.json()).toMatchObject({ otpSent: true });
   });
 
   it('verify with the correct OTP → 200 { verified: true, promoted: true }, item goes live, guardian profile_creation row recorded', async () => {
     if (!gated || !itemId) return;
 
-    const otp = await redis.get(`guardian_otp:code:${ctx.userId}:profile:${itemId}`);
+    const otp = sentOtps.at(-1);
     expect(otp).toMatch(/^\d{6}$/);
 
     const res = await ctx.app.inject({
@@ -256,6 +240,18 @@ describe('U18 profile-consent issue/verify (integration)', () => {
         ),
       );
     expect(guardianRow).toBeDefined();
+
+    // The guardian's U18 documents are recorded on the item, not the user.
+    const documents = await db
+      .select({ category: consent_record.consentCategory, source: consent_record.source })
+      .from(consent_record)
+      .where(and(eq(consent_record.itemId, itemId), eq(consent_record.level, 'item')));
+    expect(documents.map((d) => `${d.category}:${d.source}`).sort()).toEqual([
+      'guardian_declaration:guardian',
+      'privacy:guardian',
+      'profile_creation:guardian',
+      'terms:guardian',
+    ]);
   });
 
   it('rejects a wrong OTP with 400', async () => {
@@ -272,16 +268,10 @@ describe('U18 profile-consent issue/verify (integration)', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  // Regression: `consent_record_profile_creation_unique` is partial on
-  // (user_id, item_id) WHERE level='item' AND consent_category='profile_creation'
-  // — it does NOT include `source`. If the minor already self-created a
-  // `source='profile'` row on this item (e.g. via create_item's own
-  // profile-creation consent capture) before the guardian OTP is verified, a
-  // plain guardian insert would 23505, silently drop the guardian row, and
-  // the go-live gate (which requires a `source='guardian'` row) would never
-  // pass even though the route reports success. The verify handler must
-  // upsert the existing row to `source='guardian'` instead.
-  it('verify upgrades a pre-existing source=profile row to source=guardian (no 23505 deadlock)', async () => {
+  // A `source='profile'` row already on the item (the guardian's own
+  // self-consent on create) must not stop the guardian row being written:
+  // the go-live gate needs `source='guardian'`.
+  it('verify records the guardian row beside a pre-existing source=profile row and promotes', async () => {
     if (!gated) return;
 
     await ensureItemPartition(db, servedNetwork, servedDomain);
@@ -292,6 +282,7 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       item_type: servedItemType,
       item_state,
       created_by: ctx.userId,
+      subject_birth_year: new Date().getUTCFullYear() - 14,
       actor: `account:${ctx.userId}`,
     });
     preSeededItemId = created.itemId;
@@ -312,9 +303,9 @@ describe('U18 profile-consent issue/verify (integration)', () => {
       },
     });
     expect(issueRes.statusCode).toBe(200);
-    expect(issueRes.json()).toEqual({ otpSent: true });
+    expect(issueRes.json()).toMatchObject({ otpSent: true });
 
-    const otp = await redis.get(`guardian_otp:code:${ctx.userId}:profile:${preSeededItemId}`);
+    const otp = sentOtps.at(-1);
     expect(otp).toMatch(/^\d{6}$/);
 
     const verifyRes = await ctx.app.inject({
@@ -344,9 +335,6 @@ describe('U18 profile-consent issue/verify (integration)', () => {
           eq(consent_record.consentCategory, 'profile_creation'),
         ),
       );
-    // The pre-existing `source='profile'` row must have been upgraded in
-    // place, not duplicated alongside a new `source='guardian'` row.
-    expect(profileCreationRows).toHaveLength(1);
-    expect(profileCreationRows[0].source).toBe('guardian');
+    expect(profileCreationRows.map((r) => r.source).sort()).toEqual(['guardian', 'profile']);
   });
 });

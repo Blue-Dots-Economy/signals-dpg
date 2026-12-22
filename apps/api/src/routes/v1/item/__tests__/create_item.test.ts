@@ -179,12 +179,12 @@ vi.mock('@/services/geocoding/resolve_locations_for_create', () => ({
   resolveLocationsForCreate: (...a: unknown[]) => resolveLocationsForCreate(...a),
 }));
 
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getWardAge: (...a: unknown[]) => getWardAge(...a),
+vi.mock('@/services/account_age', () => ({
+  getAccountAge: (...a: unknown[]) => getWardAge(...a),
 }));
 
 vi.mock('@/services/minor', () => ({
-  isMinor: (age: number) => age < 18,
+  isMinor: (age: number) => age <= 18,
   guardianConsentRequired: (...a: unknown[]) => guardianConsentRequired(...a),
 }));
 
@@ -252,6 +252,8 @@ async function call(req: {
   user?: { id: string; role?: string };
   headers?: Record<string, string>;
   acting_org?: { org_id: string; org_type: string };
+  service_client_id?: string;
+  forwarded_user?: { user_id: string };
   body: Record<string, unknown>;
 }) {
   const reply = makeReply();
@@ -832,6 +834,147 @@ describe('consent capture and U18 gating', () => {
     // Nothing is published/invalidated when the transaction rolls back.
     expect(publishItemEvent).not.toHaveBeenCalled();
     expect(invalidateItemFetchCache).not.toHaveBeenCalled();
+  });
+});
+
+// --- minor's profile owned by the guardian (#1095) --------------------------
+
+describe("a guardian creating a minor's profile", () => {
+  const childYear = () => new Date().getUTCFullYear() - 10;
+
+  beforeEach(() => {
+    guardianConsentRequired.mockReturnValue(true);
+    getWardAge.mockResolvedValue(40);
+  });
+
+  it('stores the subject birth year and contact through the service', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: childYear(),
+        subject_contact: { phone: '+919812345678' },
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+    expect(createPayload()).toEqual(
+      expect.objectContaining({
+        created_by: 'g1',
+        subject_birth_year: childYear(),
+        subject_contact: { phone: '+919812345678' },
+      }),
+    );
+  });
+
+  it('omits both when the owner is the subject', async () => {
+    await call({ user: { id: 'u1' }, body: baseBody({ consent: { category: 'profile_creation', version: 1 } }) });
+
+    expect(createPayload()).not.toHaveProperty('subject_birth_year');
+    expect(createPayload()).not.toHaveProperty('subject_contact');
+  });
+
+  it("a gated adult owner's self-consent does not promote a minor's profile", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    getWardAge.mockResolvedValue(40);
+
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: childYear(),
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+    expect(createPayload().consent_accepted).toBe(false);
+  });
+
+  it('422 INVALID_SUBJECT_BIRTH_YEAR for a subject who is not a minor', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({ subject_birth_year: new Date().getUTCFullYear() - 30 }),
+    });
+
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('INVALID_SUBJECT_BIRTH_YEAR');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
+
+  it('422 INVALID_SUBJECT_BIRTH_YEAR for a year in the future', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({ subject_birth_year: new Date().getUTCFullYear() + 1 }),
+    });
+
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('INVALID_SUBJECT_BIRTH_YEAR');
+  });
+
+  it('accepts a subject aged 18 this year (the same 18-and-under rule as the gate)', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: new Date().getUTCFullYear() - 18,
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(201);
+  });
+
+  it('422 U18_NOT_ALLOWED from an admin api-key caller creating on behalf of an account', async () => {
+    const reply = await call({
+      user: { id: 'admin1', role: 'admin' },
+      headers: { 'x-api-key': 'k' },
+      body: baseBody({ created_by: '00000000-0000-4000-8000-000000000002', subject_birth_year: childYear() }),
+    });
+
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('U18_NOT_ALLOWED');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
+
+  it('422 U18_NOT_ALLOWED from a service caller or a forwarded coordinator', async () => {
+    for (const extra of [{ service_client_id: 'aggregator-dpg' }, { forwarded_user: { user_id: 'c1' } }]) {
+      createItemInternal.mockClear();
+      const reply = await call({
+        user: { id: 'svc1' },
+        ...extra,
+        body: baseBody({ subject_contact: { email: 'kid@example.com' }, subject_birth_year: childYear() }),
+      });
+
+      expect(reply.statusCode).toBe(422);
+      expect(bodyOf(reply).error).toBe('U18_NOT_ALLOWED');
+      expect(createItemInternal).not.toHaveBeenCalled();
+    }
+  });
+
+  it('422 SUBJECT_NOT_ALLOWED_ON_DOMAIN on a domain without guardian consent', async () => {
+    guardianConsentRequired.mockReturnValue(false);
+
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({
+        subject_birth_year: childYear(),
+        consent: { category: 'profile_creation', version: 1 },
+      }),
+    });
+
+    expect(reply.statusCode).toBe(422);
+    expect(bodyOf(reply).error).toBe('SUBJECT_NOT_ALLOWED_ON_DOMAIN');
+    expect(createItemInternal).not.toHaveBeenCalled();
+  });
+
+  it('400 SUBJECT_BIRTH_YEAR_REQUIRED for a subject contact without a birth year', async () => {
+    const reply = await call({
+      user: { id: 'g1' },
+      body: baseBody({ subject_contact: { email: 'kid@example.com' } }),
+    });
+
+    expect(reply.statusCode).toBe(400);
+    expect(bodyOf(reply).error).toBe('SUBJECT_BIRTH_YEAR_REQUIRED');
+    expect(createItemInternal).not.toHaveBeenCalled();
   });
 });
 

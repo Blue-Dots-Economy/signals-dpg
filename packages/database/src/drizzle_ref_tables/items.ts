@@ -1,5 +1,6 @@
 import {
   integer,
+  smallint,
   primaryKey,
   jsonb,
   pgTable,
@@ -45,6 +46,8 @@ export const items = pgTable(
     // `account:<uuid>` or `service:<client_id>`; created_by above is the owner account (#1045).
     updated_by: text('updated_by'),
     version: integer('version').notNull().default(1),
+    // Set only when the subject is not the owner (a minor's profile, #1095).
+    subject_birth_year: smallint('subject_birth_year'),
   },
   (table) => [
     primaryKey({

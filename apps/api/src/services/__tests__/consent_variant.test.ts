@@ -5,8 +5,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // lookup or the minor boundary — shows up here instead of silently sending
 // every minor back to the adult copy.
 const { getWardAge } = vi.hoisted(() => ({ getWardAge: vi.fn() }));
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getWardAge: (...a: unknown[]) => getWardAge(...a),
+vi.mock('@/services/account_age', () => ({
+  getAccountAge: (...a: unknown[]) => getWardAge(...a),
 }));
 
 const { resolveUserConsentVariant } = await import('../consent_variant');

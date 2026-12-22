@@ -17,7 +17,7 @@ import {
 } from '@dpg/schemas';
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
-import { syncProfileContacts } from './items/profile_contacts.js';
+import { addSubjectContact, syncProfileContacts } from './items/profile_contacts.js';
 import {
   bindingKey,
   defaultAggregatorQuery,
@@ -34,9 +34,11 @@ import { consent_record } from '@api/db/postgres/schema';
 import { findAccountById } from '@/services/accounts/account_store';
 import { db } from '@api/db/postgres/drizzle_config';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
-import { guardianProfileConsentRow } from './guardian_consent_rows';
+import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_consent_rows';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
+import { countWardProfiles, isMinorProfile } from '@/services/minor_profile';
+import { isEligibleGuardian } from '@/services/guardian_eligibility';
 import { geocodeLocationsFromState } from '@/services/geocoding/resolve_locations_for_create';
 import { findLocationOutsideCountry } from '@/services/geocoding/country_boundary';
 import { jitterCoordinate } from '@/services/geocoding/jitter';
@@ -213,6 +215,10 @@ export interface CreateItemServiceParams {
   acting_aggregator_org_id?: string;
   /** Request logger for a named-contact value that could not be used. */
   log?: ContactSyncLog;
+  /** Birth year of a minor subject whose guardian owns the profile (#1095). */
+  subject_birth_year?: number;
+  /** The minor's own phone or email, linked under the reserved `subject` role. */
+  subject_contact?: { phone?: string; email?: string };
 }
 
 export interface UpdateItemServiceBody {
@@ -411,6 +417,29 @@ async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<v
 }
 
 /**
+ * `MAX_WARDS_PER_GUARDIAN`: the owner's live and draft minor profiles,
+ * counted under the same per-owner lock as the profile cap (#1095).
+ */
+export const WARD_LIMIT_MESSAGE = (): string =>
+  `A guardian can hold at most ${apiConfig.max_wards_per_guardian} minors' profiles.`;
+
+/**
+ * Whether the owner already holds `MAX_WARDS_PER_GUARDIAN` live/draft minors'
+ * profiles, so one more (a create, or an unpause) would exceed it. Takes the
+ * per-owner lock so concurrent writes are counted one after the other.
+ */
+export async function wardLimitReached(exec: DbOrTx, ownerId: string): Promise<boolean> {
+  await lockProfileOwner(exec, ownerId);
+  return (await countWardProfiles(exec, ownerId)) >= apiConfig.max_wards_per_guardian;
+}
+
+async function assertWardLimit(exec: DbOrTx, ownerId: string): Promise<void> {
+  if (await wardLimitReached(exec, ownerId)) {
+    throw new ItemServiceError(409, 'GUARDIAN_WARD_LIMIT', WARD_LIMIT_MESSAGE());
+  }
+}
+
+/**
  * The `live_limit` gate context: whether the owner has a free live slot in this
  * scope. Takes the scope lock first so two writes can't both take the last
  * slot. Returns undefined when the gate is not configured.
@@ -521,6 +550,9 @@ export async function createItemInternal(
   if (!params.skip_profile_limit) {
     await assertProfileLimit(exec, params);
   }
+  if (params.subject_birth_year !== undefined) {
+    await assertWardLimit(exec, params.created_by);
+  }
   await recordUserDomain(exec, params.created_by, params.item_domain, params.actor);
 
   const masked = maskPrivateState(itemSchema, itemState.privateState);
@@ -575,6 +607,7 @@ export async function createItemInternal(
       custodian_org_id: params.acting_aggregator_org_id ?? inheritedCustodian(params),
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
+      subject_birth_year: params.subject_birth_year ?? null,
       updated_by: params.actor,
     })
     .onConflictDoNothing({
@@ -613,6 +646,19 @@ export async function createItemInternal(
     },
     params.log,
   );
+  const subjectContact = params.subject_contact;
+  if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
+    await exec.transaction((tx) =>
+      addSubjectContact(tx, {
+        itemId: result[0].itemId,
+        itemNetwork: params.item_network,
+        itemDomain: params.item_domain,
+        itemType: params.item_type,
+        value: subjectContact,
+        actor: params.actor,
+      }),
+    );
+  }
   return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification) };
 }
 
@@ -694,31 +740,44 @@ export async function resolveGoLiveGates(
  * /consent/profile-accept promotion and item update; the create path applies
  * the same rule in create_item's `resolveSelfConsentPromotes`. Fails closed:
  *
- *  - Null age on a gated domain blocks: age capture is client-side
- *    (u18_precheck is a hint, not a control), so a missing age is never "adult".
- *  - A minor with no `source='guardian'` profile_creation row blocks: the
- *    ward's own self-consent row cannot promote.
+ *  - A minor's profile (`isMinorProfile`) needs an owner who may act as its
+ *    guardian (`isEligibleGuardian`) and a `source='guardian'`
+ *    profile_creation row on the item.
+ *  - Otherwise the owner's age decides: null on a gated domain blocks (age
+ *    capture is client-side, u18_precheck is a hint, not a control), and a
+ *    minor owner needs the same guardian row.
  *
- * A proven adult, and any user on a non-gated domain, is never blocked.
+ * A proven adult's own profile, and any profile on a non-gated domain, is never blocked.
  */
 export async function guardianGateBlocksGoLive(
   exec: DbOrTx,
-  item: { item_network: string; item_domain: string; item_id: string; created_by: string },
+  item: {
+    item_network: string;
+    item_domain: string;
+    item_id: string;
+    created_by: string;
+    subject_birth_year: number | null;
+  },
 ): Promise<boolean> {
   const networkConfig = await getNetworkConfigById(item.item_network);
   if (!guardianConsentRequired(networkConfig, item.item_domain)) return false;
 
-  const ward = await findAccountById(item.created_by, exec);
+  const owner = await findAccountById(item.created_by, exec);
+  if (isMinorProfile(item)) {
+    // The owner confirms for the minor, so they must be a known adult.
+    if (!isEligibleGuardian(owner)) return true;
+  } else {
+    if (owner?.age == null) return true;
+    if (!isMinor(owner.age)) return false;
+  }
 
-  if (ward?.age == null) return true;
-  if (!isMinor(ward.age)) return false;
-
+  // By item, not by user: rows written before the guardian owned the profile
+  // carry the ward's user id.
   const [guardianRow] = await exec
     .select({ id: consent_record.id })
     .from(consent_record)
     .where(
       and(
-        eq(consent_record.userId, item.created_by),
         eq(consent_record.level, 'item'),
         eq(consent_record.consentCategory, 'profile_creation'),
         eq(consent_record.itemId, item.item_id),
@@ -763,6 +822,7 @@ export async function promoteItemOnProfileConsent(
       item_private_state: items.item_private_state,
       lifecycle_status: items.lifecycle_status,
       created_by: items.created_by,
+      subject_birth_year: items.subject_birth_year,
     })
     .from(items)
     .where(eq(items.item_id, itemId))
@@ -856,26 +916,48 @@ export async function liveSlotForTransition(
   return { stale: false, liveSlotFree };
 }
 
+export interface GuardianConsentVersions {
+  profile_creation: number;
+  terms: number;
+  privacy: number;
+  guardian_declaration: number;
+}
+
 /**
- * Record a minor's guardian `profile_creation` consent for an item and promote
- * it live in one step. Shared by the U18 profile-consent verify and finalize
- * handlers. Returns whether the item was promoted to live.
+ * Record the guardian's consent on a minor's profile (#1095) and promote it
+ * live in one step: `profile_creation` plus item-level U18 `terms`, `privacy`
+ * and `guardian_declaration`, all `source='guardian'`, keyed on the owner (the
+ * guardian). Shared by the profile-consent verify and finalize handlers.
  */
-export async function upsertGuardianProfileConsentAndPromote(
+export async function recordGuardianProfileConsentAndPromote(
   tx: DbOrTx,
-  args: { userId: string; itemId: string; network: string; brand?: string | null; documentVersion: number; actor: string },
+  args: {
+    userId: string;
+    itemId: string;
+    network: string;
+    brand?: string | null;
+    versions: GuardianConsentVersions;
+    actor: string;
+  },
 ): Promise<PromotionResult> {
+  const acceptedAt = new Date();
+  await tx.insert(consent_record).values(
+    (['terms', 'privacy', 'guardian_declaration'] as const).map((category) =>
+      guardianItemDocumentRow({ ...args, category, documentVersion: args.versions[category], acceptedAt }),
+    ),
+  );
+  const documentVersion = args.versions.profile_creation;
   await tx
     .insert(consent_record)
-    .values(guardianProfileConsentRow(args))
+    .values(guardianProfileConsentRow({ ...args, documentVersion, acceptedAt }))
     // Adds a source='guardian' row beside the ward's own source='profile' row.
     // A repeat guardian acceptance for the same item updates in place.
     .onConflictDoUpdate({
       target: [consent_record.userId, consent_record.itemId, consent_record.source],
       targetWhere: sql`level = 'item' AND consent_category = 'profile_creation'`,
       set: {
-        documentVersion: args.documentVersion,
-        acceptedAt: new Date(),
+        documentVersion,
+        acceptedAt,
         metadata: { variant: 'u18' } as Record<string, unknown>,
       },
     });
@@ -893,6 +975,7 @@ interface ExistingItemForUpdate {
   item_private_state: string;
   lifecycle_status: string;
   created_by: string;
+  subject_birth_year: number | null;
   item_locations: unknown;
 }
 
@@ -1116,6 +1199,7 @@ export async function updateItemInternal(
         item_private_state: items.item_private_state,
         lifecycle_status: items.lifecycle_status,
         created_by: items.created_by,
+        subject_birth_year: items.subject_birth_year,
         item_locations: items.item_locations,
       })
       .from(items)

@@ -24,7 +24,10 @@ const {
   invalidateItemFetchCache,
   resolveGoLiveGates,
   liveSlotForTransition,
+  wardLimitReached,
 } = vi.hoisted(() => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  wardLimitReached: vi.fn(async (..._a: any[]) => false),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   resolveGoLiveGates: vi.fn(async (..._a: any[]) => ['schema_required'] as string[]),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -210,6 +213,9 @@ vi.mock('@/services/item_service', () => ({
     c.failed_gates?.length === 1 && c.failed_gates[0] === 'live_limit',
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   liveSlotForTransition: (...a: any[]) => liveSlotForTransition(...a),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  wardLimitReached: (...a: any[]) => wardLimitReached(...a),
+  WARD_LIMIT_MESSAGE: () => 'WARD_LIMIT',
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   resolveGoLiveGates: (...a: any[]) => resolveGoLiveGates(...a),
 }));
@@ -687,6 +693,29 @@ describe('item_lifecycle_handler — pause / unpause', () => {
     });
     expect(updates).toHaveLength(0);
     expect(publishItemEvent).not.toHaveBeenCalled();
+  });
+
+  it("unpause of a minor's profile with the ward cap full: 409 GUARDIAN_WARD_LIMIT, stays paused (#1095)", async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused', subject_birth_year: new Date().getUTCFullYear() - 12 })]);
+    wardLimitReached.mockResolvedValueOnce(true);
+
+    const reply = await call(ownerRequest('unpause'));
+
+    expect(reply.statusCode).toBe(409);
+    expect(reply.body).toEqual({ error: 'GUARDIAN_WARD_LIMIT', message: 'WARD_LIMIT' });
+    expect(wardLimitReached).toHaveBeenCalledWith(expect.anything(), OWNER);
+    expect(updates).toHaveLength(0);
+    expect(publishItemEvent).not.toHaveBeenCalled();
+  });
+
+  it("unpause of the owner's own profile does not check the ward cap", async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
+    classify_item.mockReturnValue({ lifecycle_status: 'live' });
+
+    const reply = await call(ownerRequest('unpause'));
+
+    expect(reply.statusCode).toBe(200);
+    expect(wardLimitReached).not.toHaveBeenCalled();
   });
 
   it('unpause of an incomplete/unconsented profile lands back in draft', async () => {

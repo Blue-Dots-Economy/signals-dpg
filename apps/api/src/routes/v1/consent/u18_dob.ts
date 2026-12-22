@@ -4,7 +4,9 @@ import { U18DobBodySchema, U18DobResponseSchema, type U18DobBody } from '@dpg/sc
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
 import { isMinor } from '@/services/minor';
-import { getWardAge, setWardAge } from '@/services/minor_guardian_repo';
+import { getAccountAge, setAccountAge } from '@/services/account_age';
+import { destroySession } from '@/services/auth/browser_session';
+import { SESSION_COOKIE, clearSessionCookie } from '@api/plugins/auth/resolve_browser_session';
 
 type Req = FastifyRequest<{ Body: U18DobBody }>;
 
@@ -33,20 +35,34 @@ export const u18_dob_handler = async (request: Req, reply: FastifyReply) => {
   // Don't let a stored age be rewritten — especially a minor→adult flip after a
   // guardian is attached (which would silently de-gate the account). Re-sending
   // the same age is a harmless idempotent no-op; a different age is rejected.
-  const existing = await getWardAge(userId);
+  const existing = await getAccountAge(userId);
   if (existing !== null) {
     if (existing !== age) {
       return reply.code(409).send({ error: 'DOB_ALREADY_SET', message: 'Age is already recorded and cannot be changed' });
     }
+    if (isMinor(existing)) await endMinorSession(request, reply);
     return reply.code(200).send({ isMinor: isMinor(existing) });
   }
 
   try {
-    await setWardAge(userId, age);
+    await setAccountAge(userId, age);
   } catch (err) {
     request.log.error({ err }, 'Failed to persist U18 age');
     return reply.code(500).send({ error: 'DOB_WRITE_FAILED', message: 'Failed to record age' });
   }
 
+  if (isMinor(age)) await endMinorSession(request, reply);
   return reply.code(200).send({ isMinor: isMinor(age) });
 };
+
+/**
+ * A minor's account cannot stay signed in (#1095): end the browser session.
+ * Provisioning refuses the account with `MINOR_ACCOUNT` from now on, so a
+ * Bearer-token caller is refused on its next request too.
+ */
+async function endMinorSession(request: Req, reply: FastifyReply): Promise<void> {
+  const sessionId = request.cookies?.[SESSION_COOKIE];
+  if (!sessionId) return;
+  await destroySession(sessionId);
+  clearSessionCookie(reply);
+}

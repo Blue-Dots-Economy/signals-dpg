@@ -38,6 +38,8 @@ export const fetch_items: FastifyPluginAsyncZod = async function (fastify) {
             offset: z.number(),
           }),
           items: ItemResponseSchema.extend({
+            // The subject is a minor whose guardian (the owner) holds the profile (#1095).
+            subject_is_minor: z.boolean(),
             verification: z
               .object({
                 status: z.enum(['pending', 'verified', 'not_applicable']),
@@ -102,6 +104,7 @@ const fetch_items_handler = async (
       limit,
       offset,
       includePrivateState: true,
+      owner_view: true,
       // Owner "My Profiles" list never shows a retired profile. The
       // login-redirect check opts in via include_retired so a retired-only user
       // counts as "already set up" and is not sent to create.

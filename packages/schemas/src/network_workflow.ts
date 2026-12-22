@@ -122,9 +122,18 @@ const ContactFieldsSchema = z
  * contact to the profile under `role` (`profile_contact`). Not `contact_fields`:
  * seeker domains map that to the owner's own phone.
  */
+/**
+ * `profile_contact` roles the server sets itself, never from `named_contacts`:
+ * `subject` is the minor a guardian's profile is about (#1095).
+ */
+export const RESERVED_CONTACT_ROLES: readonly string[] = ['subject'];
+
 const NamedContactSchema = z
   .object({
-    role: z.string().regex(/^[a-z][a-z0-9_]*$/, 'role must be lower snake case'),
+    role: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]*$/, 'role must be lower snake case')
+      .refine((role) => !RESERVED_CONTACT_ROLES.includes(role), { message: 'role is reserved' }),
     phone: z.string().min(1).optional(),
     email: z.string().min(1).optional(),
   })

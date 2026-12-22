@@ -1,4 +1,3 @@
-import { materializeSignupGuardian } from '@/services/signup_guardian';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { resolveSignupDomain } from '@/notifications/resolve_signup_domain';
 
@@ -11,23 +10,13 @@ export interface CreatedUser {
 }
 
 /**
- * Post-signup side effects for a new user. Both steps are best-effort; neither
- * may fail signup:
- *
- *  1. Materialize a verified pre-auth signup-guardian capture onto the new id.
- *  2. Send the welcome email/WhatsApp, with copy chosen by the parked signup
- *     domain.
+ * Post-signup side effect for a new user: the welcome email/WhatsApp, with
+ * copy chosen by the parked signup domain. Best-effort; it may not fail signup.
  *
  * Only tests call this; first-login provisioning (`provisioning.ts`) runs the
- * same steps itself.
+ * same step itself.
  */
 export async function runAfterUserCreate(user: CreatedUser): Promise<void> {
-  try {
-    await materializeSignupGuardian(user);
-  } catch (err) {
-    console.error('materializeSignupGuardian failed:', err);
-  }
-
   const signupDomain = await resolveSignupDomain({
     email: user.email ?? null,
     phoneNumber: user.phoneNumber ?? null,

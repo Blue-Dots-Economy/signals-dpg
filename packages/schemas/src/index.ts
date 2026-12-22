@@ -29,6 +29,7 @@ export {
   getDomainMinimumCacheTtlSeconds,
   getDomainNamedContacts,
   type NamedContact,
+  RESERVED_CONTACT_ROLES,
   getDomainItemTypes,
   getDomainItemSchema,
   getInstanceCustomItemSchemaUrl,

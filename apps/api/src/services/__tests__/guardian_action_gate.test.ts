@@ -6,16 +6,41 @@ vi.mock('@/network_configs', () => ({
   getNetworkConfigById: (...args: unknown[]) => getNetworkConfigById(...args),
 }));
 
-const getMinorGuardian = vi.fn();
 const getWardAge = vi.fn();
 const getGuardianContactPlaintext = vi.fn();
 const getGuardianNamePlaintext = vi.fn();
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getMinorGuardian: (...args: unknown[]) => getMinorGuardian(...args),
-  getWardAge: (...args: unknown[]) => getWardAge(...args),
-  getGuardianContactPlaintext: (...args: unknown[]) => getGuardianContactPlaintext(...args),
-  getGuardianNamePlaintext: (...args: unknown[]) => getGuardianNamePlaintext(...args),
+const readSubjectBirthYear = vi.fn();
+// The owner's age, OTP contact and the source profile's subject (#1095).
+const ownerCreatedBy = vi.fn((_owner: string): string => 'account:self');
+vi.mock('@/services/guardian_eligibility', async () => {
+  const actual = await vi.importActual<typeof import('@/services/guardian_eligibility')>('@/services/guardian_eligibility');
+  return {
+    ...actual,
+    readOwnerGuardianStatus: async (owner: string) => {
+      const age = (await getWardAge(owner)) as number | null;
+      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner) }) };
+    },
+  };
+});
+// The source is a minor's profile held by an adult guardian.
+const asMinorProfile = () => {
+  getWardAge.mockResolvedValue(40);
+  readSubjectBirthYear.mockResolvedValue(new Date().getUTCFullYear() - 11);
+};
+vi.mock('@/services/owner_contact', () => ({
+  getOwnerOtpContact: async (owner: string) => {
+    const contact = await getGuardianContactPlaintext(owner);
+    if (!contact) return null;
+    return { ...contact, name: (await getGuardianNamePlaintext(owner)) ?? null };
+  },
 }));
+vi.mock('@/services/minor_profile', async () => {
+  const actual = await vi.importActual<typeof import('@/services/minor_profile')>('@/services/minor_profile');
+  return {
+    isMinorProfile: actual.isMinorProfile,
+    readSubjectBirthYear: (...args: unknown[]) => readSubjectBirthYear(...args),
+  };
+});
 
 const resolveProviderServiceName = vi.fn();
 vi.mock('@/notifications/resolve_owner', () => ({
@@ -56,7 +81,7 @@ const gatedCfg = {
 } as unknown as NetworkConfigDocument;
 
 const baseInput = {
-  wardUserId: 'ward-1',
+  ownerUserId: 'ward-1',
   network: 'blue_dot',
   sourceDomain: 'seeker',
   actionType: 'apply',
@@ -71,7 +96,93 @@ beforeEach(() => {
   vi.clearAllMocks();
   getNetworkConfigById.mockResolvedValue(gatedCfg);
   getGuardianNamePlaintext.mockResolvedValue('Parent P');
+  readSubjectBirthYear.mockResolvedValue(null);
+  ownerCreatedBy.mockReturnValue('account:self');
   resolveProviderServiceName.mockResolvedValue('Acme Services');
+});
+
+describe("guardianActionGate — a minor's profile owned by the guardian (#1095)", () => {
+  const childYear = new Date().getUTCFullYear() - 12;
+
+  beforeEach(() => {
+    getWardAge.mockResolvedValue(40);
+    readSubjectBirthYear.mockResolvedValue(childYear);
+  });
+
+  it("reads the subject from the source profile and sends the OTP to the owner's own contact", async () => {
+    getGuardianContactPlaintext.mockResolvedValue({ contact: '+919800000001', contactType: 'phone' });
+    issueGuardianOtp.mockResolvedValue({ sentTo: '******0001' });
+
+    const result = await guardianActionGate(baseInput);
+
+    expect(readSubjectBirthYear).toHaveBeenCalledWith({ network: 'blue_dot', item_domain: 'seeker', item_id: 'item-src', created_by: 'ward-1' });
+    expect(getGuardianContactPlaintext).toHaveBeenCalledWith('ward-1');
+    expect(issueGuardianOtp).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: EXPECTED_SCOPE, contact: '+919800000001', contactType: 'phone' }),
+    );
+    expect(result).toEqual({ status: 'challenge_issued', sentTo: '******0001' });
+  });
+
+  it('blocks the external channel even though the owner is an adult', async () => {
+    const result = await guardianActionGate({ ...baseInput, channel: 'external' });
+    expect(result).toEqual({ status: 'external_minor_blocked', reason: 'minor' });
+  });
+
+  it('sends the OTP to a guardian account the backfill created without an age', async () => {
+    getWardAge.mockResolvedValue(null);
+    ownerCreatedBy.mockReturnValue('service:backfill-1095');
+    getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@example.com', contactType: 'email' });
+    issueGuardianOtp.mockResolvedValue({ sentTo: 'g***@example.com' });
+
+    const result = await guardianActionGate(baseInput);
+    expect(result).toEqual({ status: 'challenge_issued', sentTo: 'g***@example.com' });
+  });
+
+  it('refuses an owner with no stored age who was not created by the backfill (no OTP)', async () => {
+    getWardAge.mockResolvedValue(null);
+    ownerCreatedBy.mockReturnValue('account:self');
+
+    const result = await guardianActionGate(baseInput);
+    expect(result).toEqual({ status: 'guardian_not_eligible' });
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+    expect(guardianGateFailure(result)?.errorCode).toBe('GUARDIAN_MUST_BE_ADULT');
+  });
+
+  it("refuses a minor owner's own profile (a ward not yet moved): no OTP", async () => {
+    getWardAge.mockResolvedValue(14);
+    readSubjectBirthYear.mockResolvedValue(null);
+
+    const result = await guardianActionGate(baseInput);
+    expect(result).toEqual({ status: 'guardian_not_eligible' });
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+  });
+
+  it('bulk: an owner who is not a known adult gets GUARDIAN_MUST_BE_ADULT per item and no OTP', async () => {
+    getWardAge.mockResolvedValue(14);
+    readSubjectBirthYear.mockResolvedValue(null);
+
+    const map = await guardianBulkActionGate({
+      items: [
+        { index: 0, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'a', targetItemId: 'b' },
+        { index: 1, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'a', targetItemId: 'c' },
+      ],
+    });
+    expect(map.get(0)).toEqual({ status: 'guardian_not_eligible' });
+    expect(map.get(1)).toEqual({ status: 'guardian_not_eligible' });
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+  });
+
+  it("is not gated once the subject is an adult and the owner is too", async () => {
+    readSubjectBirthYear.mockResolvedValue(childYear - 20);
+    const result = await guardianActionGate(baseInput);
+    expect(result).toEqual({ status: 'not_required' });
+  });
+
+  it('no_provider when the owner has no verified contact', async () => {
+    getGuardianContactPlaintext.mockResolvedValue(null);
+    const result = await guardianActionGate(baseInput);
+    expect(result).toEqual({ status: 'no_provider' });
+  });
 });
 
 describe('guardianActionGate', () => {
@@ -81,7 +192,7 @@ describe('guardianActionGate', () => {
     expect(getWardAge).not.toHaveBeenCalled();
   });
 
-  it('returns not_required when gated but the ward is an adult (no minor_guardian row)', async () => {
+  it('returns not_required when gated but the ward is an adult', async () => {
     getWardAge.mockResolvedValue(null);
     const result = await guardianActionGate(baseInput);
     expect(result).toEqual({ status: 'not_required' });
@@ -95,7 +206,7 @@ describe('guardianActionGate', () => {
   });
 
   it('issues an OTP and returns challenge_issued for a gated minor with no otp supplied', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });
     issueGuardianOtp.mockResolvedValue({ sentTo: '******7347' });
 
@@ -112,7 +223,7 @@ describe('guardianActionGate', () => {
   });
 
   it('forwards the caller\'s request logger to the OTP send (single and bulk)', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     resolveProviderServiceName.mockResolvedValue('Acme');
     issueGuardianOtp.mockResolvedValue({ sentTo: 'g***@x.co' });
@@ -121,8 +232,8 @@ describe('guardianActionGate', () => {
     await guardianActionGate({ ...baseInput, log });
     await guardianBulkActionGate({
       items: [
-        { index: 0, wardUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-a' },
-        { index: 1, wardUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-b' },
+        { index: 0, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-a' },
+        { index: 1, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-b' },
       ],
       log,
     });
@@ -133,7 +244,7 @@ describe('guardianActionGate', () => {
   });
 
   it('passes the network.json action type + stage through as the scenario', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     issueGuardianOtp.mockResolvedValue({ sentTo: '******7347' });
 
@@ -145,7 +256,7 @@ describe('guardianActionGate', () => {
   });
 
   it('returns verified when the supplied otp checks out (OTP scoped to the action)', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     assertVerifyAttemptAllowed.mockResolvedValue(undefined);
     verifyGuardianOtp.mockResolvedValue(true);
 
@@ -156,7 +267,7 @@ describe('guardianActionGate', () => {
   });
 
   it('returns invalid_otp when the supplied otp is wrong', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     assertVerifyAttemptAllowed.mockResolvedValue(undefined);
     verifyGuardianOtp.mockResolvedValue(false);
 
@@ -166,7 +277,7 @@ describe('guardianActionGate', () => {
   });
 
   it('returns throttled when verify attempts are exhausted', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     assertVerifyAttemptAllowed.mockRejectedValue(new GuardianOtpError('VERIFY_THROTTLED'));
 
     const result = await guardianActionGate({ ...baseInput, otp: '123456' });
@@ -176,7 +287,7 @@ describe('guardianActionGate', () => {
   });
 
   it('returns rate_limited when issuing throws RATE_LIMITED', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });
     issueGuardianOtp.mockRejectedValue(new GuardianOtpError('RATE_LIMITED'));
 
@@ -186,7 +297,7 @@ describe('guardianActionGate', () => {
   });
 
   it('returns no_provider when issuing throws NO_OTP_PROVIDER', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });
     issueGuardianOtp.mockRejectedValue(new GuardianOtpError('NO_OTP_PROVIDER'));
 
@@ -196,7 +307,7 @@ describe('guardianActionGate', () => {
   });
 
   it('returns no_provider when the guardian has no contact on file', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue(null);
 
     const result = await guardianActionGate(baseInput);
@@ -212,7 +323,7 @@ describe('guardianActionGate', () => {
     const externalInput = { ...baseInput, channel: 'external' as const };
 
     it('blocks a gated minor with reason "minor"', async () => {
-      getWardAge.mockResolvedValue(11);
+      asMinorProfile();
 
       const result = await guardianActionGate(externalInput);
 
@@ -267,12 +378,12 @@ describe('guardianGateFailure', () => {
 
 describe('guardianBulkActionGate (#393)', () => {
   const bulkItems = [
-    { index: 0, wardUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-a' },
-    { index: 1, wardUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-b' },
+    { index: 0, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-a' },
+    { index: 1, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'seeker', actionType: 'apply', sourceItemId: 'src', targetItemId: 'tgt-b' },
   ];
 
   it('issues ONE OTP listing every provider and challenges all gated items', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     resolveProviderServiceName.mockImplementation((id: string) =>
       Promise.resolve(id === 'tgt-a' ? 'Acme' : 'Globex'),
@@ -295,7 +406,7 @@ describe('guardianBulkActionGate (#393)', () => {
   });
 
   it('verifies the single OTP once and marks every gated item verified', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     assertVerifyAttemptAllowed.mockResolvedValue(undefined);
     verifyGuardianOtp.mockResolvedValue(true);
@@ -309,7 +420,7 @@ describe('guardianBulkActionGate (#393)', () => {
   });
 
   it('returns invalid_otp for every gated item when the OTP is wrong', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     assertVerifyAttemptAllowed.mockResolvedValue(undefined);
     verifyGuardianOtp.mockResolvedValue(false);
@@ -321,7 +432,7 @@ describe('guardianBulkActionGate (#393)', () => {
   });
 
   it('passes stage:"accept" through to the OTP scenario for a bulk accept (#393 receiver side)', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     resolveProviderServiceName.mockResolvedValue('Acme');
     issueGuardianOtp.mockResolvedValue({ sentTo: '******7347' });
@@ -336,7 +447,7 @@ describe('guardianBulkActionGate (#393)', () => {
   });
 
   it('excludes ungated / adult items from the result map', async () => {
-    getWardAge.mockResolvedValue(11);
+    asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     resolveProviderServiceName.mockResolvedValue('Acme');
     issueGuardianOtp.mockResolvedValue({ sentTo: '******7347' });
@@ -346,7 +457,7 @@ describe('guardianBulkActionGate (#393)', () => {
         bulkItems[0],
         bulkItems[1],
         // Ungated source domain → not gated → absent from the map.
-        { index: 2, wardUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'provider', actionType: 'connect', sourceItemId: 'src2', targetItemId: 'tgt-c' },
+        { index: 2, ownerUserId: 'ward-1', network: 'blue_dot', sourceDomain: 'provider', actionType: 'connect', sourceItemId: 'src2', targetItemId: 'tgt-c' },
       ],
     });
 

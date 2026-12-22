@@ -167,6 +167,7 @@ vi.mock('@dpg/schemas', async () => {
     default: {
       object: (shape: unknown) => ({ shape, optional: () => leaf }),
       number: () => leaf,
+      boolean: () => leaf,
       null: () => leaf,
       string: () => leaf,
       enum: () => leaf,

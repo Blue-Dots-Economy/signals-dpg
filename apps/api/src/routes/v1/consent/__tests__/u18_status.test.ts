@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const getMinorGuardian = vi.fn();
 const getWardAge = vi.fn();
 
 vi.mock('@/config', () => ({
@@ -9,9 +8,8 @@ vi.mock('@/config', () => ({
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
   auth_middleware_if_enabled: async () => {},
 }));
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getMinorGuardian: (...a: unknown[]) => getMinorGuardian(...a),
-  getWardAge: (...a: unknown[]) => getWardAge(...a),
+vi.mock('@/services/account_age', () => ({
+  getAccountAge: (...a: unknown[]) => getWardAge(...a),
 }));
 
 import { u18_status_handler } from '../u18_status';
@@ -55,25 +53,22 @@ describe('u18_status_handler', () => {
 
   it('no stored age → hasBirthData:false, isMinor:false', async () => {
     getWardAge.mockResolvedValue(null);
-    getMinorGuardian.mockResolvedValue(null);
     const reply = await call({ user: { id: 'u1' }, query: { network: 'blue_dot' } });
     expect(reply.statusCode).toBe(200);
-    expect(reply.body).toEqual({ hasBirthData: false, isMinor: false, guardianVerified: false, guardianContactType: null });
+    expect(reply.body).toEqual({ hasBirthData: false, isMinor: false});
   });
 
-  it('stored minor age → hasBirthData:true, isMinor:true, carries guardianVerified', async () => {
+  it('stored minor age → hasBirthData:true, isMinor:true', async () => {
     getWardAge.mockResolvedValue(11);
-    getMinorGuardian.mockResolvedValue({ guardianContactType: 'email', guardianVerified: true });
     const reply = await call({ user: { id: 'u1' }, query: { network: 'blue_dot' } });
     expect(reply.statusCode).toBe(200);
-    expect(reply.body).toEqual({ hasBirthData: true, isMinor: true, guardianVerified: true, guardianContactType: 'email' });
+    expect(reply.body).toEqual({ hasBirthData: true, isMinor: true });
   });
 
   it('stored adult age → hasBirthData:true, isMinor:false', async () => {
     getWardAge.mockResolvedValue(36);
-    getMinorGuardian.mockResolvedValue(null);
     const reply = await call({ user: { id: 'u1' }, query: { network: 'blue_dot' } });
     expect(reply.statusCode).toBe(200);
-    expect(reply.body).toEqual({ hasBirthData: true, isMinor: false, guardianVerified: false, guardianContactType: null });
+    expect(reply.body).toEqual({ hasBirthData: true, isMinor: false});
   });
 });

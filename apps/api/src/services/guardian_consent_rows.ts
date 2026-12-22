@@ -55,6 +55,33 @@ export function guardianProfileConsentRow(args: {
 }
 
 /**
+ * Item-level U18 `terms`, `privacy` and `guardian_declaration` rows the
+ * guardian accepts with the profile-consent OTP on a minor's profile (#1095).
+ */
+export function guardianItemDocumentRow(args: {
+  category: 'terms' | 'privacy' | 'guardian_declaration';
+  userId: string;
+  itemId: string;
+  network: string;
+  brand?: string | null;
+  documentVersion: number;
+  acceptedAt?: Date;
+}): ConsentInsert {
+  return {
+    level: 'item',
+    consentCategory: args.category,
+    userId: args.userId,
+    itemId: args.itemId,
+    network: args.network,
+    brand: args.brand ?? null,
+    documentVersion: args.documentVersion,
+    source: 'guardian',
+    acceptedAt: args.acceptedAt ?? new Date(),
+    metadata: { variant: 'u18' },
+  };
+}
+
+/**
  * Item-level `action` consent row (perform → initiate, accept → accept), for
  * both the adult path (`source: 'action'`) and the guardian path
  * (`source: 'guardian'`, `variant: 'u18'`). The variant metadata is attached

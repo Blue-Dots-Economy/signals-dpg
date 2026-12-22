@@ -1,6 +1,7 @@
 import { items } from '@dpg/database';
 import { createInsertSchema, createSelectSchema } from 'drizzle-zod';
 import z from 'zod';
+import { PHONE_E164_SHAPE } from '../phone_rules.js';
 
 const ItemLocationPoint = z.object({
   lat: z.number().min(-90).max(90),
@@ -17,6 +18,7 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   item_private_state: true,
   source_id: true,
   custodian_org_id: true,
+  subject_birth_year: true,
   updated_by: true,
   version: true,
 }).extend({
@@ -51,6 +53,7 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   verification_status: true,
   source_id: true,
   custodian_org_id: true,
+  subject_birth_year: true,
   updated_by: true,
   version: true,
 }).extend({
@@ -58,6 +61,18 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   // and refused from any other caller; see create_item.ts.
   created_by: z.string().min(1).optional(),
   item_locations: ItemLocationsArray.optional(),
+  // A minor's profile held by their guardian's account (#1095): the subject's
+  // birth year, and optionally the minor's own phone or email.
+  subject_birth_year: z.number().int().min(1900).max(2100).optional(),
+  subject_contact: z
+    .object({
+      phone: z.string().regex(PHONE_E164_SHAPE).optional(),
+      email: z.email().optional(),
+    })
+    .refine((value) => value.phone !== undefined || value.email !== undefined, {
+      message: 'subject_contact needs a phone or an email',
+    })
+    .optional(),
   consent: z
     .object({
       category: z.literal('profile_creation'),
@@ -217,6 +232,7 @@ export const UpdateItemBodySchema = ItemInsertSchema.omit({
   verification_status: true,
   source_id: true,
   custodian_org_id: true,
+  subject_birth_year: true,
   updated_by: true,
   version: true,
 })

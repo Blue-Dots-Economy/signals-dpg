@@ -795,6 +795,8 @@ describe('POST /admin/participant — write/failure paths', () => {
     const scopedCols = columnNames(state.itemsWhere);
     expect(scopedCols.has('created_by')).toBe(true);
     expect(scopedCols.has('item_network')).toBe(true);
+    // A minor's profile (#1095) is never returned to an external caller.
+    expect(scopedCols.has('subject_birth_year')).toBe(true);
 
     state.itemsWhere = null;
     state.servedDomains = [];
@@ -805,6 +807,7 @@ describe('POST /admin/participant — write/failure paths', () => {
     const unscopedCols = columnNames(state.itemsWhere);
     expect(unscopedCols.has('created_by')).toBe(true);
     expect(unscopedCols.has('item_network')).toBe(false);
+    expect(unscopedCols.has('subject_birth_year')).toBe(true);
   });
 
   it('serialises item timestamps to ISO strings and never returns item_private_state', async () => {

@@ -122,7 +122,7 @@ async function buildBulkGuardianAcceptGate(
 
     gateItems.push({
       index,
-      wardUserId: callerId,
+      ownerUserId: callerId,
       network: existingAction.target_item_network,
       sourceDomain: existingAction.target_item_domain,
       actionType: existingAction.action_type,
@@ -298,7 +298,7 @@ export const update_action_status_handler = async (
         guardianGate =
           batchGate?.get(index) ??
           (await guardianActionGate({
-            wardUserId: callerId,
+            ownerUserId: callerId,
             network: existingAction.target_item_network,
             sourceDomain: existingAction.target_item_domain,
             actionType: existingAction.action_type,

@@ -5,8 +5,10 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { consent_record } from '@api/db/postgres/schema';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
-import { getWardAge } from '@/services/minor_guardian_repo';
+import { getAccountAge } from '@/services/account_age';
 import { isMinor } from '@/services/minor';
+import { isMinorProfile } from '@/services/minor_profile';
+import { items } from '@dpg/database';
 
 const ProfileStatusQuerySchema = z.object({ network: z.string().min(1) });
 
@@ -44,30 +46,37 @@ export const get_profile_consent_status_handler = async (
   const { network } = request.query;
 
   try {
-    // For a minor, profile_creation consent must be guardian-given
-    // (source='guardian'); the self row create_item writes (source='profile')
-    // does not satisfy it. Adults: any profile_creation row.
-    const age = await getWardAge(userId);
-    const isMinorWard = age !== null && isMinor(age);
-
-    const conditions = [
-      eq(consent_record.userId, userId),
-      eq(consent_record.level, 'item'),
-      eq(consent_record.consentCategory, 'profile_creation'),
-      eq(consent_record.network, network),
-    ];
-    if (isMinorWard) {
-      conditions.push(eq(consent_record.source, 'guardian'));
-    }
+    // A minor's profile (by its subject, or, until moved, by a minor owner)
+    // needs guardian-given consent (source='guardian'); the self row
+    // create_item writes (source='profile') does not satisfy it. Rows are read
+    // by item, not by user: older guardian rows carry the ward's user id.
+    const age = await getAccountAge(userId);
+    const ownerIsMinor = age !== null && isMinor(age);
 
     const rows = await db
-      .select({ itemId: consent_record.itemId })
+      .select({
+        itemId: consent_record.itemId,
+        subjectBirthYear: items.subject_birth_year,
+        source: consent_record.source,
+      })
       .from(consent_record)
-      .where(and(...conditions));
+      .innerJoin(items, eq(items.item_id, consent_record.itemId))
+      .where(
+        and(
+          eq(items.created_by, userId),
+          eq(items.item_network, network),
+          eq(consent_record.level, 'item'),
+          eq(consent_record.consentCategory, 'profile_creation'),
+          eq(consent_record.network, network),
+        ),
+      );
 
     const seen = new Set<string>();
     for (const row of rows) {
-      if (row.itemId) seen.add(row.itemId);
+      if (!row.itemId) continue;
+      const needsGuardian = ownerIsMinor || isMinorProfile({ subject_birth_year: row.subjectBirthYear });
+      if (needsGuardian && row.source !== 'guardian') continue;
+      seen.add(row.itemId);
     }
 
     return reply.code(200).send({

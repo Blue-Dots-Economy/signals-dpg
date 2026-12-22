@@ -22,13 +22,39 @@ vi.mock('@/network_configs', () => ({
 
 const getWardAge = vi.fn();
 const getGuardianContactPlaintext = vi.fn();
-const getMinorGuardian = vi.fn();
-vi.mock('@/services/minor_guardian_repo', () => ({
-  getMinorGuardian: (...args: unknown[]) => getMinorGuardian(...args),
-  getWardAge: (...args: unknown[]) => getWardAge(...args),
-  getGuardianContactPlaintext: (...args: unknown[]) => getGuardianContactPlaintext(...args),
-  getGuardianNamePlaintext: vi.fn(async () => 'Parent P'),
+const getGuardianNamePlaintext = vi.fn(async (_owner?: string) => 'Parent P');
+const readSubjectBirthYear = vi.fn();
+// The owner's age, OTP contact and the source profile's subject (#1095).
+const ownerCreatedBy = vi.fn((_owner: string): string => 'account:self');
+vi.mock('@/services/guardian_eligibility', async () => {
+  const actual = await vi.importActual<typeof import('@/services/guardian_eligibility')>('@/services/guardian_eligibility');
+  return {
+    ...actual,
+    readOwnerGuardianStatus: async (owner: string) => {
+      const age = (await getWardAge(owner)) as number | null;
+      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner) }) };
+    },
+  };
+});
+// The source is a minor's profile held by an adult guardian.
+const asMinorProfile = () => {
+  getWardAge.mockResolvedValue(40);
+  readSubjectBirthYear.mockResolvedValue(new Date().getUTCFullYear() - 11);
+};
+vi.mock('@/services/owner_contact', () => ({
+  getOwnerOtpContact: async (owner: string) => {
+    const contact = await getGuardianContactPlaintext(owner);
+    if (!contact) return null;
+    return { ...contact, name: (await getGuardianNamePlaintext(owner)) ?? null };
+  },
 }));
+vi.mock('@/services/minor_profile', async () => {
+  const actual = await vi.importActual<typeof import('@/services/minor_profile')>('@/services/minor_profile');
+  return {
+    isMinorProfile: actual.isMinorProfile,
+    readSubjectBirthYear: (...args: unknown[]) => readSubjectBirthYear(...args),
+  };
+});
 
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveProviderServiceName: vi.fn(async () => 'Acme'),
@@ -53,9 +79,9 @@ const cfg = {
   ],
 } as unknown as NetworkConfigDocument;
 
-const row = (index: number, wardUserId = 'ward-1') => ({
+const row = (index: number, ownerUserId = 'ward-1') => ({
   index,
-  wardUserId,
+  ownerUserId,
   network: 'purple_dot',
   sourceDomain: 'seeker',
   actionType: 'connect',
@@ -67,9 +93,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   setting.enabled = true;
   getNetworkConfigById.mockResolvedValue(cfg);
-  getWardAge.mockResolvedValue(15);
   getGuardianContactPlaintext.mockResolvedValue({ contact: '+919000000000', contactType: 'phone' });
-  getMinorGuardian.mockResolvedValue({ guardianContactType: 'phone', guardianVerified: true });
+  asMinorProfile();
   issueGuardianOtp.mockResolvedValue({ sentTo: '******0000' });
 });
 
@@ -82,6 +107,21 @@ describe('guardianBulkActionGate with MINOR_BULK_ACTIONS_ENABLED=false (#917)', 
       { status: 'minor_bulk_blocked' },
       { status: 'minor_bulk_blocked' },
     ]);
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+  });
+
+  it("ignores a minor's profile the caller does not own: no OTP, no bulk block", async () => {
+    // The lookup only returns a subject for the profile's own owner, as the SQL does.
+    readSubjectBirthYear.mockImplementation(async (ref: { created_by?: string }) =>
+      (ref.created_by ?? 'guardian-x') === 'guardian-x' ? new Date().getUTCFullYear() - 12 : null,
+    );
+    getWardAge.mockResolvedValue(40);
+    for (const enabled of [false, true]) {
+      setting.enabled = enabled;
+      const map = await guardianBulkActionGate({ items: [row(0, 'adult-1'), row(1, 'adult-1')] });
+      expect(map.size).toBe(0);
+    }
+    expect(readSubjectBirthYear).toHaveBeenCalledWith(expect.objectContaining({ created_by: 'adult-1' }));
     expect(issueGuardianOtp).not.toHaveBeenCalled();
   });
 
@@ -103,25 +143,33 @@ describe('guardianBulkActionGate with MINOR_BULK_ACTIONS_ENABLED=false (#917)', 
 
   it('keeps the one-OTP batch when the guardian is on email', async () => {
     setting.enabled = false;
-    getMinorGuardian.mockResolvedValue({ guardianContactType: 'email', guardianVerified: true });
     getGuardianContactPlaintext.mockResolvedValue({ contact: 'g@x.co', contactType: 'email' });
     const map = await guardianBulkActionGate({ items: [row(0), row(1)] });
     expect(map.get(0)).toEqual({ status: 'challenge_issued', sentTo: '******0000' });
     expect(issueGuardianOtp).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks the batch when the guardian lookup fails', async () => {
+  it('blocks the batch when the owner contact lookup fails', async () => {
     setting.enabled = false;
-    getMinorGuardian.mockRejectedValue(new Error('db down'));
+    getGuardianContactPlaintext.mockRejectedValue(new Error('db down'));
     const map = await guardianBulkActionGate({ items: [row(0), row(1)] });
     expect(map.get(0)).toEqual({ status: 'minor_bulk_blocked' });
     expect(map.get(1)).toEqual({ status: 'minor_bulk_blocked' });
     expect(issueGuardianOtp).not.toHaveBeenCalled();
   });
 
+  it("blocks an adult owner's batch from a minor's profile when the owner signs in by phone", async () => {
+    setting.enabled = false;
+    getWardAge.mockResolvedValue(40);
+    readSubjectBirthYear.mockResolvedValue(new Date().getUTCFullYear() - 12);
+    const map = await guardianBulkActionGate({ items: [row(0), row(1)] });
+    expect(map.get(0)).toEqual({ status: 'minor_bulk_blocked' });
+  });
+
   it('leaves adults alone', async () => {
     setting.enabled = false;
     getWardAge.mockResolvedValue(30);
+    readSubjectBirthYear.mockResolvedValue(null);
     const map = await guardianBulkActionGate({ items: [row(0), row(1)] });
     expect(map.size).toBe(0);
   });

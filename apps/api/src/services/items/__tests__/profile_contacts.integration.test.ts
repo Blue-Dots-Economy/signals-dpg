@@ -15,7 +15,7 @@ import { parseNetworkConfigDocument } from '@dpg/schemas';
 import * as auth from '@dpg/auth';
 import { createAccount, deleteAccount, findAccountById, updateContact } from '@/services/accounts/account_store';
 import { insertLocalUser } from '@/services/auth/user_writer';
-import { removeProfileContacts, syncProfileContacts } from '../profile_contacts';
+import { addSubjectContact, removeProfileContacts, syncProfileContacts } from '../profile_contacts';
 
 const NETWORK = 'pc_test_net';
 const DOMAIN = 'provider';
@@ -738,6 +738,61 @@ describeIf('profile contacts (integration)', () => {
         ok: false,
         code: 'IDENTITY_CONFLICT',
       });
+    });
+  });
+
+  describe('subject link (#1095)', () => {
+    const addSubject = (itemId: string, owner: string, value: { phone?: string; email?: string }) =>
+      db.transaction((tx) =>
+        addSubjectContact(tx, {
+          itemId,
+          itemNetwork: NETWORK,
+          itemDomain: DOMAIN,
+          itemType: ITEM_TYPE,
+          value,
+          actor: `account:${owner}`,
+        }),
+      );
+
+    it('survives a sync, which only manages named-contact roles', async () => {
+      const owner = await seedOwner();
+      const itemId = await insertItem(owner);
+      const childPhone = freshPhone();
+      const hmPhone = freshPhone();
+      track(childPhone);
+      track(hmPhone);
+
+      await addSubject(itemId, owner, { phone: childPhone });
+      const child = must(await contactByPhone(childPhone));
+
+      expect(await sync(itemId, owner, { hmPhone })).toEqual({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
+      expect(await sync(itemId, owner, {})).toEqual({ added: 0, removed: 1, orphansDeleted: 1, skipped: 0 });
+      expect(await linksOf(itemId)).toEqual([{ contactId: child.id, role: 'subject' }]);
+    });
+
+    it("a minor sharing the guardian's phone points at the guardian's contact; no second contact", async () => {
+      const ownerPhone = freshPhone();
+      track(ownerPhone);
+      const owner = await seedOwner(ownerPhone);
+      const ownerContact = must(await findAccountById(owner)).contactId;
+      const itemId = await insertItem(owner);
+
+      await addSubject(itemId, owner, { phone: ownerPhone });
+
+      expect(await linksOf(itemId)).toEqual([{ contactId: ownerContact, role: 'subject' }]);
+      const holders = await db.select({ id: contact.id }).from(contact).where(eq(contact.phoneHash, phoneLookupHash(ownerPhone)));
+      expect(holders).toHaveLength(1);
+    });
+
+    it('removeProfileContacts removes the subject link and its orphan contact', async () => {
+      const owner = await seedOwner();
+      const itemId = await insertItem(owner);
+      const childPhone = freshPhone();
+      track(childPhone);
+      await addSubject(itemId, owner, { phone: childPhone });
+
+      expect(await db.transaction((tx) => removeProfileContacts(tx, itemId))).toEqual({ removed: 1, orphansDeleted: 1 });
+      expect(await contactByPhone(childPhone)).toBeNull();
     });
   });
 

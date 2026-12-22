@@ -13,14 +13,14 @@
  *     includes it.
  *
  * Flow under test:
- *   1. A MINOR ward (seeded via direct `minor_guardian` repo calls, mirroring
- *      production population by the real /u18/dob + /u18/guardian routes)
- *      with a live seeker profile calls /action/perform with NO guardian_otp
+ *   1. A guardian (adult account) owning a live minor's profile
+ *      (`items.subject_birth_year`, #1095) calls /action/perform with NO guardian_otp
  *      -> per-item `GUARDIAN_OTP_REQUIRED`, and a 6-digit OTP nonce exists in
- *      Redis at `guardian_otp:code:guardian_action:<wardUserId>:apply:<srcItemId>:<tgtItemId>`.
+ *      Redis at `guardian_otp:code:guardian_action:<ownerUserId>:apply:<srcItemId>:<tgtItemId>`
+ *      (its hash; the code itself is read from the recorded send).
  *   2. Read that OTP from Redis, re-call with `guardian_otp` -> 201, and a
  *      guardian-source `action` consent_record row exists (initiate stage).
- *   3. An ADULT ward (no `minor_guardian` row) performing the identical call
+ *   3. An ADULT owner of their own profile performing the identical call
  *      with no guardian_otp -> 201 directly, no challenge — proves the gate
  *      is a no-op for adults (no regression on today's adult path).
  *
@@ -48,10 +48,15 @@ import {
 import { and, eq, inArray } from 'drizzle-orm';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 
-// Guardian OTP send -> no-op (no real notifier). Mocked before app import.
+// Guardian OTP send -> recorded, no real notifier. Mocked before app import.
+const { sentTo, sentOtps } = vi.hoisted(() => ({ sentTo: [] as unknown[], sentOtps: [] as string[] }));
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => ({
-    send: async () => ({ ok: true, status: 202, body: { notification_event_id: 'ne', correlation_id: 'c' } }),
+    send: async (event: { to?: unknown; variables?: { message?: string } }) => {
+      sentTo.push(event.to);
+      if (event.variables?.message) sentOtps.push(event.variables.message);
+      return { ok: true, status: 202, body: { notification_event_id: 'ne', correlation_id: 'c' } };
+    },
   }),
 }));
 
@@ -80,33 +85,33 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   let itemsTable: typeof import('@dpg/database').items;
   let itemActionsTable: typeof import('@dpg/database').item_actions;
   let consentRecordTable: typeof import('@api/db/postgres/schema').consent_record;
-  let minorGuardianTable: typeof import('@api/db/postgres/schema').minor_guardian;
   let redis: typeof import('@api/db/secondary/redis').redis;
-  let setWardAge: typeof import('@/services/minor_guardian_repo').setWardAge;
-  let upsertGuardianDetails: typeof import('@/services/minor_guardian_repo').upsertGuardianDetails;
+  let setAccountAge: typeof import('@/services/account_age').setAccountAge;
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const base_url = `http://localhost:${listen_port}`;
 
-  // Ward (minor) — has a live seeker profile + guardian details.
+  // Guardian (adult account) — owns a live minor's seeker profile.
   const minor_user_id = randomUUID();
   const minor_apikey_id = `key_${randomUUID()}`;
   const minor_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const minor_email = `u18-perform-minor-${Date.now()}@signals.local`;
   const minor_item_id = randomUUID();
+  // A second minor's profile whose subject shares the guardian's email.
+  const shared_item_id = randomUUID();
+  const child_phone = `+9198${String(Date.now()).slice(-8)}`;
 
-  // Ward (adult) — no minor_guardian row at all.
+  // Adult owner of their own profile.
   const adult_user_id = randomUUID();
   const adult_apikey_id = `key_${randomUUID()}`;
   const adult_raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const adult_email = `u18-perform-adult-${Date.now()}@signals.local`;
   const adult_item_id = randomUUID();
 
-  // Ward (adult with a RECORDED adult age) — proves an adult is unaffected on
-  // the EXTERNAL channel. Distinct from `adult_user_id` (which has no
-  // minor_guardian row at all): on the external channel an age-unknown ward is
-  // fail-closed BLOCKED (decision 3), so an adult that must succeed on-behalf
-  // needs a recorded age >= 18.
+  // Adult with a RECORDED adult age — proves an adult is unaffected on the
+  // EXTERNAL channel. Distinct from `adult_user_id` (no age): on the external
+  // channel an age-unknown owner is fail-closed BLOCKED (decision 3), so an
+  // adult that must succeed on-behalf needs a recorded age >= 18.
   const adult_ext_user_id = randomUUID();
   const adult_ext_email = `u18-perform-adult-ext-${Date.now()}@signals.local`;
   const adult_ext_item_id = randomUUID();
@@ -137,8 +142,8 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     target_owner_user_id,
   ];
 
-  const guardianScope = (wardUserId: string, sourceItemId: string) =>
-    `guardian_action:${wardUserId}:${ACTION_TYPE}:${sourceItemId}:${target_item_id}`;
+  const guardianScope = (ownerUserId: string, sourceItemId: string) =>
+    `guardian_action:${ownerUserId}:${ACTION_TYPE}:${sourceItemId}:${target_item_id}`;
 
   // How many item_actions rows this ward owns as the source. Used to prove the
   // external block short-circuits BEFORE the loopback relay to
@@ -192,17 +197,15 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     const database_pkg = await import('@dpg/database');
     const api_schema_mod = await import('@api/db/postgres/schema');
     const redis_mod = await import('@api/db/secondary/redis');
-    const minor_guardian_repo_mod = await import('@/services/minor_guardian_repo');
+    const account_age_mod = await import('@/services/account_age');
 
     db = drizzle_mod.db;
     authSchema = auth_mod;
     itemsTable = database_pkg.items;
     itemActionsTable = database_pkg.item_actions;
     consentRecordTable = api_schema_mod.consent_record;
-    minorGuardianTable = api_schema_mod.minor_guardian;
     redis = redis_mod.redis;
-    setWardAge = minor_guardian_repo_mod.setWardAge;
-    upsertGuardianDetails = minor_guardian_repo_mod.upsertGuardianDetails;
+    setAccountAge = account_age_mod.setAccountAge;
 
     const action_routes_mod = await import('../action_routes.js');
     const network_routes_mod = await import('../../network/network_routes.js');
@@ -324,8 +327,10 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
       domain: string,
       itemType: string,
       createdBy: string,
+      subjectBirthYear: number | null = null,
     ) => {
       await db.insert(itemsTable).values({
+        subject_birth_year: subjectBirthYear,
         item_network: NETWORK,
         item_domain: domain,
         item_type: itemType,
@@ -339,30 +344,57 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
       });
     };
 
-    await insertLiveItem(minor_item_id, SOURCE_DOMAIN, SOURCE_ITEM_TYPE, minor_user_id);
+    await insertLiveItem(
+      minor_item_id,
+      SOURCE_DOMAIN,
+      SOURCE_ITEM_TYPE,
+      minor_user_id,
+      new Date().getUTCFullYear() - 11,
+    );
     await insertLiveItem(adult_item_id, SOURCE_DOMAIN, SOURCE_ITEM_TYPE, adult_user_id);
     await insertLiveItem(adult_ext_item_id, SOURCE_DOMAIN, SOURCE_ITEM_TYPE, adult_ext_user_id);
     await insertLiveItem(target_item_id, TARGET_DOMAIN, TARGET_ITEM_TYPE, target_owner_user_id);
 
-    // Minor ward: clear minor (born 2015) + guardian contact on file so
-    // getGuardianContactPlaintext resolves and the OTP can be sent.
-    await setWardAge(minor_user_id, 11);
-    await upsertGuardianDetails(minor_user_id, {
-      guardianName: 'Test Guardian',
-      guardianEmail: 'guardian@example.com',
-    });
+    // The guardian is an adult; the OTP goes to their own verified email.
+    await setAccountAge(minor_user_id, 40);
+
+    // Subject links: the first child has their own phone, the second shares
+    // the guardian's email. Neither changes where the OTP goes.
+    await insertLiveItem(
+      shared_item_id,
+      SOURCE_DOMAIN,
+      SOURCE_ITEM_TYPE,
+      minor_user_id,
+      new Date().getUTCFullYear() - 9,
+    );
+    const { addSubjectContact } = await import('@/services/items/profile_contacts');
+    const link = (itemId: string, value: { phone?: string; email?: string }) =>
+      db.transaction((tx) =>
+        addSubjectContact(tx, {
+          itemId,
+          itemNetwork: NETWORK,
+          itemDomain: SOURCE_DOMAIN,
+          itemType: SOURCE_ITEM_TYPE,
+          value,
+          actor: 'service:integration-test',
+        }),
+      );
+    await link(minor_item_id, { phone: child_phone });
+    await link(shared_item_id, { email: minor_email });
 
     // External-channel adult ward: a RECORDED adult age (>= 18) so the gate
     // resolves not_required on the external channel (age known, not a minor).
-    await setWardAge(adult_ext_user_id, 30);
-
-    // Adult ward: deliberately NO minor_guardian row at all.
+    await setAccountAge(adult_ext_user_id, 30);
   });
 
   afterAll(async () => {
     const { organization, member, apikey } = authSchema;
     const { deleteAccount } = await import('@/services/accounts/account_store');
+    const { removeProfileContacts } = await import('@/services/items/profile_contacts');
     try {
+      for (const itemId of [minor_item_id, shared_item_id]) {
+        await db.transaction((tx) => removeProfileContacts(tx, itemId));
+      }
       await db.delete(itemActionsTable).where(
         inArray(itemActionsTable.source_item_owner, [
           minor_user_id,
@@ -380,15 +412,13 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
             eq(itemsTable.item_network, NETWORK),
             inArray(itemsTable.item_id, [
               minor_item_id,
+              shared_item_id,
               adult_item_id,
               adult_ext_item_id,
               target_item_id,
             ]),
           ),
         );
-      await db
-        .delete(minorGuardianTable)
-        .where(inArray(minorGuardianTable.userId, [minor_user_id, adult_ext_user_id]));
       await db
         .delete(apikey)
         .where(inArray(apikey.id, [minor_apikey_id, adult_apikey_id, ns_org.apikey_id]));
@@ -408,10 +438,10 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     if (app) await app.close();
   });
 
-  it('minor ward without guardian_otp -> per-item GUARDIAN_OTP_REQUIRED, OTP nonce present in Redis', async () => {
+  it("minor's profile without guardian_otp -> per-item GUARDIAN_OTP_REQUIRED, OTP sent to the owner's own email", async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform',
+      url: '/api/v1/action/perform/bulk',
       headers: { 'x-api-key': minor_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(minor_item_id),
     });
@@ -424,18 +454,19 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     });
 
     const scope = guardianScope(minor_user_id, minor_item_id);
-    const otp = await redis.get(`guardian_otp:code:${scope}`);
-    expect(otp).toMatch(/^\d{6}$/);
+    expect(await redis.get(`guardian_otp:code:${scope}`)).not.toBeNull();
+    expect(sentOtps.at(-1)).toMatch(/^\d{6}$/);
+    expect(sentTo.at(-1)).toEqual({ email: minor_email });
   });
 
-  it('minor ward re-calling with the issued guardian_otp -> 201, guardian action consent row written', async () => {
+  it('guardian re-calling with the issued guardian_otp -> 201, guardian action consent row written', async () => {
     const scope = guardianScope(minor_user_id, minor_item_id);
-    const otp = await redis.get(`guardian_otp:code:${scope}`);
+    const otp = sentOtps.at(-1);
     expect(otp).toMatch(/^\d{6}$/);
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform',
+      url: '/api/v1/action/perform/bulk',
       headers: { 'x-api-key': minor_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(minor_item_id, otp!),
     });
@@ -472,10 +503,25 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
     expect(remaining).toBeNull();
   });
 
-  it('adult ward (no minor_guardian row) -> 201 directly, no guardian challenge (no adult regression)', async () => {
+  it("a minor sharing the guardian's email -> OTP to that same owner contact", async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform',
+      url: '/api/v1/action/perform/bulk',
+      headers: { 'x-api-key': minor_raw_key, 'content-type': 'application/json' },
+      payload: buildPayload(shared_item_id),
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'GUARDIAN_OTP_REQUIRED' });
+    expect(sentTo.at(-1)).toEqual({ email: minor_email });
+    const scope = guardianScope(minor_user_id, shared_item_id);
+    await redis.del(`guardian_otp:code:${scope}`, `guardian_otp:rl:${scope}`, `guardian_otp:vrl:${scope}`);
+  });
+
+  it('adult owner of their own profile -> 201 directly, no guardian challenge (no adult regression)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/action/perform/bulk',
       headers: { 'x-api-key': adult_raw_key, 'content-type': 'application/json' },
       payload: buildPayload(adult_item_id),
     });
@@ -500,11 +546,11 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
 
   // ── #395: EXTERNAL / on-behalf channel (network_service acting org) ──────────
 
-  it('minor ward via EXTERNAL on-behalf -> per-item MINOR_ACTION_CHANNEL_BLOCKED, no action created (#395)', async () => {
+  it("minor's profile via EXTERNAL on-behalf -> per-item MINOR_ACTION_CHANNEL_BLOCKED, no action created (#395)", async () => {
     const before = await countActionsForOwner(minor_user_id);
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform',
+      url: '/api/v1/action/perform/bulk',
       headers: {
         'x-api-key': ns_org.raw_key,
         'x-acting-org-id': ns_org.org_id,
@@ -529,7 +575,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
   it('adult ward via EXTERNAL on-behalf -> 201 (adults unaffected on external channels) (#395)', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/perform',
+      url: '/api/v1/action/perform/bulk',
       headers: {
         'x-api-key': ns_org.raw_key,
         'x-acting-org-id': ns_org.org_id,

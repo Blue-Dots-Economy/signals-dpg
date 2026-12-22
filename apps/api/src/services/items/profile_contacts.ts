@@ -5,7 +5,12 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { isLookupPhone } from '@dpg/auth';
 import { items } from '@dpg/database';
-import z, { getDomainNamedContacts, normalizeE164Phone, type NamedContact } from '@dpg/schemas';
+import z, {
+  getDomainNamedContacts,
+  normalizeE164Phone,
+  RESERVED_CONTACT_ROLES,
+  type NamedContact,
+} from '@dpg/schemas';
 import { profile_contact } from '@api/db/postgres/schema';
 import { getNetworkConfigById } from '@/network_configs';
 import {
@@ -114,10 +119,13 @@ export async function syncProfileContacts(
   const config = await getNetworkConfigById(input.itemNetwork);
   const entries = getDomainNamedContacts(config, input.itemNetwork, input.itemDomain);
 
-  const existing = await tx
-    .select({ id: profile_contact.id, contactId: profile_contact.contactId, role: profile_contact.role })
-    .from(profile_contact)
-    .where(eq(profile_contact.itemId, input.itemId));
+  // Reserved roles (the `subject` link) are set by the server, not by fields.
+  const existing = (
+    await tx
+      .select({ id: profile_contact.id, contactId: profile_contact.contactId, role: profile_contact.role })
+      .from(profile_contact)
+      .where(eq(profile_contact.itemId, input.itemId))
+  ).filter((row) => !RESERVED_CONTACT_ROLES.includes(row.role));
   if (entries.length === 0 && existing.length === 0) return { added: 0, removed: 0, orphansDeleted: 0, skipped: 0 };
 
   // Compared by hash: the owner's contact is never decrypted here.
@@ -196,6 +204,36 @@ export async function syncProfileContacts(
     stale.map((row) => row.contactId),
   );
   return { added, removed, orphansDeleted, skipped };
+}
+
+export interface AddSubjectContactInput {
+  itemId: string;
+  itemNetwork: string;
+  itemDomain: string;
+  itemType: string;
+  value: { phone?: string; email?: string };
+  actor: string;
+}
+
+/**
+ * Links the minor a guardian's profile is about (#1095) under the reserved
+ * `subject` role. Unlike a named contact this may be the owner's own contact
+ * (a child without a phone of their own shares the guardian's).
+ */
+export async function addSubjectContact(tx: Tx, input: AddSubjectContactInput): Promise<void> {
+  const contactId = await findOrCreateContact(tx, input.value, input.actor);
+  await tx
+    .insert(profile_contact)
+    .values({
+      itemId: input.itemId,
+      itemNetwork: input.itemNetwork,
+      itemDomain: input.itemDomain,
+      itemType: input.itemType,
+      contactId,
+      role: 'subject',
+      createdBy: input.actor,
+    })
+    .onConflictDoNothing();
 }
 
 /** Removes every link of a profile (retire) and deletes the contacts left orphaned. */

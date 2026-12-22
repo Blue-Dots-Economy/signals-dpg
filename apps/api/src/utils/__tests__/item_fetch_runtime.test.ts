@@ -63,6 +63,7 @@ vi.mock('@dpg/database', () => ({
       'created_at',
       'updated_at',
       'lifecycle_status',
+      'subject_birth_year',
     ].map((name) => [name, { __col: `items.${name}` }])
   ),
 }));
@@ -583,6 +584,26 @@ describe('fetchLocalItems', () => {
     });
     expect(result.items).toEqual([
       { item_id: 'i1', item_state: { merged: true }, lifecycle_status: 'live' },
+    ]);
+  });
+
+  it('never returns the subject birth year; the owner view gets subject_is_minor only', async () => {
+    const childYear = new Date().getUTCFullYear() - 10;
+    dbState.rows = [
+      { ...row, subject_birth_year: childYear },
+      { ...row, item_id: 'i2', subject_birth_year: null },
+    ];
+
+    const plain = await fetchLocalItems({ ...base, ...page });
+    expect(plain.items).toEqual([
+      { item_id: 'i1', item_state: { a: 1 }, lifecycle_status: 'live' },
+      { item_id: 'i2', item_state: { a: 1 }, lifecycle_status: 'live' },
+    ]);
+
+    const owner = await fetchLocalItems({ ...base, ...page, owner_view: true });
+    expect(owner.items).toEqual([
+      { item_id: 'i1', item_state: { a: 1 }, lifecycle_status: 'live', subject_is_minor: true },
+      { item_id: 'i2', item_state: { a: 1 }, lifecycle_status: 'live', subject_is_minor: false },
     ]);
   });
 

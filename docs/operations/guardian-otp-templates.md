@@ -3,14 +3,19 @@
 Signals generates, stores (sha256 in Redis) and verifies every guardian OTP.
 notification-service (NS) only carries it. Each send is one `/v1/notify` event:
 
-- `guardian.otp.account`, `guardian.otp.profile`, `guardian.otp.action_initiate`
-  (the ward sent the request), `guardian.otp.action_accept` (the ward accepted
-  it) and `guardian.otp.action_bulk` for the #294 scenarios, and
-  `guardian.otp.generic` for a code with no scenario.
+- `guardian.otp.profile`, `guardian.otp.action_initiate` (a request sent from
+  the minor's profile), `guardian.otp.action_accept` (a request accepted on it)
+  and `guardian.otp.action_bulk` for the #294 scenarios, and
+  `guardian.otp.generic` for a code with no scenario. `guardian.otp.account` is
+  no longer sent: since #1095 a minor has no account of their own, so there is
+  no guardian sign-up step.
 - No `domain` (the null-domain policy applies), priority `urgent`, and no
   idempotency key: every challenge is its own send.
-- `to` holds the guardian contact point Signals has: an email address, or an
-  E.164 phone (guardian phones are normalised to E.164 at capture).
+- `to` is the guardian's own verified sign-in contact (#1095): the parent or
+  guardian owns the minor's profile, so the OTP goes to the profile owner's
+  verified phone (E.164), else their verified email. There is no separately
+  captured guardian contact. Only an owner who is a known adult receives one
+  (`GUARDIAN_MUST_BE_ADULT` otherwise).
 - Variables: `message` (the OTP), `parentName`, `domain`, `org` and `teamName`;
   the bulk scenario adds `noun` and `orgList` (organisation names joined as
   `A, B and C`). `guardian.otp.generic` sends `message` only.
@@ -41,9 +46,9 @@ Common:
 - The OTP is **valid for 10 minutes** (`GUARDIAN_OTP_TTL_SEC = 600`). The email
   states this and "Do not share it with anyone"; the SMS says whatever the DLT
   OTP template says.
-- Variables are **always filled**: when the guardian name or provider title
-  cannot be resolved, Signals sends `parentName` `there`, `domain` the
-  `teamName`, and `org` `the organisation`.
+- Variables are **always filled**: `parentName` is the profile owner's own
+  account name. When it or the provider title cannot be resolved, Signals sends
+  `parentName` `there`, `domain` the `teamName`, and `org` `the organisation`.
 - The "Team {name}" sign-off comes from the network's copy. In blue_dot and
   purple_dot (and their brands) the `guardian.account`, `guardian.profile` and
   `guardian.action` templates carry fixed text (`Team EkStep`, `Team ALIMCO`);
@@ -51,18 +56,12 @@ Common:
   yellow_dot, use the `teamName` variable, from `INSTANCE_NAME`.
   `otp.generic` has no sign-off. The From address is NS deployment config.
 - An NS refusal or transport failure is logged (event type, status, NS error
-  code; never the OTP or the contact). The consent routes answer `503`
-  (`NO_OTP_PROVIDER` on `/u18/signup/guardian`, `OTP_PROVIDER_UNAVAILABLE` on
-  the other guardian consent routes). Action routes, single or bulk, report it
+  code; never the OTP or the contact). The profile-consent routes answer `503`
+  `OTP_PROVIDER_UNAVAILABLE`. Action routes, single or bulk, report it
   per item as `OTP_PROVIDER_UNAVAILABLE` (`guardianGateFailure` in
   `apps/api/src/services/guardian_action_gate.ts`).
 
 ## Copy (from #294)
-
-**account** — Hi `{parentName}`, Your ward has requested registration on
-`{domain}`. This website shows services and opportunities relevant to your ward.
-Use the given OTP to agree to create their account. Team EkStep. `{otp}`. This
-OTP is valid for 10 minutes. Do not share it with anyone.
 
 **profile** — Hi `{parentName}`, Your ward has requested to create a profile on
 `{domain}`. This profile will help your ward in discovering, and matching to

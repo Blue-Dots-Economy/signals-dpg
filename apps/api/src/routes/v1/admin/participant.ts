@@ -31,6 +31,7 @@ import {
 } from '@/services/participant_consent';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
+import { isMinorProfile } from '@/services/minor_profile';
 import { createParticipantKeycloakIdentity } from '@/services/auth/participant_identity';
 import { insertLocalUser } from '@/services/auth/user_writer';
 import {
@@ -786,6 +787,7 @@ async function handleUpdateItem(
       item_network: items.item_network,
       item_domain: items.item_domain,
       item_type: items.item_type,
+      subject_birth_year: items.subject_birth_year,
     })
     .from(items)
     .where(eq(items.item_id, item_id))
@@ -797,6 +799,13 @@ async function handleUpdateItem(
     return reply.code(403).send({
       error: 'ITEM_NOT_OWNED_BY_USER',
       message: 'item_id does not belong to the resolved user',
+    });
+  }
+  // A minor's profile (#1095) is managed only by its guardian in the app.
+  if (isMinorProfile(ownerRow)) {
+    return reply.code(400).send({
+      error: 'U18_NOT_ALLOWED',
+      message: "A minor's profile is managed by their parent or guardian in the app",
     });
   }
   // A custodian that did not onboard the account holds this profile only: the
