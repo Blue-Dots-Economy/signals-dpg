@@ -219,15 +219,19 @@ const VALID_BODY = {
   requirements_snapshot: {},
 };
 
+// The alias is for service callers only (signals-dpg#1105); the auth
+// middleware is replaced here, so the service marker is set directly.
 const buildApp = (
   acting_org?: any,
   request_user: { id: string } = { id: 'usr_agg_owned' },
+  service = true,
 ): FastifyInstance => {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
     (req as any).user = request_user;
+    if (service) (req as any).service_client_id = 'svc-voice';
     if (acting_org) (req as any).acting_org = acting_org;
   });
   app.register(perform_action);
@@ -256,6 +260,15 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
       source_item_id: '11111111-1111-4111-8111-111111111111',
       target_item_id: '22222222-2222-4222-8222-222222222222',
     };
+  });
+
+  it('a browser session is refused 403 service_caller_required; nothing is sent', async () => {
+    const app = buildApp(undefined, { id: 'usr_agg_owned' }, false);
+    const res = await app.inject({ method: 'POST', url: '/perform', payload: VALID_BODY });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'service_caller_required', error: 'SERVICE_CALLER_REQUIRED' });
+    expect(res.headers.deprecation).toMatch(/^@\d+$/);
+    expect(fetchCalls).toHaveLength(0);
   });
 
   it('self-acted: no acting_org, no body field → 201, summary.succeeded=1, forwards effective_user_id as source_item_owner, audit null', async () => {

@@ -84,6 +84,8 @@ describe('OpenAPI spec generation', () => {
     const legacy = paths.filter((p) => p.startsWith('/api/v1/item/') || p.startsWith('/api/v1/action/'));
     expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/perform', '/api/v1/item/custodian']);
     expect(paths).toEqual(expect.arrayContaining(['/api/v1/items', '/api/v1/items/{item_id}', '/api/v1/actions']));
+    const alias = (app.swagger() as { paths: Record<string, { post: Record<string, unknown> }> }).paths['/api/v1/action/perform']?.post;
+    expect(alias).toMatchObject({ deprecated: true, operationId: 'performActionDeprecated', security: [{ apiKeyAuth: [] }] });
 
     for (const [method, url] of [
       ['POST', '/api/v1/item/create'],
