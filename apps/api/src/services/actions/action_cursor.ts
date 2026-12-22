@@ -12,6 +12,8 @@ import z from '@dpg/schemas';
  * - `match_score`: score desc with no score last, then as `recent`
  * - `distance`: metres asc with no distance last, then as `recent`. Distance
  *   is not a column, so this sort and its cursor run in memory.
+ *   Distances are computed live from the items' locations, so a row can
+ *   repeat or be skipped if a counterparty moves between pages.
  */
 export type ActionListSort = 'recent' | 'oldest' | 'match_score' | 'distance';
 
