@@ -425,6 +425,40 @@ describe('completeMinorSignup (shared contact)', () => {
     );
   });
 
+  it('shared contact: a linked own-contact child cannot become a guardian with their own phone', async () => {
+    const childRow = {
+      id: 'child-own',
+      userId: 'g-real',
+      role: 'child' as const,
+      subjectContactId: 'c-child',
+      provider: 'keycloak',
+      subject: 'kc-guardian',
+    };
+    const { signupId, sub } = await sharedLink(null, true);
+    accounts.findIdentitiesBySubject.mockResolvedValue([childRow]);
+    accounts.findChildIdentityByContact.mockResolvedValue(childRow);
+
+    expect(await completeMinorSignup({ sub, signupId, log })).toMatchObject({
+      kind: 'refused',
+      refusal: { code: 'GUARDIAN_MUST_BE_ADULT' },
+    });
+    expect(accounts.createAccount).not.toHaveBeenCalled();
+    expect(accounts.insertChildIdentity).not.toHaveBeenCalled();
+    expect(eligibility.recordAdultDeclaration).not.toHaveBeenCalled();
+  });
+
+  it('shared contact: a contact a child signs in with cannot become a guardian, whatever the login', async () => {
+    const { signupId, sub } = await sharedLink(null, true);
+    accounts.findChildIdentityByContact.mockResolvedValue({ id: 'child-own', userId: 'g-real', role: 'child' });
+
+    expect(await completeMinorSignup({ sub, signupId, log })).toMatchObject({
+      kind: 'refused',
+      refusal: { code: 'GUARDIAN_MUST_BE_ADULT' },
+    });
+    expect(accounts.createAccount).not.toHaveBeenCalled();
+    expect(accounts.insertChildIdentity).not.toHaveBeenCalled();
+  });
+
   it('a known-minor guardian is refused at the callback', async () => {
     const guardian = account('g-minor', 16);
     const { signupId, sub } = await sharedLink(guardian, true);

@@ -579,6 +579,15 @@ async function createChildRow(tx: Tx, sub: string, link: PendingMinorLink, log: 
 async function sharedGuardian(tx: Tx, sub: string, link: PendingMinorLink): Promise<{ account: AccountRow }> {
   const existing = await findAccountBySubject(sub, tx);
   if (existing) return { account: existing };
+  // No account yet: a login that is already a child's sign-in, or a contact a
+  // child signs in with, must not become a guardian account.
+  const [rows, childOnContact] = await Promise.all([
+    findIdentitiesBySubject(sub, tx),
+    findChildIdentityByContact(link.contact, tx),
+  ]);
+  if (rows.some((row) => row.role === 'child') || childOnContact) {
+    throw new Refused(refuse('GUARDIAN_MUST_BE_ADULT', MESSAGES.MUST_BE_ADULT));
+  }
   const fields = contactFields(link.contact);
   const created = await createAccount(
     {
