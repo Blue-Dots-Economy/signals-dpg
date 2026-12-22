@@ -21,7 +21,6 @@ const ACCOUNT_COLUMNS = [
   'item_metrics.owner_user_id',
   'items.created_by',
   'member.user_id',
-  'minor_guardian.user_id',
   'pii_reveal_audit.revealed_item_owner',
   'pii_reveal_audit.viewer_user_id',
 ];
@@ -52,7 +51,7 @@ describe('account-id columns after the cut-over (integration)', () => {
     expect(res.rows[0]?.gone).toBe(true);
   });
 
-  it('all 13 account-id columns are uuid', async () => {
+  it('all 12 account-id columns are uuid', async () => {
     const res = await db.execute(sql`
       SELECT table_name || '.' || column_name AS col, data_type FROM information_schema.columns
        WHERE table_schema = current_schema()
@@ -61,14 +60,14 @@ describe('account-id columns after the cut-over (integration)', () => {
     expect(res.rows).toEqual(ACCOUNT_COLUMNS.map((col) => ({ col, data_type: 'uuid' })));
   });
 
-  it('9 account columns reference users (plus the consent ledger\'s actor): member/apikey cascade, the rest block the delete; owner columns have none', async () => {
+  it('8 account columns reference users (plus the consent ledger\'s actor): member/apikey cascade, the rest block the delete; owner columns have none', async () => {
     const res = await db.execute(sql`
       SELECT c.conrelid::regclass::text || '.' || a.attname AS col, c.confdeltype AS on_delete
         FROM pg_constraint c
         JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
        WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass
          AND c.conrelid::regclass::text IN ('items','item_actions','action_events','member','apikey',
-             'consent_record','minor_guardian','pii_reveal_audit','item_metrics')
+             'consent_record','pii_reveal_audit','item_metrics')
          AND c.conparentid = 0
        ORDER BY 1`);
     expect(res.rows).toEqual([
@@ -79,7 +78,6 @@ describe('account-id columns after the cut-over (integration)', () => {
       { col: 'item_metrics.owner_user_id', on_delete: 'a' },
       { col: 'items.created_by', on_delete: 'a' },
       { col: 'member.user_id', on_delete: 'c' },
-      { col: 'minor_guardian.user_id', on_delete: 'a' },
       { col: 'pii_reveal_audit.revealed_item_owner', on_delete: 'a' },
       { col: 'pii_reveal_audit.viewer_user_id', on_delete: 'a' },
     ]);

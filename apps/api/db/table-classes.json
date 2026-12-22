@@ -47,11 +47,6 @@
       "class": "ledger",
       "owner": "signals-dpg"
     },
-    "minor_guardian": {
-      "class": "entity",
-      "owner": "signals-dpg",
-      "note": "Retire (guardian account owns the profile)"
-    },
     "pii_reveal_audit": {
       "class": "ledger",
       "owner": "signals-dpg",
@@ -93,9 +88,6 @@
     "missing_column:apikey.created_by",
     "missing_column:apikey.updated_by",
     "missing_column:apikey.version",
-    "missing_column:minor_guardian.created_by",
-    "missing_column:minor_guardian.updated_by",
-    "missing_column:minor_guardian.version",
     "missing_comment:apikey",
     "missing_comment:apikey.config_id",
     "missing_comment:apikey.created_at",
@@ -125,16 +117,6 @@
     "missing_comment:member.organization_id",
     "missing_comment:member.role",
     "missing_comment:member.team_id",
-    "missing_comment:minor_guardian",
-    "missing_comment:minor_guardian.created_at",
-    "missing_comment:minor_guardian.guardian_contact",
-    "missing_comment:minor_guardian.guardian_contact_type",
-    "missing_comment:minor_guardian.guardian_email",
-    "missing_comment:minor_guardian.guardian_name",
-    "missing_comment:minor_guardian.guardian_phone",
-    "missing_comment:minor_guardian.guardian_ref",
-    "missing_comment:minor_guardian.guardian_verified",
-    "missing_comment:minor_guardian.updated_at",
     "nullable_boolean:apikey.enabled",
     "nullable_boolean:apikey.rate_limit_enabled",
     "timestamp_without_tz:apikey.created_at",
@@ -142,8 +124,6 @@
     "timestamp_without_tz:apikey.last_refill_at",
     "timestamp_without_tz:apikey.last_request",
     "timestamp_without_tz:apikey.updated_at",
-    "timestamp_without_tz:member.created_at",
-    "timestamp_without_tz:minor_guardian.created_at",
-    "timestamp_without_tz:minor_guardian.updated_at"
+    "timestamp_without_tz:member.created_at"
   ]
 }
