@@ -1,10 +1,10 @@
 import type { FastifyBaseLogger, FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import type { AccountConsent } from '@dpg/schemas';
 import type { AccountRow } from '@/services/accounts/account_store';
-import type { Caller } from '@/services/authz/caller';
+import { assertCustody, type Caller, type CustodyCheck } from '@/services/authz/caller';
+import { readHeldItems, type HeldItemScope } from '@/services/accounts/account_summary';
 import type { ComplianceEntry } from '@/services/participant_consent';
 import { sendProblem } from '@/utils/problem';
-import { holdsAnyProfileOf } from '@/routes/v1/admin/_participant_items';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
@@ -52,22 +52,51 @@ export const isRefusal = (v: object): v is Refusal => 'status' in v && 'error' i
 export const isNetworkWide = (caller: OrgCaller): boolean =>
   caller.org_type === 'network_service' && caller.via === 'service';
 
-/** The custodian an org caller's held-profile lists are limited to; none for a network-wide caller. */
-export const custodianScope = (caller: OrgCaller): string | undefined =>
-  isNetworkWide(caller) ? undefined : caller.org_id;
-
 /** Whether the caller may write account state (age, account consent): the onboarding org. */
 export const isOnboardingOrg = (caller: OrgCaller, account: AccountRow): boolean =>
   isNetworkWide(caller) || account.onboardedByOrgId === caller.org_id;
 
+export const PERMISSIONS_UNAVAILABLE: Refusal = {
+  status: 503,
+  error: 'PERMISSIONS_UNAVAILABLE',
+  message: 'The org tree could not be read; try again.',
+};
+
 /**
- * Whether the caller sees the account at all: the owner sees their own; an org
- * sees an account it onboarded or holds a profile of. Anything else is a 404.
+ * Custody through the org tree for an org caller (`assertCustody`, so reach,
+ * not equality), memoised per custodian org for the request it is built for.
  */
-export async function canSeeAccount(caller: Caller, account: AccountRow): Promise<boolean> {
-  if (account.accountType !== 'participant') return false;
-  if (caller.kind === 'owner') return caller.account_id === account.id;
-  return isOnboardingOrg(caller, account) || holdsAnyProfileOf(account.id, caller.org_id);
+export function custodyFilter(caller: OrgCaller, log: FastifyBaseLogger): (custodianOrgId: string | null) => Promise<CustodyCheck> {
+  const memo = new Map<string | null, Promise<CustodyCheck>>();
+  return (custodianOrgId) => {
+    let check = memo.get(custodianOrgId);
+    if (check === undefined) {
+      check = assertCustody(caller, { custodian_org_id: custodianOrgId, created_by: '' }, log);
+      memo.set(custodianOrgId, check);
+    }
+    return check;
+  };
+}
+
+/**
+ * What one request's caller may see of an account: the held-profile scope
+ * (the owner every profile, an org those it reaches, never a minor's), and
+ * whether the account itself is visible. An org sees an account it onboarded
+ * or holds a visible profile of; `unavailable` when the org tree cannot answer.
+ */
+export function accountAccess(caller: Caller, log: FastifyBaseLogger) {
+  const scope: HeldItemScope =
+    caller.kind === 'owner'
+      ? { includeMinorProfiles: true }
+      : { custody: custodyFilter(caller, log), includeMinorProfiles: false };
+  const canSee = async (account: AccountRow): Promise<boolean | 'unavailable'> => {
+    if (account.accountType !== 'participant') return false;
+    if (caller.kind === 'owner') return caller.account_id === account.id;
+    if (isOnboardingOrg(caller, account)) return true;
+    const held = await readHeldItems(account.id, scope);
+    return held === 'unavailable' ? 'unavailable' : held.length > 0;
+  };
+  return { scope, canSee };
 }
 
 /**
@@ -136,17 +165,24 @@ export function consentsToCompliance(consents: readonly AccountConsent[] | undef
   }));
 }
 
-/** The account's ETag: its row version, quoted (RFC 9110 strong validator). */
+/**
+ * The account's ETag: its row version, quoted (RFC 9110 strong validator). It
+ * versions the account row only, not the held profiles or consent in the body.
+ */
 export const etagFor = (version: number): string => `"${version}"`;
 
+export type IfMatch = { kind: 'missing' } | { kind: 'any' } | { kind: 'version'; version: number | null };
+
 /**
- * Reads `If-Match`. `missing` is a 428; a value naming no version, or several
- * values, never matches and is a 412.
+ * `If-Match`, compared strongly (RFC 9110 §13.1.1): `*` matches any existing
+ * account, a weak or malformed tag or a list matches nothing (412).
  */
-export function parseIfMatch(header: string | string[] | undefined): { kind: 'missing' } | { kind: 'version'; version: number | null } {
+export function parseIfMatch(header: string | string[] | undefined): IfMatch {
   if (header === undefined || (typeof header === 'string' && header.trim() === '')) return { kind: 'missing' };
   if (Array.isArray(header)) return { kind: 'version', version: null };
-  const match = /^(?:W\/)?"(\d{1,9})"$/.exec(header.trim());
+  const value = header.trim();
+  if (value === '*') return { kind: 'any' };
+  const match = /^"(\d{1,9})"$/.exec(value);
   return { kind: 'version', version: match?.[1] === undefined ? null : Number(match[1]) };
 }
 

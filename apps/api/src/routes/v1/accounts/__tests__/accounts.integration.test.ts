@@ -44,7 +44,21 @@ const baseUrl = `http://127.0.0.1:${address.port}`;
 
 let opaResult: unknown = { allow: true, reasons: [], mode: 'enforce' };
 let opaInputs: unknown[] = [];
+// The org tree aggregator-dpg's bundle carries: node by org id, read by checkOrgReach.
+const orgTree = new Map<string, { parent: string | null; type: string; ancestors: string[] }>();
+let orgTreeDown = false;
 const opaServer: Server = createServer((req, res) => {
+  if (req.method === 'GET' && req.url?.startsWith('/v1/data/org_tree/')) {
+    if (orgTreeDown) {
+      res.writeHead(500);
+      res.end();
+      return;
+    }
+    const node = orgTree.get(decodeURIComponent(req.url.slice('/v1/data/org_tree/'.length)));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(node ? { result: node } : {}));
+    return;
+  }
   let body = '';
   req.on('data', (chunk: Buffer) => {
     body += chunk.toString();
@@ -74,6 +88,7 @@ const { consent_record, idempotency_key } = await import('@api/db/postgres/schem
 const { items, ensureItemPartition } = await import('@dpg/database');
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
 const { deleteAccount, findAccountById, findAccountByPhone } = await import('@/services/accounts/account_store');
+const { createParticipantKeycloakIdentity } = await import('@/services/auth/participant_identity');
 const { createSession } = await import('@/services/auth/browser_session');
 const { keycloakConfig, apiConfig } = await import('@/config');
 const { default: accounts_routes } = await import('../accounts_routes');
@@ -89,8 +104,10 @@ let narrowedOrg = '';
 let network = '';
 let domain = '';
 
-const seedOrg = async (slug: string, type: string) => {
-  const id = `org_${randomUUID()}`;
+// Org ids are bare uuids, as aggregator-dpg issues them; checkOrgReach refuses anything else.
+const seedOrg = async (slug: string, type: string, parent: string | null = null) => {
+  const id = randomUUID();
+  orgTree.set(id, { parent, type, ancestors: parent ? [parent, ...(orgTree.get(parent)?.ancestors ?? [])] : [] });
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -177,7 +194,7 @@ const createAccountVia = async (caller: Caller, overrides: Record<string, unknow
   return { id, body };
 };
 
-const seedItem = async (accountId: string, custodian: string | null) => {
+const seedItem = async (accountId: string, custodian: string | null, subjectBirthYear?: number) => {
   await ensureItemPartition(db, network, domain);
   const [row] = await db
     .insert(items)
@@ -191,6 +208,7 @@ const seedItem = async (accountId: string, custodian: string | null) => {
       item_private_state: 'secret-blob',
       created_by: accountId,
       custodian_org_id: custodian,
+      ...(subjectBirthYear === undefined ? {} : { subject_birth_year: subjectBirthYear }),
     })
     .returning({ item_id: items.item_id });
   if (!row) throw new Error('item seed failed');
@@ -296,7 +314,45 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(second.statusCode).toBe(201);
       expect(second.headers['idempotent-replayed']).toBe('true');
       expect(second.json().account_id).toBe(first.json().account_id);
+      expect(second.headers.location).toBe(`/api/v1/accounts/${first.json().account_id}`);
       await db.delete(idempotency_key).where(eq(idempotency_key.key, `acc-key-${run}`));
+    });
+
+
+    it('refuses an existing under-18 account to its onboarding org with 422 U18_NOT_ALLOWED', async () => {
+      const minorId = randomUUID();
+      await seedAccount(minorId, { accountType: 'participant', account: { age: 15, onboardedByOrgId: aggA } });
+      accountIds.push(minorId);
+      const res = await send('POST', '', await asService(aggA), {
+        ...createBody({ email: `seed-${minorId}@signals.local` }),
+        phone_number: undefined,
+      });
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().error).toBe('U18_NOT_ALLOWED');
+    });
+
+    it('answers concurrent creates for one new contact with one account, never a conflict', async () => {
+      const body = createBody();
+      const caller = await asService(aggA);
+      const results = await Promise.all([0, 1, 2, 3].map(() => send('POST', '', caller, body)));
+      const statuses = results.map((r) => r.statusCode).sort((a, b) => a - b);
+      const ids = new Set(results.map((r) => r.json().account_id));
+      ids.forEach((id) => accountIds.push(id));
+      expect(statuses, results.map((r) => r.body).join('\n')).toEqual([200, 200, 200, 201]);
+      expect(ids.size).toBe(1);
+    });
+
+    it('answers 409 IDENTITY_CONFLICT when the contact belongs to another identity', async () => {
+      vi.mocked(createParticipantKeycloakIdentity).mockResolvedValueOnce({
+        ok: false,
+        code: 'IDENTITY_CONFLICT',
+        message: 'taken',
+      });
+      const phone = newPhone();
+      const res = await send('POST', '', await asService(aggA), createBody({ phone_number: phone }));
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe('IDENTITY_CONFLICT');
+      expect(await findAccountByPhone(phone)).toBeNull();
     });
 
     it('lets a narrowed QR client create an account for its aggregator', async () => {
@@ -476,6 +532,77 @@ describeIf('accounts resource (integration, #1097)', () => {
     });
   });
 
+  describe('org-tree reach and minors (A1/A2/A3)', () => {
+    it('shows a parent org the profiles its child org holds, and the account', async () => {
+      const parent = await seedOrg(`acc-p-${run}`, 'aggregator');
+      const child = await seedOrg(`acc-c-${run}`, 'aggregator', parent);
+      const { id, body } = await createAccountVia(await asService(aggA));
+      const itemC = await seedItem(id, child);
+
+      const search = await send('POST', '/search', await asService(parent), { phone_number: body.phone_number });
+      expect(search.statusCode, search.body).toBe(200);
+      expect(search.json().data[0].held_items.map((i: { item_id: string }) => i.item_id)).toEqual([itemC]);
+
+      const read = await send('GET', `/${id}`, await asService(parent));
+      expect(read.statusCode, read.body).toBe(200);
+      // The child does not reach its parent's or a sibling's profiles.
+      expect((await send('GET', `/${id}`, await asService(aggB))).statusCode).toBe(404);
+    });
+
+    it('answers 503 when the org tree cannot answer', async () => {
+      const { id, body } = await createAccountVia(await asService(aggA));
+      await seedItem(id, aggA);
+      orgTreeDown = true;
+      try {
+        const search = await send('POST', '/search', await asService(aggB), { phone_number: body.phone_number });
+        expect(search.statusCode).toBe(503);
+        expect(search.json().error).toBe('PERMISSIONS_UNAVAILABLE');
+        expect((await send('GET', `/${id}`, await asService(aggB))).statusCode).toBe(503);
+      } finally {
+        orgTreeDown = false;
+      }
+    });
+
+    it("never shows an org a minor's profile on the guardian's account; the guardian sees it", async () => {
+      const guardianId = randomUUID();
+      await seedAccount(guardianId, { accountType: 'participant', account: { age: 40, onboardedByOrgId: aggA } });
+      accountIds.push(guardianId);
+      const adultItem = await seedItem(guardianId, aggA);
+      const minorItem = await seedItem(guardianId, aggA, new Date().getUTCFullYear() - 10);
+      const email = `seed-${guardianId}@signals.local`;
+      const ids = (res: { json: () => { held_items: Array<{ item_id: string }> } }) =>
+        res.json().held_items.map((i) => i.item_id);
+
+      const found = await send('POST', '', await asService(aggA), {
+        ...createBody({ email }),
+        phone_number: undefined,
+      });
+      expect(found.statusCode, found.body).toBe(200);
+      expect(ids(found)).toEqual([adultItem]);
+
+      const search = await send('POST', '/search', await asService(aggA), { email });
+      expect(search.json().data[0].held_items.map((i: { item_id: string }) => i.item_id)).toEqual([adultItem]);
+
+      const orgRead = await send('GET', `/${guardianId}`, await asService(aggA));
+      expect(ids(orgRead)).toEqual([adultItem]);
+
+      const nsRead = await send('GET', `/${guardianId}`, await asService(serviceOrg));
+      expect(ids(nsRead)).toEqual([adultItem]);
+
+      const ownRead = await send('GET', `/${guardianId}`, await ownerSession(guardianId));
+      expect(ownRead.statusCode, ownRead.body).toBe(200);
+      expect(new Set(ids(ownRead))).toEqual(new Set([adultItem, minorItem]));
+    });
+
+    it('does not show an org the guardian account through a minor profile alone', async () => {
+      const guardianId = randomUUID();
+      await seedAccount(guardianId, { accountType: 'participant', account: { age: 40, onboardedByOrgId: aggA } });
+      accountIds.push(guardianId);
+      await seedItem(guardianId, aggB, new Date().getUTCFullYear() - 10);
+      expect((await send('GET', `/${guardianId}`, await asService(aggB))).statusCode).toBe(404);
+    });
+  });
+
   describe('PATCH /accounts/{account_id} (A4)', () => {
     it('requires If-Match, refuses a stale one, and bumps the ETag', async () => {
       const { id } = await createAccountVia(await asService(aggA));
@@ -496,6 +623,17 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(ok.headers.etag).not.toBe(etag);
       expect(ok.json().account_id).toBe(id);
       expect((await findAccountById(id))?.age).toBe(33);
+    });
+
+    it('compares If-Match strongly and accepts *', async () => {
+      const { id } = await createAccountVia(await asService(aggA));
+      const caller = await asService(aggA);
+      const weak = await send('PATCH', `/${id}`, { ...caller, 'if-match': 'W/"1"' }, { age: 35 });
+      expect(weak.statusCode).toBe(412);
+      const any = await send('PATCH', `/${id}`, { ...caller, 'if-match': '*' }, { age: 35 });
+      expect(any.statusCode, any.body).toBe(200);
+      expect(any.headers.etag).toBe('"2"');
+      expect((await findAccountById(id))?.age).toBe(35);
     });
 
     it('accepts application/merge-patch+json', async () => {

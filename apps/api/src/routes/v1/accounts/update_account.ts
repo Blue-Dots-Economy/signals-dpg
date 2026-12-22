@@ -16,9 +16,9 @@ import { publishItemEvents } from '@/utils/publish_item_event';
 import {
   ACCOUNT_NOT_FOUND,
   accountsErrorHandler,
-  canSeeAccount,
+  accountAccess,
   checkAgeGates,
-  custodianScope,
+  PERMISSIONS_UNAVAILABLE,
   etagFor,
   isOnboardingOrg,
   parseIfMatch,
@@ -85,8 +85,11 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
       message: 'x-acting-org-id header is required',
     });
   }
+  const access = accountAccess(caller, request.log);
   const account = await findAccountById(request.params.account_id);
-  if (!account || !(await canSeeAccount(caller, account))) return sendRefusal(request, reply, ACCOUNT_NOT_FOUND);
+  const visible = account ? await access.canSee(account) : false;
+  if (visible === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
+  if (!account || !visible) return sendRefusal(request, reply, ACCOUNT_NOT_FOUND);
   if (caller.kind === 'org' && !isOnboardingOrg(caller, account)) {
     return sendRefusal(request, reply, {
       status: 403,
@@ -103,7 +106,7 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
       message: 'If-Match with the account ETag is required',
     });
   }
-  if (ifMatch.version !== account.version) return sendRefusal(request, reply, STALE);
+  if (ifMatch.kind === 'version' && ifMatch.version !== account.version) return sendRefusal(request, reply, STALE);
 
   const { age } = request.body;
   const gate = await checkAgeGates({
@@ -138,11 +141,7 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
   // After the transaction commits, never inside it.
   await publishItemEvents(written.promotedDrafts, 'upsert', request.log);
 
-  const summary = await readAccountSummary(
-    account.id,
-    caller.kind === 'owner'
-      ? { includeMinorProfiles: true }
-      : { custodianOrgId: custodianScope(caller), includeMinorProfiles: false },
-  );
+  const summary = await readAccountSummary(account.id, access.scope);
+  if (summary === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
   return reply.code(200).header('etag', etagFor(account.version + 1)).send(summary);
 }
