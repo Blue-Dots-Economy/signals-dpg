@@ -117,6 +117,22 @@ describe('GET /api/v1/admin/participant (unit)', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it.each(['true', 'false'])('accepts include_actions=%s', async (value) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/participant?email=test@example.com&include_actions=${value}`,
+    });
+    expect(res.statusCode).toBe(500);
+  });
+
+  it.each(['yes', '1', ''])('rejects include_actions=%s with 400', async (value) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/participant?email=test@example.com&include_actions=${value}`,
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it.each(['0', '1001', 'abc'])('rejects limit=%s with 400', async (value) => {
     const res = await app.inject({
       method: 'GET',

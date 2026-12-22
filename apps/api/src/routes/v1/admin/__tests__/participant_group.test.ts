@@ -284,6 +284,16 @@ vi.mock('@/network_configs', () => ({
   }),
 }));
 
+const readActionsForItems = vi.fn();
+const isOrgMember = vi.fn(async (_user_id: string, _org_id: string) => true);
+vi.mock('../../action/_resolve_service_participant.js', () => ({
+  is_org_member: (user_id: string, org_id: string) => isOrgMember(user_id, org_id),
+}));
+vi.mock('../_participant_items', async () => {
+  const actual = await vi.importActual<typeof import('../_participant_items')>('../_participant_items');
+  return { ...actual, readActionsForItems: (ids: string[]) => readActionsForItems(ids) };
+});
+
 import { participant_read_handler } from '../participant_read';
 import { participant_decrypt_handler } from '../participant_decrypt';
 
@@ -722,6 +732,96 @@ describe('participant_read_handler — item + consent projection', () => {
       a: 'cr.network',
       b: 'blue_dot',
     });
+  });
+
+  it('adds each item\'s actions, and the truncated flag, only when include_actions is set', async () => {
+    const action = {
+      action_id: 'a1',
+      action_type: 'connect',
+      action_status: 'created',
+      direction: 'received',
+      counterparty_item: {
+        item_network: 'blue_dot',
+        item_domain: 'provider',
+        item_type: 'profile_1.0',
+        item_id: 'p1',
+        item_instance_url: 'http://x',
+      },
+      remarks: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    };
+    readActionsForItems.mockResolvedValueOnce(new Map([['i1', { actions: [action], truncated: true }]]));
+    rowQueue.push(withAge(onboarded, 30));
+    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(readActionsForItems).toHaveBeenCalledWith(['i1', 'i2']);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items[0]).toMatchObject({ item_id: 'i1', actions: [action], actions_truncated: true });
+    expect(items[1]).toMatchObject({ item_id: 'i2', actions: [] });
+    expect(items[1]).not.toHaveProperty('actions_truncated');
+  });
+
+  it('reads no actions for a guardian-domain item when the age is not on file', async () => {
+    networkCfgState.cfg = {
+      domains: [
+        { id: 'seeker', guardian_consent_required: true },
+        { id: 'provider' },
+      ],
+    };
+    readActionsForItems.mockResolvedValueOnce(new Map());
+    rowQueue.push(withAge(onboarded, null));
+    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2', item_domain: 'provider' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(readActionsForItems).toHaveBeenCalledWith(['i2']);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []], ['i2', []]]);
+  });
+
+  it('refuses include_actions with 403 ACTING_ORG_NOT_MEMBER when the caller is not a member of the acting org', async () => {
+    isOrgMember.mockResolvedValueOnce(false);
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(reply.statusCode).toBe(403);
+    expect((reply.body as { error: string }).error).toBe('ACTING_ORG_NOT_MEMBER');
+    expect(isOrgMember).toHaveBeenCalledWith(NETSVC.service_user_id, NETSVC.org_id);
+    expect(readActionsForItems).not.toHaveBeenCalled();
+  });
+
+  it('reads no actions without include_actions', async () => {
+    rowQueue.push(withAge(onboarded, 30));
+    rowQueue.push([itemRow({ item_id: 'i1' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com' },
+    });
+
+    expect(readActionsForItems).not.toHaveBeenCalled();
+    expect((reply.body as { items: Record<string, unknown>[] }).items[0]).not.toHaveProperty('actions');
   });
 
   it('skips the item-consent query entirely when the user has no items', async () => {

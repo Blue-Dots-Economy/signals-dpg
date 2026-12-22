@@ -641,3 +641,25 @@ describe('GetParticipantRequest — limit', () => {
     expect(parse(v).success).toBe(false);
   });
 });
+
+describe('GetParticipantRequest — include_actions', () => {
+  const parse = (include_actions?: string) =>
+    GetParticipantRequest.safeParse({ email: 'a@b.co', include_actions });
+
+  it('defaults to false', () => {
+    const result = parse();
+    expect(result.success && result.data.include_actions).toBe(false);
+  });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+  ])('parses %s', (raw, expected) => {
+    const result = parse(raw);
+    expect(result.success && result.data.include_actions).toBe(expected);
+  });
+
+  it('rejects any other value', () => {
+    expect(parse('yes').success).toBe(false);
+  });
+});

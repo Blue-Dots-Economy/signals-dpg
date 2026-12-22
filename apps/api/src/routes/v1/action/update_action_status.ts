@@ -37,6 +37,12 @@ import {
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow, actionConsentRow } from '@/services/guardian_consent_rows';
 import type { GuardianOtpLog } from '@/services/guardian_otp';
+import {
+  is_guardian_domain,
+  is_org_member,
+  lookup_participant_age,
+  resolve_service_participant,
+} from './_resolve_service_participant.js';
 
 const BulkUpdateActionStatusBodySchema = z.array(z.unknown());
 
@@ -153,7 +159,7 @@ export const update_action_status_handler = async (
   // batch gate; an over-limit batch is left for runBulk to reject. If the
   // pre-pass errors, the per-item gate (still fail-closed) takes over.
   let batchGate: Map<number, GateResult> | undefined;
-  if (request.body.length > 1 && request.body.length <= apiConfig.bulk_max_items) {
+  if (request.body.length > 1 && request.body.length <= apiConfig.bulk_max_items && !request.acting_org) {
     try {
       batchGate = await buildBulkGuardianAcceptGate(request.body, callerId, request.log);
     } catch (err) {
@@ -176,6 +182,26 @@ export const update_action_status_handler = async (
         );
       }
       const body = parsed.data;
+
+      let actorId = callerId;
+      let actingOrgId: string | null = null;
+      let participantAgeUnknown = false;
+      if (body.acting_as_user_id) {
+        const participant = await resolve_service_participant({
+          acting_org: request.acting_org,
+          acting_as_user_id: body.acting_as_user_id,
+          lookup_participant: lookup_participant_age,
+          is_org_member,
+        });
+        if (!participant.ok) throw new BulkItemFailure(participant.error, participant.message);
+        if (participant.is_minor) {
+          const blocked = guardianGateFailure({ status: 'external_minor_blocked', reason: 'minor' });
+          if (blocked) throw blocked;
+        }
+        actorId = participant.user_id;
+        actingOrgId = participant.audit.performed_by_org_id;
+        participantAgeUnknown = participant.age_unknown;
+      }
 
       const [existingAction] = await db
         .select()
@@ -206,9 +232,30 @@ export const update_action_status_handler = async (
         );
       }
 
+      const cancelStatuses = interaction.metric_categories?.cancel ?? [];
+      const isCancellation = cancelStatuses.includes(body.action_status);
+      if (participantAgeUnknown) {
+        const ownNetwork = isCancellation ? existingAction.source_item_network : existingAction.target_item_network;
+        const ownDomain = isCancellation ? existingAction.source_item_domain : existingAction.target_item_domain;
+        if (await is_guardian_domain(ownNetwork, ownDomain)) {
+          const blocked = guardianGateFailure({ status: 'external_minor_blocked', reason: 'age_unknown' });
+          if (blocked) throw blocked;
+        }
+      }
+      const participantOwnsSide = isCancellation
+        ? existingAction.source_item_owner === actorId
+        : existingAction.target_item_owner === actorId;
+      if (actingOrgId && participantOwnsSide && existingAction.action_status === body.action_status) {
+        return {
+          action_id: existingAction.action_id,
+          action_type: existingAction.action_type,
+          action_status: existingAction.action_status,
+          update_count: existingAction.update_count,
+        };
+      }
+
       // Cancellation is terminal for both parties, so the receiver cannot
       // "accept" an application the applicant already withdrew.
-      const cancelStatuses = interaction.metric_categories?.cancel ?? [];
       if (cancelStatuses.includes(existingAction.action_status)) {
         throw new BulkItemFailure(
           'ACTION_CANCELLED',
@@ -220,10 +267,8 @@ export const update_action_status_handler = async (
       // by the source item owner and allowed only while update_count === 0.
       // Withdrawal is de-escalation, so it is not gated on either side's
       // liveness. Every other transition is a receiver response.
-      const isCancellation = cancelStatuses.includes(body.action_status);
-
       if (isCancellation) {
-        if (existingAction.source_item_owner !== callerId) {
+        if (existingAction.source_item_owner !== actorId) {
           throw new BulkItemFailure(
             'NOT_SOURCE_ITEM_OWNER',
             'A request may only be cancelled by the source item owner.',
@@ -236,7 +281,7 @@ export const update_action_status_handler = async (
           );
         }
       } else {
-        if (existingAction.target_item_owner !== callerId) {
+        if (existingAction.target_item_owner !== actorId) {
           throw new BulkItemFailure(
             'NOT_TARGET_ITEM_OWNER',
             'update-status may only be called by the target item owner.',
@@ -298,17 +343,14 @@ export const update_action_status_handler = async (
         guardianGate =
           batchGate?.get(index) ??
           (await guardianActionGate({
-            ownerUserId: callerId,
+            ownerUserId: actorId,
             network: existingAction.target_item_network,
             sourceDomain: existingAction.target_item_domain,
             actionType: existingAction.action_type,
             sourceItemId: existingAction.target_item_id,
             targetItemId: existingAction.source_item_id,
             stage: 'accept',
-            // Self-acted only, so the external-channel block does not apply.
-            // If on-behalf is ever added here, pass the real channel so minors
-            // are blocked.
-            channel: 'self',
+            channel: actingOrgId ? 'external' : 'self',
             otp: body.guardian_otp,
             log: request.log,
           }));
@@ -451,17 +493,22 @@ export const update_action_status_handler = async (
               );
             }
             try {
-              await tx.insert(consent_record).values(actionConsentRow({
-                actionType: row.action_type,
-                actionStage: 'accept',
-                userId: callerId,
-                itemId: row.target_item_id,
-                actionId: body.action_id,
-                network: row.target_item_network,
-                brand: body.consent.brand ?? null,
-                documentVersion: acceptVersion,
-                source: 'action',
-              }));
+              await tx.insert(consent_record).values({
+                ...actionConsentRow({
+                  actionType: row.action_type,
+                  actionStage: 'accept',
+                  userId: actorId,
+                  itemId: row.target_item_id,
+                  actionId: body.action_id,
+                  network: row.target_item_network,
+                  brand: body.consent.brand ?? null,
+                  documentVersion: acceptVersion,
+                  source: 'action',
+                }),
+                ...(actingOrgId
+                  ? { metadata: { via: 'action_update_on_behalf', acting_org_id: actingOrgId } }
+                  : {}),
+              });
             } catch (err) {
               throw new ConsentWriteError(
                 err instanceof Error ? err.message : 'consent write failed',
@@ -490,7 +537,7 @@ export const update_action_status_handler = async (
               await tx.insert(consent_record).values(guardianActionConsentRow({
                 actionType: row.action_type,
                 actionStage: 'accept',
-                userId: callerId,
+                userId: actorId,
                 itemId: row.target_item_id,
                 actionId: body.action_id,
                 network: row.target_item_network,
@@ -524,6 +571,18 @@ export const update_action_status_handler = async (
         );
       }
       const updatedAction = txOutcome.updatedAction;
+      if (actingOrgId) {
+        request.log.info(
+          {
+            action_id: updatedAction.action_id,
+            action_status: updatedAction.action_status,
+            acting_org_id: actingOrgId,
+            service_user_id: callerId,
+            participant_user_id: actorId,
+          },
+          'action status updated on behalf of a participant',
+        );
+      }
 
       const targetItemSnapshot = await fetchLocalItemSnapshot(db, {
         item_network: updatedAction.target_item_network,

@@ -500,6 +500,46 @@ incomplete/gated (`draft`, `paused`).
 this call from the `compliance` array (0 when `compliance` was absent
 or every entry was `false`/unrecognised).
 
+### A participant's actions on `GET` (`include_actions=true`)
+
+`GET /api/v1/admin/participant?...&include_actions=true` adds each item's
+actions, so a caller can tell a participant what they sent and received and
+where each one stands. Without the flag the response is unchanged.
+
+```json
+"actions": [
+  {
+    "action_id": "...",
+    "action_type": "apply",
+    "action_status": "accepted",
+    "direction": "sent",
+    "counterparty_item": {
+      "item_network": "blue_dot",
+      "item_domain": "provider",
+      "item_type": "profile_1.0",
+      "item_id": "...",
+      "item_instance_url": "..."
+    },
+    "remarks": null,
+    "created_at": "...",
+    "updated_at": "..."
+  }
+],
+"actions_truncated": true
+```
+
+- Every status, both directions, newest `updated_at` first, at most 100 per item.
+  `actions_truncated: true` is present only when the item has more.
+- `action_status` is the current status. `direction` is `sent` when the item
+  started the action and `received` when it is the target.
+- No counterparty name or contact details. Use `GET /api/v1/action/fetch` with
+  `acting_as_user_id` (below) for the list the participant sees in the app.
+- No actions for a minor's items, or for an item in a guardian domain whose
+  owner has no age on file: `actions` is `[]`. The items are listed as before.
+- With `include_actions=true` the user behind the key must be a member of the
+  org in `x-acting-org-id`, else `403 ACTING_ORG_NOT_MEMBER`. Without the flag
+  the lookup is unchanged.
+
 ### Consent (`compliance`), age, and activation
 
 - `compliance` is an optional array of `{ key, value }`. Recognised keys:
@@ -966,9 +1006,9 @@ Two `acting_org.org_type` values may use `acting_as_user_id` on
 These are the only two. Every other `organization.type` — including the `voice`
 type retired by #518 — is rejected with `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
-`POST /api/v1/action/update-status` is **self-acted only** — the caller
-must be the target item's owner. There is no `acting_as_user_id` field
-on update-status.
+`GET /api/v1/action/fetch` and `POST /api/v1/action/update-status` also take
+`acting_as_user_id`, but **only for a `network_service` acting org** (see
+[Listing and updating a participant's actions](#listing-and-updating-a-participants-actions)).
 
 ### Required headers + body (perform)
 
@@ -1026,16 +1066,68 @@ to query on it.
 There are no indexes on these columns today — query via
 `WHERE performed_by_org_id = $1` sequentially when needed.
 
-### Migration from update-status acting-as
+### Listing and updating a participant's actions
 
-`/action/update-status` no longer accepts `acting_as_user_id`. Callers
-that previously used the on-behalf-of path on update-status must now
-either:
+A `network_service` org (the voice bot) can list a participant's actions and
+set a new status on them, with the same headers as `perform`:
 
-- Update status via the target item owner's own session / apikey, OR
-- Skip the status update (Plan B's metrics rollup counts statuses
-  across rows; the cache catches the next perform without needing a
-  formal update-status call).
+```http
+x-api-key: <network_service apikey>
+x-acting-org-id: <network_service org id>
+```
+
+**List** — `GET /api/v1/action/fetch?acting_as_user_id=<user id>&ownership_role=all`.
+Every existing filter works as before (`action_status`, `action_type`,
+`item_id`, `limit`, `offset`, ...). The response is exactly what the
+participant sees in My Actions, with the same masking.
+
+**Update** — `POST /api/v1/action/update-status`, `acting_as_user_id` on each row.
+`action_status` is the **new status to set**: `accepted`, `rejected` or `cancelled`.
+
+```json
+[
+  {
+    "action_id": "...",
+    "action_status": "accepted",
+    "acting_as_user_id": "<user id>",
+    "consent": { "acknowledged": true, "version": 1 }
+  }
+]
+```
+
+The same rules apply as when the participant acts in the app: only the
+receiver accepts or rejects, only the sender cancels, and only before the
+receiver answers. Accepting needs `consent`; the consent row is written for the
+participant with `metadata: { "via": "action_update_on_behalf", "acting_org_id": "<org id>" }`,
+and every update made this way is logged with the acting org, the service user
+and the participant.
+
+Sending the status the action already has (for example retrying an accept) is
+a no-op: the row succeeds with the action unchanged, and no consent row,
+event or notification is written.
+
+The user behind the key must be a member of the org in `x-acting-org-id`.
+
+**Minors are always refused** on both, in every domain. A participant with **no
+age on file** is refused only for a guardian domain, as on `perform`: on
+`fetch` when they hold any profile in one, on `update-status` when their own
+profile on that action is in one. Ask for the age first.
+
+| Case | `fetch` | `update-status` (per row) |
+|---|---|---|
+| No `x-acting-org-id` | `400 CANNOT_OVERRIDE_SELF` | `CANNOT_OVERRIDE_SELF` |
+| `aggregator` acting org | `403 ACTING_ORG_TYPE_NOT_ALLOWED` | `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| Key's user not a member of the acting org | `403 ACTING_ORG_NOT_MEMBER` | `ACTING_ORG_NOT_MEMBER` |
+| Participant not found | `404 USER_NOT_FOUND` | `USER_NOT_FOUND` |
+| Participant under 18 | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| No age on file, guardian domain | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| `item_id` not the participant's | `403 FORBIDDEN_ITEM` | — |
+| Accept without consent | — | `CONSENT_REQUIRED` |
+| Not the receiver / not the sender | — | `NOT_TARGET_ITEM_OWNER` / `NOT_SOURCE_ITEM_OWNER` |
+| Cancel after the receiver answered | — | `RECEIVER_ALREADY_ACTED` |
+
+Without `acting_as_user_id` both routes behave exactly as before, even when
+`x-acting-org-id` is sent.
 
 ## Moving a profile to another custodian (`POST /api/v1/item/custodian`)
 
