@@ -114,6 +114,22 @@ describe('AuthSecretsSchema', () => {
       AuthSecretsSchema.parse({ ...base, LOGIN_CHANNELS: 'email' }).LOGIN_CHANNELS
     ).toBe('email');
   });
+
+  it('names no narrowed service clients by default', () => {
+    expect(AuthSecretsSchema.parse(base).SERVICE_NARROWED_CLIENT_IDS).toBe('');
+    expect(
+      AuthSecretsSchema.parse({ ...base, SERVICE_NARROWED_CLIENT_IDS: 'qr-client' })
+        .SERVICE_NARROWED_CLIENT_IDS
+    ).toBe('qr-client');
+  });
+
+  it('limits a narrowed caller to 60 requests a minute by default', () => {
+    expect(AuthSecretsSchema.parse(base).QR_RATE_LIMIT_PER_MINUTE).toBe(60);
+    expect(
+      AuthSecretsSchema.parse({ ...base, QR_RATE_LIMIT_PER_MINUTE: '120' }).QR_RATE_LIMIT_PER_MINUTE
+    ).toBe(120);
+    expect(() => AuthSecretsSchema.parse({ ...base, QR_RATE_LIMIT_PER_MINUTE: '0' })).toThrow();
+  });
 });
 
 describe('NotificationSecretsSchema', () => {
