@@ -29,6 +29,10 @@ import { useTranslation } from 'react-i18next';
 import type { QueryClient } from '@tanstack/react-query';
 import { clearSchemaCache } from '@/engine';
 import { useAuthConfig } from '@/hooks/use-auth-config';
+import { clearPendingChildBirthYear } from '@/lib/pending-child-profile';
+import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
+import { onMinorAccount } from '@/lib/auth-events';
+import { readApiError } from '@/lib/api-error';
 
 interface AuthContextType {
   user: User | null;
@@ -44,6 +48,13 @@ interface AuthContextType {
   /** Adopt the session established by the OIDC callback page. */
   completeKeycloakLogin: () => Promise<void>;
   signOut: () => Promise<void>;
+  /**
+   * Forget the session on this device only, with no server call and no
+   * redirect. For when the API has already ended it (a minor's year of birth,
+   * `MINOR_ACCOUNT`), so the page can keep showing why instead of being
+   * replaced by "session expired" on the next 401.
+   */
+  endLocalSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -151,6 +162,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    */
   const authEpochRef = useRef(0);
 
+  const endLocalSession = useCallback(() => {
+    // Supersede any restore still in flight, as a fresh login does.
+    authEpochRef.current += 1;
+    clearCsrfToken();
+    setUser(null);
+    setIsLoading(false);
+    clearSchemaCache();
+    void queryClient.cancelQueries();
+    evictPerUserQueries(queryClient);
+  }, [queryClient]);
+
+  /**
+   * The API refused the account: its holder is 18 or under (`MINOR_ACCOUNT`).
+   * Forget the session here and open the page that says why. The sign-in pages
+   * (`/auth/*`) show it themselves, so a refusal there does not navigate.
+   */
+  const refuseMinorAccount = useCallback(() => {
+    endLocalSession();
+    if (window.location.pathname.startsWith('/auth/')) return;
+    // `window.location`: `AuthProvider` sits outside the router (`app.tsx`).
+    window.location.href = MINOR_ACCOUNT_PATH;
+  }, [endLocalSession]);
+
+  useEffect(() => onMinorAccount(refuseMinorAccount), [refuseMinorAccount]);
+
   const fetchSession = useCallback(async () => {
     if (isConfigLoading) return;
     const epoch = authEpochRef.current;
@@ -167,12 +203,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Only a definitive answer signs the user out; a 5xx or transport failure
       // leaves `user` alone.
       if (isTransientAuthFailure(err)) return;
+      if (readApiError(err).code === 'MINOR_ACCOUNT') {
+        refuseMinorAccount();
+        return;
+      }
       setUser(null);
     } finally {
       // Superseded means a login already owns the state, including isLoading.
       if (!superseded()) setIsLoading(false);
     }
-  }, [isConfigLoading, isKeycloakLogin]);
+  }, [isConfigLoading, isKeycloakLogin, refuseMinorAccount]);
 
   useEffect(() => {
     void fetchSession();
@@ -274,6 +314,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    clearPendingChildBirthYear();
     if (isKeycloakLogin) {
       setUser(null);
       // Destroys the server-side session, then hands off to Keycloak so the SSO
@@ -319,6 +360,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       startKeycloakLogin,
       completeKeycloakLogin,
       signOut,
+      endLocalSession,
     }),
     [
       user,
@@ -330,6 +372,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       startKeycloakLogin,
       completeKeycloakLogin,
       signOut,
+      endLocalSession,
     ],
   );
 

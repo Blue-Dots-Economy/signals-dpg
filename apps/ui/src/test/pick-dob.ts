@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event';
  * rather than calling `selectOptions`.
  */
 export async function pickBirthYear(year: number): Promise<void> {
-  const trigger = screen.getByRole('combobox', { name: /birth year/i });
+  const trigger = screen.getByRole('combobox', { name: /birth year|year of birth/i });
   await userEvent.click(trigger);
   const listbox = await screen.findByRole('listbox');
   await userEvent.click(within(listbox).getByRole('option', { name: String(year) }));
