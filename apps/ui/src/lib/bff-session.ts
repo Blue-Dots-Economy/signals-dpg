@@ -29,6 +29,12 @@ export function getCsrfToken(): string | null {
   return csrfToken;
 }
 
+/** Adopts a token the API rotated in a response (choosing who uses the app). */
+export function setCsrfToken(token: string): void {
+  csrfToken = token;
+  latestCheck = Promise.resolve({ authenticated: true, csrfToken: token });
+}
+
 export function clearCsrfToken(): void {
   csrfToken = null;
   latestCheck = null;

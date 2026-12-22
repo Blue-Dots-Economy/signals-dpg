@@ -131,6 +131,26 @@ describe('apiErrorMessage — child-profile codes (#1095)', () => {
   });
 });
 
+describe('apiErrorMessage — a minor\'s own session (#1111)', () => {
+  it.each([
+    ['WARD_LIMIT_REACHED', /most children/],
+    ['CHILD_NAME_TAKEN', /already has a child with this name/],
+    ['MINOR_SIGNUP_PENDING', /where you started it/],
+    ['MINOR_SIGNUP_EXPIRED', /start again/],
+    ['MINOR_SESSIONS_DISABLED', /18 or under/],
+    ['GUARDIAN_OTP_INVALID', /code/],
+    ['SESSION_SCOPE_NOT_ALLOWED', /isn't available/],
+  ])('%s has its own copy', (code, copy) => {
+    expect(apiErrorMessage(httpError(409, { error: code }), t)).toMatch(copy);
+  });
+
+  it('never says "under 18"', () => {
+    for (const code of ['MINOR_SESSIONS_DISABLED', 'NOT_A_MINOR', 'USE_MINOR_SIGNUP']) {
+      expect(apiErrorMessage(httpError(403, { error: code }), t)).not.toMatch(/under 18/i);
+    }
+  });
+});
+
 describe('isReadableServerMessage', () => {
   it('rejects validator output and HTTP text', () => {
     expect(isReadableServerMessage('must match pattern "^[0-9]{10}$"')).toBe(false);
