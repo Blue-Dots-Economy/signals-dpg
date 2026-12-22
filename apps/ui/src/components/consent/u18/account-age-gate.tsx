@@ -4,7 +4,8 @@ import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { DobStep } from './dob-step';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/auth-context';
-import { leaveForMinorSignup } from '@/lib/minor-account';
+import { useAuthConfig } from '@/hooks/use-auth-config';
+import { leaveForMinorSignup, MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 
 export interface AccountAgeGateProps {
   network: string;
@@ -23,7 +24,8 @@ export interface AccountAgeGateProps {
  * Asks the signed-in account holder's year of birth once, on a domain where
  * profiles for children need a guardian. An adult carries on. Someone aged 18
  * or under cannot hold an account, so they go to minor sign-up (#1111), where
- * they sign up as themselves on a parent or guardian's account.
+ * they sign up as themselves on a parent or guardian's account. Where minor
+ * sign-up is off they see the notice asking a parent or guardian to sign in.
  */
 export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: Readonly<AccountAgeGateProps>) {
   const { t } = useTranslation();
@@ -31,10 +33,16 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
   const { endLocalSession } = useAuth();
 
   const title = t('u18.step_title_year', 'What is your year of birth?');
-  const subtitle = t(
-    'u18.account_age_subtitle',
-    'We ask for your year of birth once. Anyone aged 18 or under signs up with a parent or guardian instead.',
-  );
+  const minorSignup = useAuthConfig().config?.minor_sessions_enabled === true;
+  const subtitle = minorSignup
+    ? t(
+        'u18.account_age_subtitle_minor_signup',
+        'We ask for your year of birth once. Anyone aged 18 or under signs up with a parent or guardian instead.',
+      )
+    : t(
+        'u18.account_age_subtitle',
+        'We ask for your year of birth once. Anyone aged 18 or under needs a parent or guardian to sign in for them.',
+      );
 
   const body = (
     <>
@@ -45,10 +53,13 @@ export function AccountAgeGate({ network, onAdult, onSignOut, inline = false }: 
             onAdult();
             return;
           }
-          // Forget the session here with no "session expired" redirect, then
-          // end it on the server and at Keycloak and open minor sign-up.
+          // Forget the session here with no "session expired" redirect. With
+          // minor sign-up on, end it on the server and at Keycloak and open
+          // minor sign-up; otherwise the API has ended it, and a page that
+          // needs no session keeps the reason on screen.
           endLocalSession();
-          void leaveForMinorSignup((to, opts) => void navigate(to, opts));
+          if (minorSignup) void leaveForMinorSignup((to, opts) => void navigate(to, opts));
+          else void navigate(MINOR_ACCOUNT_PATH, { replace: true });
         }}
       />
       <div className="text-center">

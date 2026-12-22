@@ -484,6 +484,7 @@ function OtpLoginPage() {
   } else if (minorNotice) {
     gateStep = (
       <MinorAccountNotice
+        minorSignup={false}
         onRestart={() => {
           // Back to an empty form for the parent's or guardian's own contact.
           setMinorNotice(false);

@@ -212,6 +212,11 @@ export interface AuthConfigResponse {
   keycloak?: KeycloakPublicConfig | null;
   /** False: a minor sends or accepts one request at a time (#917). Absent on older APIs. */
   minorBulkActionsEnabled?: boolean;
+  /**
+   * MINOR_SESSIONS_ENABLED (#1111): whether someone aged 18 or under can sign
+   * up on a parent or guardian's account. Absent on older APIs, read as off.
+   */
+  minor_sessions_enabled?: boolean;
 }
 
 export interface SignupResponse {

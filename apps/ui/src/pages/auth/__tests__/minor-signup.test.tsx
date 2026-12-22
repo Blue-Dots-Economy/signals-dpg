@@ -16,10 +16,13 @@ let configLoading = false;
 let signupAllowed = true;
 /** Which channels the instance runs — drives the signup form's identifier choice. */
 let loginChannels: Array<'phone' | 'email'> = ['phone', 'email'];
+/** The instance's MINOR_SESSIONS_ENABLED (`/auth/config`). */
+let minorSessions = true;
 vi.mock('@/hooks/use-auth-config', () => ({
   useAuthConfig: () => ({
     config: {
       selfSignupAllowed: signupAllowed,
+      minor_sessions_enabled: minorSessions,
       loginChannels,
       authProvider: keycloakEnabled ? 'keycloak' : 'betterauth',
       keycloak: keycloakEnabled
@@ -182,6 +185,7 @@ beforeEach(() => {
   keycloakEnabled = false;
   configLoading = false;
   signupAllowed = true;
+  minorSessions = true;
   servedScope = null;
   fetchNetworkConfig.mockReset().mockResolvedValue(NETWORK_CONFIG);
   fetchMyProfilesLite.mockReset().mockResolvedValue([
@@ -338,6 +342,40 @@ describe('Minor-led sign-up (#1111)', () => {
     await reachCodeStep();
 
     expect(await screen.findByText(/is not available here/i)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /sign in as a parent or guardian/i }));
+    expect(await screen.findByText(/new here/i)).toBeTruthy();
+  });
+
+  it('minor sessions off: an age of 18 or under keeps the parent-or-guardian notice', async () => {
+    minorSessions = false;
+    renderAt(<LoginPage />);
+    await fillSignup(CURRENT_YEAR - 15);
+
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /sign up with a parent or guardian/i })).toBeNull();
+    expect(screen.queryByLabelText(/your name/i)).toBeNull();
+    expect(signupWithKeycloak).not.toHaveBeenCalled();
+    expect(startMinorSignup).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
+    expect(await screen.findByText(/new here/i)).toBeTruthy();
+  });
+
+  it('minor sessions off: USE_MINOR_SIGNUP keeps the notice too', async () => {
+    minorSessions = false;
+    signupWithKeycloak.mockRejectedValue(problem(422, 'USE_MINOR_SIGNUP'));
+    renderAt(<LoginPage />);
+    await fillSignup(CURRENT_YEAR - 30);
+
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
+    expect(startMinorSignup).not.toHaveBeenCalled();
+  });
+
+  it('minor sessions off: the minor sign-up page says it is not available', async () => {
+    minorSessions = false;
+    renderAt(<LoginPage />, '/auth/login?signup=minor');
+
+    expect(await screen.findByText(/is not available here/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/your name/i)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /sign in as a parent or guardian/i }));
     expect(await screen.findByText(/new here/i)).toBeTruthy();
   });

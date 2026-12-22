@@ -663,7 +663,7 @@ describe('LoginPage — existing user missing a birth year (u18 pre-check)', () 
     await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
 
     expect(
-      await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' }),
+      await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
     ).toBeInTheDocument();
     expect(mocks.requestOtp).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();

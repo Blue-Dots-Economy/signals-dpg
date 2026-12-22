@@ -34,7 +34,12 @@ import {
 } from '@/lib/pending-consent';
 import { setPendingSignupExtras } from '@/lib/pending-signup-extras';
 import { birthYearFromAge, isMinorFromAge } from '@/lib/guardian-consent';
-import { MinorSignupFlow, minorSignupErrorMessage } from '@/components/auth/minor-signup/minor-signup-flow';
+import {
+  MinorSignupFlow,
+  MinorSignupUnavailable,
+  minorSignupErrorMessage,
+} from '@/components/auth/minor-signup/minor-signup-flow';
+import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
 import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
 import { takeMinorSignupRequest } from '@/lib/minor-account';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
@@ -157,13 +162,17 @@ export function KeycloakLoginPanel() {
   const { config } = useAuthConfig();
   const { themeId, brand } = useNetworkTheme();
 
-  // `?signup=minor` (from the year-of-birth check after sign-in) opens sign-up directly.
   // Opens on sign-up when someone aged 18 or under was sent here to sign up
   // with a parent or guardian: `?signup=minor`, or the request kept across the
   // Keycloak sign-out (`lib/minor-account.ts`).
-  const [mode, setMode] = useState<'choose' | 'signup'>(() =>
-    searchParams.get('signup') === 'minor' || takeMinorSignupRequest() ? 'signup' : 'choose',
+  const [minorSignupAsked, setMinorSignupAsked] = useState(
+    () => searchParams.get('signup') === 'minor' || takeMinorSignupRequest(),
   );
+  const [mode, setMode] = useState<'choose' | 'signup'>(minorSignupAsked ? 'signup' : 'choose');
+  /** MINOR_SESSIONS_ENABLED: whether someone aged 18 or under can sign up here (#1111). */
+  const minorSessionsEnabled = config?.minor_sessions_enabled === true;
+  // Minor sign-up was asked for on an instance that has it off.
+  const minorSignupUnavailable = minorSignupAsked && config !== undefined && !minorSessionsEnabled;
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [isSigningUp, setIsSigningUp] = useState(false);
   // A minor sign-up the login callback refused arrives as `?minor_signup_error=<CODE>`.
@@ -191,6 +200,11 @@ export function KeycloakLoginPanel() {
    * guardian's account, which the guardian confirms with a code (#1111).
    */
   const [minorSignup, setMinorSignup] = useState<{ minor: AuthIdentifier; birthYear: number } | null>(null);
+  /**
+   * The same, where minor sign-up is off: no account is created, and the
+   * notice asks a parent or guardian to sign in and create the profile.
+   */
+  const [minorNotice, setMinorNotice] = useState(false);
   // Set when terms/privacy need accepting before the account is created.
   const [consentGate, setConsentGate] = useState<
     (OutstandingConsent & { identifier: AuthIdentifier }) | null
@@ -469,7 +483,15 @@ export function KeycloakLoginPanel() {
   const startMinorSignupFlow = (identifier: AuthIdentifier, minorAge: number) => {
     const birthYear = birthYearFromAge(minorAge);
     setPendingChildBirthYear(birthYear);
-    setMinorSignup({ minor: identifier, birthYear });
+    if (minorSessionsEnabled) setMinorSignup({ minor: identifier, birthYear });
+    else setMinorNotice(true);
+  };
+
+  /** Back to the first choice, for a parent or guardian to sign in. */
+  const leaveMinorNotice = () => {
+    setMinorNotice(false);
+    setMinorSignupAsked(false);
+    setMode('choose');
   };
 
   const createAccountAndSignIn = async (identifier: AuthIdentifier, consentAttempt?: string) => {
@@ -711,6 +733,7 @@ export function KeycloakLoginPanel() {
         type="button"
         onClick={() => {
           if (minorSignup) setMinorSignup(null);
+          else if (minorNotice || minorSignupUnavailable) leaveMinorNotice();
           else if (mode === 'signup') setMode('choose');
           else void navigate('/');
         }}
@@ -743,7 +766,11 @@ export function KeycloakLoginPanel() {
         </Alert>
       )}
 
-      {minorSignup && domain ? (
+      {minorNotice ? (
+        <MinorAccountNotice minorSignup={false} onRestart={leaveMinorNotice} />
+      ) : minorSignupUnavailable ? (
+        <MinorSignupUnavailable onRestart={leaveMinorNotice} />
+      ) : minorSignup && domain ? (
         <MinorSignupFlow
           minor={minorSignup.minor}
           initialName={name.trim()}

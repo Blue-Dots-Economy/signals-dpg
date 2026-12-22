@@ -5,6 +5,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const endBffSession = vi.fn<() => Promise<boolean>>();
 vi.mock('@/lib/bff-session', () => ({ endBffSession: () => endBffSession() }));
+vi.mock('@/hooks/use-auth-config', () => ({
+  useAuthConfig: () => ({ config: { minor_sessions_enabled: true } }),
+}));
 vi.mock('@/components/layout/auth-shell', () => ({
   AuthShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));

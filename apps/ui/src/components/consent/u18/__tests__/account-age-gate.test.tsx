@@ -10,6 +10,10 @@ const endLocalSession = vi.fn();
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ endLocalSession }) }));
 const endBffSession = vi.fn<() => Promise<boolean>>();
 vi.mock('@/lib/bff-session', () => ({ endBffSession: () => endBffSession() }));
+let minorSessions = true;
+vi.mock('@/hooks/use-auth-config', () => ({
+  useAuthConfig: () => ({ config: { minor_sessions_enabled: minorSessions } }),
+}));
 vi.mock('@/components/layout/auth-shell', () => ({
   AuthShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -28,6 +32,7 @@ beforeEach(() => {
   endLocalSession.mockReset();
   endBffSession.mockReset().mockResolvedValue(false);
   sessionStorage.clear();
+  minorSessions = true;
 });
 
 describe('Retiring the "guardian signs in" gate (#1111)', () => {
@@ -66,5 +71,33 @@ describe('Retiring the "guardian signs in" gate (#1111)', () => {
     await userEvent.click(screen.getByRole('button', { name: /sign up with a parent or guardian/i }));
     await waitFor(() => expect(endBffSession).toHaveBeenCalled());
     expect(await screen.findByTestId('where')).toHaveTextContent('/auth/login?signup=minor');
+  });
+
+  it('minor sessions off: a minor answer keeps the guardian sign-in notice, with no sign-up entry', async () => {
+    minorSessions = false;
+    submitU18Dob.mockResolvedValue({ isMinor: true });
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} />} />
+          <Route path="/auth/minor" element={<MinorAccountPage />} />
+          <Route path="/auth/login" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/needs a parent or guardian to sign in for them/i)).toBeInTheDocument();
+    await pickBirthYear(new Date().getFullYear() - 15);
+    await userEvent.click(screen.getByRole('button', { name: /continue/i }));
+    await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
+
+    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeInTheDocument();
+    expect(endLocalSession).toHaveBeenCalled();
+    expect(endBffSession).not.toHaveBeenCalled();
+    expect(takeMinorSignupRequest()).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
+    await waitFor(() => expect(endBffSession).toHaveBeenCalled());
+    expect(await screen.findByTestId('where')).toHaveTextContent(/^\/auth\/login$/);
+    expect(takeMinorSignupRequest()).toBe(false);
   });
 });

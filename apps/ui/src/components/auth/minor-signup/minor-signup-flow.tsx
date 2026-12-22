@@ -158,14 +158,7 @@ export function MinorSignupFlow({
           }}
         />
       )}
-      {step.kind === 'unavailable' && (
-        <div className="space-y-4" role="status">
-          <p className="text-sm text-muted-foreground">{codeMessage('MINOR_SESSIONS_DISABLED', t)}</p>
-          <Button type="button" className="w-full" onClick={onRestart}>
-            {t('u18.guardian_sign_in', 'Sign in as a parent or guardian')}
-          </Button>
-        </div>
-      )}
+      {step.kind === 'unavailable' && <MinorSignupUnavailable onRestart={onRestart} />}
       {step.kind === 'done' && (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
@@ -180,6 +173,19 @@ export function MinorSignupFlow({
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Minor sign-up is off on this instance (`MINOR_SESSIONS_DISABLED`). */
+export function MinorSignupUnavailable({ onRestart }: Readonly<{ onRestart: () => void }>) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-4" role="status">
+      <p className="text-sm text-muted-foreground">{codeMessage('MINOR_SESSIONS_DISABLED', t)}</p>
+      <Button type="button" className="w-full" onClick={onRestart}>
+        {t('u18.guardian_sign_in', 'Sign in as a parent or guardian')}
+      </Button>
     </div>
   );
 }

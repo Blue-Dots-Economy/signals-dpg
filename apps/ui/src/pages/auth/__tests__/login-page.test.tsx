@@ -329,7 +329,7 @@ describe('LoginPage', () => {
       await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
 
       expect(
-        await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' }),
+        await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' }),
       ).toBeInTheDocument();
       expect(requestOtp).not.toHaveBeenCalled();
       expect(navigateMock).not.toHaveBeenCalled();
@@ -338,7 +338,7 @@ describe('LoginPage', () => {
       sessionStorage.removeItem('pendingChildBirthYear');
 
       // Back to an empty form for the parent's or guardian's own number.
-      await userEvent.click(screen.getByRole('button', { name: 'Sign up with a parent or guardian' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Sign in as a parent or guardian' }));
       expect(await screen.findByLabelText(/mobile/i)).toHaveValue('');
     });
 

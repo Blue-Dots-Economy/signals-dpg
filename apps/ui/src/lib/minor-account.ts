@@ -44,11 +44,26 @@ export function takeMinorSignupRequest(): boolean {
  */
 export async function leaveForMinorSignup(navigate: (to: string, opts: { replace: boolean }) => void): Promise<void> {
   requestMinorSignup();
+  await leaveForSignIn(navigate, MINOR_SIGNUP_LOGIN_PATH);
+}
+
+/**
+ * Where minor sign-up is off: ends the sign-in, including at Keycloak, so a
+ * parent or guardian can sign in with their own phone or email.
+ */
+export async function leaveForGuardianSignIn(navigate: (to: string, opts: { replace: boolean }) => void): Promise<void> {
+  await leaveForSignIn(navigate, '/auth/login');
+}
+
+async function leaveForSignIn(
+  navigate: (to: string, opts: { replace: boolean }) => void,
+  fallback: string,
+): Promise<void> {
   try {
     // Navigates to Keycloak's end-session page itself when it can.
     if (await endBffSession()) return;
   } catch {
     // Fall through to the sign-in screen.
   }
-  navigate(MINOR_SIGNUP_LOGIN_PATH, { replace: true });
+  navigate(fallback, { replace: true });
 }

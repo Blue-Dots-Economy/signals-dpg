@@ -24,6 +24,7 @@ vi.mock('@/hooks/use-auth-config', () => ({
   useAuthConfig: () => ({
     config: {
       selfSignupAllowed: signupAllowed,
+      minor_sessions_enabled: true,
       loginChannels,
       authProvider: keycloakEnabled ? 'keycloak' : 'betterauth',
       keycloak: keycloakEnabled
