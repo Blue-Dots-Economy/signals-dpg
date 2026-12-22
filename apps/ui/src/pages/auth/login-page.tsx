@@ -65,6 +65,8 @@ function useFailedSignInNotice(): void {
 
   useEffect(() => {
     if (searchParams.get('auth_error') !== '1') return;
+    // A refused minor sign-up is explained on the panel, not as a cancelled sign-in.
+    if (searchParams.has('minor_signup_error')) return;
     toast.error(t('auth.oidc_error_title', 'Sign-in could not be completed'), {
       // Stable id so StrictMode's double-invoke shows one toast, not two.
       id: 'oidc-auth-error',

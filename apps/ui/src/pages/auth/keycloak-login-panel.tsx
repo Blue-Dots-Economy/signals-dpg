@@ -34,7 +34,7 @@ import {
 } from '@/lib/pending-consent';
 import { setPendingSignupExtras } from '@/lib/pending-signup-extras';
 import { birthYearFromAge, isMinorFromAge } from '@/lib/guardian-consent';
-import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
+import { MinorSignupFlow, minorSignupErrorMessage } from '@/components/auth/minor-signup/minor-signup-flow';
 import { setPendingChildBirthYear } from '@/lib/pending-child-profile';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
 import { getServedScope } from '@/lib/served-binding';
@@ -156,10 +156,17 @@ export function KeycloakLoginPanel() {
   const { config } = useAuthConfig();
   const { themeId, brand } = useNetworkTheme();
 
-  const [mode, setMode] = useState<'choose' | 'signup'>('choose');
+  // `?signup=minor` (from the year-of-birth check after sign-in) opens sign-up directly.
+  const [mode, setMode] = useState<'choose' | 'signup'>(
+    searchParams.get('signup') === 'minor' ? 'signup' : 'choose',
+  );
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [isSigningUp, setIsSigningUp] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A minor sign-up the login callback refused arrives as `?minor_signup_error=<CODE>`.
+  const [error, setError] = useState<string | null>(() => {
+    const code = searchParams.get('minor_signup_error');
+    return code ? minorSignupErrorMessage({ response: { status: 409, data: { error: code } } }, t) : null;
+  });
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [contactTouched, setContactTouched] = useState(false);
   // The API's per-field rejections, cleared when that field is edited.
@@ -176,10 +183,10 @@ export function KeycloakLoginPanel() {
   const [age, setAge] = useState<number | undefined>(undefined);
   /**
    * Someone aged 18 or under picked their birth year on a guardian-gated
-   * domain. They cannot hold an account, so no account is created; the notice
-   * asks a parent or guardian to sign in instead.
+   * domain. No account of their own is created: they sign up on a parent or
+   * guardian's account, which the guardian confirms with a code (#1111).
    */
-  const [minorNotice, setMinorNotice] = useState(false);
+  const [minorSignup, setMinorSignup] = useState<{ minor: AuthIdentifier; birthYear: number } | null>(null);
   // Set when terms/privacy need accepting before the account is created.
   const [consentGate, setConsentGate] = useState<
     (OutstandingConsent & { identifier: AuthIdentifier }) | null
@@ -370,13 +377,12 @@ export function KeycloakLoginPanel() {
       return;
     }
 
-    // Someone aged 18 or under cannot hold an account: a parent or guardian
-    // signs in and creates the profile. The year is kept on this device so the
-    // profile form opens on "my child" with it filled in. The server refuses
-    // such an account anyway (`MINOR_ACCOUNT`).
+    // Someone aged 18 or under cannot hold an account: they sign up on a
+    // parent or guardian's account instead. The year is kept on this device so
+    // the profile form opens with it filled in. The server refuses a minor's
+    // age on `/auth/signup` anyway (`USE_MINOR_SIGNUP`).
     if (domainIsGated && age !== undefined && isMinorFromAge(age)) {
-      setPendingChildBirthYear(birthYearFromAge(age));
-      setMinorNotice(true);
+      startMinorSignupFlow(identifier, age);
       return;
     }
 
@@ -456,6 +462,12 @@ export function KeycloakLoginPanel() {
     await createAccountAndSignIn(identifier, consentAttempt ?? undefined);
   };
 
+  const startMinorSignupFlow = (identifier: AuthIdentifier, minorAge: number) => {
+    const birthYear = birthYearFromAge(minorAge);
+    setPendingChildBirthYear(birthYear);
+    setMinorSignup({ minor: identifier, birthYear });
+  };
+
   const createAccountAndSignIn = async (identifier: AuthIdentifier, consentAttempt?: string) => {
     try {
       const result = await signupWithKeycloak({
@@ -486,7 +498,9 @@ export function KeycloakLoginPanel() {
       await handleSignIn(consentAttempt);
     } catch (err) {
       const bad = signupFieldRejection(err);
-      if (bad) {
+      if (readApiError(err).code === 'USE_MINOR_SIGNUP' && age !== undefined) {
+        startMinorSignupFlow(identifier, age);
+      } else if (bad) {
         setServerFieldErrors(bad);
       } else {
         setError(apiErrorMessage(err, t, t('auth.oidc_error_desc')));
@@ -691,7 +705,11 @@ export function KeycloakLoginPanel() {
       <AuthShell>
       <button
         type="button"
-        onClick={() => (mode === 'signup' ? setMode('choose') : navigate('/'))}
+        onClick={() => {
+          if (minorSignup) setMinorSignup(null);
+          else if (mode === 'signup') setMode('choose');
+          else void navigate('/');
+        }}
         className="mb-6 flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
       >
         <ArrowLeft className="h-4 w-4" />
@@ -702,9 +720,11 @@ export function KeycloakLoginPanel() {
 
       <div className="mb-6">
         <h2 className="text-3xl font-bold text-foreground">
-          {mode === 'signup'
-            ? t('auth.heading_create_account')
-            : t('auth.heading_welcome_back')}
+          {minorSignup
+            ? t('minor_signup.heading', 'Sign up with a parent or guardian')
+            : mode === 'signup'
+              ? t('auth.heading_create_account')
+              : t('auth.heading_welcome_back')}
         </h2>
         <p className="mt-1.5 text-sm text-muted-foreground">
           {mode === 'signup' ? t('auth.signup_sub') : t('auth.choose_sub')}
@@ -719,10 +739,19 @@ export function KeycloakLoginPanel() {
         </Alert>
       )}
 
-      {minorNotice ? (
-        <MinorAccountNotice
+      {minorSignup && domain ? (
+        <MinorSignupFlow
+          minor={minorSignup.minor}
+          initialName={name.trim()}
+          birthYear={minorSignup.birthYear}
+          network={themeId}
+          domain={domain}
+          channels={channels}
+          onSignIn={() => {
+            void handleSignIn();
+          }}
           onRestart={() => {
-            setMinorNotice(false);
+            setMinorSignup(null);
             setMode('choose');
           }}
         />
