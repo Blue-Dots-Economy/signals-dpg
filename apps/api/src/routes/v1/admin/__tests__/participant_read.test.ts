@@ -105,6 +105,22 @@ describe('GET /api/v1/admin/participant (unit)', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it.each(['true', 'false'])('accepts include_actions=%s', async (value) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/participant?email=test@example.com&include_actions=${value}`,
+    });
+    expect(res.statusCode).toBe(500);
+  });
+
+  it.each(['yes', '1', ''])('rejects include_actions=%s with 400', async (value) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/participant?email=test@example.com&include_actions=${value}`,
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('rejects missing acting_org with 403', async () => {
     const app2 = Fastify().withTypeProvider<ZodTypeProvider>();
     app2.setValidatorCompiler(validatorCompiler);
