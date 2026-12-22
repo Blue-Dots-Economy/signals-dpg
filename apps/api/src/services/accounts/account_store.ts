@@ -162,6 +162,16 @@ export async function findIdentityForSubject(
   return row ?? null;
 }
 
+/** The child rows on an account, oldest first. */
+export async function findChildIdentities(accountId: string, exec: DbOrTx = db): Promise<IdentityRow[]> {
+  if (!isAccountId(accountId)) return [];
+  return exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(and(eq(user_identities.userId, accountId), eq(user_identities.role, 'child')))
+    .orderBy(user_identities.createdAt, user_identities.id);
+}
+
 /** The decrypted name on a child row; null for an owner row or an unknown id. */
 export async function readIdentityLabel(id: string, exec: DbOrTx = db): Promise<string | null> {
   if (!isAccountId(id)) return null;

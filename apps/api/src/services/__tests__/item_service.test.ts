@@ -88,6 +88,8 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 const { addSubjectContact } = vi.hoisted(() => ({ addSubjectContact: vi.fn() }));
+const { countWards } = vi.hoisted(() => ({ countWards: vi.fn(async (..._a: unknown[]) => 0) }));
+vi.mock('@/services/minor_wards', () => ({ countWards: (...a: unknown[]) => countWards(...a) }));
 vi.mock('../items/profile_contacts.js', () => ({
   addSubjectContact: (...a: unknown[]) => addSubjectContact(...a),
   syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
@@ -661,15 +663,14 @@ describe('createItemInternal — custodian', () => {
 describe("createItemInternal — a minor's profile (#1095)", () => {
   it('stores the subject birth year and links the subject contact', async () => {
     const { exec, queue, rec } = makeExec();
-    queue.push([{ n: 0 }]);
-    queue.push([{ n: 1 }]);
+    queue.push([{ n: 0 }]); // profile cap
+    countWards.mockResolvedValueOnce(1);
     queue.push([ROW]);
 
     await createItemInternal(
       exec,
       createParams({ subject_birth_year: 2014, subject_contact: { phone: '+919812345678' } }),
     );
-    // profile cap, then the ward count; neither is full
 
     expect(rec.inserts[0].values.subject_birth_year).toBe(2014);
     expect(addSubjectContact).toHaveBeenCalledWith(
@@ -681,11 +682,12 @@ describe("createItemInternal — a minor's profile (#1095)", () => {
   it('409 GUARDIAN_WARD_LIMIT when the owner already holds the maximum of minor profiles', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]); // profile cap
-    queue.push([{ n: 2 }]); // ward count
+    countWards.mockResolvedValueOnce(2);
 
     await expect(
       createItemInternal(exec, createParams({ subject_birth_year: new Date().getUTCFullYear() - 10 })),
     ).rejects.toMatchObject({ statusCode: 409, errorCode: 'GUARDIAN_WARD_LIMIT' });
+    expect(countWards).toHaveBeenLastCalledWith(exec, 'u1');
     expect(rec.inserts).toHaveLength(0);
   });
 

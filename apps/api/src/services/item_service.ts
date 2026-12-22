@@ -37,7 +37,8 @@ import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_consent_rows';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
-import { countWardProfiles, isMinorProfile } from '@/services/minor_profile';
+import { isMinorProfile, lockProfileOwner } from '@/services/minor_profile';
+import { countWards } from '@/services/minor_wards';
 import { isEligibleGuardian, readGuardianFacts } from '@/services/guardian_eligibility';
 import { geocodeLocationsFromState } from '@/services/geocoding/resolve_locations_for_create';
 import { findLocationOutsideCountry } from '@/services/geocoding/country_boundary';
@@ -366,17 +367,6 @@ type ProfileScope = Pick<
   'created_by' | 'item_network' | 'item_domain' | 'item_type'
 >;
 
-/**
- * Transaction-scoped advisory lock on the profile owner, so concurrent writes
- * can't both pass a limit count. Per user, not per scope: the age sweep promotes
- * drafts across scopes, and one lock per user leaves no order to deadlock on.
- * Re-entrant within one transaction; under autocommit it releases at once, so
- * callers must be in one.
- */
-async function lockProfileOwner(exec: DbOrTx, ownerId: string): Promise<void> {
-  const key = `profile-limit:${ownerId}`;
-  await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
-}
 
 /** Count the owner's profiles in this scope matching `status`. */
 async function countProfiles(exec: DbOrTx, scope: ProfileScope, status: SQL): Promise<number> {
@@ -458,13 +448,13 @@ export const WARD_LIMIT_MESSAGE = (): string =>
   `A guardian can hold at most ${apiConfig.max_wards_per_guardian} minors' profiles.`;
 
 /**
- * Whether the owner already holds `MAX_WARDS_PER_GUARDIAN` live/draft minors'
- * profiles, so one more (a create, or an unpause) would exceed it. Takes the
+ * Whether the owner already holds `MAX_WARDS_PER_GUARDIAN` wards (`countWards`),
+ * so a minor's profile write (a create, or an unpause) is refused. Takes the
  * per-owner lock so concurrent writes are counted one after the other.
  */
 export async function wardLimitReached(exec: DbOrTx, ownerId: string): Promise<boolean> {
   await lockProfileOwner(exec, ownerId);
-  return (await countWardProfiles(exec, ownerId)) >= apiConfig.max_wards_per_guardian;
+  return (await countWards(exec, ownerId)) >= apiConfig.max_wards_per_guardian;
 }
 
 async function assertWardLimit(exec: DbOrTx, ownerId: string): Promise<void> {
