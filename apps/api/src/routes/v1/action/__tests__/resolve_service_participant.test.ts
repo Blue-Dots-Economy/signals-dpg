@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
-vi.mock('@api/db/postgres/schema/auth', () => ({ user: {} }));
+vi.mock('@api/db/postgres/schema/auth', () => ({ user: {}, member: {} }));
+vi.mock('@/network_configs', () => ({ getNetworkConfigById: vi.fn() }));
 
 import { resolve_service_participant } from '../_resolve_service_participant.js';
 
@@ -19,11 +20,14 @@ const aggregator = {
 const lookup = (rows: Record<string, { age: number | null }>) =>
   vi.fn(async (uid: string) => rows[uid] ?? null);
 
+const member = vi.fn(async () => true);
+
 describe('resolve_service_participant', () => {
   it('400 CANNOT_OVERRIDE_SELF without an acting org', async () => {
     const result = await resolve_service_participant({
       acting_org: undefined,
       acting_as_user_id: 'usr_p',
+      is_org_member: member,
       lookup_participant: lookup({ usr_p: { age: 30 } }),
     });
     expect(result).toMatchObject({ ok: false, status: 400, error: 'CANNOT_OVERRIDE_SELF' });
@@ -35,6 +39,7 @@ describe('resolve_service_participant', () => {
       acting_org: aggregator,
       acting_as_user_id: 'usr_p',
       lookup_participant: participants,
+      is_org_member: member,
     });
     expect(result).toMatchObject({ ok: false, status: 403, error: 'ACTING_ORG_TYPE_NOT_ALLOWED' });
     expect(participants).not.toHaveBeenCalled();
@@ -44,6 +49,7 @@ describe('resolve_service_participant', () => {
     const result = await resolve_service_participant({
       acting_org: network_service,
       acting_as_user_id: 'usr_missing',
+      is_org_member: member,
       lookup_participant: lookup({}),
     });
     expect(result).toMatchObject({ ok: false, status: 404, error: 'USER_NOT_FOUND' });
@@ -53,12 +59,14 @@ describe('resolve_service_participant', () => {
     const result = await resolve_service_participant({
       acting_org: network_service,
       acting_as_user_id: 'usr_p',
+      is_org_member: member,
       lookup_participant: lookup({ usr_p: { age: 30 } }),
     });
     expect(result).toEqual({
       ok: true,
       user_id: 'usr_p',
       is_minor: false,
+      age_unknown: false,
       audit: { performed_by_org_id: 'org_signals', performed_by_service_user_id: 'svc_ns' },
     });
   });
@@ -67,17 +75,33 @@ describe('resolve_service_participant', () => {
     const result = await resolve_service_participant({
       acting_org: network_service,
       acting_as_user_id: 'usr_p',
+      is_org_member: member,
       lookup_participant: lookup({ usr_p: { age: 15 } }),
     });
     expect(result).toMatchObject({ ok: true, is_minor: true });
   });
 
-  it('does not flag a participant with no recorded age', async () => {
+  it('flags a participant with no recorded age as age unknown, not minor', async () => {
     const result = await resolve_service_participant({
       acting_org: network_service,
       acting_as_user_id: 'usr_p',
+      is_org_member: member,
       lookup_participant: lookup({ usr_p: { age: null } }),
     });
-    expect(result).toMatchObject({ ok: true, is_minor: false });
+    expect(result).toMatchObject({ ok: true, is_minor: false, age_unknown: true });
+  });
+
+  it('403 ACTING_ORG_NOT_MEMBER when the caller is not a member of the named org', async () => {
+    const notMember = vi.fn(async () => false);
+    const participants = lookup({ usr_p: { age: 30 } });
+    const result = await resolve_service_participant({
+      acting_org: network_service,
+      acting_as_user_id: 'usr_p',
+      lookup_participant: participants,
+      is_org_member: notMember,
+    });
+    expect(result).toMatchObject({ ok: false, status: 403, error: 'ACTING_ORG_NOT_MEMBER' });
+    expect(notMember).toHaveBeenCalledWith('svc_ns', 'org_signals');
+    expect(participants).not.toHaveBeenCalled();
   });
 });
