@@ -224,6 +224,27 @@ export interface AddSubjectContactInput {
  */
 export async function addSubjectContact(tx: Tx, input: AddSubjectContactInput): Promise<void> {
   const contactId = await findOrCreateContact(tx, input.value, input.actor);
+  await insertSubjectLink(tx, { ...input, contactId, subjectIdentityId: input.subjectIdentityId ?? null });
+}
+
+/**
+ * The `subject` link of a profile a child session creates: the child's own
+ * identity row and the contact it signs in with, both from the server.
+ */
+export async function linkSubjectIdentity(
+  tx: Tx,
+  input: Omit<AddSubjectContactInput, 'value' | 'subjectIdentityId'> & { contactId: string; subjectIdentityId: string },
+): Promise<void> {
+  await insertSubjectLink(tx, input);
+}
+
+async function insertSubjectLink(
+  tx: Tx,
+  input: Omit<AddSubjectContactInput, 'value' | 'subjectIdentityId'> & {
+    contactId: string;
+    subjectIdentityId: string | null;
+  },
+): Promise<void> {
   await tx
     .insert(profile_contact)
     .values({
@@ -231,9 +252,9 @@ export async function addSubjectContact(tx: Tx, input: AddSubjectContactInput): 
       itemNetwork: input.itemNetwork,
       itemDomain: input.itemDomain,
       itemType: input.itemType,
-      contactId,
+      contactId: input.contactId,
       role: 'subject',
-      subjectIdentityId: input.subjectIdentityId ?? null,
+      subjectIdentityId: input.subjectIdentityId,
       createdBy: input.actor,
     })
     .onConflictDoNothing();

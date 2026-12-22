@@ -13,7 +13,23 @@ loadEnv({
  * `subject_scope_allowed`. The list is pinned here so that adding a route to it
  * is a reviewed change.
  */
-const ALLOWED = ['GET /api/v1/auth/me', 'GET /api/v1/auth/identities', 'POST /api/v1/auth/identities/select'];
+const ALLOWED = [
+  'GET /api/v1/auth/me',
+  'GET /api/v1/auth/identities',
+  'POST /api/v1/auth/identities/select',
+  // Each item and account route below filters on the child's identity row;
+  // `subject_scope.integration.test.ts` pins that a child never sees a
+  // sibling's or the guardian's other profiles through it.
+  'GET /api/v1/items',
+  'GET /api/v1/items/:item_id',
+  'POST /api/v1/items',
+  'PATCH /api/v1/items/:item_id',
+  'POST /api/v1/items/:item_id/lifecycle',
+  'GET /api/v1/accounts/:account_id',
+];
+
+// Older route groups are never opened to a child session.
+const LEGACY_PREFIXES = ['/api/v1/item/', '/api/v1/action/', '/api/v1/admin/', '/api/v1/aggregator/'];
 
 describe('routes open to a child-scoped session', () => {
   it('are exactly the reviewed list', { timeout: 15_000 }, async () => {
@@ -42,9 +58,12 @@ describe('routes open to a child-scoped session', () => {
       .filter((name) => !name.startsWith('HEAD '));
     expect(allowed.sort()).toEqual([...ALLOWED].sort());
 
+    expect(allowed.filter((name) => LEGACY_PREFIXES.some((p) => name.split(' ')[1]?.startsWith(p)))).toEqual([]);
+
     const names = routes.flatMap((r) => [r.method].flat().map((m) => `${m} ${r.url}`));
-    expect(names).toContain('GET /api/v1/items');
     expect(names).toContain('GET /api/v1/item/fetch');
+    expect(names).toContain('PATCH /api/v1/accounts/:account_id');
+    expect(names).toContain('DELETE /api/v1/items/:item_id');
 
     await app.close();
     vi.doUnmock('@/plugins/route_access');

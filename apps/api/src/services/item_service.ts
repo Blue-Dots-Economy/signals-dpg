@@ -17,7 +17,7 @@ import {
 } from '@dpg/schemas';
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
-import { addSubjectContact, syncProfileContacts } from './items/profile_contacts.js';
+import { addSubjectContact, linkSubjectIdentity, syncProfileContacts } from './items/profile_contacts.js';
 import {
   bindingKey,
   defaultAggregatorQuery,
@@ -220,6 +220,8 @@ export interface CreateItemServiceParams {
   subject_birth_year?: number;
   /** The minor's own phone or email, linked under the reserved `subject` role. */
   subject_contact?: { phone?: string; email?: string };
+  /** A child session's create: the subject row names this identity row and its sign-in contact. */
+  subject_identity?: { identityId: string; contactId: string };
 }
 
 export interface UpdateItemServiceBody {
@@ -671,17 +673,24 @@ export async function createItemInternal(
     params.log,
   );
   const subjectContact = params.subject_contact;
-  if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
+  const subjectIdentity = params.subject_identity;
+  const subjectItem = {
+    itemId: result[0].itemId,
+    itemNetwork: params.item_network,
+    itemDomain: params.item_domain,
+    itemType: params.item_type,
+    actor: params.actor,
+  };
+  if (params.subject_birth_year !== undefined && subjectIdentity !== undefined) {
     await exec.transaction((tx) =>
-      addSubjectContact(tx, {
-        itemId: result[0].itemId,
-        itemNetwork: params.item_network,
-        itemDomain: params.item_domain,
-        itemType: params.item_type,
-        value: subjectContact,
-        actor: params.actor,
+      linkSubjectIdentity(tx, {
+        ...subjectItem,
+        contactId: subjectIdentity.contactId,
+        subjectIdentityId: subjectIdentity.identityId,
       }),
     );
+  } else if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
+    await exec.transaction((tx) => addSubjectContact(tx, { ...subjectItem, value: subjectContact }));
   }
   return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification) };
 }

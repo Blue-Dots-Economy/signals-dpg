@@ -968,6 +968,22 @@ describe('subject scope and identity choice', () => {
     expect(bodyOf(reply).error).toBe('SESSION_SCOPE_NOT_ALLOWED');
   });
 
+  it('scoped session on a legacy route is 403', async () => {
+    childSession();
+
+    const reply = await run(
+      auth_middleware,
+      scopedRequest({
+        subject_scope: undefined,
+        url: '/api/v1/item/update',
+        routeOptions: { url: '/api/v1/item/update', config: { rbac: { access: 'signed_in' } } },
+      }),
+    );
+
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+  });
+
   it('a child-scoped session reaches a route marked subject_scope_allowed', async () => {
     childSession();
 

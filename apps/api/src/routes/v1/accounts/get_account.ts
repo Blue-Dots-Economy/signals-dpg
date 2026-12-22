@@ -26,7 +26,7 @@ export const get_account: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/:account_id',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'getAccount',
       tags: ['accounts'],

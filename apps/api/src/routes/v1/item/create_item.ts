@@ -416,6 +416,11 @@ export interface ProfileCreateInput<B> {
     | { kind: 'participant'; channel: RecordParticipantConsentArgs['channel'] }
     | { kind: 'none' };
   idemScope: IdempotencyScope | null;
+  /**
+   * A child session's create: the `subject` row is written from the child's
+   * identity row (its id and sign-in contact), never from the body.
+   */
+  subjectIdentity?: { identityId: string; contactId: string };
   /** Runs first inside the create transaction (a refusal throws and rolls back). */
   beforeInsert?: (tx: DbOrTx) => Promise<void>;
   /** The 201 body, built inside the transaction so the Idempotency-Key replay stores the same one. */
@@ -513,7 +518,11 @@ export async function createProfile<B>(
         consent_accepted: selfConsentPromotes,
         ...(body.subject_birth_year == null
           ? {}
-          : { subject_birth_year: body.subject_birth_year, subject_contact: body.subject_contact }),
+          : {
+              subject_birth_year: body.subject_birth_year,
+              subject_contact: body.subject_contact,
+              ...(input.subjectIdentity === undefined ? {} : { subject_identity: input.subjectIdentity }),
+            }),
         ...(input.custodianOrgId === undefined ? {} : { acting_aggregator_org_id: input.custodianOrgId }),
         ...(input.sourceId === undefined ? {} : { source_id: input.sourceId }),
         actor,

@@ -28,7 +28,7 @@ export const get_item: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/:item_id',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'getItem',
       tags: ['items'],

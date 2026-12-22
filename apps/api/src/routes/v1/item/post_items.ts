@@ -9,7 +9,7 @@ import z, {
   ProblemWithErrors,
 } from '@dpg/schemas';
 import { items } from '@dpg/database';
-import { findAccountById } from '@/services/accounts/account_store';
+import { findAccountById, findChildIdentityOfAccount } from '@/services/accounts/account_store';
 import { serialiseItem } from '@/services/items/read_items';
 import { resolveCaller, type Caller } from '@/services/authz/caller';
 import { assertNoHeldProfile, type DbOrTx } from '@/services/item_service';
@@ -54,7 +54,7 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'POST',
     url: '',
-    config: { rbac: { owner: true, capability: 'profiles.onboard', narrowed_service: true } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard', narrowed_service: true }, subject_scope_allowed: true },
     schema: {
       operationId: 'createItems',
       tags: ['items'],
@@ -69,7 +69,6 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
         404: ProblemResponse,
         409: ProblemWithErrors,
         422: ProblemWithErrors,
-        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },
@@ -102,7 +101,7 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
 /** Who owns the new profile and how it is recorded, or why the request is refused. */
 type Plan = Pick<
   ProfileCreateInput<unknown>,
-  'ownerId' | 'consentUserId' | 'custodianOrgId' | 'sourceId' | 'consent'
+  'ownerId' | 'consentUserId' | 'custodianOrgId' | 'sourceId' | 'consent' | 'subjectIdentity'
 >;
 
 async function postItemsHandler(
@@ -131,7 +130,7 @@ async function postItemsHandler(
 
   const plan =
     caller.kind === 'owner'
-      ? await ownerPlan(request, caller.account_id, { account_id, source_id, channel }, body)
+      ? await ownerPlan(request, caller, { account_id, source_id, channel }, body)
       : await orgPlan(caller, { account_id, source_id, channel }, body);
   if ('status' in plan) return sendRefusal(request, reply, plan);
 
@@ -187,15 +186,19 @@ type ProfileBody = Omit<CreateItemsBody, keyof Routing>;
 
 async function ownerPlan(
   request: FastifyRequest,
-  self: string,
+  caller: Extract<Caller, { kind: 'owner' }>,
   routing: Routing,
   body: ProfileBody,
 ): Promise<Plan | Refusal> {
+  const self = caller.account_id;
   // An owner creates only their own profile; naming anyone else's account is
   // answered as an account they cannot see.
   if (routing.account_id !== undefined && routing.account_id !== self) return ACCOUNT_NOT_FOUND;
   if (routing.source_id !== undefined) return FIELD_NOT_ALLOWED('source_id');
   if (routing.channel !== undefined) return FIELD_NOT_ALLOWED('channel');
+
+  const scoped = caller.subject_identity_id === undefined ? null : await scopedSubject(self, caller.subject_identity_id, body);
+  if (scoped && 'status' in scoped) return scoped;
 
   const subject = await subjectFieldsError(request, body, false);
   if (subject) return { status: subject.status, error: subject.body.error, message: subject.body.message };
@@ -208,7 +211,41 @@ async function ownerPlan(
       message: 'profile_creation consent is required to create this item',
     };
   }
-  return { ownerId: self, consentUserId: self, consent: { kind: 'self' } };
+  return {
+    ownerId: self,
+    consentUserId: self,
+    consent: { kind: 'self' },
+    ...(scoped ? { subjectIdentity: scoped } : {}),
+  };
+}
+
+const SUBJECT_SCOPE_MISMATCH: Refusal = {
+  status: 422,
+  error: 'SUBJECT_SCOPE_MISMATCH',
+  message: 'A profile created in a child session is about that child; do not send subject_contact.',
+};
+
+/**
+ * A child session creates only a profile about that child: the server links
+ * the subject row to the session's identity row and its sign-in contact, so
+ * the client names no contact, and the birth year must be a minor's.
+ */
+async function scopedSubject(
+  guardianId: string,
+  identityId: string,
+  body: ProfileBody,
+): Promise<NonNullable<ProfileCreateInput<unknown>['subjectIdentity']> | Refusal> {
+  if (body.subject_contact != null) return SUBJECT_SCOPE_MISMATCH;
+  if (body.subject_birth_year == null) {
+    return {
+      status: 422,
+      error: 'SUBJECT_BIRTH_YEAR_REQUIRED',
+      message: 'A profile created in a child session needs subject_birth_year.',
+    };
+  }
+  const row = await findChildIdentityOfAccount(identityId, guardianId);
+  if (!row?.subjectContactId) return SUBJECT_SCOPE_MISMATCH;
+  return { identityId: row.id, contactId: row.subjectContactId };
 }
 
 async function orgPlan(

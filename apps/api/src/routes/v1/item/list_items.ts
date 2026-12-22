@@ -34,7 +34,7 @@ export const list_items: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'listItems',
       tags: ['items'],
@@ -86,7 +86,7 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     });
   }
 
-  // An owner sees their own items only, so an `account_id` naming anyone else matches nothing.
+  // An owner sees their own items only (a child session only that child's), so an `account_id` naming anyone else matches nothing.
   const ownerId = caller.kind === 'owner' ? caller.account_id : q.account_id;
   if (caller.kind === 'owner' && q.account_id !== undefined && q.account_id !== ownerId) return sendEmpty(reply);
   const conditions = listConditions({
@@ -97,6 +97,9 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     ...(q.item_type === undefined ? {} : { itemType: q.item_type }),
     ...(q.lifecycle_status === undefined ? {} : { lifecycle: q.lifecycle_status }),
     excludeMinors: caller.kind === 'org',
+    ...(caller.kind === 'owner' && caller.subject_identity_id !== undefined
+      ? { subjectIdentityId: caller.subject_identity_id }
+      : {}),
   });
   if (conditions === null) return sendEmpty(reply);
 

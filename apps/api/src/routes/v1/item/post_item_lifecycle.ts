@@ -42,7 +42,7 @@ export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'POST',
     url: '/:item_id/lifecycle',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'changeItemLifecycle',
       tags: ['items'],

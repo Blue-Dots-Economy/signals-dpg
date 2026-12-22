@@ -36,7 +36,7 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'PATCH',
     url: '/:item_id',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'updateItem',
       tags: ['items'],
