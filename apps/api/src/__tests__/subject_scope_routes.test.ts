@@ -13,7 +13,7 @@ loadEnv({
  * `subject_scope_allowed`. The list is pinned here so that adding a route to it
  * is a reviewed change.
  */
-const ALLOWED = ['GET /api/v1/auth/me'];
+const ALLOWED = ['GET /api/v1/auth/me', 'GET /api/v1/auth/identities', 'POST /api/v1/auth/identities/select'];
 
 describe('routes open to a child-scoped session', () => {
   it('are exactly the reviewed list', { timeout: 15_000 }, async () => {

@@ -97,5 +97,11 @@ declare module 'fastify' {
      * `identity_choice_allowed` answer.
      */
     identity_choice_pending?: true;
+    /**
+     * The verified token `sub` of a cookie session. Set only by
+     * `resolve_browser_session.ts`, so its presence also marks the cookie
+     * channel; the identity chooser lists and checks rows against it.
+     */
+    session_subject?: string;
   }
 }

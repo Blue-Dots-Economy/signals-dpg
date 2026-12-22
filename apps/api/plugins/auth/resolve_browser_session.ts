@@ -108,6 +108,7 @@ export async function resolveBrowserSession(
     return { ok: false, failure: TOKEN_FAILURES[verified.code] };
   }
 
+  request.session_subject = verified.claims.sub;
   const binding = await bindIdentity(request, reply, sessionId, session, verified.claims.sub);
   if (binding.kind === 'failed') return { ok: false, failure: binding.failure };
   if (binding.kind === 'choice_pending') {

@@ -151,7 +151,7 @@ function browserCookieOptions() {
   };
 }
 
-function cookieOptions() {
+export function cookieOptions() {
   return {
     httpOnly: true,
     // `secure` is not hardcoded: local dev is plain http, and a Secure cookie

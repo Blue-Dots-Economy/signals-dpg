@@ -156,6 +156,24 @@ export async function updateSession(
   return next;
 }
 
+/**
+ * Moves a session to a fresh id and CSRF token with `patch` applied, then
+ * deletes the old id, so the cookie and token from before a change of
+ * identity stop working.
+ */
+export async function rotateSession(
+  sessionId: string,
+  patch: Partial<BrowserSession>,
+): Promise<{ sessionId: string; csrfToken: string } | null> {
+  const current = await readSession(sessionId);
+  if (!current) return null;
+  const next = { ...current, ...patch, csrfToken: newCsrfToken() };
+  const nextId = newSessionId();
+  await createSession(nextId, next);
+  await destroySession(sessionId);
+  return { sessionId: nextId, csrfToken: next.csrfToken };
+}
+
 export async function destroySession(sessionId: string): Promise<void> {
   await redis.del(storeKey(sessionId));
 }

@@ -37,6 +37,7 @@ export async function auth_middleware(
   // Only the cookie path below may set these, from the server-side session.
   delete request.subject_scope;
   delete request.identity_choice_pending;
+  delete request.session_subject;
 
   // API key first, with no fallback: an invalid `x-api-key` gets 403 rather
   // than a second chance via another channel.
