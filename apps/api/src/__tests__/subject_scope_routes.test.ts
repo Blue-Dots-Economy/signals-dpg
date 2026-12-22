@@ -39,6 +39,8 @@ const ALLOWED = [
   'POST /api/v1/consent-records',
   'GET /api/v1/consent-records',
   'GET /api/v1/consent-records/:consent_record_id',
+  // The child signs off their own profile with the guardian's code from the gate.
+  'POST /api/v1/guardian-sign-offs',
 ];
 
 // Older route groups are never opened to a child session.

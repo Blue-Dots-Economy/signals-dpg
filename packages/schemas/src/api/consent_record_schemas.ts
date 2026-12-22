@@ -133,3 +133,33 @@ export const ConsentRecordList = z.object({
   next_cursor: z.string().optional().describe('Absent on the last page.'),
 });
 export type ConsentRecordList = z.infer<typeof ConsentRecordList>;
+
+/** One statement the guardian signs off for a minor's profile. */
+export const GuardianStatement = z
+  .object({
+    category: z.enum(['profile_creation', 'action']),
+    version: z.number().int().min(1).describe('The document version the guardian was shown; it must be the current one.'),
+    action_type: z.string().min(1).optional(),
+    stage: ConsentRecordStage.optional(),
+    action_id: z.uuid().optional().describe('The action, for the accept stage.'),
+  })
+  .strict();
+export type GuardianStatement = z.infer<typeof GuardianStatement>;
+
+/** `POST /guardian-sign-offs` (G1). */
+export const CreateGuardianSignOffBody = z
+  .object({
+    item_id: z.uuid().describe("The minor's profile the signed-in guardian account owns."),
+    network: z.string().min(1),
+    brand: z.string().min(1).optional(),
+    statements: z.array(GuardianStatement).min(1).max(10),
+  })
+  .strict();
+export type CreateGuardianSignOffBody = z.infer<typeof CreateGuardianSignOffBody>;
+
+export const GuardianSignOff = z.object({
+  item_id: z.uuid(),
+  records: z.array(ConsentRecord).describe('Every record written, in order: the declarations and documents, then each statement.'),
+  message: z.string().optional().describe('Why the profile stayed a draft, when a limit kept it back.'),
+});
+export type GuardianSignOff = z.infer<typeof GuardianSignOff>;

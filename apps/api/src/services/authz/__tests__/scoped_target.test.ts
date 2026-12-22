@@ -117,6 +117,20 @@ describe('checkScopedTarget', () => {
     expect(await checkScopedTarget(request({ url: '/api/v1/actions', body: [{ source_item: { item_id: SIBLING } }] }))).toBeNull();
     expect(itemRow).not.toHaveBeenCalled();
   });
+
+  it('checks the profile a consent write names, and refuses account consent outright', async () => {
+    itemRow.mockResolvedValue({ item_id: SIBLING, created_by: GUARDIAN, custodian_org_id: null });
+    custody.mockResolvedValue('not_found');
+    for (const url of ['/api/v1/consent-records', '/api/v1/guardian-sign-offs']) {
+      expect(await checkScopedTarget(request({ url, body: { item_id: SIBLING } }))).toMatchObject({ error: 'ITEM_NOT_FOUND' });
+    }
+    expect(await checkScopedTarget(request({ url: '/api/v1/consent-records', body: { category: 'privacy' } }))).toMatchObject({
+      status: 403,
+      error: 'SUBJECT_SCOPE_FORBIDDEN',
+    });
+    expect(await checkScopedTarget(request({ url: '/api/v1/guardian-sign-offs', body: {} }))).toBeNull();
+    expect(await checkScopedTarget(request({ url: '/api/v1/consent-records', body: [{ item_id: SIBLING }] }))).toBeNull();
+  });
 });
 
 describe('childHoldsAction', () => {

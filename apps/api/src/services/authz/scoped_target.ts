@@ -6,7 +6,7 @@ import { readItemById } from '@/services/items/item_list_query';
 import { isSubjectProfile } from './subject_scope';
 
 export interface TargetRefusal {
-  status: 404 | 503;
+  status: 403 | 404 | 503;
   error: string;
   message: string;
 }
@@ -30,6 +30,10 @@ const PERMISSIONS_UNAVAILABLE: TargetRefusal = {
 const ItemParam = z.looseObject({ item_id: z.string().min(1) });
 const ActionParam = z.looseObject({ action_id: z.string().min(1) });
 const NewActionSource = z.looseObject({ source_item: z.looseObject({ item_id: z.string().min(1) }) });
+const BodyItem = z.looseObject({ item_id: z.string().min(1).optional() });
+
+/** Consent routes that name their profile as `item_id` in an object body (#1061). */
+const CONSENT_ROUTES = new Set(['/api/v1/consent-records', '/api/v1/guardian-sign-offs']);
 
 /**
  * Whether a child session holds an action: one side is the guardian's profile
@@ -76,6 +80,18 @@ export async function checkScopedTarget(request: FastifyRequest): Promise<Target
   if (request.method === 'POST' && request.routeOptions?.url === '/api/v1/actions' && !Array.isArray(request.body)) {
     const source = NewActionSource.safeParse(request.body);
     if (source.success) return itemRefusal(request, source.data.source_item.item_id);
+  }
+
+  if (request.method === 'POST' && CONSENT_ROUTES.has(request.routeOptions?.url ?? '') && !Array.isArray(request.body)) {
+    const body = BodyItem.safeParse(request.body);
+    if (body.success && body.data.item_id !== undefined) return itemRefusal(request, body.data.item_id);
+    if (body.success && request.routeOptions?.url === '/api/v1/consent-records') {
+      return {
+        status: 403,
+        error: 'SUBJECT_SCOPE_FORBIDDEN',
+        message: "Account consent is given by the account holder, not in a child's session.",
+      };
+    }
   }
   return null;
 }

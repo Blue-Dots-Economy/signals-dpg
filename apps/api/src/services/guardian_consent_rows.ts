@@ -97,7 +97,8 @@ export function actionConsentRow(args: {
   actionStage: 'initiate' | 'accept';
   userId: string;
   itemId: string;
-  actionId: string;
+  /** Null for an initiate statement signed off before the action exists. */
+  actionId: string | null;
   network: string;
   brand?: string | null;
   documentVersion: number;
@@ -129,7 +130,7 @@ export function guardianActionConsentRow(args: {
   actionStage: 'initiate' | 'accept';
   userId: string;
   itemId: string;
-  actionId: string;
+  actionId: string | null;
   network: string;
   brand?: string | null;
   documentVersion: number;

@@ -72,36 +72,51 @@ export async function scoped_write_gate(request: FastifyRequest, reply: FastifyR
   if (!request.subject_scope) return;
   if (request.routeOptions?.config?.identity_choice_allowed === true) return;
   if (!isGated(request)) return;
+  if (await guardianCodeApproves(request, reply, { precheck: checkScopedTarget })) request.guardian_approved = true;
+}
 
+/**
+ * The guardian code itself: without `x-guardian-otp`, sends a code to the
+ * signed-in account's verified contact and answers 428; with it, checks the
+ * code. The code is bound to the session, the account, the method, the route
+ * and the canonical digest of the params, query and body, and is used once.
+ * True when the code approves this request; otherwise the reply is sent.
+ * `precheck` may refuse the request before a code is sent.
+ */
+export async function guardianCodeApproves(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  opts: { precheck?: (request: FastifyRequest) => Promise<{ status: number; error: string; message: string } | null> } = {},
+): Promise<boolean> {
   const route = request.routeOptions?.url ?? request.url;
   const session = sha256(request.cookies?.[SESSION_COOKIE] ?? '');
   const content = sha256(canonicalJson({ params: request.params, query: request.query, body: request.body }));
-  const scope = `sw:${session}:${request.method}:${route}:${content}`;
+  const scope = `sw:${session}:${request.user.id}:${request.method}:${route}:${content}`;
 
   const header = request.headers[GUARDIAN_OTP_HEADER];
   const otp = typeof header === 'string' && header.trim() !== '' ? header.trim() : null;
   try {
     if (otp === null) {
-      const refusal = await checkScopedTarget(request);
+      const refusal = opts.precheck ? await opts.precheck(request) : null;
       if (refusal) {
         await sendProblem(request, reply, refusal.status, refusal.error, refusal.message);
-        return;
+        return false;
       }
       await challenge(request, reply, scope);
-      return;
+      return false;
     }
     await assertVerifyAttemptAllowed(scope);
     if (!(await verifyGuardianOtp({ scope, otp }))) {
       await sendProblem(request, reply, 403, 'GUARDIAN_OTP_INVALID', 'The code is wrong, expired or already used.');
-      return;
+      return false;
     }
   } catch (err) {
     const mapped = err instanceof GuardianOtpError ? guardianOtpErrorReply(err) : null;
     if (!mapped) throw err;
     await sendProblem(request, reply, mapped.status, mapped.error, mapped.message);
-    return;
+    return false;
   }
-  request.guardian_approved = true;
+  return true;
 }
 
 async function challenge(request: FastifyRequest, reply: FastifyReply, scope: string): Promise<void> {
