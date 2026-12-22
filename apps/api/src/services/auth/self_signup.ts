@@ -21,6 +21,7 @@ import { redis } from '@api/db/secondary/redis';
 import { apiConfig, authConfig, keycloakConfig } from '@/config';
 import { releaseStrayMinorSignupMark } from '@/services/auth/minor_link';
 import { stashSignupExtras } from '@/services/auth/signup_extras';
+import { isMinor } from '@/services/minor';
 import { KeycloakAdminClient } from '@/services/auth/keycloak_admin';
 import { mapUserToKeycloak } from '@/services/auth/user_to_keycloak';
 
@@ -47,6 +48,8 @@ export type SelfSignupErrorCode =
   /** Domain isn't one this instance serves. */
   | 'DOMAIN_NOT_SERVED'
   | 'INVALID_AGE'
+  /** MINOR_SESSIONS_ENABLED and the age given is a minor's: a minor signs up through the minor-led sign-up. */
+  | 'USE_MINOR_SIGNUP'
   | 'SIGNUP_FAILED';
 
 export type SelfSignupResult =
@@ -228,6 +231,15 @@ async function prepareSignup(
       ok: false,
       code: 'INVALID_AGE',
       message: 'Enter a valid age.',
+    };
+  }
+  // Decided on the input alone, before the realm is asked, so the answer says
+  // nothing about whether the contact is registered. The age is never parked.
+  if (age !== null && apiConfig.minor_sessions_enabled && isMinor(age)) {
+    return {
+      ok: false,
+      code: 'USE_MINOR_SIGNUP',
+      message: 'Under 18? Sign up with a parent or guardian instead.',
     };
   }
 

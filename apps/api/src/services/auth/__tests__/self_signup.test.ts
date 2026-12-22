@@ -44,6 +44,7 @@ const mockKeycloakConfig = {
 };
 const mockApiConfig = {
   served_domains: [{ domain: 'student' }, { domain: 'employer' }],
+  minor_sessions_enabled: false,
 };
 vi.mock('@/config', () => ({
   apiConfig: mockApiConfig,
@@ -103,6 +104,7 @@ beforeEach(() => {
   attributesWillPersist.mockReset().mockResolvedValue(true);
   releaseStrayMinorSignupMark.mockReset().mockResolvedValue(false);
   redisSet.mockClear();
+  mockApiConfig.minor_sessions_enabled = false;
 });
 
 describe('gates', () => {
@@ -336,6 +338,32 @@ describe('domain and age validation', () => {
   it('accepts an age within range', async () => {
     const result = await selfSignup({ ...INPUT, age: 17 }, makeLog());
     expect(result.ok).toBe(true);
+  });
+
+  it('with minor sessions off, a minor age is parked as before', async () => {
+    const result = await selfSignup({ ...INPUT, age: 15 }, makeLog());
+    expect(result.ok).toBe(true);
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age":15'))).toBe(true);
+  });
+
+  it('a minor age is USE_MINOR_SIGNUP and never parked', async () => {
+    mockApiConfig.minor_sessions_enabled = true;
+
+    const result = await selfSignup({ ...INPUT, age: 17 }, makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('USE_MINOR_SIGNUP');
+    expect(createUserPreservingId).not.toHaveBeenCalled();
+    expect(findByEmail).not.toHaveBeenCalled();
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age"'))).toBe(false);
+  });
+
+  it('with minor sessions on, an adult age is still parked', async () => {
+    mockApiConfig.minor_sessions_enabled = true;
+    const result = await selfSignup({ ...INPUT, age: 19 }, makeLog());
+    expect(result.ok).toBe(true);
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age":19'))).toBe(true);
   });
 });
 
