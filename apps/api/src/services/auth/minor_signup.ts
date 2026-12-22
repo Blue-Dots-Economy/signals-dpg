@@ -416,45 +416,9 @@ export async function confirmGuardian(
   if (!signupId || !record) return refuse('MINOR_SIGNUP_NOT_FOUND', MESSAGES.NOT_FOUND);
   const proved = await proveGuardianOtp(signupId, record, input.otp);
   if (proved) return proved;
-  const limited = await countChildSignup(signupId, record, log);
-  if (limited) return limited;
   return record.shared
     ? linkSharedContact(signupId, record, input.adult_confirmed === true, log)
     : confirmOwnContactGuardian(signupId, record, input, log);
-}
-
-/** Sign-ups that may name one child contact per day (R1). */
-const CHILD_SIGNUPS_PER_DAY = 3;
-const CHILD_SIGNUP_WINDOW_SEC = 24 * 60 * 60;
-
-/**
- * Counts this sign-up, once, against its child contact. A pending link holds
- * the child's login for 15 minutes, so without a cap one guardian could
- * restart sign-ups and keep a contact that has no account locked out. Like
- * the other sign-up limits it fails open: a Redis outage must not block a
- * sign-up.
- */
-async function countChildSignup(
-  signupId: string,
-  record: SignupRecord,
-  log: FastifyBaseLogger,
-): Promise<MinorSignupRefusal | null> {
-  if (record.child_counted) return null;
-  const key = `msu-child:${contactValue(record.minor)}`;
-  let count: number;
-  try {
-    count = await redis.incr(key);
-    if (count === 1) await redis.expire(key, CHILD_SIGNUP_WINDOW_SEC);
-  } catch (err) {
-    log.error({ err }, 'minor sign-up: child contact limit check failed; allowing the request');
-    return null;
-  }
-  if (count > CHILD_SIGNUPS_PER_DAY) {
-    return refuse('SIGNUP_RATE_LIMITED', 'Too many sign-up attempts. Please try again later.');
-  }
-  record.child_counted = true;
-  await redis.set(signupKey(signupId), JSON.stringify(record), 'KEEPTTL');
-  return null;
 }
 
 /**
@@ -494,7 +458,7 @@ async function linkSharedContact(
   const account = await findAccountByContact(record.guardian);
   const sub = account ? account.id : await ensureRealmUser(record.guardian, uuidv7, log);
   if (!sub) return refuse('SIGNUP_FAILED', MESSAGES.FAILED);
-  const busy = await writeLink(sub, {
+  const busy = await writeCountedLink(signupId, record, sub, {
     signup_id: signupId,
     shared: true,
     guardian_account_id: null,
@@ -503,7 +467,7 @@ async function linkSharedContact(
     birth_year: record.minor_birth_year,
     network: record.network,
     adult_confirmed: adultConfirmed,
-  });
+  }, log);
   if (busy) return busy;
   return { ok: true, next: 'login', loginHint: contactValue(record.guardian) };
 }
@@ -540,7 +504,7 @@ async function confirmOwnContactGuardian(
   // The child's realm user must never be an account's: its `sub` is not one.
   if (await findAccountBySubject(childSub)) return refuse('CONTACT_HAS_ACCOUNT', MESSAGES.CONTACT_HAS_ACCOUNT);
 
-  const busy = await writeLink(childSub, {
+  const busy = await writeCountedLink(signupId, record, childSub, {
     signup_id: signupId,
     shared: false,
     guardian_account_id: guardianId,
@@ -549,7 +513,7 @@ async function confirmOwnContactGuardian(
     birth_year: record.minor_birth_year,
     network: record.network,
     adult_confirmed: false,
-  });
+  }, log);
   if (busy) return busy;
   return { ok: true, next: 'login', loginHint: contactValue(record.minor) };
 }
@@ -607,6 +571,60 @@ async function settleGuardianAccount(
     return null;
   }
   return id;
+}
+
+/** Pending links one guardian contact may write for one child contact per day (R1). */
+const CHILD_SIGNUPS_PER_DAY = 3;
+const CHILD_SIGNUP_WINDOW_SEC = 24 * 60 * 60;
+
+/**
+ * Writes the pending link and counts it, once per sign-up, against the
+ * (guardian contact, child contact) pair. A pending link holds the child's
+ * login for 15 minutes, so without a cap one guardian could restart sign-ups
+ * and keep a contact that has no account locked out. Keyed on the pair, and
+ * counted only for a link actually written, so another adult's sign-ups
+ * naming the child never use up the real guardian's. Like the other sign-up
+ * limits it fails open: a Redis outage must not block a sign-up.
+ */
+async function writeCountedLink(
+  signupId: string,
+  record: SignupRecord,
+  sub: string,
+  link: PendingMinorLink,
+  log: FastifyBaseLogger,
+): Promise<MinorSignupRefusal | null> {
+  if (record.child_counted) return writeLink(sub, link);
+  const key = `msu-child:${contactValue(record.guardian)}:${contactValue(record.minor)}`;
+  let count: number | null = null;
+  try {
+    count = await redis.incr(key);
+    if (count === 1) await redis.expire(key, CHILD_SIGNUP_WINDOW_SEC);
+  } catch (err) {
+    log.error({ err }, 'minor sign-up: child contact limit check failed; allowing the request');
+  }
+  if (count !== null && count > CHILD_SIGNUPS_PER_DAY) {
+    await uncount(key, log);
+    return refuse('SIGNUP_RATE_LIMITED', 'Too many sign-up attempts. Please try again later.');
+  }
+  const busy = await writeLink(sub, link);
+  if (busy) {
+    if (count !== null) await uncount(key, log);
+    return busy;
+  }
+  if (count !== null) {
+    record.child_counted = true;
+    await redis.set(signupKey(signupId), JSON.stringify(record), 'KEEPTTL');
+  }
+  return null;
+}
+
+/** Takes back a count for a link that was not written. */
+async function uncount(key: string, log: FastifyBaseLogger): Promise<void> {
+  try {
+    await redis.decr(key);
+  } catch (err) {
+    log.error({ err }, 'minor sign-up: could not take back a child contact count');
+  }
 }
 
 /**

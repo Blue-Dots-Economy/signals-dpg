@@ -18,6 +18,11 @@ vi.mock('@api/db/secondary/redis', () => ({
       store.set(key, String(next));
       return next;
     }),
+    decr: vi.fn(async (key: string) => {
+      const next = Number(store.get(key) ?? '0') - 1;
+      store.set(key, String(next));
+      return next;
+    }),
     expire: vi.fn(async () => 1),
   },
 }));
@@ -258,6 +263,39 @@ describe('sign-ups naming one child contact (R1)', () => {
       code: 'SIGNUP_RATE_LIMITED',
     });
     expect(pendingLinks()).toEqual([]);
+  });
+
+  it("another adult's sign-ups naming the child do not use up the real guardian's", async () => {
+    const OTHER_PHONE = '+919800000003';
+    for (let i = 0; i < 3; i++) {
+      const { signupId } = await started({ guardian: { phone: OTHER_PHONE } });
+      expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+      for (const key of pendingLinks()) store.delete(key);
+    }
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+  });
+
+  it('does not count a sign-up that is refused before its link is written', async () => {
+    realm.findRealmUserIds.mockResolvedValue(['kc-child']);
+    const { signupId: live } = await started();
+    expect(await confirmGuardian(live, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+    for (let i = 0; i < 3; i++) {
+      const { signupId } = await started();
+      expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
+        code: 'MINOR_SIGNUP_IN_PROGRESS',
+      });
+    }
+    for (const key of pendingLinks()) store.delete(key);
+    for (let i = 0; i < 2; i++) {
+      const { signupId } = await started();
+      expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({ ok: true });
+      for (const key of pendingLinks()) store.delete(key);
+    }
+    const { signupId } = await started();
+    expect(await confirmGuardian(signupId, { otp: '123456', adult_confirmed: true }, log)).toMatchObject({
+      code: 'SIGNUP_RATE_LIMITED',
+    });
   });
 
   it('counts a sign-up once, however often its guardian step is retried', async () => {
