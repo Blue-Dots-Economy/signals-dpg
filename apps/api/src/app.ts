@@ -100,6 +100,17 @@ const NO_STORE_PUBLIC_URLS = new Set([
  * whose acting-org preHandlers read it (required for admin/aggregator via
  * acting_org.ts, optional for action via acting_org_optional.ts).
  */
+/** The documented meaning of `x-acting-org-id` for a route family. */
+function actingOrgDescription(actingOrgRequired: boolean, accountsRoute: boolean): string {
+  if (actingOrgRequired) {
+    return 'Organization this request acts on behalf of. Required for admin/aggregator operations.';
+  }
+  if (accountsRoute) {
+    return 'Organization this request acts on behalf of. Required for a service caller; a forwarded coordinator token carries its org, and a signed-in owner sends none.';
+  }
+  return 'Organization this request acts on behalf of. Optional: a non-admin actor can perform an action without acting for an org.';
+}
+
 const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
   const transformed = baseJsonSchemaTransform(data);
   const { url } = transformed;
@@ -129,11 +140,7 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
         ...ownProperties,
         'x-acting-org-id': {
           type: 'string',
-          description: actingOrgRequired
-            ? 'Organization this request acts on behalf of. Required for admin/aggregator operations.'
-            : accountsRoute
-              ? 'Organization this request acts on behalf of. Required for a service caller; a forwarded coordinator token carries its org, and a signed-in owner sends none.'
-              : 'Organization this request acts on behalf of. Optional: a non-admin actor can perform an action without acting for an org.',
+          description: actingOrgDescription(actingOrgRequired, accountsRoute),
         },
       },
       ...(actingOrgRequired ? { required: ['x-acting-org-id'] } : {}),

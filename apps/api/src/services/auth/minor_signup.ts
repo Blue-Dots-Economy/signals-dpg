@@ -291,12 +291,13 @@ async function screenGuardian(
   guardianContact: MinorContact | null,
 ): Promise<GuardianScreen> {
   if (account?.banned) return refuse('USER_BANNED', MESSAGES.USER_BANNED);
-  if (account && account.age !== null && isMinor(account.age)) {
+  const accountAge = account?.age ?? null;
+  if (accountAge !== null && isMinor(accountAge)) {
     return refuse('GUARDIAN_MUST_BE_ADULT', MESSAGES.MUST_BE_ADULT);
   }
   // An age the guardian gave at self-signup, parked until their first login,
   // is their own: a minor's age there is never overridden by a declaration.
-  if (guardianContact && (account === null || account.age === null)) {
+  if (guardianContact && accountAge === null) {
     const fields = contactFields(guardianContact);
     const stashed = await peekSignupExtras({ email: fields.email, phoneNumber: fields.phone });
     if (typeof stashed?.age === 'number' && isMinor(stashed.age)) {
@@ -691,7 +692,8 @@ async function clearPending(sub: string, signupId: string): Promise<void> {
 }
 
 async function lockSubject(tx: Tx, sub: string): Promise<void> {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`minor-subject:${sub}`}))`);
+  const lockKey = `minor-subject:${sub}`;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
 }
 
 async function createChildRow(tx: Tx, sub: string, link: PendingMinorLink, log: FastifyBaseLogger): Promise<string> {
