@@ -80,12 +80,12 @@
     "user_identities": {
       "class": "link",
       "owner": "signals-dpg",
-      "note": "Sign-in identity to account (#1019)"
+      "note": "Sign-in identity to account (#1019); owner and child rows"
     },
     "profile_contact": {
       "class": "link",
       "owner": "signals-dpg",
-      "note": "Contacts a profile names, with a role (#1047)"
+      "note": "Contacts a profile names, with a role (#1047); subject_identity_id is set once when a child claims a profile"
     }
   },
   "baseline": [
