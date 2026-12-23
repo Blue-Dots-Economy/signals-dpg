@@ -6,10 +6,12 @@ import { db } from '@api/db/postgres/drizzle_config';
 import type { Caller } from '@/services/authz/caller';
 import { checkOrgReach, ORG_NOT_IN_TREE } from '@/services/authz/org_reach';
 import { isMinorProfile, notMinorProfile } from '@/services/minor_profile';
+import { subjectProfileIds, subjectScopeCondition } from '@/services/authz/subject_scope';
 import { ownerScope, type ActionScope } from './owned_actions';
 
 /** The fields of a profile that decide whether a viewer holds it. */
 export interface HeldCheckItem {
+  item_id: string;
   created_by: string;
   custodian_org_id: string | null;
   subject_birth_year: number | null;
@@ -37,6 +39,9 @@ const REACH_CONCURRENCY = 8;
  * its own service token reaches every custodian, still without minors.
  */
 export async function actionReadScope(caller: Caller, log: FastifyBaseLogger): Promise<ActionReadScope> {
+  if (caller.kind === 'owner' && caller.subject_identity_id !== undefined) {
+    return childScope(caller.account_id, caller.subject_identity_id);
+  }
   if (caller.kind === 'owner') {
     return {
       kind: 'scope',
@@ -59,6 +64,23 @@ export async function actionReadScope(caller: Caller, log: FastifyBaseLogger): P
     kind: 'scope',
     scope: heldScope(reached),
     holds: (item) => item.custodian_org_id !== null && set.has(item.custodian_org_id) && !isMinorProfile(item),
+  };
+}
+
+/**
+ * A child session reads from the guardian's profiles linked to its identity
+ * row only: never a sibling's or the guardian's other profiles.
+ */
+async function childScope(accountId: string, identityId: string): Promise<ActionReadScope> {
+  const linked = await subjectProfileIds(identityId);
+  const owner = ownerScope(accountId);
+  return {
+    kind: 'scope',
+    scope: {
+      source: and(owner.source, subjectScopeCondition(identityId, item_actions.source_item_id)) ?? owner.source,
+      target: and(owner.target, subjectScopeCondition(identityId, item_actions.target_item_id)) ?? owner.target,
+    },
+    holds: (item) => item.created_by === accountId && linked.has(item.item_id),
   };
 }
 

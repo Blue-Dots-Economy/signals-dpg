@@ -55,6 +55,8 @@ export type PerformOptions<B extends CreateActionBody> = {
   /** `external` for an org acting for the person: U18 actions are blocked there. */
   channel: 'self' | 'external';
   log: FastifyBaseLogger;
+  /** `request.guardian_approved`: the guardian already approved this request. */
+  guardianApproved?: boolean;
 };
 
 // Pre-pass for a batch: gate the U18-gated subset with one guardian OTP + one
@@ -85,7 +87,7 @@ async function buildBulkGuardianGate<B extends CreateActionBody>(
     });
   }
   if (gateItems.length === 0) return new Map();
-  return guardianBulkActionGate({ items: gateItems, otp, log: options.log });
+  return guardianBulkActionGate({ items: gateItems, otp, log: options.log, guardianApproved: options.guardianApproved });
 }
 
 /**
@@ -179,6 +181,7 @@ export async function performActions<B extends CreateActionBody>(
           channel: options.channel,
           otp: body.guardian_otp,
           log,
+          guardianApproved: options.guardianApproved,
         }));
       const guardianGateFail = guardianGateFailure(guardianGate);
       if (guardianGateFail) throw guardianGateFail;
