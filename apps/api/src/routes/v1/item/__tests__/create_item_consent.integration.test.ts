@@ -103,7 +103,14 @@ describeIf(`profile_creation consent recorded on item create (integration)${
     const { apikey } = authSchema;
     const now = new Date();
 
-    await seedAccount(test_user_id, { accountType: 'participant', email: user_email, name: `create-item-consent-int-${Date.now()}` });
+    await seedAccount(test_user_id, {
+      accountType: 'participant',
+      email: user_email,
+      name: `create-item-consent-int-${Date.now()}`,
+      // Guardian-gated domains never treat an owner without a recorded age
+      // as adult, so the profile would stay draft.
+      account: { age: 30 },
+    });
 
     const hashed_key = createHash('sha256').update(raw_key).digest('base64url');
     await db.insert(apikey).values({
