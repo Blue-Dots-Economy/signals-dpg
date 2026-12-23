@@ -41,6 +41,13 @@ export interface ItemListFilter {
   subjectIdentityId?: string;
 }
 
+/** The lifecycle filter: the listed statuses, or everything but retired. */
+function lifecycleCondition(lifecycle: ItemListFilter['lifecycle']): SQL {
+  return lifecycle !== undefined && lifecycle.length > 0
+    ? inArray(items.lifecycle_status, lifecycle)
+    : ne(items.lifecycle_status, 'retired');
+}
+
 /** The filter as SQL, without the custody scope and the cursor. */
 export function listConditions(f: ItemListFilter): SQL[] | null {
   const conditions: SQL[] = [];
@@ -56,15 +63,9 @@ export function listConditions(f: ItemListFilter): SQL[] | null {
   if (f.network !== undefined) conditions.push(eq(items.item_network, f.network));
   if (f.domain !== undefined) conditions.push(eq(items.item_domain, f.domain));
   if (f.itemType !== undefined) conditions.push(eq(items.item_type, f.itemType));
-  if (f.lifecycle !== undefined && f.lifecycle.length > 0) {
-    conditions.push(inArray(items.lifecycle_status, f.lifecycle));
-  } else {
-    conditions.push(ne(items.lifecycle_status, 'retired'));
-  }
-  if (f.excludeMinors) {
-    const notMinor = notMinorProfile();
-    if (notMinor) conditions.push(notMinor);
-  }
+  conditions.push(lifecycleCondition(f.lifecycle));
+  const notMinor = f.excludeMinors ? notMinorProfile() : null;
+  if (notMinor) conditions.push(notMinor);
   if (f.subjectIdentityId !== undefined) conditions.push(subjectScopeCondition(f.subjectIdentityId));
   return conditions;
 }

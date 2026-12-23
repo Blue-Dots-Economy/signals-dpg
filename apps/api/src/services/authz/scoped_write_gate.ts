@@ -48,7 +48,8 @@ export function canonicalJson(value: unknown): string {
     const entries = Object.entries(value)
       .filter(([, v]) => v !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : Number(a > b)));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+    const members = entries.map(([k, v]) => JSON.stringify(k) + ':' + canonicalJson(v));
+    return `{${members.join(',')}}`;
   }
   return JSON.stringify(value ?? null);
 }
