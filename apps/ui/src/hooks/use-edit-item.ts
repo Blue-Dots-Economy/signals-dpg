@@ -19,7 +19,7 @@ export function useEditItem(network: DotNetworkSchema | null, itemId: string | n
     queryFn: async ({ signal }): Promise<EditableItem | null> => {
       if (!network || !itemId) return null;
       const item = await getItem(itemId, { include: ['verification'], reveal: ['private_state'] }, signal);
-      return item && item.item_network === network.id ? item : null;
+      return item?.item_network === network.id ? item : null;
     },
     enabled: !!network && !!itemId,
     staleTime: 60 * 1000,

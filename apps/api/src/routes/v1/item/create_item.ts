@@ -379,7 +379,7 @@ async function createItem(
     consentUserId: callerId,
     consent: { kind: 'self' },
     idemScope,
-    response: async (_tx, c) => createdBody(c),
+    response: (_tx, c) => Promise.resolve(createdBody(c)),
   });
   if (outcome.ok) return reply.code(201).send(outcome.body);
   if (outcome.reason === 'partition_failed') {
@@ -529,55 +529,12 @@ export async function createProfile<B>(
         log: request.log,
       });
 
-      let blockedByConsentPromotion = false;
-      let promotedByConsent = false;
-      if (body.consent && input.consent.kind === 'participant') {
-        try {
-          const recorded = await recordParticipantConsent(tx, {
-            compliance: [{ key: 'profile_creation', value: true }],
-            userId: ownerId,
-            itemId: c.itemId,
-            network: body.item_network,
-            // As `/admin/participant`: the default brand's version.
-            brand: null,
-            channel: input.consent.channel,
-            acceptedAt: new Date(),
-            actor,
-          });
-          blockedByConsentPromotion = recorded.blockedByLiveLimit;
-          promotedByConsent = recorded.promoted;
-        } catch (err) {
-          throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
-        }
-      } else if (body.consent && input.consent.kind === 'self') {
-        // Version is derived server-side from the loaded consent config, never
-        // trusted from the client (the ledger stores only category + version).
-        const profileVersion = await resolveConsentVersion({
-          network: body.item_network,
-          brand: body.consent.brand,
-          category: 'profile_creation',
-        });
-        if (profileVersion === null) {
-          throw new ConsentWriteError(
-            `profile_creation consent version not configured for ${body.item_network}`,
-          );
-        }
-        try {
-          await tx.insert(consent_record).values({
-            level: 'item',
-            consentCategory: 'profile_creation',
-            userId: input.consentUserId,
-            itemId: c.itemId,
-            network: body.item_network,
-            brand: body.consent.brand ?? null,
-            documentVersion: profileVersion,
-            source: 'profile',
-            acceptedAt: new Date(),
-          });
-        } catch (err) {
-          throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
-        }
-      }
+      const { blockedByConsentPromotion, promotedByConsent } = await recordCreateConsent(
+        tx,
+        input,
+        c.itemId,
+        actor,
+      );
 
       const done = {
         ...c,
@@ -611,5 +568,69 @@ export async function createProfile<B>(
     // A concurrent request with the same key won; withIdempotencyKey answers it.
     if (isIdempotencyConflict(err)) throw err;
     return { ok: false, reason: 'error', err };
+  }
+}
+
+/**
+ * Records the create-time `consent` block as `input.consent` says, inside the
+ * create transaction. A write failure throws `ConsentWriteError`.
+ */
+async function recordCreateConsent<B>(
+  tx: DbOrTx,
+  input: ProfileCreateInput<B>,
+  itemId: string,
+  actor: ReturnType<typeof requestActor>,
+): Promise<{ blockedByConsentPromotion: boolean; promotedByConsent: boolean }> {
+  const consent = input.body.consent;
+  if (consent && input.consent.kind === 'participant') {
+    try {
+      const recorded = await recordParticipantConsent(tx, {
+        compliance: [{ key: 'profile_creation', value: true }],
+        userId: input.ownerId,
+        itemId,
+        network: input.body.item_network,
+        // As `/admin/participant`: the default brand's version.
+        brand: null,
+        channel: input.consent.channel,
+        acceptedAt: new Date(),
+        actor,
+      });
+      return { blockedByConsentPromotion: recorded.blockedByLiveLimit, promotedByConsent: recorded.promoted };
+    } catch (err) {
+      throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
+    }
+  }
+  if (consent && input.consent.kind === 'self') await recordSelfConsent(tx, input, itemId, consent.brand);
+  return { blockedByConsentPromotion: false, promotedByConsent: false };
+}
+
+/** Writes the owner's own profile_creation acceptance beside the item. */
+async function recordSelfConsent<B>(
+  tx: DbOrTx,
+  input: ProfileCreateInput<B>,
+  itemId: string,
+  brand: string | null | undefined,
+): Promise<void> {
+  const network = input.body.item_network;
+  // Version is derived server-side from the loaded consent config, never
+  // trusted from the client (the ledger stores only category + version).
+  const profileVersion = await resolveConsentVersion({ network, brand, category: 'profile_creation' });
+  if (profileVersion === null) {
+    throw new ConsentWriteError(`profile_creation consent version not configured for ${network}`);
+  }
+  try {
+    await tx.insert(consent_record).values({
+      level: 'item',
+      consentCategory: 'profile_creation',
+      userId: input.consentUserId,
+      itemId,
+      network,
+      brand: brand ?? null,
+      documentVersion: profileVersion,
+      source: 'profile',
+      acceptedAt: new Date(),
+    });
+  } catch (err) {
+    throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
   }
 }

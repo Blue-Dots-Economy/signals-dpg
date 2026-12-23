@@ -511,7 +511,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
         'GUARDIAN_OTP_REQUIRED',
         'GUARDIAN_OTP_REQUIRED',
       ]);
-      expect(sentOtps.length).toBe(sentBefore + 1);
+      expect(sentOtps).toHaveLength(sentBefore + 1);
       const otp = sentOtps.at(-1);
       const confirmed = await create(owner, [
         createBody(minorA, targetId, { guardian_otp: otp }),

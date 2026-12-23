@@ -52,7 +52,8 @@ async function assignInTransaction(
 ): Promise<AssignProfileToChildResult> {
   // One assign per profile at a time: with no subject link yet there is no
   // row for FOR UPDATE to lock.
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`profile-subject:${input.itemId}`}))`);
+  const lockKey = `profile-subject:${input.itemId}`;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
   const [item] = await tx
     .select({
       itemId: items.item_id,
