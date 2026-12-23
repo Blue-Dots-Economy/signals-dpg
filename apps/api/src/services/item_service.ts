@@ -17,7 +17,7 @@ import {
 } from '@dpg/schemas';
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
-import { addSubjectContact, syncProfileContacts } from './items/profile_contacts.js';
+import { addSubjectContact, linkSubjectIdentity, syncProfileContacts } from './items/profile_contacts.js';
 import {
   bindingKey,
   defaultAggregatorQuery,
@@ -37,8 +37,9 @@ import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_consent_rows';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
-import { countWardProfiles, isMinorProfile } from '@/services/minor_profile';
-import { isEligibleGuardian } from '@/services/guardian_eligibility';
+import { isMinorProfile, lockProfileOwner } from '@/services/minor_profile';
+import { countWards } from '@/services/minor_wards';
+import { isEligibleGuardian, readGuardianFacts } from '@/services/guardian_eligibility';
 import { geocodeLocationsFromState } from '@/services/geocoding/resolve_locations_for_create';
 import { findLocationOutsideCountry } from '@/services/geocoding/country_boundary';
 import { jitterCoordinate } from '@/services/geocoding/jitter';
@@ -219,6 +220,8 @@ export interface CreateItemServiceParams {
   subject_birth_year?: number;
   /** The minor's own phone or email, linked under the reserved `subject` role. */
   subject_contact?: { phone?: string; email?: string };
+  /** A child session's create: the subject row names this identity row and its sign-in contact. */
+  subject_identity?: { identityId: string; contactId: string };
 }
 
 export interface UpdateItemServiceBody {
@@ -366,17 +369,6 @@ type ProfileScope = Pick<
   'created_by' | 'item_network' | 'item_domain' | 'item_type'
 >;
 
-/**
- * Transaction-scoped advisory lock on the profile owner, so concurrent writes
- * can't both pass a limit count. Per user, not per scope: the age sweep promotes
- * drafts across scopes, and one lock per user leaves no order to deadlock on.
- * Re-entrant within one transaction; under autocommit it releases at once, so
- * callers must be in one.
- */
-async function lockProfileOwner(exec: DbOrTx, ownerId: string): Promise<void> {
-  const key = `profile-limit:${ownerId}`;
-  await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
-}
 
 /** Count the owner's profiles in this scope matching `status`. */
 async function countProfiles(exec: DbOrTx, scope: ProfileScope, status: SQL): Promise<number> {
@@ -458,13 +450,13 @@ export const WARD_LIMIT_MESSAGE = (): string =>
   `A guardian can hold at most ${apiConfig.max_wards_per_guardian} minors' profiles.`;
 
 /**
- * Whether the owner already holds `MAX_WARDS_PER_GUARDIAN` live/draft minors'
- * profiles, so one more (a create, or an unpause) would exceed it. Takes the
+ * Whether the owner already holds `MAX_WARDS_PER_GUARDIAN` wards (`countWards`),
+ * so a minor's profile write (a create, or an unpause) is refused. Takes the
  * per-owner lock so concurrent writes are counted one after the other.
  */
 export async function wardLimitReached(exec: DbOrTx, ownerId: string): Promise<boolean> {
   await lockProfileOwner(exec, ownerId);
-  return (await countWardProfiles(exec, ownerId)) >= apiConfig.max_wards_per_guardian;
+  return (await countWards(exec, ownerId)) >= apiConfig.max_wards_per_guardian;
 }
 
 async function assertWardLimit(exec: DbOrTx, ownerId: string): Promise<void> {
@@ -681,17 +673,24 @@ export async function createItemInternal(
     params.log,
   );
   const subjectContact = params.subject_contact;
-  if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
+  const subjectIdentity = params.subject_identity;
+  const subjectItem = {
+    itemId: result[0].itemId,
+    itemNetwork: params.item_network,
+    itemDomain: params.item_domain,
+    itemType: params.item_type,
+    actor: params.actor,
+  };
+  if (params.subject_birth_year !== undefined && subjectIdentity !== undefined) {
     await exec.transaction((tx) =>
-      addSubjectContact(tx, {
-        itemId: result[0].itemId,
-        itemNetwork: params.item_network,
-        itemDomain: params.item_domain,
-        itemType: params.item_type,
-        value: subjectContact,
-        actor: params.actor,
+      linkSubjectIdentity(tx, {
+        ...subjectItem,
+        contactId: subjectIdentity.contactId,
+        subjectIdentityId: subjectIdentity.identityId,
       }),
     );
+  } else if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
+    await exec.transaction((tx) => addSubjectContact(tx, { ...subjectItem, value: subjectContact }));
   }
   return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification) };
 }
@@ -799,7 +798,7 @@ export async function guardianGateBlocksGoLive(
   const owner = await findAccountById(item.created_by, exec);
   if (isMinorProfile(item)) {
     // The owner confirms for the minor, so they must be a known adult.
-    if (!isEligibleGuardian(owner)) return true;
+    if (!isEligibleGuardian(await readGuardianFacts(owner, exec))) return true;
   } else {
     if (owner?.age == null) return true;
     if (!isMinor(owner.age)) return false;
