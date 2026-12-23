@@ -236,6 +236,35 @@ async function loadRowExtras(
   return { verificationRows, contacts, consented };
 }
 
+type RowExtras = Awaited<ReturnType<typeof loadRowExtras>>;
+
+interface RowContext {
+  opts: ReadOptions;
+  log: FastifyBaseLogger;
+  revealState: boolean;
+  revealContact: boolean;
+  withVerification: boolean;
+  withConsent: boolean;
+  extras: RowExtras;
+}
+
+/** One response row; `merged` is the decrypted state when a reveal produced it. */
+async function buildRow(
+  r: ItemReadRow,
+  merged: Record<string, unknown> | null,
+  row: RowContext,
+): Promise<ItemReadResponse> {
+  const item = serialiseItem(r);
+  if (row.revealState && merged) item.item_state = merged;
+  const out: ItemReadResponse = { ...project(item, row.opts.fields), item_id: r.item_id };
+  if (row.revealContact && merged) out.contact = await contactFor(r, merged, row.extras.contacts, row.log);
+  if (row.withVerification) {
+    out.verification = await verificationFor(r, row.revealState ? merged : null, row.extras.verificationRows);
+  }
+  if (row.withConsent) out.consent = { profile_creation: row.extras.consented.has(r.item_id) };
+  return out;
+}
+
 /**
  * Builds the response rows. The private state is decrypted only when a
  * reveal or `include=verification` needs it; a row that fails to decrypt is
@@ -247,30 +276,21 @@ export async function buildItemReads(
   opts: ReadOptions,
   log: FastifyBaseLogger,
 ): Promise<{ data: ItemReadResponse[]; revealed: RevealedItem[] }> {
-  const revealState = opts.reveal.includes('private_state');
-  const revealContact = opts.reveal.includes('contact');
-  const withVerification = opts.include.includes('verification');
-  const withConsent = opts.include.includes('consent');
-  const { verificationRows, contacts, consented } = await loadRowExtras(rows, {
-    withVerification,
-    revealContact,
-    withConsent,
-  });
+  const flags = {
+    revealState: opts.reveal.includes('private_state'),
+    revealContact: opts.reveal.includes('contact'),
+    withVerification: opts.include.includes('verification'),
+    withConsent: opts.include.includes('consent'),
+  };
+  const row: RowContext = { ...flags, opts, log, extras: await loadRowExtras(rows, flags) };
 
-  const needsPrivate = revealState || revealContact;
+  const needsPrivate = flags.revealState || flags.revealContact;
   const data: ItemReadResponse[] = [];
   const revealed: RevealedItem[] = [];
   for (const r of rows) {
     // Non-null only when a reveal asked for it and the decrypt succeeded.
     const merged = needsPrivate ? decryptRowSafe(r, log, LOG_PREFIX) : null;
-    const item = serialiseItem(r);
-    if (revealState && merged) item.item_state = merged;
-    const out: ItemReadResponse = { ...project(item, opts.fields), item_id: r.item_id };
-    if (revealContact && merged) out.contact = await contactFor(r, merged, contacts, log);
-    if (withVerification) {
-      out.verification = await verificationFor(r, revealState ? merged : null, verificationRows);
-    }
-    if (withConsent) out.consent = { profile_creation: consented.has(r.item_id) };
+    const out = await buildRow(r, merged, row);
     if (merged) revealed.push({ itemId: r.item_id, ownerId: r.created_by });
     else if (needsPrivate) out.reveal_failed = true;
     data.push(out);
