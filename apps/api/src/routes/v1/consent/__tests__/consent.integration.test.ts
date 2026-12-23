@@ -275,6 +275,7 @@ describeIf(`consent status + accept endpoints (integration)${
         terms: [1],
         privacy: [1],
       },
+      variant: 'adult',
     });
   });
 
