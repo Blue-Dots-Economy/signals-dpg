@@ -50,7 +50,7 @@ UI → http://localhost:5173 · API → http://localhost:2742 (`/api/reference` 
 | `.env.search.example` | signals-search wiring for signals-api — copy to `.env.search` (optional; nothing is injected when absent) |
 | `LOCAL_SETUP.md` | from-scratch guide, both run modes, troubleshooting |
 | `infra/postgres.Dockerfile` | Postgres 17 + pgvector + PostGIS image |
-| `infra/signals-bootstrap.Dockerfile` | one-shot schema + `db:init` tools image |
+| `infra/signals-bootstrap.Dockerfile` | one-shot extensions + `db:migrate:deploy` tools image |
 
 > Local dev only — plain-HTTP host ports. It builds only this repo (build
 > contexts are `..`), so no other checkout is required. The repo-root
