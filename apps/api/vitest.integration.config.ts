@@ -19,6 +19,7 @@ export default defineConfig({
     environment: 'node',
     globals: false,
     setupFiles: ['./vitest.setup.ts'],
+    globalSetup: ['./vitest.integration.global-setup.ts'],
     // Every integration suite boots a real Fastify app on API_PORT (default
     // 2742), which the bundled network configs' instance_url also hard-codes.
     // Run in parallel they race for the port (EADDRINUSE), so run serially.
