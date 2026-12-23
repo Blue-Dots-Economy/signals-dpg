@@ -262,9 +262,13 @@ services:
   # signals-dpg
   # ───────────────────────────────────────────────────────────────────────
 
-  # One-shot: applies the Drizzle schema + SQL bootstrap (extensions +
-  # partitioned item/action/event tables). Exits 0 on success. signals-api
-  # waits for it. db:seed:services (service apikeys for INTEGRATING DPGs) is
+  # One-shot: creates the Postgres extensions, then applies the deploy
+  # migrations (apps/api/drizzle/, `db:migrate:deploy`), the same ledger every
+  # deployed instance runs, so the local schema always matches the migrations.
+  # Exits 0 on success; signals-api waits for it. Re-running is a no-op once the
+  # ledger is current. A volume built by the old `drizzle-kit push` + `db:init`
+  # bootstrap has no ledger and fails the parity check: run `docker compose
+  # down -v` once. db:seed:services (service apikeys for INTEGRATING DPGs) is
   # intentionally NOT run here — signals runs standalone without it; enable it
   # only if you later wire a downstream DPG (see LOCAL_SETUP.md §5).
   signals-bootstrap:
@@ -277,10 +281,15 @@ services:
       - -lc
       - |
         set -e
-        echo "signals-bootstrap: applying schema (drizzle-kit push --force)…"
-        pnpm --filter api exec drizzle-kit push --force
-        echo "signals-bootstrap: initialising extensions + item/action/event tables (db:init)…"
-        pnpm --filter api db:init
+        echo "signals-bootstrap: creating extensions…"
+        psql "$$POSTGRES_URL" -q -v ON_ERROR_STOP=1 \
+          -f packages/database/src/utils/sql_scripts/extensions/extensions.sql
+        echo "signals-bootstrap: applying migrations (db:migrate:deploy)…"
+        if ! pnpm --filter api db:migrate:deploy; then
+          echo "signals-bootstrap: migrate failed. A volume from the old push + db:init bootstrap" >&2
+          echo "  has no migration ledger; reset it once: docker compose down -v" >&2
+          exit 1
+        fi
         echo "signals-bootstrap: DONE."
     environment: &signals-env
       INSTANCE_NAME: ${INSTANCE_NAME:-signals-local}
