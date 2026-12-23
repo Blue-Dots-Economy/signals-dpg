@@ -37,34 +37,7 @@ export async function auth_middleware(
   // than a second chance via another channel.
   const apiKey = request.headers['x-api-key'];
 
-  if (typeof apiKey === 'string') {
-    const verified = await verifyApiKey(apiKey);
-
-    if (!verified.valid) {
-      return reply.status(403).send({
-        code: 'INVALID_API_KEY',
-        error: 'Forbidden',
-        message: 'Invalid API key provided',
-      });
-    }
-
-    const keyUserId = verified.userId;
-    request.api_key_user_id = keyUserId;
-    const owner = await findAccountById(keyUserId);
-    // A service owner has no contact row, so its email is ''.
-    const details = owner ? await readContact(owner.id) : null;
-
-    request.user = owner
-      ? {
-          id: owner.id,
-          email: details?.email ?? '',
-          name: details?.name ?? '',
-          role: owner.role,
-        }
-      : ({ id: keyUserId } as typeof request.user);
-
-    return;
-  }
+  if (typeof apiKey === 'string') return authenticateApiKey(request, reply, apiKey);
 
   // Browser session cookie. `fallthrough` (no cookie, or a cookie with no
   // session behind it) is not an error: the bearer path is tried next.
@@ -85,30 +58,7 @@ export async function auth_middleware(
   // Service bearer, the last channel. Anything it neither resolves nor fails
   // explicitly is unauthenticated.
   const keycloak = await resolveKeycloakSession(request);
-  if (keycloak.ok) {
-    const forwarded = request.forwarded_user;
-    if (!forwarded) {
-      // A narrowed service client (SERVICE_NARROWED_CLIENT_IDS) may call only
-      // the routes marked for it.
-      if (callerChannel(request) === 'narrowed' && !routeRule(request).narrowedService) {
-        return reply.status(403).send({
-          code: 'SERVICE_ROUTE_NOT_ALLOWED',
-          error: 'Forbidden',
-          message: 'This service client may not call this route',
-        });
-      }
-      return;
-    }
-    const { capability } = routeRule(request);
-    if (capability === undefined) {
-      return reply.status(403).send({
-        code: 'FORWARDED_ROUTE_NOT_ALLOWED',
-        error: 'Forbidden',
-        message: 'A forwarded user token may only call routes that act for an org',
-      });
-    }
-    return checkForwardedRoute(request, reply, forwarded, capability);
-  }
+  if (keycloak.ok) return authorizeServiceBearer(request, reply);
   if ('failure' in keycloak) return sendAuthFailure(reply, keycloak.failure);
 
   return reply.status(401).send({
@@ -116,6 +66,68 @@ export async function auth_middleware(
     error: 'Unauthorized',
     message: 'Missing or invalid authentication',
   });
+}
+
+/**
+ * Verifies an `x-api-key` and populates `request.user` from its owner.
+ */
+async function authenticateApiKey(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  apiKey: string,
+) {
+  const verified = await verifyApiKey(apiKey);
+  if (!verified.valid) {
+    return reply.status(403).send({
+      code: 'INVALID_API_KEY',
+      error: 'Forbidden',
+      message: 'Invalid API key provided',
+    });
+  }
+
+  const keyUserId = verified.userId;
+  request.api_key_user_id = keyUserId;
+  const owner = await findAccountById(keyUserId);
+  // A service owner has no contact row, so its email is ''.
+  const details = owner ? await readContact(owner.id) : null;
+
+  request.user = owner
+    ? {
+        id: owner.id,
+        email: details?.email ?? '',
+        name: details?.name ?? '',
+        role: owner.role,
+      }
+    : ({ id: keyUserId } as typeof request.user);
+}
+
+/**
+ * Applies the route limits for a resolved service bearer: a narrowed client
+ * reaches only its routes, and a forwarded user token needs a capability route.
+ */
+async function authorizeServiceBearer(request: FastifyRequest, reply: FastifyReply) {
+  const forwarded = request.forwarded_user;
+  if (!forwarded) {
+    // A narrowed service client (SERVICE_NARROWED_CLIENT_IDS) may call only
+    // the routes marked for it.
+    if (callerChannel(request) === 'narrowed' && !routeRule(request).narrowedService) {
+      return reply.status(403).send({
+        code: 'SERVICE_ROUTE_NOT_ALLOWED',
+        error: 'Forbidden',
+        message: 'This service client may not call this route',
+      });
+    }
+    return;
+  }
+  const { capability } = routeRule(request);
+  if (capability === undefined) {
+    return reply.status(403).send({
+      code: 'FORWARDED_ROUTE_NOT_ALLOWED',
+      error: 'Forbidden',
+      message: 'A forwarded user token may only call routes that act for an org',
+    });
+  }
+  return checkForwardedRoute(request, reply, forwarded, capability);
 }
 
 /**
