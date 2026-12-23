@@ -143,8 +143,9 @@ MAP=$F2 MT nurse
 
 **Check:** `diff` shows the `$types` line (and the header comment), then `fits the target schema`, with `"natureOfJob":"Apprenticeship"`.
 
-Set the new file in A's Exchange console. A uses a new file name immediately, so
-no restart is needed. In http://localhost:8092/exchange/console/: **Exchanges** →
+Set the new file in A's aggregator console. A uses a new file name immediately, so
+no restart is needed. In http://localhost:4100/console/exchange (sign in as
+`netadmin@exchange-a.local`, `EXCHANGE_DEMO_RUNBOOK.md` step 6.4):
 Exchange B **Open** → **Change mappings** → **Mapping file**:
 `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml` →
 **Save mappings**. Then sync:
@@ -155,7 +156,7 @@ sleep 10; docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -3
 ```
 
 **Check:**
-- The console shows "Mappings saved. They apply at the next sync." and the `_v2` file under **Mappings**.
+- The console shows "Mappings saved." and the `_v2` file under **Mappings**.
 - The sync call answers `202`. A `409` means a sync is already running; try again a few seconds later.
 - One of the log lines ends `accepted=1 … deleted=0 rejected=0 skipped=0`. With the 5-second sync of `EXCHANGE_DEMO_RUNBOOK.md` step 5.4, the automatic sync may apply it before yours, which then shows `unchanged`.
 - A's portal (http://localhost:5173, Providers) lists **Nurse, Mysuru Hospital** with **Nature of Job: Apprenticeship**, marked with the globe icon.
@@ -163,7 +164,7 @@ sleep 10; docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -3
 ## 6. Put the mapping back
 
 Set the original file again, so the next demo starts with the rejection again:
-in A's console, **Change mappings** → **Mapping file**:
+in A's aggregator console, **Change mappings** → **Mapping file**:
 `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` →
 **Save mappings**. Then sync:
 

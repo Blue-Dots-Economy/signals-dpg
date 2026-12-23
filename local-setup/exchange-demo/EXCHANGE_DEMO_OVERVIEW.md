@@ -49,8 +49,8 @@ sequenceDiagram
   participant B as Instance B (job_posting_2.0)
   participant A as Instance A (job_posting_1.0)
   Note over A,B: 1. Each registers and publishes its documents
-  A->>B: 2. Console: A requests job_posting_2.0, with the mapping file
-  Note over B: 3. B's Operator approves, then B tells A
+  A->>B: 2. aggregator console: A requests job_posting_2.0, with the mapping file
+  Note over B: 3. B's network admin approves, then B tells A
   A->>B: 4. Sync: signed request for B's job postings
   B-->>A: Public fields and safe masks only, in B's schema
   Note over A: 5. Mapping converts each posting to job_posting_1.0
@@ -61,7 +61,7 @@ sequenceDiagram
 | Step | What happens |
 |---|---|
 | Handshake | Each instance registers itself, publishes signed documents (identity, keys, the schemas it offers) and checks the other's documents |
-| Agreement | A's Operator requests B's job postings in the Exchange console; B's Operator approves. Each agreement covers one direction and named schemas |
+| Agreement | A's network admin requests B's job postings in A's aggregator console; B's network admin approves in B's. Each agreement covers one direction and named schemas |
 | Sync | A's Adapter asks B for its job postings (every 15 minutes, or at once on request). B answers in its own schema. |
 | Conversion | A's Adapter runs the mapping file on each posting |
 | Storage | A's search service checks each converted posting against A's schema. A posting that does not fit is rejected; the rest are stored as copies, kept for one hour and refreshed by each sync. |
@@ -190,7 +190,7 @@ A value with no entry in `$types` gives no `natureOfJob`. A's schema requires `n
 | Exchange | One instance's gateway to other instances: its Adapter, front door, registry and signing keys |
 | Pack | One schema an exchange offers, e.g. `https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` |
 | Advertised packs | The packs an exchange offers, listed at `/.well-known/schema-packs.json`: only what it serves itself |
-| Handshake | Each exchange runs `register` and `publish`; one Operator sends a request in the Exchange console, the other approves it |
+| Handshake | Each exchange runs `register` and `publish`; one network admin sends a request in the aggregator console, the other approves it |
 | Agreement | One instance's approval of another, per direction (`source`: copy from it; `requester`: it may ask), for named packs |
 | Mapping | The file that converts another exchange's schema into this one's |
 | Copy | Another exchange's record stored here, read-only, kept for one hour and refreshed by each sync |

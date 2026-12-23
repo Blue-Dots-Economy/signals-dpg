@@ -18,7 +18,7 @@ matches — relevance ranking is temporarily unavailable".
 | Job postings list | http://localhost:5173/?view=list&domain=provider | http://localhost:3000/?view=list&domain=provider |
 | Front door (published documents) | https://localhost:8443 | https://localhost:8444 |
 | Exchange Adapter | http://localhost:8092 | http://localhost:8093 |
-| Exchange console (Operator) | http://localhost:8092/exchange/console/ | http://localhost:8093/exchange/console/ |
+| Exchange console (aggregator, network admin) | http://localhost:4100/console/exchange | http://localhost:4101/console/exchange |
 | Mail (sign-in codes) | http://localhost:8025 | http://localhost:8026 |
 | Database container | `signals-postgres` | `signals-b-postgres` |
 | Job posting schema | `job_posting_1.0`: A's own postings and the copies from B | `job_posting_2.0`: what B's employers publish |
@@ -30,10 +30,10 @@ The browser warns about the local certificate on 8443 and 8444 the first time; c
 | Job seeker | A, http://localhost:5173 | `test-seeker-1@example.in` | Asha Kumari, 24, Mysuru, interested in Tailor, Full-time | http://localhost:8025 |
 | Employers | A | `test-provider-1@example.in`, `test-provider-2@example.in`, `test-provider-3@example.in` | A's 3 job postings | http://localhost:8025 |
 | Employers | B, http://localhost:3000 | `test-provider-1-b@example.in`, `test-provider-2-b@example.in` | B's job postings | http://localhost:8026 |
-| Exchange Operator | A's console | `operator-a@exchange.local` | Connects A to B | http://localhost:8025 |
-| Exchange Operator | B's console | `operator-b@exchange.local` | Approves A's request | http://localhost:8026 |
+| Network admin | A's aggregator, http://localhost:4100 | `netadmin@exchange-a.local` | Connects A to B | http://localhost:8025 |
+| Network admin | B's aggregator, http://localhost:4101 | `netadmin@exchange-b.local` | Approves A's request | http://localhost:8026 |
 
-Sign-in steps on either portal: **Existing user — Sign in** → enter the email → **Continue** → read the 6-digit code ("Your verification code") in that instance's Mailpit and type it; it signs in by itself. The console: enter the email → **Continue** → the same code steps. The Operator users are created once (runbook step 6.3).
+Sign-in steps on either portal: **Existing user — Sign in** → enter the email → **Continue** → read the 6-digit code ("Your verification code") in that instance's Mailpit and type it; it signs in by itself. The aggregator console works the same way: **Existing user — Sign in** → email → **Continue** → code. It runs only when started (runbook step 6.3).
 
 ### Terminal setup: two tabs, one per instance
 
@@ -67,7 +67,7 @@ SQL()  { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POS
 | Check | Command | Expected |
 |---|---|---|
 | Both Adapters up | Tab A: `curl -s localhost:8092/health`; tab B: `curl -s localhost:8093/health` | `"status":"ok"` twice |
-| No agreements yet | **Exchanges** in each console | "No other exchange is connected": the demo starts with the handshake |
+| No agreements yet | **Exchange** in each aggregator console | "No other exchange is connected. Use Connect to add one.": the demo starts with the handshake |
 | Nothing published yet | `curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8443/.well-known/exchange` (and 8444) | `404` |
 | A's job postings | http://localhost:5173/?view=list&domain=provider | A's own 3: Agarwal Data Services 3, Test Data Services, Test Data Services 2 |
 | B's job postings | http://localhost:3000/?view=list&domain=provider | B's 4: Tailor, Driver, Nurse (Mysuru Hospital), Nurse (Test Company 1) |
@@ -117,7 +117,7 @@ A value missing from `$types` gives no `natureOfJob`, which A requires, so A rej
 ## Stage 3: Handshake
 
 Steps 1 to 4 are scripts each exchange runs for itself; steps 5 to 9 are in the
-two Exchange consoles. Run each step where shown, in this order.
+two aggregator consoles. Run each step where shown, in this order.
 
 | # | Where | Do | Expected |
 |---|---|---|---|
@@ -125,11 +125,11 @@ two Exchange consoles. Run each step where shown, in this order.
 | 2 | Tab B | `H register` | `exchange-b.local is already registered` (first time: `registered exchange-b.local`) |
 | 3 | Tab A | `H publish --projection-ttl 7200` | `exchange-a.local: descriptor written at revision <n>`, `packs … (2)` |
 | 4 | Tab B | `H publish --projection-ttl 7200` | `exchange-b.local: descriptor written at revision <n>`, `packs … (1)` |
-| 5 | A's console | **Connect** → `exchange-b.local` → **Check** | Exchange B, status Active, its key fingerprint, one pack: `blue_dot/provider/job_posting_2.0` |
-| 6 | A's console | Tick the pack → **Send request** | Refused: `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target` |
-| 7 | A's console | **Our schema**: `blue_dot/provider/job_posting_1.0`; **Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Send request** | **Requests** shows `exchange-b.local`, sent, `pending`, delivered |
-| 8 | B's console | **Requests** → **Approve** | "exchange-a.local asks to copy these packs"; after Approve: received, `granted` |
-| 9 | Both consoles | **Exchanges** | A: Exchange B `active`, we copy `job_posting_2.0`; B: Exchange A `active`, it copies `job_posting_2.0` |
+| 5 | A's aggregator console | **Connect** → `exchange-b.local` → **Check** | Exchange B, status Active, its key fingerprint, one pack: `blue_dot/provider/job_posting_2.0` |
+| 6 | A's aggregator console | Tick the pack → **Send request** | Refused: `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target` |
+| 7 | A's aggregator console | **Our schema**: `blue_dot/provider/job_posting_1.0`; **Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Send request** | **Requests** lists `exchange-b.local`, Sent, Pending, Delivered |
+| 8 | B's aggregator console | **Requests** → **Approve** | **Waiting for your approval**: from `exchange-a.local`, asks for `blue_dot/provider/job_posting_2.0`; after Approve: Received, Granted |
+| 9 | Both aggregator consoles | **Exchange** | A: Exchange B Active, we copy `job_posting_2.0`; B: Exchange A Active, it copies `job_posting_2.0` |
 
 | Step | What it does |
 |---|---|
@@ -144,8 +144,8 @@ two Exchange consoles. Run each step where shown, in this order.
 | B's signed identity document | https://localhost:8444/.well-known/exchange |
 | B's public keys | https://localhost:8444/.well-known/jwks.json |
 | A's identity document | https://localhost:8443/.well-known/exchange |
-| Agreements | **Exchanges** in each console |
-| Who did what | A's console: **Exchanges** → **Open** → **History** |
+| Agreements | **Exchange** in each aggregator console |
+| Who did what | A's aggregator console: **Exchange** → **Open** → **History** |
 
 ## Stage 4: Create a posting on B, then sync
 
@@ -245,7 +245,7 @@ Nurse, Mysuru Hospital was rejected: its employment type `APPRENTICESHIP` is val
 | The fixed mapping, as A serves it (the browser downloads it) | https://localhost:8443/mappings/exchange-b.local/job_posting_2.0_v2.yaml |
 | The difference (the `$types` line and the header comment) | In the exchange-adapter folder: `diff deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0{,_v2}.yaml` |
 
-In A's console: **Exchanges** → Exchange B **Open** → **Change mappings** →
+In A's aggregator console: **Exchange** → Exchange B **Open** → **Change mappings** →
 **Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml`
 → **Save mappings**. Then in tab A:
 
@@ -255,7 +255,7 @@ SYNC; sleep 10; LOG 3
 
 | Check | Expected |
 |---|---|
-| Console | "Mappings saved. They apply at the next sync."; **Mappings** shows `…/job_posting_2.0_v2.yaml`; **History** shows `mappings` by `operator-a` |
+| Console | "Mappings saved."; **Mappings** shows `…/job_posting_2.0_v2.yaml`; **History** shows `mappings` by `netadmin@exchange-a.local` |
 | `LOG 3` | One line with `accepted=1 … rejected=0` (the automatic 5-second sync may apply it before `SYNC`, which then shows `unchanged`) |
 | A's list | Nurse, Mysuru Hospital with Nature of Job: Apprenticeship and the globe icon |
 
@@ -271,7 +271,7 @@ SYNC; sleep 10; LOG 1          # deleted=1: A removes its copy too
 ```
 
 Put the original mapping back, so the next demo starts with the rejection again.
-In A's console: **Change mappings** → **Mapping file**:
+In A's aggregator console: **Change mappings** → **Mapping file**:
 `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Save mappings**.
 Then in tab A:
 

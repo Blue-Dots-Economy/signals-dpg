@@ -5,7 +5,7 @@ from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVI
 
 > Tested on 2026-12-14 on an existing setup; a run from an empty machine has not been done end to end yet.
 > Updated 2026-12-16: local runs without embedding servers, and A serving job postings too. Steps 6, 8 and 9 were re-run in this mode.
-> Updated 2026-12-22: the handshake (step 6.3 onward) goes through the Exchange consoles (R2.10). Step 6 was re-run this way.
+> Updated 2026-12-23: the handshake (step 6.3 onward) goes through each exchange's aggregator-dpg console (R2.10). Steps 6.3 and 6.4 were run this way; the console steps after them follow the same screens.
 
 **Local runs use no embedding servers.** The two embedding servers need about 3 GB of memory each, and on a laptop they slow every step of the demo. In this mode both portals read records straight from Postgres: lists and the map work, typed search matches text, and results are newest first. Only "most relevant" ordering is not available. The exchange itself (handshake, sync, copies) does not use embeddings. Steps 1.4 and 5.3 set this up.
 
@@ -275,28 +275,36 @@ curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
 | A | `…/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` and `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` (A serves both domains) |
 | B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
 
-### 6.3 Operator users for the Exchange consoles
+### 6.3 Start aggregator in both stacks
 
-Each instance's Keycloak needs a user with realm role `exchange_operator` and
-the client `exchange-console`. Run the commands in
-`<parent>/exchange-adapter/docs/exchange/OPERATOR-CONSOLE.md`, section "Local
-test operator": once for A (`K=http://localhost:8080`, user `operator-a`) and
-once for B (`K=http://localhost:8180`, user `operator-b`, email
-`operator-b@exchange.local`).
+The handshake is done by each exchange's network admin in the aggregator-dpg
+console. `docker-compose.aggregator.yml` (profile `aggregator`) adds aggregator's
+API and web to each stack: a database in the stack's Postgres, the stack's
+Redis, and realm `aggregator` in the stack's Keycloak, which the stack's Adapter
+trusts. Together about 0.5 GB.
 
-**Check:** the last command of each run prints nothing (`204`).
+```bash
+export AGGREGATOR_DIR=<parent>/aggregator-dpg        # a checkout of branch bluedots-exchange-r2
+docker compose -f docker-compose.exchange.yml --profile keycloak --profile aggregator build aggregator-api aggregator-web
+docker compose -f docker-compose.exchange.yml --profile keycloak --profile aggregator up -d --no-recreate aggregator-web
+AGG_WEB_PORT=4101 B --profile keycloak --profile aggregator up -d --no-recreate aggregator-web
+```
 
-### 6.4 Sign in to both consoles
+To stop them: the same `up` commands with `stop aggregator-web aggregator-api`.
 
-| Instance | Console | Email | Code from |
+**Check:** `curl -s -o /dev/null -w '%{http_code}\n' localhost:4100/` (B: `4101`) prints `307`.
+
+### 6.4 Sign in to both aggregator consoles
+
+| Instance | Console | Network admin | Code from |
 |---|---|---|---|
-| A | http://localhost:8092/exchange/console/ | `operator-a@exchange.local` | http://localhost:8025 |
-| B | http://localhost:8093/exchange/console/ | `operator-b@exchange.local` | http://localhost:8026 |
+| A | http://localhost:4100 | `netadmin@exchange-a.local` | http://localhost:8025 |
+| B | http://localhost:4101 | `netadmin@exchange-b.local` | http://localhost:8026 |
 
-Enter the email, **Continue**, then type the 6-digit code.
+**Existing user — Sign in**, enter the email, **Continue**, then type the
+6-digit code. Open **Exchange** in the menu.
 
-**Check:** each console shows its exchange id under "Exchange console", and
-**Exchanges** says "No other exchange is connected".
+**Check:** **Exchange** says "No other exchange is connected. Use Connect to add one."
 
 ### 6.5 Prepare the mapping and host it on A
 
@@ -323,16 +331,16 @@ the repository at the location below, and can be reused as it is.
 Connecting does not fetch the mapping, so a wrong URL is only seen at the first sync. Step 3 catches it before that.
 
 To change a mapping already used by a sync: save it under a new file name and
-set that URL in A's console (**Change mappings**). Saved under the same name, A
+set that URL in A's aggregator console (**Change mappings**). Saved under the same name, A
 keeps the previous version for up to an hour unless you `docker restart exchange-a-adapter`.
 
 ### 6.6 A connects to B
 
-In A's console: **Connect** → `exchange-b.local` → **Check**.
+In A's aggregator console: **Exchange** → **Connect** → `exchange-b.local` → **Check**.
 
 **Check:** Exchange B, status Active, a key fingerprint, and one pack
 `blue_dot/provider/job_posting_2.0`. The fingerprint matches the one B's
-Operator reads from B's published keys:
+network admin reads from B's published keys:
 
 ```bash
 curl -sk https://localhost:8444/.well-known/jwks.json | python3 -c 'import json,sys,base64,hashlib; x=json.load(sys.stdin)["keys"][0]["x"]; print(hashlib.sha256(base64.urlsafe_b64decode(x+"="*(-len(x)%4))).hexdigest())'
@@ -346,27 +354,27 @@ Set **Our schema** to `blue_dot/provider/job_posting_1.0` and **Mapping file**
 to `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml`,
 then **Send request**.
 
-**Check (sent):** **Requests** lists `exchange-b.local`, sent, `pending`, delivered.
+**Check (sent):** **Requests** lists `exchange-b.local`, Sent, Pending, Delivered.
 
 ### 6.7 B approves
 
-In B's console: **Requests**.
+In B's aggregator console: **Exchange** → **Requests**.
 
-**Check:** under "Waiting for your approval", `exchange-a.local` asks to copy
-`blue_dot/provider/job_posting_2.0`. B's **Exchanges** is still empty: nothing is
-admitted before approval.
+**Check:** under **Waiting for your approval**, a request from `exchange-a.local`
+asks for `blue_dot/provider/job_posting_2.0`. B's **Exchange** is still empty:
+nothing is admitted before approval.
 
 Click **Approve**.
 
 ### 6.8 Look at the agreements
 
-| Console | **Exchanges** shows |
+| aggregator console | **Exchange** shows |
 |---|---|
-| A | Exchange B, `active`, we copy `blue_dot/provider/job_posting_2.0`, it copies nothing |
-| B | Exchange A, `active`, we copy nothing, it copies `blue_dot/provider/job_posting_2.0` |
+| A | Exchange B, Active, we copy `blue_dot/provider/job_posting_2.0`, it copies None |
+| B | Exchange A, Active, we copy None, it copies `blue_dot/provider/job_posting_2.0` |
 
 **Open** on A's Exchange B shows the mapping, and **History** shows `connect` by
-`operator-a` and `accepted received` from `exchange-b.local`.
+`netadmin@exchange-a.local` and `accepted received` by `exchange-b.local (message)`.
 
 ## 7. Test data on B
 
@@ -464,7 +472,7 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 2. On B, open the job postings list: three postings, in B's own schema.
 3. Show B's schema and A's schema (`schemas/network.b.json`, `schemas/network.a.json`): the same kind of record, different field names and values. Use the table in `EXCHANGE_DEMO_OVERVIEW.md`.
 4. Show the mapping file (https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml) and explain that A's operator writes it.
-5. Show **Exchanges** in both consoles: A copies B's job postings, approved by B's Operator. **Open** → **History** shows who did what.
+5. Show **Exchange** in both aggregator consoles: A copies B's job postings, approved by B's network admin. **Open** → **History** shows who did what.
 6. Run the sync (step 8) and show the log line: two postings accepted, one rejected because it does not fit A's schema.
 7. On A, open the Providers tab: B's postings in A's format, with the globe icon. Hover it: "from exchange-b.local".
 8. Point out what is not there: no phone, no email, no exact address, only masked names. No actions on another exchange's record.
@@ -485,9 +493,9 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 
 Keeps both stacks, their users and records, the Operator users, and B's test postings. Removes the agreements, both registries' entries (with the requests and history) and the published files, so the demo can start again at step 6.
 
-First remove the agreement on both sides: in A's console, **Exchanges** →
-Exchange B **Open** → **Remove** (this also deletes B's copies on A); in B's
-console, Exchange A **Open** → **Remove**. Then:
+First remove the agreement on both sides: in A's aggregator console, **Exchange** →
+Exchange B **Open** → **Remove**, confirm (this also deletes B's copies on A); in B's
+aggregator console, Exchange A **Open** → **Remove**, confirm. Then:
 
 ```bash
 docker stop exchange-a-adapter exchange-b-adapter exchange-a-registry exchange-b-registry
@@ -519,7 +527,7 @@ If **Remove** shows an error about the purge, the copies are still on A: see Tro
 | A portal list empty, though the rows are in the database | The API still calls the search service, which has no index without embeddings | `SIGNALS_SEARCH_URL=` (empty) in `.env.search`, then recreate `signals-api` (step 5.3) |
 | The map misses copies or new records, the list shows them | The search index has rows from an earlier run with the worker, so the map filters through it | `sqlA "DELETE FROM item_search"` (B: `sqlB`); the map then reads each record's own location |
 | **Remove** or **Suspend** shows `purge of … returned …` or `did not answer as signals-search does` | A's signals-search is down, or refuses the Adapter's key (`EXCHANGE_SIGNALS_SEARCH_API_KEY`) | Fix it (steps 1.2, 5.3). Then delete the copies with `HA purge --network-id exchange-b.local` (B: `HB purge --network-id exchange-a.local`); the script needs `EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env`, or it calls the stub |
-| A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or save it under a new file name and set that URL in A's console (**Change mappings**) |
+| A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or save it under a new file name and set that URL in A's aggregator console (**Change mappings**) |
 | Running with embeddings instead | Needs 12 GB for Docker | Set `SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env.search`; start `tei-embeddings` (B: `signals-b-tei-embeddings`) and wait for `Ready`, then the workers; recreate `signals-api`. An embedding server that keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) means too little memory |
 | `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
 | Browser warns about the certificate | The front doors use a local certificate | Continue past the warning |
@@ -533,6 +541,6 @@ If **Remove** shows an error about the purge, the copies are still on A: see Tro
 | `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
 | A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |
 | Handshake fails after a Docker restart | Vault (dev mode) lost its keys | Repeat step 6 |
-| The console shows "does not have the exchange_operator role", or an action answers `403` | The user lacks the role | Step 6.3 for that instance |
-| The console does not load after sign-in, or Keycloak says "Invalid parameter: redirect_uri" | Opened on `127.0.0.1`, or the client `exchange-console` is missing | Use `localhost`; step 6.3 |
+| No **Exchange** in the aggregator menu | aggregator was started without its Adapter, or the user is not the network admin | Step 6.3; sign in as the network admin (6.4) |
+| An Exchange action shows that the Adapter refused the token | The Adapter's `operatorApi` `issuer` or `jwksUrl` does not match realm `aggregator` | Check `deploy/exchange/config/exchange-a.yaml` (B: `exchange-b.yaml`), then `docker restart exchange-a-adapter` |
 | A request shows a delivery error under **Requests** | The other exchange's front door was down | **Resend** once it is up |
