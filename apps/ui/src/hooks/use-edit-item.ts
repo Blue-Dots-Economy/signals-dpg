@@ -35,7 +35,7 @@ export function useEditItem(network: DotNetworkSchema | null, itemId: string | n
         earlier ? { include: ['verification'] } : { include: ['verification'], reveal: ['private_state'] },
         signal,
       );
-      if (!item || item.item_network !== network.id) return null;
+      if (item?.item_network !== network.id) return null;
       if (earlier) return { ...item, item_state: { ...earlier.state, ...item.item_state } };
       if (childSession) revealed.current = { itemId, state: item.item_state };
       return item;

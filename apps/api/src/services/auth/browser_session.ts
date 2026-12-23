@@ -75,7 +75,7 @@ export const BrowserSessionSchema = z.object({
    * server (first resolution with a single row, or the identity chooser) and
    * re-checked against the token `sub` on every request.
    */
-  identityId: z.string().uuid().optional(),
+  identityId: z.uuid().optional(),
 });
 
 export type BrowserSession = z.infer<typeof BrowserSessionSchema>;

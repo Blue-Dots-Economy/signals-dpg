@@ -84,7 +84,7 @@ describe("useMyItems — a child's own session (#1111)", () => {
   it('reads the whole network in one plain read: public fields, no reveal, so no guardian code', async () => {
     vi.mocked(fetchAllItems).mockResolvedValue([item('a', 'student')]);
     const { result } = renderHook(() => useMyItems(network), { wrapper });
-    await waitFor(() => expect(result.current.data.length).toBe(1));
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
     expect(fetchAllItems).toHaveBeenCalledTimes(1);
     expect(vi.mocked(fetchAllItems).mock.calls[0]![0]).toEqual({
       item_network: 'blue_dot',

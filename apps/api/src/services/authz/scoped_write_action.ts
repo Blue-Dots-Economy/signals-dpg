@@ -52,13 +52,7 @@ async function describeActions(request: FastifyRequest, guardianId: string): Pro
     );
   }
 
-  const ids =
-    route === `${ACTIONS_ROUTE}/:action_id/status`
-      ? [ActionIdParams.safeParse(request.params)].flatMap((p) => (p.success ? [p.data.action_id] : []))
-      : (Array.isArray(body) ? body : []).flatMap((e) => {
-          const p = StatusChangeEntry.safeParse(e);
-          return p.success ? [p.data.action_id] : [];
-        });
+  const ids = statusChangeIds(route, request.params, body);
   if (ids.length === 0) return null;
   const rows = await readActionSides(ids);
   if (rows.length !== new Set(ids).size) return null;
@@ -104,4 +98,16 @@ export async function scopedWriteMessage(
     },
     variables: parent,
   };
+}
+
+/** The action ids a status-change request names: the path one, or each body entry's. */
+function statusChangeIds(route: string, params: unknown, body: unknown): string[] {
+  if (route === `${ACTIONS_ROUTE}/:action_id/status`) {
+    const p = ActionIdParams.safeParse(params);
+    return p.success ? [p.data.action_id] : [];
+  }
+  return (Array.isArray(body) ? body : []).flatMap((e) => {
+    const p = StatusChangeEntry.safeParse(e);
+    return p.success ? [p.data.action_id] : [];
+  });
 }
