@@ -10,6 +10,10 @@
  * and every consent version resolves to null (CONSENT_WRITE_FAILED, empty
  * consent status). A cache left by an earlier run, or by another network,
  * would be served the same way.
+ *
+ * It also caches each served item schema under this instance's own URL, which
+ * an item update resolves; otherwise a suite that updates an item passes only
+ * when an earlier suite happened to cache that URL.
  */
 import './vitest.setup';
 
@@ -19,4 +23,6 @@ export default async function setup(): Promise<void> {
   );
   await clearNetworkSchemaCache();
   await getConfiguredNetworkSchemas();
+  const { cacheOwnItemSchemas } = await import('./src/routes/v1/__tests__/isolated_schema_cache');
+  await cacheOwnItemSchemas();
 }
