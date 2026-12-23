@@ -18,7 +18,7 @@ vi.mock('@/services/guardian_eligibility', async () => {
     ...actual,
     readOwnerGuardianStatus: async (owner: string) => {
       const age = (await getWardAge(owner)) as number | null;
-      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner) }) };
+      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner), hasAdultDeclaration: false }) };
     },
   };
 });
@@ -205,6 +205,32 @@ describe('guardianActionGate', () => {
     expect(result).toEqual({ status: 'not_required' });
   });
 
+  it('an approved write does not trigger the action gate\'s own OTP', async () => {
+    asMinorProfile();
+    getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });
+
+    expect(await guardianActionGate({ ...baseInput, guardianApproved: true })).toEqual({ status: 'verified' });
+    const map = await guardianBulkActionGate({
+      items: [
+        { index: 0, ...baseInput, sourceItemId: 'a', targetItemId: 'b' },
+        { index: 1, ...baseInput, sourceItemId: 'a', targetItemId: 'c' },
+      ],
+      guardianApproved: true,
+    });
+    expect(map.get(0)).toEqual({ status: 'verified' });
+    expect(map.get(1)).toEqual({ status: 'verified' });
+    expect(issueGuardianOtp).not.toHaveBeenCalled();
+    expect(verifyGuardianOtp).not.toHaveBeenCalled();
+  });
+
+  it('an approval does not lift the external-channel block', async () => {
+    asMinorProfile();
+
+    const result = await guardianActionGate({ ...baseInput, channel: 'external', guardianApproved: true });
+
+    expect(result).toEqual({ status: 'external_minor_blocked', reason: 'minor' });
+  });
+
   it('issues an OTP and returns challenge_issued for a gated minor with no otp supplied', async () => {
     asMinorProfile();
     getGuardianContactPlaintext.mockResolvedValue({ contact: '+911234', contactType: 'phone' });
@@ -338,6 +364,23 @@ describe('guardianActionGate', () => {
 
       expect(result).toEqual({ status: 'external_minor_blocked', reason: 'age_unknown' });
       expect(issueGuardianOtp).not.toHaveBeenCalled();
+    });
+
+    it('external minor block unchanged with MINOR_SESSIONS_ENABLED, approved or not', async () => {
+      const { apiConfig } = await import('@/config');
+      const before = apiConfig.minor_sessions_enabled;
+      apiConfig.minor_sessions_enabled = true;
+      try {
+        asMinorProfile();
+        expect(await guardianActionGate(externalInput)).toEqual({ status: 'external_minor_blocked', reason: 'minor' });
+        expect(await guardianActionGate({ ...externalInput, guardianApproved: true })).toEqual({
+          status: 'external_minor_blocked',
+          reason: 'minor',
+        });
+        expect(issueGuardianOtp).not.toHaveBeenCalled();
+      } finally {
+        apiConfig.minor_sessions_enabled = before;
+      }
     });
 
     it('lets a gated adult proceed (not_required)', async () => {
