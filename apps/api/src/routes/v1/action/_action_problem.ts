@@ -95,7 +95,7 @@ export function sendActionProblem(
   const code = error.toLowerCase();
   const errors: ProblemError[] = Object.entries(failure.fields ?? {}).map(([field, detail]) => ({
     code: 'invalid',
-    pointer: `/requirements_snapshot/${field.split('.').join('/')}`,
+    pointer: `/requirements_snapshot/${field.replaceAll('.', '/')}`,
     detail,
   }));
   return reply
@@ -117,7 +117,7 @@ export function sendActionProblem(
 
 /** The single failed result of a one-action run, read back as a problem. */
 export function failureOf(result: BulkItemResult<unknown> | undefined) {
-  if (result === undefined || result.status !== 'error') return undefined;
+  if (result?.status !== 'error') return undefined;
   const extras = ErrorExtras.safeParse(result);
   return {
     error: result.error,
