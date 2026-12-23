@@ -16,8 +16,8 @@ function lookupKey(): Buffer {
   return derived.key;
 }
 
-// The kind prefix keeps a phone hash and an email hash of the same text apart.
-const hmac = (kind: 'phone' | 'email', value: string): string =>
+// The kind prefix keeps hashes of the same text for different kinds apart.
+const hmac = (kind: 'phone' | 'email' | 'child_label', value: string): string =>
   createHmac('sha256', lookupKey()).update(`${kind}:${value}`).digest('hex');
 
 /** Whether `phoneLookupHash` accepts this phone (10 to 15 digits after the plus). */
@@ -46,4 +46,18 @@ export function emailLookupHash(email: string): string {
     throw new PiiCryptoError('INVALID_INPUT', 'email must not be empty');
   }
   return hmac('email', normalised);
+}
+
+/**
+ * Keyed hash of a child's name on a sign-in identity, after trimming and
+ * case-folding, so two children on one phone cannot share a name.
+ *
+ * @throws {PiiCryptoError} `INVALID_INPUT` on an empty name; `KEY_MISSING` without a PII key.
+ */
+export function childLabelHash(name: string): string {
+  const normalised = name.trim().toLowerCase();
+  if (normalised === '') {
+    throw new PiiCryptoError('INVALID_INPUT', 'name must not be empty');
+  }
+  return hmac('child_label', normalised);
 }
