@@ -184,6 +184,58 @@ function project(item: CreatedItemResponse, fields: string[] | undefined) {
   return CreatedItemResponse.partial().parse(Object.fromEntries(Object.entries(item).filter(([k]) => keep.has(k))));
 }
 
+/** The canonical contact block for a revealed row. */
+async function contactFor(
+  r: ItemReadRow,
+  merged: Record<string, unknown>,
+  contacts: Map<string, ContactDetails>,
+  log: FastifyBaseLogger,
+): Promise<ItemReadResponse['contact']> {
+  const account = contacts.get(r.created_by);
+  // Rows are built one at a time: the network config is memoised, so this is not a round trip per row.
+  const ctx = await resolveDomainContext(r, log, LOG_PREFIX); // NOSONAR typescript:S9382
+  return resolveContact(
+    merged,
+    { name: account?.name ?? null, email: account?.email ?? null, phone: account?.phone ?? null },
+    [...CANONICAL],
+    ctx,
+    log,
+  );
+}
+
+/**
+ * The verification block for one row. The full block (required/missing
+ * fields, attribute hashes) is derived from private values, so it comes only
+ * with the revealed state (`revealedState`). Otherwise, and when the reveal's
+ * decrypt failed, only the status.
+ */
+async function verificationFor(
+  r: ItemReadRow,
+  revealedState: Record<string, unknown> | null,
+  verificationRows: VerificationRows,
+): Promise<ItemReadResponse['verification']> {
+  const key = { network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id };
+  const settings = await settingsFor(key); // NOSONAR typescript:S9382 at most 100 rows; settings are memoised
+  const stored = verificationRows.get(r.item_id);
+  return revealedState
+    ? await buildVerificationBlock({ key, state: revealedState, settings, rows: stored })
+    : verificationStatus(settings, stored?.active);
+}
+
+/** Loads, in parallel, only the per-row extras the read asked for. */
+async function loadRowExtras(
+  rows: ItemReadRow[],
+  want: { withVerification: boolean; revealContact: boolean; withConsent: boolean },
+): Promise<{ verificationRows: VerificationRows; contacts: Map<string, ContactDetails>; consented: Set<string> }> {
+  const keys = rows.map((r) => ({ network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id }));
+  const [verificationRows, contacts, consented] = await Promise.all([
+    want.withVerification ? loadVerificationRows(keys) : Promise.resolve<VerificationRows>(new Map()),
+    want.revealContact ? readContacts(rows.map((r) => r.created_by)) : Promise.resolve(new Map<string, ContactDetails>()),
+    want.withConsent ? itemsWithProfileConsent(db, rows.map((r) => r.item_id)) : Promise.resolve(new Set<string>()),
+  ]);
+  return { verificationRows, contacts, consented };
+}
+
 /**
  * Builds the response rows. The private state is decrypted only when a
  * reveal or `include=verification` needs it; a row that fails to decrypt is
@@ -199,49 +251,28 @@ export async function buildItemReads(
   const revealContact = opts.reveal.includes('contact');
   const withVerification = opts.include.includes('verification');
   const withConsent = opts.include.includes('consent');
-  const keys = rows.map((r) => ({ network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id }));
-  const [verificationRows, contacts, consented] = await Promise.all([
-    withVerification ? loadVerificationRows(keys) : Promise.resolve<VerificationRows>(new Map()),
-    revealContact ? readContacts(rows.map((r) => r.created_by)) : Promise.resolve(new Map<string, ContactDetails>()),
-    withConsent ? itemsWithProfileConsent(db, rows.map((r) => r.item_id)) : Promise.resolve(new Set<string>()),
-  ]);
+  const { verificationRows, contacts, consented } = await loadRowExtras(rows, {
+    withVerification,
+    revealContact,
+    withConsent,
+  });
 
+  const needsPrivate = revealState || revealContact;
   const data: ItemReadResponse[] = [];
   const revealed: RevealedItem[] = [];
   for (const r of rows) {
-    const needsPrivate = revealState || revealContact;
+    // Non-null only when a reveal asked for it and the decrypt succeeded.
     const merged = needsPrivate ? decryptRowSafe(r, log, LOG_PREFIX) : null;
-    const failed = needsPrivate && merged === null;
     const item = serialiseItem(r);
     if (revealState && merged) item.item_state = merged;
     const out: ItemReadResponse = { ...project(item, opts.fields), item_id: r.item_id };
-    if (revealContact && merged) {
-      const account = contacts.get(r.created_by);
-      // Rows are built one at a time: the network config is memoised, so this is not a round trip per row.
-      const ctx = await resolveDomainContext(r, log, LOG_PREFIX); // NOSONAR typescript:S9382
-      out.contact = resolveContact(
-        merged,
-        { name: account?.name ?? null, email: account?.email ?? null, phone: account?.phone ?? null },
-        [...CANONICAL],
-        ctx,
-        log,
-      );
-    }
+    if (revealContact && merged) out.contact = await contactFor(r, merged, contacts, log);
     if (withVerification) {
-      const key = { network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id };
-      const settings = await settingsFor(key); // NOSONAR typescript:S9382 at most 100 rows; settings are memoised
-      const stored = verificationRows.get(r.item_id);
-      // The full block (required/missing fields, attribute hashes) is derived
-      // from private values, so it comes only with `reveal=private_state`.
-      // Otherwise, and when the reveal's decrypt failed, only the status.
-      out.verification =
-        revealState && merged
-          ? await buildVerificationBlock({ key, state: merged, settings, rows: stored })
-          : verificationStatus(settings, stored?.active);
+      out.verification = await verificationFor(r, revealState ? merged : null, verificationRows);
     }
     if (withConsent) out.consent = { profile_creation: consented.has(r.item_id) };
-    if (failed && (revealState || revealContact)) out.reveal_failed = true;
-    if ((revealState || revealContact) && merged) revealed.push({ itemId: r.item_id, ownerId: r.created_by });
+    if (merged) revealed.push({ itemId: r.item_id, ownerId: r.created_by });
+    else if (needsPrivate) out.reveal_failed = true;
     data.push(out);
   }
   return { data, revealed };
