@@ -1196,6 +1196,59 @@ async function resolveLocationUpdate(
   return undefined;
 }
 
+/**
+ * Reads the row an edit applies to and refuses one that is missing, at
+ * another version than the If-Match one, or retired.
+ */
+async function readEditableItem(
+  exec: DbOrTx,
+  ownershipFilter: SQL | undefined,
+  expectedVersion: number | undefined,
+) {
+  const [existingItem] = await exec
+    .select({
+      item_id: items.item_id,
+      item_network: items.item_network,
+      item_domain: items.item_domain,
+      item_type: items.item_type,
+      item_schema_url: items.item_schema_url,
+      item_state: items.item_state,
+      item_private_state: items.item_private_state,
+      lifecycle_status: items.lifecycle_status,
+      created_by: items.created_by,
+      subject_birth_year: items.subject_birth_year,
+      item_locations: items.item_locations,
+      version: items.version,
+    })
+    .from(items)
+    .where(ownershipFilter)
+    .limit(1);
+
+  if (!existingItem) {
+    throw new ItemServiceError(
+      404,
+      'ITEM_NOT_FOUND_OR_FORBIDDEN',
+      'Item not found or does not belong to the authenticated user'
+    );
+  }
+
+  if (expectedVersion !== undefined && existingItem.version !== expectedVersion) {
+    throw versionMismatchError();
+  }
+
+  // Retire wiped this row's PII and is terminal. The owner still owns the row,
+  // so without this a PATCH would re-introduce the PII retire erased.
+  if (existingItem.lifecycle_status === 'retired') {
+    throw new ItemServiceError(
+      409,
+      'ITEM_RETIRED',
+      'This profile is retired and can no longer be edited',
+    );
+  }
+
+  return existingItem;
+}
+
 export async function updateItemInternal(
   exec: DbOrTx,
   itemId: string,
@@ -1232,46 +1285,7 @@ export async function updateItemInternal(
   // The schema is needed to merge/validate state, classify lifecycle, and
   // jitter a private location field.
   if (body.item_state !== undefined || body.item_locations !== undefined) {
-    const [existingItem] = await exec
-      .select({
-        item_id: items.item_id,
-        item_network: items.item_network,
-        item_domain: items.item_domain,
-        item_type: items.item_type,
-        item_schema_url: items.item_schema_url,
-        item_state: items.item_state,
-        item_private_state: items.item_private_state,
-        lifecycle_status: items.lifecycle_status,
-        created_by: items.created_by,
-        subject_birth_year: items.subject_birth_year,
-        item_locations: items.item_locations,
-        version: items.version,
-      })
-      .from(items)
-      .where(ownershipFilter)
-      .limit(1);
-
-    if (!existingItem) {
-      throw new ItemServiceError(
-        404,
-        'ITEM_NOT_FOUND_OR_FORBIDDEN',
-        'Item not found or does not belong to the authenticated user'
-      );
-    }
-
-    if (expectedVersion !== undefined && existingItem.version !== expectedVersion) {
-      throw versionMismatchError();
-    }
-
-    // Retire wiped this row's PII and is terminal. The owner still owns the row,
-    // so without this a PATCH would re-introduce the PII retire erased.
-    if (existingItem.lifecycle_status === 'retired') {
-      throw new ItemServiceError(
-        409,
-        'ITEM_RETIRED',
-        'This profile is retired and can no longer be edited',
-      );
-    }
+    const existingItem = await readEditableItem(exec, ownershipFilter, expectedVersion);
 
     const itemSchema = await getOrFetchSchemaByUrl({
       schemaUrl: existingItem.item_schema_url,
