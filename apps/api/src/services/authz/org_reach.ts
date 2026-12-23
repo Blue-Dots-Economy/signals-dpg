@@ -17,7 +17,10 @@ export const ORG_NOT_IN_TREE = 'org not in tree';
 /** The `unavailable` reason when OPA answers but lists neither org: no tree bundle loaded. */
 export const TREE_NOT_LOADED = 'org tree not loaded';
 
-const OrgIdSchema = z.uuid();
+// Signals stores an org id as `org_<uuid>` (POST /admin/aggregator/upsert);
+// older rows may hold a bare uuid. Both are safe as one URL path segment.
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const OrgIdSchema = z.string().regex(new RegExp(`^(org_)?${UUID}$`, 'i'));
 
 // A missing `result` means the org is not in the tree, or no bundle is loaded yet.
 const OrgNodeResponseSchema = z.object({ result: z.unknown().optional() });
@@ -37,7 +40,7 @@ export async function checkOrgReach(
   input: OrgReachInput,
   log: FastifyBaseLogger,
 ): Promise<OrgReach> {
-  // The custodian id becomes a URL path segment; anything but a uuid is refused.
+  // The custodian id becomes a URL path segment; anything but an org id is refused.
   if (
     !OrgIdSchema.safeParse(input.callerOrgId).success ||
     !OrgIdSchema.safeParse(input.custodianOrgId).success

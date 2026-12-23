@@ -44,7 +44,7 @@
  * both), beforeAll throws a descriptive error.
  */
 
-import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -63,6 +63,13 @@ import {
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
 
+// Keycloak is outside this suite: the realm identity is stubbed so onboarding
+// reaches the database.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
+
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
 const skip_reason = !pg_url
@@ -70,6 +77,12 @@ const skip_reason = !pg_url
   : '';
 
 const describeIf = can_run ? describe : describe.skip;
+
+const LIVE_COMPLIANCE = [
+  { key: 'user_terms', value: true },
+  { key: 'user_privacy', value: true },
+  { key: 'profile_creation', value: true },
+];
 
 describeIf(`POST /action/perform on-behalf-of (integration)${
   can_run ? '' : ` — ${skip_reason}`
@@ -139,6 +152,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
   // Consent resolved from the interaction config (undefined when no
   // reveals_pii_on_status is declared, i.e. networks without consent requirements).
   let initiator_consent: { acknowledged: true; version: number } | undefined;
+  let action_type: string;
 
   beforeAll(async () => {
     // Lazy-imported so a CI box without a live DB doesn't blow up on
@@ -170,15 +184,30 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
     // Resolve the interaction between primary and secondary to determine
     // whether consent is required (reveals_pii_on_status.length > 0).
     // Include consent in requests only when the interaction requires it.
-    const consentInfo = await resolveInteractionConsent({
-      actionType: 'connect',
-      fromNetwork: primary.network,
-      fromDomain: primary.domain,
-      fromItemType: primary.item_type,
-      toNetwork: secondary.network,
-      toDomain: secondary.domain,
-      toItemType: secondary.item_type,
-    });
+    // The action type is whichever one the network allows from the seeker
+    // domain to the provider domain (`connect` on purple_dot, `apply` on
+    // blue_dot), so the suite runs against either.
+    const { getNetworkConfigById } = await import('@/network_configs');
+    const networkConfig = await getNetworkConfigById(secondary.network);
+    let consentInfo: Awaited<ReturnType<typeof resolveInteractionConsent>> = null;
+    for (const candidate of Object.keys(networkConfig.actions ?? {})) {
+      consentInfo = await resolveInteractionConsent({
+        actionType: candidate,
+        fromNetwork: primary.network,
+        fromDomain: primary.domain,
+        fromItemType: primary.item_type,
+        toNetwork: secondary.network,
+        toDomain: secondary.domain,
+        toItemType: secondary.item_type,
+      });
+      if (consentInfo !== null) {
+        action_type = candidate;
+        break;
+      }
+    }
+    if (consentInfo === null) {
+      throw new Error(`no action allowed from ${primary.domain} to ${secondary.domain}`);
+    }
     initiator_consent =
       (consentInfo?.reveals_pii_on_status.length ?? 0) > 0
         ? consentAck()
@@ -276,8 +305,10 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
           '+919920' +
           Math.floor(100000 + Math.random() * 900000).toString(),
         name: 'Integration Seeker',
-        terms_accepted: true,
-        privacy_accepted: true,
+        // An adult with every consent goes live at once; the action routes
+        // refuse a draft source or target with PROFILE_NOT_LIVE.
+        age: 30,
+        compliance: LIVE_COMPLIANCE,
         channel: 'voice',
         source_id: `integration_obo_${Date.now()}`,
         network: primary.network,
@@ -295,6 +326,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
     seeker_user_id = seekerBody.user_id;
     seeker_item_id = seekerBody.items[0].item_id;
     expect(seekerBody.user_existed).toBe(false);
+    expect(seekerBody.items[0].lifecycle_status).toBe('live');
     seeded_participant_ids.push(seeker_user_id);
 
     // Onboard a provider participant the same way to get a target item.
@@ -313,8 +345,10 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
           '+919921' +
           Math.floor(100000 + Math.random() * 900000).toString(),
         name: 'Integration Provider',
-        terms_accepted: true,
-        privacy_accepted: true,
+        // An adult with every consent goes live at once; the action routes
+        // refuse a draft source or target with PROFILE_NOT_LIVE.
+        age: 30,
+        compliance: LIVE_COMPLIANCE,
         channel: 'voice',
         source_id: `integration_obo_provider_${Date.now()}`,
         network: secondary.network,
@@ -332,6 +366,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
     provider_user_id = providerBody.user_id;
     provider_item_id = providerBody.items[0].item_id;
     expect(providerBody.user_existed).toBe(false);
+    expect(providerBody.items[0].lifecycle_status).toBe('live');
     seeded_participant_ids.push(provider_user_id);
   });
 
@@ -399,7 +434,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         'content-type': 'application/json',
       },
       payload: {
-        action_type: 'connect',
+        action_type,
         source_item: {
           item_network: primary.network,
           item_domain: primary.domain,
@@ -418,7 +453,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         ...(initiator_consent !== undefined ? { consent: initiator_consent } : {}),
       },
     });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     const body = res.json();
     expect(body.summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
     expect(body.results[0].action_id).toBeTruthy();
@@ -440,7 +475,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       .where(
         and(
           eq(itemActionsTable.partition_network, primary.network),
-          eq(itemActionsTable.action_type, 'connect'),
+          eq(itemActionsTable.action_type, action_type),
           eq(itemActionsTable.action_id, body.results[0].action_id),
         ),
       )
@@ -461,7 +496,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         'content-type': 'application/json',
       },
       payload: {
-        action_type: 'connect',
+        action_type,
         source_item: {
           item_network: primary.network,
           item_domain: primary.domain,
@@ -497,7 +532,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         'content-type': 'application/json',
       },
       payload: {
-        action_type: 'connect',
+        action_type,
         source_item: {
           item_network: primary.network,
           item_domain: primary.domain,
@@ -516,7 +551,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         ...(initiator_consent !== undefined ? { consent: initiator_consent } : {}),
       },
     });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     const action_id = res.json().results[0].action_id;
 
     const rows = await db
@@ -530,7 +565,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       .where(
         and(
           eq(itemActionsTable.partition_network, primary.network),
-          eq(itemActionsTable.action_type, 'connect'),
+          eq(itemActionsTable.action_type, action_type),
           eq(itemActionsTable.action_id, action_id),
         ),
       )
@@ -552,7 +587,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
         'content-type': 'application/json',
       },
       payload: {
-        action_type: 'connect',
+        action_type,
         source_item: {
           item_network: primary.network,
           item_domain: primary.domain,
