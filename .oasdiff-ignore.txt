@@ -10,6 +10,12 @@ GET /api/v1/consent/u18/status removed the required property `guardianContactTyp
 GET /api/v1/consent/u18/status removed the required property `guardianVerified` from the response with the `200` status
 GET /api/v1/item/fetch added the required property `items/items/subject_is_minor` to the response with the `200` status
 # Intended changes for the minor's own session on the guardian's account (signals-dpg#1111).
+# A child's own session does not see the guardian's account flags, so they are absent for that caller only.
+GET /api/v1/accounts/{account_id} the response property `contact_verified` became optional for the status `200`
+GET /api/v1/accounts/{account_id} the response property `terms_accepted` became optional for the status `200`
+# Additive: a child session's write without the guardian's code answers 428 with the masked contact the code went to.
+PATCH /api/v1/items/{item_id} added the optional property `sent_to` to the response with the `428` status
+DELETE /api/v1/items/{item_id} added the optional property `sent_to` to the response with the `428` status
 # /auth/me tells the UI whether the person must pick who is using the app and whether the session is a child's; both are always sent, and the only client validating this response (apps/ui) ships with the change.
 GET /api/v1/auth/me added the required property `identity_choice_required` to the response with the `200` status
 GET /api/v1/auth/me added the required property `session_scope` to the response with the `200` status
