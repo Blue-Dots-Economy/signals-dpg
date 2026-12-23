@@ -119,7 +119,7 @@ async function createHandler(request: CreateRequest, reply: FastifyReply, scope:
 
   const [result] = outcome.results ?? [];
   const failure = failureOf(result);
-  if (failure || result === undefined || result.status !== 'success') {
+  if (failure || result?.status !== 'success') {
     // A concurrent request with the same key may have made this action: the
     // pair cap then refuses this one. Answer with its stored answer instead.
     const replayed = scope
