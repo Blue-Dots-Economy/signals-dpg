@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { authConfig, getCurrentApiBaseUrl, instance } from '@/config';
 import { completeMinorSignup, type CompleteMinorSignupResult } from '@/services/auth/minor_signup';
 import { clearMinorSignupCookie, MINOR_SIGNUP_COOKIE } from '@/routes/v1/auth/minor_signup';
-import { verifyKeycloakToken } from '@/utils/keycloak_token';
+import { verifyKeycloakLogoutToken, verifyKeycloakToken } from '@/utils/keycloak_token';
 import {
   buildAuthorizeUrl,
   buildEndSessionUrl,
@@ -38,7 +38,6 @@ import {
   SESSION_COOKIE,
 } from '@api/plugins/auth/resolve_browser_session';
 import { public_rate_limit } from '@/middleware/public_rate_limit';
-import { verifyKeycloakLogoutToken } from '@/utils/keycloak_token';
 
 /**
  * Browser login, run server-side (AUTH-VULN-03/04).

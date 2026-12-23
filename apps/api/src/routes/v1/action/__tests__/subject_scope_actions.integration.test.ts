@@ -199,7 +199,7 @@ const refusedUnasked = async (method: 'GET' | 'POST', url: string, headers: Head
   const before = (await redis.keys('guardian_otp:code:*')).length;
   const res = await inject(method, url, headers, payload);
   expect(res.statusCode, res.body).toBe(404);
-  expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+  expect(await redis.keys('guardian_otp:code:*')).toHaveLength(before);
   return res;
 };
 

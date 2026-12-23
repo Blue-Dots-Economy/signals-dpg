@@ -130,8 +130,7 @@ async function walkTo(
   let cursor = at > 1 ? cursors.get(at) : undefined;
   const seen = new Set<string>(cursor ? [cursor] : []);
 
-  for (let requests = 0; at < page; requests++) {
-    if (requests >= MAX_WALK_REQUESTS) return at;
+  for (let requests = 0; requests < MAX_WALK_REQUESTS && at < page; requests++) {
     const pages = Math.min(pagesPerStep, page - at);
     const step = await fetchMyActions({ ...filters, limit: pages * per, cursor }, signal);
     const next = step.next_cursor;
