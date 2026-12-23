@@ -31,10 +31,8 @@ export function GuardianContactStep({ minor, channels, disabled = false, onSubmi
 
   const isPhone = channel === 'phone';
   const valid = isPhone ? isValidPhoneNumber(phoneNumber) : hasEmailShape(email.trim());
-  const error =
-    attempted && !shared && !valid
-      ? t(isPhone ? 'auth.toast_invalid_phone_desc' : 'auth.toast_invalid_email_desc')
-      : null;
+  const invalidKey = isPhone ? 'auth.toast_invalid_phone_desc' : 'auth.toast_invalid_email_desc';
+  const error = attempted && !shared && !valid ? t(invalidKey) : null;
   const minorIsPhone = Boolean(minor.phoneNumber);
 
   return (

@@ -83,11 +83,18 @@ export function actionCursorCondition(sort: Exclude<ActionListSort, 'distance'>,
   const i = sql`${key.i}::uuid`;
   if (sort === 'oldest') return sql`(${item_actions.updated_at}, ${item_actions.action_id}) > (${t}, ${i})`;
   if (sort === 'recent') return sql`(${item_actions.updated_at}, ${item_actions.action_id}) < (${t}, ${i})`;
-  const k = key.k === null || key.k === undefined ? sql`'-infinity'::real` : sql`${key.k}::real`;
-  return sql`(${scoreKey()}, ${item_actions.updated_at}, ${item_actions.action_id}) < (${k}, ${t}, ${i})`;
+  const k = key.k ?? null;
+  const score = k === null ? sql`'-infinity'::real` : sql`${k}::real`;
+  return sql`(${scoreKey()}, ${item_actions.updated_at}, ${item_actions.action_id}) < (${score}, ${t}, ${i})`;
 }
 
-const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** -1, 0 or 1 as `a` sorts before, with or after `b`. */
+function ascending<T extends string | number>(a: T, b: T): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+const byString = (a: string, b: string) => ascending(a, b);
 
 /**
  * In-memory order for `sort`, the same as the SQL one: negative when `a` comes
@@ -100,12 +107,12 @@ export function compareActionKeys(sort: ActionListSort, a: ActionSortKey, b: Act
   if (sort === 'match_score') {
     const ka = a.k ?? -Infinity;
     const kb = b.k ?? -Infinity;
-    return (ka === kb ? 0 : kb > ka ? 1 : -1) || recent;
+    return ascending(kb, ka) || recent;
   }
   if (sort === 'distance') {
     const da = a.d ?? Infinity;
     const db = b.d ?? Infinity;
-    return (da === db ? 0 : da < db ? -1 : 1) || recent;
+    return ascending(da, db) || recent;
   }
   return recent;
 }
