@@ -1,13 +1,13 @@
 # One-shot bootstrap image for signals-dpg's database.
 #
 # WHY THIS EXISTS: signals-dpg's production API image (apps/api/Dockerfile) is
-# pruned to prod-only dependencies, so it does NOT contain drizzle-kit or tsx
-# and therefore cannot run migrations or the init/seed scripts. This image
-# installs the FULL dependency set (dev included) so the compose can run, in one
-# shot and on the correct linux/arm64|amd64 platform:
+# pruned to prod-only dependencies, so it does NOT contain tsx or psql and
+# cannot run the seed scripts. This image installs the FULL dependency set (dev
+# included) plus psql so the compose can run, in one shot and on the correct
+# linux/arm64|amd64 platform:
 #
-#   pnpm --filter api exec drizzle-kit push   (apply Drizzle schema)
-#   pnpm --filter api db:init                 (extensions + items/actions/events tables)
+#   psql -f .../extensions/extensions.sql     (extensions the migrations need)
+#   pnpm --filter api db:migrate:deploy       (the deploy migrations, one ledger)
 #   pnpm --filter api db:seed:services        (OPTIONAL — only for integrating DPGs)
 #
 # Build context is the signals-dpg repo root (../ from this file, set as `..`
@@ -31,7 +31,7 @@
 # DS-0026: a container whose whole job is to exit has no steady state to health-check.
 FROM node:24-alpine
 
-RUN apk add --no-cache libc6-compat bash && corepack enable
+RUN apk add --no-cache libc6-compat bash postgresql17-client && corepack enable
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV TURBO_TELEMETRY_DISABLED=1
@@ -47,4 +47,4 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 # NOTE: `drizzle-kit push --force` (not the `db:push` script) because
 # drizzle.config.ts may prompt for confirmation — there is no TTY here, so the
 # plain script would hang / exit 1.
-CMD ["sh", "-lc", "pnpm --filter api exec drizzle-kit push --force && pnpm --filter api db:init"]
+CMD ["sh", "-lc", "psql \"$POSTGRES_URL\" -q -v ON_ERROR_STOP=1 -f packages/database/src/utils/sql_scripts/extensions/extensions.sql && pnpm --filter api db:migrate:deploy"]
