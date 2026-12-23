@@ -101,26 +101,7 @@ async function getActionHandler(request: GetActionRequest, reply: FastifyReply) 
   const refusal = await revealRefusal(request, caller, reveal.length > 0 ? ['contact'] : []);
   if (refusal) return sendRefusal(request, reply, refusal);
 
-  const view = await buildActionView([action], {
-    sidesOf: () => sides,
-    revealPrivateNames: caller.kind === 'owner',
-    facets: [],
-    log: request.log,
-  });
-  await view.resolveRevealStatuses([action]);
-  const [counterparty, events] = await Promise.all([
-    include.includes('counterparty') ? view.counterpartyFor(action) : Promise.resolve(undefined),
-    include.includes('events') ? actionEvents(action, caller) : Promise.resolve(undefined),
-  ]);
-  const body = {
-    ...action,
-    source_item_name: view.displayName(action.source_item_id, action.action_id, action.action_status),
-    target_item_name: view.displayName(action.target_item_id, action.action_id, action.action_status),
-    ownership_roles: view.ownershipRoles(action),
-    distance_m: view.distanceFor(action),
-    ...(counterparty === undefined ? {} : { counterparty }),
-    ...(events === undefined ? {} : { events }),
-  };
+  const body = await actionBody(action, caller, sides, include, request.log);
 
   if (reveal.length === 0) {
     const etag = `"${createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 32)}"`;
@@ -130,6 +111,48 @@ async function getActionHandler(request: GetActionRequest, reply: FastifyReply) 
     return reply.code(200).send(body);
   }
 
+  return sendWithContact(request, reply, { action, body, sides, caller });
+}
+
+/** The action as the route answers it, with the asked-for extras. */
+async function actionBody(
+  action: ActionViewRow,
+  caller: Caller,
+  sides: { source: boolean; target: boolean },
+  include: string[],
+  log: FastifyBaseLogger,
+) {
+  const view = await buildActionView([action], {
+    sidesOf: () => sides,
+    revealPrivateNames: caller.kind === 'owner',
+    facets: [],
+    log,
+  });
+  await view.resolveRevealStatuses([action]);
+  const [counterparty, events] = await Promise.all([
+    include.includes('counterparty') ? view.counterpartyFor(action) : Promise.resolve(undefined),
+    include.includes('events') ? actionEvents(action, caller) : Promise.resolve(undefined),
+  ]);
+  return {
+    ...action,
+    source_item_name: view.displayName(action.source_item_id, action.action_id, action.action_status),
+    target_item_name: view.displayName(action.target_item_id, action.action_id, action.action_status),
+    ownership_roles: view.ownershipRoles(action),
+    distance_m: view.distanceFor(action),
+    ...(counterparty === undefined ? {} : { counterparty }),
+    ...(events === undefined ? {} : { events }),
+  };
+}
+
+type ActionBody = Awaited<ReturnType<typeof actionBody>>;
+
+/** Answers a reveal read: the counterparty's contact, audited, or why not. */
+async function sendWithContact(
+  request: GetActionRequest,
+  reply: FastifyReply,
+  ctx: { action: ActionViewRow; body: ActionBody; sides: { source: boolean; target: boolean }; caller: Caller },
+) {
+  const { action, body, sides, caller } = ctx;
   // The viewer's side: the one held (the receiving side when both are).
   const viewerSide = sides.target ? 'target' : 'source';
   const otherId = viewerSide === 'target' ? action.source_item_id : action.target_item_id;
