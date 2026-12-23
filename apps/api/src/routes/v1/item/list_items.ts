@@ -89,15 +89,7 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
   // An owner sees their own items only, so an `account_id` naming anyone else matches nothing.
   const ownerId = caller.kind === 'owner' ? caller.account_id : q.account_id;
   if (caller.kind === 'owner' && q.account_id !== undefined && q.account_id !== ownerId) return sendEmpty(reply);
-  const conditions = listConditions({
-    ...(ownerId === undefined ? {} : { ownerId }),
-    ...(q.item_id === undefined ? {} : { itemIds: q.item_id }),
-    ...(q.item_network === undefined ? {} : { network: q.item_network }),
-    ...(q.item_domain === undefined ? {} : { domain: q.item_domain }),
-    ...(q.item_type === undefined ? {} : { itemType: q.item_type }),
-    ...(q.lifecycle_status === undefined ? {} : { lifecycle: q.lifecycle_status }),
-    excludeMinors: caller.kind === 'org',
-  });
+  const conditions = filterConditions(q, ownerId, caller.kind === 'org');
   if (conditions === null) return sendEmpty(reply);
 
   const scope = await custodyScope(caller, conditions, request);
@@ -105,6 +97,13 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
   if (scope === 'none') return sendEmpty(reply);
   if (scope !== 'all') conditions.push(scope);
 
+  return sendPage(request, reply, conditions, cursor);
+}
+
+/** Reads one page under the conditions and sends it, with the reveal audit. */
+async function sendPage(request: ListItemsRequest, reply: FastifyReply, conditions: SQL[], cursor: SQL | null) {
+  const q = request.query;
+  const reveal = q.reveal ?? [];
   const [page, total] = await Promise.all([
     readItemPage(cursor === null ? conditions : [...conditions, cursor], q.sort, q.limit),
     q.include?.includes('total') ? countItems(conditions) : Promise.resolve(undefined),
@@ -117,10 +116,20 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     request.log,
   );
   if (!(await auditAndCache(request, reply, revealed))) return reply;
-  return reply.code(200).send({
-    data,
-    ...(page.length > q.limit && last ? { next_cursor: encodeCursor(last, q.sort) } : {}),
-    ...(total === undefined ? {} : { total }),
+  const more = page.length > q.limit && last ? { next_cursor: encodeCursor(last, q.sort) } : {};
+  return reply.code(200).send({ data, ...more, ...(total === undefined ? {} : { total }) });
+}
+
+/** The query's filters as SQL conditions; null when they can match nothing. */
+function filterConditions(q: ListItemsQuery, ownerId: string | undefined, excludeMinors: boolean): SQL[] | null {
+  return listConditions({
+    ...(ownerId === undefined ? {} : { ownerId }),
+    ...(q.item_id === undefined ? {} : { itemIds: q.item_id }),
+    ...(q.item_network === undefined ? {} : { network: q.item_network }),
+    ...(q.item_domain === undefined ? {} : { domain: q.item_domain }),
+    ...(q.item_type === undefined ? {} : { itemType: q.item_type }),
+    ...(q.lifecycle_status === undefined ? {} : { lifecycle: q.lifecycle_status }),
+    excludeMinors,
   });
 }
 
