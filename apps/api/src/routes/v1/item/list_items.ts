@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { SQL } from 'drizzle-orm';
-import { ItemListResponse, ListItemsQuery, ProblemOrLegacyResponse } from '@dpg/schemas';
+import { ItemListResponse, ListItemsQuery, PreconditionRequiredResponse, ProblemOrLegacyResponse } from '@dpg/schemas';
 import { resolveCaller, type Caller } from '@/services/authz/caller';
 import { checkOrgReach, ORG_NOT_IN_TREE } from '@/services/authz/org_reach';
 import { buildItemReads } from '@/services/items/read_items';
@@ -34,7 +34,7 @@ export const list_items: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'listItems',
       tags: ['items'],
@@ -45,6 +45,8 @@ export const list_items: FastifyPluginAsyncZod = async (fastify) => {
         200: ItemListResponse,
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },
@@ -86,7 +88,7 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     });
   }
 
-  // An owner sees their own items only, so an `account_id` naming anyone else matches nothing.
+  // An owner sees their own items only (a child session only that child's), so an `account_id` naming anyone else matches nothing.
   const ownerId = caller.kind === 'owner' ? caller.account_id : q.account_id;
   if (caller.kind === 'owner' && q.account_id !== undefined && q.account_id !== ownerId) return sendEmpty(reply);
   const conditions = listConditions({
@@ -97,6 +99,9 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     ...(q.item_type === undefined ? {} : { itemType: q.item_type }),
     ...(q.lifecycle_status === undefined ? {} : { lifecycle: q.lifecycle_status }),
     excludeMinors: caller.kind === 'org',
+    ...(caller.kind === 'owner' && caller.subject_identity_id !== undefined
+      ? { subjectIdentityId: caller.subject_identity_id }
+      : {}),
   });
   if (conditions === null) return sendEmpty(reply);
 
