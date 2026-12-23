@@ -33,6 +33,7 @@ const {
   newCsrfToken,
   newSessionId,
   readSession,
+  rotateSession,
   safeEqual,
   updateSession,
   SESSION_TTL_SECONDS,
@@ -167,6 +168,33 @@ describe('updateSession', () => {
 
     expect(result).toBeNull();
     // A write here would resurrect a destroyed session from a patch.
+    expect(redisSet).not.toHaveBeenCalled();
+  });
+});
+
+describe('rotateSession', () => {
+  it('moves the session to a new id and csrf token with the patch applied, and deletes the old one', async () => {
+    redisGet.mockResolvedValue(JSON.stringify(session({ idpSid: 'kc-1' })));
+
+    const rotated = await rotateSession('old-id', { identityId: '0190aaaa-0000-7000-8000-00000000000b' });
+
+    expect(rotated).not.toBeNull();
+    expect(rotated?.sessionId).not.toBe('old-id');
+    expect(rotated?.csrfToken).not.toBe('csrf');
+    const [key, raw] = redisSet.mock.calls[0];
+    expect(key).toBe(hashedKey(rotated?.sessionId ?? ''));
+    expect(JSON.parse(raw)).toMatchObject({
+      accessToken: 'access-token',
+      csrfToken: rotated?.csrfToken,
+      identityId: '0190aaaa-0000-7000-8000-00000000000b',
+    });
+    // Back-channel logout still finds the new id.
+    expect(redisSadd).toHaveBeenCalledWith(expect.any(String), hashedKey(rotated?.sessionId ?? ''));
+    expect(redisDel).toHaveBeenCalledWith(hashedKey('old-id'));
+  });
+
+  it('returns null and writes nothing when the session is gone', async () => {
+    expect(await rotateSession('old-id', {})).toBeNull();
     expect(redisSet).not.toHaveBeenCalled();
   });
 });

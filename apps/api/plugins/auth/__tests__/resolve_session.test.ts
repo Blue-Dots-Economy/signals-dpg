@@ -57,8 +57,10 @@ vi.mock('../../../src/utils/keycloak_token', async () => {
 });
 
 const provisionUserFromClaims = vi.fn();
+const checkSharedAccount = vi.fn();
 vi.mock('../../../src/services/auth/provisioning', () => ({
   provisionUserFromClaims: (...args: unknown[]) => provisionUserFromClaims(...args),
+  checkSharedAccount: (...args: unknown[]) => checkSharedAccount(...args),
 }));
 
 const resolveServiceAccount = vi.fn();
@@ -68,7 +70,7 @@ vi.mock('../../../src/services/auth/service_account', () => ({
   resolveServiceAccountForClient: (...args: unknown[]) => resolveServiceAccountForClient(...args),
 }));
 
-const { resolveKeycloakSession, resolveHumanSession, sendAuthFailure } = await import(
+const { resolveKeycloakSession, resolveHumanSession, resolvePendingChoice, sendAuthFailure } = await import(
   '../resolve_session.js'
 );
 
@@ -175,12 +177,69 @@ describe('AUTH_PROVIDER=keycloak — token validation', () => {
     const { result, request } = await resolveHuman(okClaims);
 
     expect(result.ok).toBe(true);
-    expect(provisionUserFromClaims).toHaveBeenCalledWith(okClaims, request.log);
+    expect(provisionUserFromClaims).toHaveBeenCalledWith(okClaims, request.log, undefined);
     expect(request.user).toEqual({
       id: 'user-1',
       email: 'asha@example.org',
       name: 'Asha',
       role: 'user',
+    });
+  });
+
+  it('a child identity row gets no org grant, even when the token names one', async () => {
+    const childRow = {
+      id: '0190aaaa-0000-7000-8000-00000000000b',
+      userId: 'user-1',
+      role: 'child' as const,
+      subjectContactId: 'c-1',
+    };
+    const request = makeRequest();
+
+    const result = await resolveHumanSession(
+      { ...okClaims, signals_acting_orgs: ['org_a'] } as never,
+      request,
+      childRow,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(provisionUserFromClaims).toHaveBeenCalledWith(expect.anything(), request.log, childRow);
+    expect(request.acting_org_grant).toBeUndefined();
+  });
+
+  describe('resolvePendingChoice', () => {
+    it('runs the client gate', async () => {
+      const request = makeRequest();
+      const result = await resolvePendingChoice({ ...okClaims, azp: 'someone-else' } as never, request, 'acc-1');
+      expect(result).toMatchObject({ ok: false, failure: { code: 'TOKEN_CLIENT_REJECTED' } });
+      expect(checkSharedAccount).not.toHaveBeenCalled();
+    });
+
+    it('runs the realm-role gate', async () => {
+      const request = makeRequest();
+      const result = await resolvePendingChoice({ ...okClaims, realm_access: { roles: [] } } as never, request, 'acc-1');
+      expect(result.ok).toBe(false);
+      expect(checkSharedAccount).not.toHaveBeenCalled();
+    });
+
+    it('refuses a banned shared account and sets no user', async () => {
+      checkSharedAccount.mockResolvedValueOnce({ ok: false, code: 'USER_BANNED', message: 'Suspended' });
+      const request = makeRequest();
+
+      const result = await resolvePendingChoice(okClaims as never, request, 'acc-1');
+
+      expect(checkSharedAccount).toHaveBeenCalledWith(okClaims, request.log, 'acc-1');
+      expect(result).toMatchObject({ ok: false, failure: { status: 403, code: 'USER_BANNED', message: 'Suspended' } });
+      expect(request.user).toBeUndefined();
+    });
+
+    it('passes with no user and no org grant set', async () => {
+      checkSharedAccount.mockResolvedValueOnce({ ok: true });
+      const request = makeRequest();
+
+      expect(await resolvePendingChoice(okClaims as never, request, 'acc-1')).toEqual({ ok: true });
+      expect(request.user).toBeUndefined();
+      expect(request.acting_org_grant).toBeUndefined();
+      expect(provisionUserFromClaims).not.toHaveBeenCalled();
     });
   });
 

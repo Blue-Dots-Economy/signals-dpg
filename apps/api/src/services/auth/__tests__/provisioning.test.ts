@@ -15,6 +15,7 @@ import type { FastifyBaseLogger } from 'fastify';
 // ── account store fake ─────────────────────────────────────────────────────
 const store = vi.hoisted(() => ({
   findAccountBySubject: vi.fn(),
+  findAccountById: vi.fn(),
   findAccountByEmail: vi.fn(),
   findAccountByPhone: vi.fn(),
   readContact: vi.fn(),
@@ -65,7 +66,8 @@ const mockAuthConfig = {
   login_channels: ['phone', 'email'] as Array<'phone' | 'email'>,
 };
 
-vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
+const mockApiConfig = { minor_sessions_enabled: true };
+vi.mock('@/config', () => ({ authConfig: mockAuthConfig, apiConfig: mockApiConfig }));
 
 
 // Mocked at the module seam: the real one reaches for notification-service
@@ -82,7 +84,14 @@ vi.mock('@/services/auth/signup_extras', () => ({
   takeSignupExtras: (...a: unknown[]) => takeSignupExtras(...(a as [])),
 }));
 
-const { provisionUserFromClaims } = await import('../provisioning.js');
+const hasPendingMinorLink = vi.fn(async (_sub: string) => false);
+vi.mock('@/services/auth/minor_link', () => ({ hasPendingMinorLink: (sub: string) => hasPendingMinorLink(sub) }));
+const readMinorSignupMark = vi.fn(async (_sub: string): Promise<string> => 'unmarked');
+vi.mock('@/services/auth/participant_identity', () => ({
+  readMinorSignupMark: (sub: string) => readMinorSignupMark(sub),
+}));
+
+const { provisionUserFromClaims, checkSharedAccount } = await import('../provisioning.js');
 const { organization: organizationTable, member: memberTable } = await import(
   '@api/db/postgres/schema/auth'
 );
@@ -157,6 +166,7 @@ const memberInserts = () => dbState.inserted.filter((i) => i.table === memberTab
 beforeEach(() => {
   for (const fn of Object.values(store)) fn.mockReset();
   store.findAccountBySubject.mockResolvedValue(null);
+  store.findAccountById.mockResolvedValue(null);
   store.findAccountByEmail.mockResolvedValue(null);
   store.findAccountByPhone.mockResolvedValue(null);
   store.readContact.mockResolvedValue(null);
@@ -280,6 +290,47 @@ describe('first sign-in — creating the account', () => {
     expect(store.findAccountByPhone).not.toHaveBeenCalled();
     expect(createdWith().phone).toBeNull();
     expect(JSON.stringify(vi.mocked(log.warn).mock.calls)).not.toContain('12"');
+  });
+});
+
+describe('a pending minor sign-up', () => {
+  it('creates no account for a login that a minor sign-up is waiting on', async () => {
+    mockAuthConfig.allow_self_signup = true;
+    hasPendingMinorLink.mockResolvedValueOnce(true);
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result).toMatchObject({ ok: false, code: 'MINOR_SIGNUP_PENDING' });
+    expect(hasPendingMinorLink).toHaveBeenCalledWith(SUB);
+    expect(store.createAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("a minor sign-up's realm user", () => {
+  it('is refused as an expired sign-up when no link binds it, and gets no account', async () => {
+    mockAuthConfig.allow_self_signup = true;
+    readMinorSignupMark.mockResolvedValueOnce('marked');
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    // The way out is the ordinary sign-up, which clears the stale mark.
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'MINOR_SIGNUP_EXPIRED',
+      message: 'This sign-up has expired. Sign up again to continue.',
+    });
+    expect(readMinorSignupMark).toHaveBeenCalledWith(SUB);
+    expect(store.createAccount).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the mark cannot be read', async () => {
+    mockAuthConfig.allow_self_signup = true;
+    readMinorSignupMark.mockRejectedValueOnce(new Error('keycloak down'));
+
+    const result = await provisionUserFromClaims(claims(), makeLog());
+
+    expect(result).toMatchObject({ ok: false, code: 'PROVISIONING_FAILED' });
+    expect(store.createAccount).not.toHaveBeenCalled();
   });
 });
 
@@ -655,6 +706,152 @@ describe('minor accounts (#1095)', () => {
     if (result.ok) return;
     expect(result.code).toBe('MINOR_ACCOUNT');
     expect(sendWelcomeNotifications).not.toHaveBeenCalled();
+  });
+});
+
+describe('child identity rows', () => {
+  const GUARDIAN = '99999999-8888-7777-6666-555555555555';
+  const childRow = {
+    id: '0190aaaa-0000-7000-8000-000000000001',
+    userId: GUARDIAN,
+    role: 'child' as const,
+    subjectContactId: 'c1',
+  };
+
+  /** The child's own token names their phone; the guardian account holds the stored details. */
+  function guardianAccount(acc: Record<string, unknown> = {}) {
+    store.findAccountById.mockResolvedValue(account({ id: GUARDIAN, ...acc }));
+    store.readContact.mockResolvedValue(contactOf({ name: 'Meera', email: 'meera@example.org' }));
+  }
+
+  const childClaims = () =>
+    claims({ email: 'kid@example.org', email_verified: true, phone_number: '+919876543210', phone_number_verified: true });
+
+  it('a child row resolves to the guardian account with subject_scope', async () => {
+    guardianAccount();
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(store.findAccountById).toHaveBeenCalledWith(GUARDIAN);
+    expect(store.findAccountBySubject).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      ok: true,
+      created: false,
+      user: { id: GUARDIAN, email: 'meera@example.org', name: 'Meera', role: null },
+    });
+  });
+
+  it('a child session of a guardian with admin rights carries no role', async () => {
+    guardianAccount({ role: 'admin' });
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(result.ok && result.user.role).toBeNull();
+  });
+
+  it("a child login never writes the token's contact onto the guardian account", async () => {
+    guardianAccount();
+
+    await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(store.updateContact).not.toHaveBeenCalled();
+    expect(store.createAccount).not.toHaveBeenCalled();
+    expect(memberInserts()).toEqual([]);
+    expect(takeSignupExtras).not.toHaveBeenCalled();
+  });
+
+  it("a child login is not refused on the guardian account's age", async () => {
+    guardianAccount({ age: 15 });
+
+    expect((await provisionUserFromClaims(childClaims(), makeLog(), childRow)).ok).toBe(true);
+  });
+
+  it('a child login on a banned guardian account is refused', async () => {
+    guardianAccount({ banned: true, banReason: 'Spam' });
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('USER_BANNED');
+  });
+
+  it('with MINOR_SESSIONS_ENABLED off, a child login is refused and the guardian login is not', async () => {
+    guardianAccount();
+    mockApiConfig.minor_sessions_enabled = false;
+    try {
+      const child = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+      expect(child).toMatchObject({ ok: false, code: 'MINOR_SESSIONS_DISABLED' });
+      expect(store.findAccountById).not.toHaveBeenCalled();
+
+      returning();
+      expect((await provisionUserFromClaims(claims(), makeLog())).ok).toBe(true);
+    } finally {
+      mockApiConfig.minor_sessions_enabled = true;
+    }
+  });
+
+  it('a child row whose guardian account is gone fails closed', async () => {
+    store.findAccountById.mockResolvedValue(null);
+
+    const result = await provisionUserFromClaims(childClaims(), makeLog(), childRow);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('PROVISIONING_FAILED');
+  });
+
+  it('stored-age refusal on an owner row kept: a minor owner row is refused MINOR_ACCOUNT', async () => {
+    returning({ age: 15 });
+
+    const result = await provisionUserFromClaims(claims(), makeLog(), {
+      id: '0190aaaa-0000-7000-8000-000000000002',
+      userId: SUB,
+      role: 'owner',
+      subjectContactId: null,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('MINOR_ACCOUNT');
+  });
+});
+
+describe('checkSharedAccount (a sign-in waiting for a choice)', () => {
+  const SHARED = '99999999-8888-7777-6666-555555555555';
+
+  it('passes for a usable account, writing nothing', async () => {
+    store.findAccountById.mockResolvedValue(account({ id: SHARED }));
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toEqual({ ok: true });
+    expect(store.updateContact).not.toHaveBeenCalled();
+    expect(store.createAccount).not.toHaveBeenCalled();
+    expect(memberInserts()).toEqual([]);
+  });
+
+  it('refuses a banned account', async () => {
+    store.findAccountById.mockResolvedValue(account({ id: SHARED, banned: true, banReason: 'Spam' }));
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toMatchObject({ ok: false, code: 'USER_BANNED' });
+  });
+
+  it('refuses a disabled login channel', async () => {
+    mockAuthConfig.login_channels = ['phone'];
+    store.findAccountById.mockResolvedValue(account({ id: SHARED }));
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toMatchObject({
+      ok: false,
+      code: 'LOGIN_CHANNEL_DISABLED',
+    });
+  });
+
+  it('fails closed when the account is gone', async () => {
+    store.findAccountById.mockResolvedValue(null);
+
+    expect(await checkSharedAccount(claims(), makeLog(), SHARED)).toMatchObject({
+      ok: false,
+      code: 'PROVISIONING_FAILED',
+    });
   });
 });
 

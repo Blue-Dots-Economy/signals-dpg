@@ -22,23 +22,27 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { member as memberTable, organization as organizationTable } from '@api/db/postgres/schema/auth';
 import { normalizeE164Phone } from '@dpg/schemas';
 import { authConfig } from '@/config';
+import { hasPendingMinorLink } from '@/services/auth/minor_link';
+import { readMinorSignupMark } from '@/services/auth/participant_identity';
 import { sendWelcomeNotifications } from '@/notifications/welcome';
 import { takeSignupExtras } from '@/services/auth/signup_extras';
 import { insertLocalUser } from '@/services/auth/user_writer';
 import {
   findAccountByEmail,
+  findAccountById,
   findAccountByPhone,
   findAccountBySubject,
   readContact,
   updateAccount,
   updateContact,
 } from '@/services/accounts/account_store';
-import type { AccountPatch, AccountRow, ContactDetails } from '@/services/accounts/account_store';
+import type { AccountPatch, AccountRow, ContactDetails, IdentityRow } from '@/services/accounts/account_store';
 import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
 import { isMinor } from '@/services/minor';
 import { actingOrgGrant, grantIsWildcard } from '@/utils/keycloak_token';
 import type { KeycloakClaims } from '@/utils/keycloak_token';
 import { randomUUID } from 'node:crypto';
+import { minorSessionsGate } from '@/services/auth/minor_sessions';
 
 /** The shape the auth middleware puts on `request.user`. */
 export interface ProvisionedUser {
@@ -61,6 +65,12 @@ export type ProvisioningErrorCode =
   | 'IDENTITY_CONFLICT'
   /** The token carries no usable identifier at all. */
   | 'NO_IDENTIFIER'
+  /** A minor sign-up is waiting on this login; it finishes only in the browser that started it. */
+  | 'MINOR_SIGNUP_PENDING'
+  /** A child row's login while MINOR_SESSIONS_ENABLED is off. */
+  | 'MINOR_SESSIONS_DISABLED'
+  /** A minor sign-up's realm user whose sign-up was not finished in time. */
+  | 'MINOR_SIGNUP_EXPIRED'
   /** Unexpected database failure. */
   | 'PROVISIONING_FAILED';
 
@@ -159,25 +169,17 @@ function channelAllowed(identity: TokenIdentity): boolean {
  */
 export async function provisionUserFromClaims(
   claims: KeycloakClaims,
-  log: FastifyBaseLogger
+  log: FastifyBaseLogger,
+  identityRow?: IdentityRow,
 ): Promise<ProvisioningResult> {
   const identity = readIdentity(claims);
+  const refused = tokenGateRefusal(identity);
+  if (refused) return refused;
 
-  if (!identity.email && !identity.phoneNumber) {
-    return {
-      ok: false,
-      code: 'NO_IDENTIFIER',
-      message: 'Token carries neither an email nor a phone number',
-    };
-  }
-
-  if (!channelAllowed(identity)) {
-    return {
-      ok: false,
-      code: 'LOGIN_CHANNEL_DISABLED',
-      message:
-        'None of this account’s login identifiers use a channel enabled on this instance.',
-    };
+  if (identityRow?.role === 'child') {
+    const gate = minorSessionsGate();
+    if (!gate.ok) return gate;
+    return resolveChildLogin(identityRow, identity, log);
   }
 
   let existing: AccountRow | null;
@@ -212,6 +214,101 @@ export async function provisionUserFromClaims(
   }
 
   return createFromToken(identity, log);
+}
+
+type Refusal = Extract<ProvisioningResult, { ok: false }>;
+
+/** The token checks every human sign-in passes: an identifier, on an enabled channel. */
+function tokenGateRefusal(identity: TokenIdentity): Refusal | null {
+  if (!identity.email && !identity.phoneNumber) {
+    return {
+      ok: false,
+      code: 'NO_IDENTIFIER',
+      message: 'Token carries neither an email nor a phone number',
+    };
+  }
+  if (!channelAllowed(identity)) {
+    return {
+      ok: false,
+      code: 'LOGIN_CHANNEL_DISABLED',
+      message:
+        'None of this account’s login identifiers use a channel enabled on this instance.',
+    };
+  }
+  return null;
+}
+
+/** Reads an existing account an identity row points at; refuses a missing or banned one. */
+async function loadUsableAccount(
+  accountId: string,
+  identity: TokenIdentity,
+  log: FastifyBaseLogger,
+): Promise<{ ok: true; account: AccountRow } | Refusal> {
+  let found: AccountRow | null;
+  try {
+    found = await findAccountById(accountId);
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the account');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  if (!found) {
+    log.error({ sub: identity.sub }, 'provisioning: identity row has no account');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  if (found.banned) {
+    return {
+      ok: false,
+      code: 'USER_BANNED',
+      message: found.banReason?.trim() || 'This account has been suspended.',
+    };
+  }
+  return { ok: true, account: found };
+}
+
+/**
+ * The checks for a sign-in whose rows (account holder and children, all on
+ * one account) are waiting for a choice: the same token gates as a sign-in,
+ * and the shared account must exist and not be banned. Reads only.
+ */
+export async function checkSharedAccount(
+  claims: KeycloakClaims,
+  log: FastifyBaseLogger,
+  accountId: string,
+): Promise<{ ok: true } | Refusal> {
+  const identity = readIdentity(claims);
+  const refused = tokenGateRefusal(identity);
+  if (refused) return refused;
+  const loaded = await loadUsableAccount(accountId, identity, log);
+  return loaded.ok ? { ok: true } : loaded;
+}
+
+/**
+ * A child's sign-in acts as the guardian's account. The token's contact is
+ * the child's, and the guardian account's stored age is not the child's, so
+ * neither token sync nor the minor-account refusal applies, and no org
+ * membership or signup extras are taken from this token. The session carries
+ * no role: it is a plain participant whatever the guardian account holds.
+ */
+async function resolveChildLogin(
+  row: IdentityRow,
+  identity: TokenIdentity,
+  log: FastifyBaseLogger,
+): Promise<ProvisioningResult> {
+  const loaded = await loadUsableAccount(row.userId, identity, log);
+  if (!loaded.ok) return loaded;
+  let details: ContactDetails | null;
+  try {
+    details = await readContact(loaded.account.id);
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: failed to read the guardian contact');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not resolve the local user record' };
+  }
+  const guardian = loaded.account;
+  return {
+    ok: true,
+    created: false,
+    user: { id: guardian.id, email: details?.email ?? '', name: details?.name ?? '', role: null },
+  };
 }
 
 /**
@@ -328,6 +425,16 @@ async function createFromToken(
   identity: TokenIdentity,
   log: FastifyBaseLogger
 ): Promise<ProvisioningResult> {
+  // A minor sign-up's realm user (or a shared contact's new guardian) must
+  // not become an ordinary account on a login the sign-up did not finish.
+  if (await hasPendingMinorLink(identity.sub)) {
+    log.warn({ sub: identity.sub }, 'provisioning: refused to create an account while a minor sign-up is pending');
+    return {
+      ok: false,
+      code: 'MINOR_SIGNUP_PENDING',
+      message: 'Finish the sign-up in the browser where it was started.',
+    };
+  }
   // A gated instance creates participants through the admin path, which
   // writes the account itself; reaching here with no account means this
   // subject was not onboarded by signals.
@@ -342,6 +449,23 @@ async function createFromToken(
       message:
         'Self sign-up is disabled on this instance. Please contact your administrator to get onboarded.',
     };
+  }
+
+  // A child's realm user from a minor sign-up whose link has gone: never an
+  // ordinary account. The mark lives on the realm user, so it outlasts Redis.
+  // The ordinary sign-up (`selfSignup`) clears a mark nothing uses any more.
+  try {
+    if ((await readMinorSignupMark(identity.sub)) === 'marked') {
+      log.warn({ sub: identity.sub }, 'provisioning: refused a minor sign-up realm user with no pending link');
+      return {
+        ok: false,
+        code: 'MINOR_SIGNUP_EXPIRED',
+        message: 'This sign-up has expired. Sign up again to continue.',
+      };
+    }
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: could not read the minor sign-up mark');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not verify the local user record' };
   }
 
   // An account holding these identifiers under a different id means the

@@ -17,8 +17,10 @@ const store = vi.hoisted(() => ({
 vi.mock('@/services/accounts/account_store', () => store);
 
 const redisState = { counts: new Map<string, number>(), error: null as unknown };
+const redisSet = vi.fn(async (..._args: unknown[]) => 'OK');
 vi.mock('@api/db/secondary/redis', () => ({
   redis: {
+    set: (...args: unknown[]) => redisSet(...args),
     incr: async (key: string) => {
       if (redisState.error) throw redisState.error;
       const next = (redisState.counts.get(key) ?? 0) + 1;
@@ -42,6 +44,7 @@ const mockKeycloakConfig = {
 };
 const mockApiConfig = {
   served_domains: [{ domain: 'student' }, { domain: 'employer' }],
+  minor_sessions_enabled: false,
 };
 vi.mock('@/config', () => ({
   apiConfig: mockApiConfig,
@@ -70,6 +73,12 @@ vi.mock('@/services/auth/keycloak_admin', () => ({
   },
 }));
 
+// A realm user left marked by an expired minor sign-up; minor_link.test.ts covers the rule.
+const releaseStrayMinorSignupMark = vi.fn(async (_sub: string) => false);
+vi.mock('@/services/auth/minor_link', () => ({
+  releaseStrayMinorSignupMark: (sub: string) => releaseStrayMinorSignupMark(sub),
+}));
+
 const { selfSignup, resetSelfSignupState } = await import('../self_signup.js');
 
 const makeLog = () =>
@@ -93,6 +102,9 @@ beforeEach(() => {
   findByPhone.mockReset().mockResolvedValue([]);
   createUserPreservingId.mockReset().mockResolvedValue({ kind: 'created' });
   attributesWillPersist.mockReset().mockResolvedValue(true);
+  releaseStrayMinorSignupMark.mockReset().mockResolvedValue(false);
+  redisSet.mockClear();
+  mockApiConfig.minor_sessions_enabled = false;
 });
 
 describe('gates', () => {
@@ -225,6 +237,50 @@ describe('existing identifiers — never duplicate a person', () => {
     expect(createUserPreservingId).not.toHaveBeenCalled();
   });
 
+  it("takes over a realm user left by an expired minor sign-up: the mark is cleared and the age parked", async () => {
+    findByPhone.mockResolvedValue([{ id: 'stray' }]);
+    releaseStrayMinorSignupMark.mockResolvedValue(true);
+
+    const result = await selfSignup(
+      { name: 'Ravi', phoneNumber: '+919876543210', age: 15, clientIp: '10.0.0.1' },
+      makeLog()
+    );
+
+    expect(result).toEqual({ ok: true, alreadyRegistered: false });
+    expect(releaseStrayMinorSignupMark).toHaveBeenCalledWith('stray');
+    expect(createUserPreservingId).not.toHaveBeenCalled();
+    // The age reaches provisioning, so a minor still lands in the minor flow.
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age":15'))).toBe(true);
+  });
+
+  it('keeps answering alreadyRegistered when the realm user is not released', async () => {
+    findByPhone.mockResolvedValue([{ id: 'in-use' }]);
+
+    const result = await selfSignup({ name: 'Ravi', phoneNumber: '+919876543210', clientIp: '10.0.0.1' }, makeLog());
+
+    expect(result).toEqual({ ok: true, alreadyRegistered: true });
+    expect(releaseStrayMinorSignupMark).toHaveBeenCalledWith('in-use');
+  });
+
+  it('never releases when the email and phone belong to different realm users', async () => {
+    findByEmail.mockResolvedValue([{ id: 'one' }]);
+    findByPhone.mockResolvedValue([{ id: 'two' }]);
+
+    const result = await selfSignup({ ...INPUT, phoneNumber: '+919876543210' }, makeLog());
+
+    expect(result).toEqual({ ok: true, alreadyRegistered: true });
+    expect(releaseStrayMinorSignupMark).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the mark cannot be checked', async () => {
+    findByPhone.mockResolvedValue([{ id: 'stray' }]);
+    releaseStrayMinorSignupMark.mockRejectedValue(new Error('keycloak down'));
+
+    const result = await selfSignup({ name: 'Ravi', phoneNumber: '+919876543210', clientIp: '10.0.0.1' }, makeLog());
+
+    expect(result).toMatchObject({ ok: false, code: 'SIGNUP_FAILED' });
+  });
+
   it('treats a create-time conflict as already registered when a re-check finds the identifier', async () => {
     // The honest race: someone claimed the identifier between the pre-check and
     // the create.
@@ -282,6 +338,34 @@ describe('domain and age validation', () => {
   it('accepts an age within range', async () => {
     const result = await selfSignup({ ...INPUT, age: 17 }, makeLog());
     expect(result.ok).toBe(true);
+  });
+
+  it('with minor sessions off, a minor age is parked as before', async () => {
+    const result = await selfSignup({ ...INPUT, age: 15 }, makeLog());
+    expect(result.ok).toBe(true);
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age":15'))).toBe(true);
+  });
+
+  it('a minor age is USE_MINOR_SIGNUP and never parked', async () => {
+    mockApiConfig.minor_sessions_enabled = true;
+
+    const result = await selfSignup({ ...INPUT, age: 17 }, makeLog());
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('USE_MINOR_SIGNUP');
+    // isMinor counts 18 as a minor, so the copy must not say "under 18".
+    expect(result.message).toContain('18 or under');
+    expect(createUserPreservingId).not.toHaveBeenCalled();
+    expect(findByEmail).not.toHaveBeenCalled();
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age"'))).toBe(false);
+  });
+
+  it('with minor sessions on, an adult age is still parked', async () => {
+    mockApiConfig.minor_sessions_enabled = true;
+    const result = await selfSignup({ ...INPUT, age: 19 }, makeLog());
+    expect(result.ok).toBe(true);
+    expect(redisSet.mock.calls.some((call) => String(call[1]).includes('"age":19'))).toBe(true);
   });
 });
 
