@@ -1,0 +1,170 @@
+# aggregator-dpg inside an exchange stack, local only: API and web, so the
+# stack's network admin can use aggregator's console Exchange pages, which call
+# this stack's Exchange Adapter. Included by docker-compose.exchange.yml, behind
+# the `aggregator` profile.
+#
+# Uses the stack's Postgres (new database), Redis (database index 1), Mailpit and
+# Keycloak (aggregator's realm is created in it as a second realm, which the
+# stack's Adapter trusts: operatorApi in deploy/exchange/config/<prefix>.yaml).
+# Access control is off (RBAC_MODE=off), so the network admin operates.
+#
+# aggregator-dpg is built from AGGREGATOR_DIR, a checkout of aggregator-dpg
+# (relative to local-setup, or absolute; default: next to signals-dpg).
+#
+#   docker compose -f docker-compose.exchange.yml --profile aggregator build aggregator-api aggregator-web
+#   docker compose -f docker-compose.exchange.yml --profile aggregator up -d aggregator-web
+# Stack B: the same with `-p signals-dpg-b --env-file .env --env-file stack-b.env
+# --profile keycloak` and AGG_WEB_PORT=4101 (also in stack-b.env.example).
+#
+# Browser, web and api must see Keycloak under one address, so it is
+# <exchange prefix>-kc.localhost:<Keycloak port>: browsers resolve *.localhost to
+# this machine, and the containers map it to the host gateway (extra_hosts).
+# Network admin: netadmin@<exchange id> (sign in with the email code from Mailpit).
+
+x-agg-kc-host: &agg-kc-host "${EXCHANGE_PREFIX:-exchange-a}-kc.localhost:host-gateway"
+
+services:
+  aggregator-init:
+    profiles: ["aggregator"]
+    image: alpine:3.20
+    container_name: ${EXCHANGE_PREFIX:-exchange-a}-aggregator-init
+    entrypoint: ["sh", "/init.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-postgresdb}
+      AGG_DB: aggregator
+      KC_URL: http://keycloak:8080
+      KC_REALM: &agg-realm aggregator
+      KEYCLOAK_REALM: *agg-realm
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+      KC_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+      # Realm rendering (aggregator's render-realm.sh) and the post-import steps.
+      PUBLIC_BASE_URL: http://localhost:${AGG_WEB_PORT:-4100}
+      PORTAL_BACKCHANNEL_LOGOUT_URL: http://aggregator-web:3000/api/auth/backchannel-logout
+      AGGREGATOR_API_SECRET: aggregator-api-local-dev-secret
+      AGGREGATOR_PORTAL_SECRET: aggregator-portal-local-dev-secret
+      AGGREGATOR_BFF_SECRET: aggregator-bff-local-dev-secret
+      SIGNALSTACK_CLIENT_SECRET: aggregator-dpg-signals-local-dev-secret
+      OIDC_CLIENT_SECRET: aggregator-portal-local-dev-secret
+      UNMANAGED_POLICY: ENABLED
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: no-reply@bluedots.local
+      SMTP_FROM_DISPLAY: Blue Dots
+      SMTP_SECURE: "false"
+    volumes:
+      - ./aggregator/init.sh:/init.sh:ro
+      - ${AGGREGATOR_DIR:-../../aggregator-dpg}/infra/keycloak:/kc:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    restart: "no"
+
+  aggregator-api:
+    profiles: ["aggregator"]
+    build:
+      context: ${AGGREGATOR_DIR:-../../aggregator-dpg}
+      dockerfile: apps/api/Dockerfile
+    image: aggregator-dpg-exchange/api:local
+    container_name: ${EXCHANGE_PREFIX:-exchange-a}-aggregator-api
+    restart: unless-stopped
+    extra_hosts: [*agg-kc-host]
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      HOST: 0.0.0.0
+      CORS_ORIGINS: http://localhost:${AGG_WEB_PORT:-4100}
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/aggregator
+      RUN_MIGRATIONS_ON_BOOT: "true"
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      # Public address of Keycloak: the issuer of every token, user and service.
+      KEYCLOAK_URL: http://${EXCHANGE_PREFIX:-exchange-a}-kc.localhost:${KEYCLOAK_PORT:-8080}
+      KEYCLOAK_REALM: *agg-realm
+      KEYCLOAK_ADMIN_CLIENT_ID: aggregator-api
+      KEYCLOAK_ADMIN_CLIENT_SECRET: aggregator-api-local-dev-secret
+      KEYCLOAK_ALLOWED_AZP: aggregator-portal,aggregator-api,aggregator-bff
+      MAIL_PROVIDER: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURE: "false"
+      SMTP_FROM: no-reply@bluedots.local
+      APPROVAL_TOKEN_SECRET: local-only-approval-token-secret-0123456789
+      ADMIN_EMAILS: netadmin@${EXCHANGE_ID:-exchange-a.local}
+      PUBLIC_API_URL: http://localhost:${AGG_WEB_PORT:-4100}/backend
+      PUBLIC_PORTAL_URL: http://localhost:${AGG_WEB_PORT:-4100}
+      PUBLIC_LINK_BASE_URL: http://localhost:${AGG_WEB_PORT:-4100}
+      SCHEMA_ROOT_DIR: /app/config/blue_dot/schemas
+      AGGREGATOR_CONFIG_PATH: /app/config/blue_dot/aggregator.config.yaml
+      RBAC_MODE: "off"
+      # The Adapter's operator API, as the service client aggregator-dpg
+      # (the Adapter's operatorApi settings.clientIds default).
+      EXCHANGE_ADAPTER_URL: http://${EXCHANGE_PREFIX:-exchange-a}-adapter:8081
+      SIGNALSTACK_CLIENT_ID: aggregator-dpg
+      # The API refuses to boot without it. Unused here: SIGNALSTACK_BASE_URL is
+      # unset, so nothing is pushed to Signals.
+      SIGNALSTACK_ACTING_ORG_ID: not-used-no-signals-push
+      SIGNALSTACK_CLIENT_SECRET: aggregator-dpg-signals-local-dev-secret
+    volumes:
+      - ${AGGREGATOR_DIR:-../../aggregator-dpg}/config:/app/config:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 15
+      start_period: 15s
+    depends_on:
+      aggregator-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      exchange-adapter:
+        condition: service_started
+
+  aggregator-web:
+    profiles: ["aggregator"]
+    build:
+      context: ${AGGREGATOR_DIR:-../../aggregator-dpg}
+      dockerfile: apps/web/Dockerfile
+    image: aggregator-dpg-exchange/web:local
+    container_name: ${EXCHANGE_PREFIX:-exchange-a}-aggregator-web
+    restart: unless-stopped
+    extra_hosts: [*agg-kc-host]
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      API_BASE_URL: http://aggregator-api:4000
+      OIDC_ISSUER: http://${EXCHANGE_PREFIX:-exchange-a}-kc.localhost:${KEYCLOAK_PORT:-8080}/realms/aggregator
+      OIDC_CLIENT_ID: aggregator-portal
+      OIDC_CLIENT_SECRET: aggregator-portal-local-dev-secret
+      OIDC_REDIRECT_URI: http://localhost:${AGG_WEB_PORT:-4100}/api/auth/callback
+      OIDC_POST_LOGOUT_REDIRECT_URI: http://localhost:${AGG_WEB_PORT:-4100}/
+      OIDC_SCOPE: openid profile email
+      BFF_SERVICE_CLIENT_ID: aggregator-bff
+      BFF_SERVICE_CLIENT_SECRET: aggregator-bff-local-dev-secret
+      # A and B share the host name localhost, and cookies ignore ports.
+      SESSION_COOKIE_NAME: sid-${EXCHANGE_PREFIX:-exchange-a}
+      SESSION_TTL_SECONDS: "43200"
+      SESSION_KEY: local-only-session-key-0123456789abcdef0123
+      COOKIE_SECURE: "false"
+      PUBLIC_PORTAL_URL: http://localhost:${AGG_WEB_PORT:-4100}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      SCHEMA_ROOT_DIR: /app/config/blue_dot/schemas
+      CONFIG_ROOT: /app/config
+      AGGREGATOR_NETWORK: blue_dot
+    ports:
+      - "${AGG_WEB_PORT:-4100}:3000"
+    volumes:
+      - ${AGGREGATOR_DIR:-../../aggregator-dpg}/config:/app/config:ro
+    depends_on:
+      aggregator-api:
+        condition: service_healthy

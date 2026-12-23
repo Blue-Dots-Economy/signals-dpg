@@ -15,8 +15,12 @@
 # Cloned elsewhere, set EXCHANGE_ADAPTER_DIR (relative to local-setup, or
 # absolute), e.g. EXCHANGE_ADAPTER_DIR=/path/to/exchange-adapter.
 # Profiles work as usual, e.g. add --profile search.
+# --profile aggregator adds aggregator-dpg (API + web) for the network admin, see
+# docker-compose.aggregator.yml; its checkout is AGGREGATOR_DIR (default:
+# ../../aggregator-dpg, next to signals-dpg).
 name: signals-dpg
 
 include:
   - docker-compose.yml
   - ${EXCHANGE_ADAPTER_DIR:-../../exchange-adapter}/deploy/exchange/docker-compose.yml
+  - docker-compose.aggregator.yml
