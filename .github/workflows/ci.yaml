@@ -222,18 +222,23 @@ jobs:
 
       - name: API integration tests with coverage
         # Separate reportsDirectory so this lcov does not clobber the unit one.
-        # continue-on-error for the same reason as the unit run: keep the scan
-        # reporting rather than going stale on one flaky suite.
+        # A failing integration test fails the job: the `test` job does not run
+        # these suites, so nothing else would catch it. The SonarCloud scan
+        # below still runs after a failure, so the dashboard does not go stale.
         # reportOnFailure: vitest writes no coverage when any test fails, so
         # without it one failing suite drops every integration-tested line.
         #
         # An instance serves one network, and the consent config is read only
         # for the network in NETWORK_CONFIG_LOCAL_FILE, so the suites run in
         # two passes: blue_dot (seeker + provider, as in local setup), then the
-        # two suites written against purple_dot. The second lcov is appended to
+        # suite written against purple_dot. The second lcov is appended to
         # the first, which is the file sonar-project.properties reads.
         # Each pass rebuilds the on-disk schema cache for its network first
         # (vitest.integration.global-setup.ts).
+        #
+        # The blue_dot pass also turns on minor sessions (MINOR_SESSIONS_ENABLED,
+        # with SELF_SIGNUP_MODE=allowed) so the minor-session suites run
+        # instead of skipping.
         #
         # API_DOMAIN must be a full URL here: the API builds item and instance
         # URLs from it (getCurrentApiBaseUrl).
@@ -247,15 +252,15 @@ jobs:
           MAP_PROVIDER: leaflet
           MAP_GEOCODER_URL: http://127.0.0.1:9
         run: |
-          purple_suites="consent_flow.integration get_action_contact_details.integration"
+          purple_suites="consent_flow.integration"
           status=0
 
           NETWORK_CONFIG_LOCAL_FILE=../../examples/schemas/blue_dot/network.json \
           SERVED_DOMAINS=blue_dot/seeker,blue_dot/provider \
+          MINOR_SESSIONS_ENABLED=true SELF_SIGNUP_MODE=allowed \
           pnpm --filter api exec vitest run \
             --config vitest.integration.config.ts \
             --exclude '**/consent_flow.integration.test.ts' \
-            --exclude '**/get_action_contact_details.integration.test.ts' \
             --coverage.enabled \
             --coverage.provider=v8 \
             --coverage.reporter=lcov \
@@ -277,7 +282,6 @@ jobs:
             cat apps/api/coverage-integration-purple/lcov.info >> apps/api/coverage-integration/lcov.info
           fi
           exit $status
-        continue-on-error: true
 
       - name: Show which lcov reports were produced
         # Cheap guard against silently scanning with a missing report: if a
@@ -300,9 +304,10 @@ jobs:
       # withholds repo secrets from them); skip rather than fail so those PRs
       # don't show a red check for something they have no way to fix.
       # SONAR_TOKEN comes from the job-level `env` above — a step's own `env:`
-      # block is not in scope for its own `if:`.
+      # block is not in scope for its own `if:`. `!cancelled()` keeps the scan
+      # running after a failed integration step.
       - name: SonarCloud scan
-        if: env.SONAR_TOKEN != ''
+        if: ${{ !cancelled() && env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@e805d875275f728fac1885b413934be6d7c63f65 # v8.4.1
         continue-on-error: true
 
