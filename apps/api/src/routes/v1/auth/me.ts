@@ -27,7 +27,7 @@ const MeResponse = z.object({
    * child's name.
    */
   session_scope: z
-    .object({ kind: z.literal('child'), identity_id: z.string().uuid(), label: z.string() })
+    .object({ kind: z.literal('child'), identity_id: z.uuid(), label: z.string() })
     .nullable(),
   /**
    * True when the sign-in has several identities (the account holder and
