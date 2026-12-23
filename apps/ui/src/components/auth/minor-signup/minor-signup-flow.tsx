@@ -183,11 +183,11 @@ export function MinorSignupFlow({
 export function MinorSignupUnavailable({ onRestart }: Readonly<{ onRestart: () => void }>) {
   const { t } = useTranslation();
   return (
-    <div className="space-y-4" role="status">
+    <output className="block space-y-4">
       <p className="text-sm text-muted-foreground">{codeMessage('MINOR_SESSIONS_DISABLED', t)}</p>
       <Button type="button" className="w-full" onClick={onRestart}>
         {t('u18.guardian_sign_in', 'Sign in as a parent or guardian')}
       </Button>
-    </div>
+    </output>
   );
 }

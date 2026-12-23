@@ -18,7 +18,7 @@ import { sendProblem } from '@/utils/problem';
 const GUARDIAN_FALLBACK_LABEL = 'Parent or guardian';
 
 const IdentityEntry = z.object({
-  identity_id: z.string().uuid(),
+  identity_id: z.uuid(),
   kind: z.enum(['guardian', 'child']),
   /** A name to show in the chooser; never a phone or email. */
   label: z.string(),
@@ -26,10 +26,10 @@ const IdentityEntry = z.object({
 
 const IdentitiesResponse = z.object({ identities: z.array(IdentityEntry) });
 
-const SelectBody = z.object({ identity_id: z.string().uuid() });
+const SelectBody = z.object({ identity_id: z.uuid() });
 
 const SelectResponse = z.object({
-  identity_id: z.string().uuid(),
+  identity_id: z.uuid(),
   /** The session's new CSRF token; the old one no longer works. */
   csrf_token: z.string(),
 });

@@ -705,17 +705,36 @@ export function KeycloakLoginPanel() {
             void handleSignup();
           }}
         >
-          {busy ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              {isSigningUp ? t('auth.signup_submitting') : t('auth.oidc_redirecting')}
-            </>
-          ) : (
-            t('auth.cta_create_account')
-          )}
+          <SignupButtonLabel busy={busy} isSigningUp={isSigningUp} t={t} />
         </Button>
       </div>
     );
+
+  /** The minor notices, the minor sign-up, or the chosen mode's body. */
+  const renderPanel = () => {
+    if (minorNotice) return <MinorAccountNotice minorSignup={false} onRestart={leaveMinorNotice} />;
+    if (minorSignupUnavailable) return <MinorSignupUnavailable onRestart={leaveMinorNotice} />;
+    if (minorSignup && domain) {
+      return (
+        <MinorSignupFlow
+          minor={minorSignup.minor}
+          initialName={name.trim()}
+          birthYear={minorSignup.birthYear}
+          network={themeId}
+          domain={domain}
+          channels={channels}
+          onSignIn={() => {
+            void handleSignIn();
+          }}
+          onRestart={() => {
+            setMinorSignup(null);
+            setMode('choose');
+          }}
+        />
+      );
+    }
+    return modeBody;
+  };
 
   return (
     <>
@@ -750,11 +769,7 @@ export function KeycloakLoginPanel() {
 
       <div className="mb-6">
         <h2 className="text-3xl font-bold text-foreground">
-          {minorSignup
-            ? t('minor_signup.heading', 'Sign up with a parent or guardian')
-            : mode === 'signup'
-              ? t('auth.heading_create_account')
-              : t('auth.heading_welcome_back')}
+          {panelHeading(t, minorSignup !== null, mode)}
         </h2>
         <p className="mt-1.5 text-sm text-muted-foreground">
           {mode === 'signup' ? t('auth.signup_sub') : t('auth.choose_sub')}
@@ -769,30 +784,25 @@ export function KeycloakLoginPanel() {
         </Alert>
       )}
 
-      {minorNotice ? (
-        <MinorAccountNotice minorSignup={false} onRestart={leaveMinorNotice} />
-      ) : minorSignupUnavailable ? (
-        <MinorSignupUnavailable onRestart={leaveMinorNotice} />
-      ) : minorSignup && domain ? (
-        <MinorSignupFlow
-          minor={minorSignup.minor}
-          initialName={name.trim()}
-          birthYear={minorSignup.birthYear}
-          network={themeId}
-          domain={domain}
-          channels={channels}
-          onSignIn={() => {
-            void handleSignIn();
-          }}
-          onRestart={() => {
-            setMinorSignup(null);
-            setMode('choose');
-          }}
-        />
-      ) : (
-        modeBody
-      )}
+      {renderPanel()}
       </AuthShell>
+    </>
+  );
+}
+
+/** The panel heading: the minor sign-up's, sign-up's or sign-in's. */
+function panelHeading(t: TFunction, minorSignup: boolean, mode: 'choose' | 'signup'): string {
+  if (minorSignup) return t('minor_signup.heading', 'Sign up with a parent or guardian');
+  return mode === 'signup' ? t('auth.heading_create_account') : t('auth.heading_welcome_back');
+}
+
+/** The create-account button's label, with a spinner while busy. */
+function SignupButtonLabel({ busy, isSigningUp, t }: { busy: boolean; isSigningUp: boolean; t: TFunction }) {
+  if (!busy) return <>{t('auth.cta_create_account')}</>;
+  return (
+    <>
+      <Loader2 className="size-4 animate-spin" />
+      {isSigningUp ? t('auth.signup_submitting') : t('auth.oidc_redirecting')}
     </>
   );
 }
