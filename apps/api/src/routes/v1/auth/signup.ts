@@ -26,7 +26,7 @@ const ErrorResponse = z.object({
 });
 
 /** Which HTTP status each refusal maps to. */
-type ErrorStatus = 400 | 403 | 429 | 500;
+type ErrorStatus = 400 | 403 | 422 | 429 | 500;
 const STATUS: Record<string, ErrorStatus> = {
   SIGNUP_NOT_AVAILABLE: 400,
   SELF_SIGNUP_DISABLED: 403,
@@ -35,6 +35,7 @@ const STATUS: Record<string, ErrorStatus> = {
   SIGNUP_RATE_LIMITED: 429,
   DOMAIN_NOT_SERVED: 400,
   INVALID_AGE: 400,
+  USE_MINOR_SIGNUP: 422,
   SIGNUP_FAILED: 500,
 };
 
@@ -62,6 +63,7 @@ export const auth_signup: FastifyPluginAsyncZod = async function (fastify) {
         200: SignupResponse,
         400: ErrorResponse,
         403: ErrorResponse,
+        422: ErrorResponse,
         429: ErrorResponse,
         500: ErrorResponse,
       },
