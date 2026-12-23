@@ -10,6 +10,12 @@ vi.mock('../org_reach', () => ({
   checkOrgReach: (...args: unknown[]) => checkOrgReach(...args),
 }));
 
+// The subject links of the scoped-owner tests: item id -> the identity row its subject row names.
+const subjectLinks = new Map<string, string | null>();
+vi.mock('../subject_scope', () => ({
+  isSubjectProfile: async (itemId: string, identityId: string) => subjectLinks.get(itemId) === identityId,
+}));
+
 import { assertCustody, callerChannel, resolveCaller, type Caller } from '../caller';
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as FastifyBaseLogger;
@@ -25,6 +31,7 @@ const requestWith = (fields: Record<string, unknown>): FastifyRequest =>
 
 beforeEach(() => {
   checkOrgReach.mockReset();
+  subjectLinks.clear();
 });
 
 describe('callerChannel', () => {
@@ -66,6 +73,21 @@ describe('resolveCaller', () => {
       org_type: 'aggregator',
       via,
     });
+  });
+
+  it('carries the subject scope of a child session', () => {
+    const request = requestWith({ user: { id: 'usr_1' }, subject_scope: { identity_id: 'idn_child' } });
+    expect(resolveCaller(request)).toEqual({ kind: 'owner', account_id: 'usr_1', subject_identity_id: 'idn_child' });
+  });
+
+  it('never carries a subject scope for an org caller', () => {
+    const request = requestWith({
+      user: { id: 'usr_svc' },
+      acting_org: AGGREGATOR,
+      service_client_id: 'aggregator-dpg',
+      subject_scope: { identity_id: 'idn_child' },
+    });
+    expect(resolveCaller(request)).toEqual({ kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service' });
   });
 
   it('gives none for a service caller acting for no org', () => {
@@ -133,5 +155,40 @@ describe('assertCustody', () => {
   it('hides an item with no custodian from an aggregator', async () => {
     expect(await assertCustody(aggregator, { ...item, custodian_org_id: null }, log)).toBe('not_found');
     expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+});
+
+describe('assertCustody for a child session', () => {
+  const CHILD = 'idn_child';
+  const SIBLING = 'idn_sibling';
+  const scoped: Caller = { kind: 'owner', account_id: 'usr_guardian', subject_identity_id: CHILD };
+  const profile = (item_id: string, created_by = 'usr_guardian') => ({ item_id, custodian_org_id: null, created_by });
+
+  it('scoped owner reaches only profiles linked to its identity', async () => {
+    subjectLinks.set('itm_child', CHILD);
+    expect(await assertCustody(scoped, profile('itm_child'), log)).toBe('ok');
+  });
+
+  it("does not reach the guardian's own profile", async () => {
+    expect(await assertCustody(scoped, profile('itm_guardian'), log)).toBe('not_found');
+  });
+
+  it("does not reach a sibling's profile on the same shared contact", async () => {
+    subjectLinks.set('itm_sibling', SIBLING);
+    expect(await assertCustody(scoped, profile('itm_sibling'), log)).toBe('not_found');
+  });
+
+  it('does not reach an unlinked ward profile', async () => {
+    subjectLinks.set('itm_ward', null);
+    expect(await assertCustody(scoped, profile('itm_ward'), log)).toBe('not_found');
+  });
+
+  it("does not reach a profile linked to its identity but held by another account", async () => {
+    subjectLinks.set('itm_other', CHILD);
+    expect(await assertCustody(scoped, profile('itm_other', 'usr_other'), log)).toBe('not_found');
+  });
+
+  it('refuses a record that names no item', async () => {
+    expect(await assertCustody(scoped, { custodian_org_id: null, created_by: 'usr_guardian' }, log)).toBe('not_found');
   });
 });

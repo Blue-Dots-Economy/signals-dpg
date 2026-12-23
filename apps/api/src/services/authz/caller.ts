@@ -1,13 +1,18 @@
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import { callerChannel, type CallerChannel } from './caller_channel';
 import { checkOrgReach } from './org_reach';
+import { isSubjectProfile } from './subject_scope';
 
 export { callerChannel, type CallerChannel };
 
 export type OrgVia = Exclude<CallerChannel, 'owner' | 'none'>;
 
 export type Caller =
-  | { kind: 'owner'; account_id: string }
+  /**
+   * `subject_identity_id` is set for a child session (`request.subject_scope`):
+   * the account is the guardian's, and only that child's profiles are reached.
+   */
+  | { kind: 'owner'; account_id: string; subject_identity_id?: string }
   | {
       kind: 'org';
       org_id: string;
@@ -25,7 +30,12 @@ export type CustodyCheck = 'ok' | 'not_found' | 'unavailable';
 export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' } {
   const channel = callerChannel(request);
   if (channel === 'none') return { kind: 'none' };
-  if (channel === 'owner') return { kind: 'owner', account_id: request.user.id };
+  if (channel === 'owner') {
+    const scope = request.subject_scope;
+    return scope
+      ? { kind: 'owner', account_id: request.user.id, subject_identity_id: scope.identity_id }
+      : { kind: 'owner', account_id: request.user.id };
+  }
   const org = request.acting_org;
   if (!org) return { kind: 'none' };
   return { kind: 'org', org_id: org.org_id, org_type: org.org_type, via: channel };
@@ -35,17 +45,22 @@ export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' 
  * Whether the caller may reach the item. An owner reaches the items their
  * account created; an aggregator reaches items whose custodian is its org or
  * below it in the org tree; a `network_service` org acting through its own
- * service token reaches every item.
+ * service token reaches every item. A child session's owner reaches only the
+ * guardian's profiles whose `subject` row names its identity row; a record
+ * without an `item_id` (an action, an account) is never reached that way.
  * `not_found` is answered as 404 so the item's existence is not disclosed;
  * `unavailable` (the org tree cannot answer) as 503.
  */
 export async function assertCustody(
   caller: Caller,
-  item: { custodian_org_id: string | null; created_by: string },
+  item: { custodian_org_id: string | null; created_by: string; item_id?: string },
   log: FastifyBaseLogger,
 ): Promise<CustodyCheck> {
   if (caller.kind === 'owner') {
-    return item.created_by === caller.account_id ? 'ok' : 'not_found';
+    if (item.created_by !== caller.account_id) return 'not_found';
+    if (caller.subject_identity_id === undefined) return 'ok';
+    if (item.item_id === undefined) return 'not_found';
+    return (await isSubjectProfile(item.item_id, caller.subject_identity_id)) ? 'ok' : 'not_found';
   }
   // The network-wide scope belongs to a network_service org's own service
   // token; any other route to that org is held to custody like an aggregator.
