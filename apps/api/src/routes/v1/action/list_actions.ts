@@ -1,5 +1,5 @@
 import { getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { item_actions, items } from '@dpg/database';
 import { ActionListResponseSchema, ListActionsQuerySchema, ProblemOrLegacyResponse, type ListActionsQuery } from '@dpg/schemas';
@@ -88,19 +88,7 @@ async function listActionsHandler(request: ListActionsRequest, reply: FastifyRep
 
   // Every named profile must be one the caller acts from; any other is absent, as on the item reads.
   const ids = scopedItemIds({ item_id: q.item_id, item_ids: q.item_ids });
-  if (ids.length > 0) {
-    const named = await db
-      .select({
-        item_id: items.item_id,
-        created_by: items.created_by,
-        custodian_org_id: items.custodian_org_id,
-        subject_birth_year: items.subject_birth_year,
-      })
-      .from(items)
-      .where(inArray(items.item_id, ids));
-    const held = new Set(named.filter((row) => read.kind === 'scope' && read.holds(row)).map((row) => row.item_id));
-    if (!ids.every((id) => held.has(id))) return sendRefusal(request, reply, ITEM_NOT_FOUND);
-  }
+  if (!(await holdsAll(read, ids))) return sendRefusal(request, reply, ITEM_NOT_FOUND);
   const includes: readonly string[] = q.include ?? [];
   if (read.kind === 'none') return reply.code(200).send({ data: [], ...(includes.includes('total') ? { total: 0 } : {}) });
 
@@ -116,30 +104,10 @@ async function listActionsHandler(request: ListActionsRequest, reply: FastifyRep
   // matching row (bounded to the caller's actions) and page in memory.
   const inMemory = facets.length > 0 || q.sort === 'distance' || Boolean(q.q);
   const columns = scopedColumns(read.scope);
-  const orderBy = actionOrderBy(q.sort);
-
-  let rows: ScopedRow[];
-  let total: number | undefined;
-  if (!inMemory) {
-    const conditions: SQL[] = [];
-    if (where) conditions.push(where);
-    if (cursor !== null && q.sort !== 'distance') conditions.push(actionCursorCondition(q.sort, cursor));
-    const [page, count] = await Promise.all([
-      db
-        .select(columns)
-        .from(item_actions)
-        .where(sql.join(conditions.length > 0 ? conditions : [sql`true`], sql` and `))
-        .orderBy(...orderBy)
-        .limit(q.limit + 1),
-      includes.includes('total')
-        ? db.select({ n: sql<number>`count(*)` }).from(item_actions).where(where)
-        : Promise.resolve(undefined),
-    ]);
-    rows = page;
-    total = count === undefined ? undefined : Number(count[0]?.n ?? 0);
-  } else {
-    rows = await db.select(columns).from(item_actions).where(where).orderBy(...orderBy);
-  }
+  const loaded = inMemory
+    ? { rows: await db.select(columns).from(item_actions).where(where).orderBy(...actionOrderBy(q.sort)), total: undefined }
+    : await sqlPage(q, columns, where, cursor, includes.includes('total'));
+  const rows = loaded.rows;
 
   const sides = new Map(rows.map((r) => [r.action_id, { source: r.viewer_source, target: r.viewer_target }]));
   const view = await buildActionView(rows, {
@@ -157,54 +125,129 @@ async function listActionsHandler(request: ListActionsRequest, reply: FastifyRep
     d: view.distanceFor(row),
   });
 
-  let page = rows;
-  if (inMemory) {
-    if (q.q) await view.resolveRevealStatuses(rows);
-    const passing: ScopedRow[] = [];
-    for (const row of rows) {
-      if ((await view.passesFacets(row)) && view.passesSearch(row)) passing.push(row);
-    }
-    const keyed = passing.map((row) => ({ row, key: keyOf(row) }));
-    keyed.sort((a, b) => compareActionKeys(q.sort, a.key, b.key));
-    total = keyed.length;
-    const after = cursor === null ? keyed : keyed.filter((e) => compareActionKeys(q.sort, e.key, cursor) > 0);
-    page = after.slice(0, q.limit + 1).map((e) => e.row);
-  }
-  const hasMore = page.length > q.limit;
-  page = page.slice(0, q.limit);
+  const paged = inMemory ? await memoryPage(rows, view, q, cursor, keyOf) : { page: rows, total: loaded.total };
+  const hasMore = paged.page.length > q.limit;
+  const page = paged.page.slice(0, q.limit);
   await view.resolveRevealStatuses(page);
 
-  const [counterparties, counts] = await Promise.all([
-    includes.includes('column_fields')
-      ? Promise.all(page.map(async (row) => [row.action_id, await view.counterpartyFor(row)] as const)).then(
-          (entries) => new Map(entries),
-        )
-      : Promise.resolve(null),
-    includes.includes('counts')
-      ? countScopedActionsForViews(read.scope, {
-          action_type: q.action_type,
-          item_ids: ids,
-          getNetworkConfig: view.getNetworkConfig,
-          onError: (err) => request.log.warn({ err }, 'saved-view count resolution failed for a group'),
-        })
-      : Promise.resolve(undefined),
-  ]);
+  const { counterparties, counts } = await pageExtras(page, view, includes, {
+    scope: read.scope,
+    q,
+    ids,
+    log: request.log,
+  });
 
   const last = page.at(-1);
   return reply.code(200).send({
-    data: page.map((row) => {
-      const { updated_at_key: _key, viewer_source: _source, viewer_target: _target, ...action } = row;
-      return {
-        ...action,
-        source_item_name: view.displayName(row.source_item_id, row.action_id, row.action_status),
-        target_item_name: view.displayName(row.target_item_id, row.action_id, row.action_status),
-        ownership_roles: view.ownershipRoles(row),
-        distance_m: view.distanceFor(row),
-        ...(counterparties ? { counterparty: counterparties.get(row.action_id) ?? null } : {}),
-      };
-    }),
+    data: page.map((row) => listedAction(row, view, counterparties)),
     ...(hasMore && last ? { next_cursor: encodeActionCursor(q.sort, keyOf(last)) } : {}),
-    ...(total === undefined ? {} : { total }),
+    ...(paged.total === undefined ? {} : { total: paged.total }),
     ...(counts ? { counts } : {}),
   });
+}
+
+type ReadScope = Awaited<ReturnType<typeof actionReadScope>>;
+type ActionView = Awaited<ReturnType<typeof buildActionView>>;
+
+/** Whether the caller acts from every named profile (true when none is named). */
+async function holdsAll(read: ReadScope, ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const named = await db
+    .select({
+      item_id: items.item_id,
+      created_by: items.created_by,
+      custodian_org_id: items.custodian_org_id,
+      subject_birth_year: items.subject_birth_year,
+    })
+    .from(items)
+    .where(inArray(items.item_id, ids));
+  const held = new Set(named.filter((row) => read.kind === 'scope' && read.holds(row)).map((row) => row.item_id));
+  return ids.every((id) => held.has(id));
+}
+
+/** One page (plus one row, to tell if there is more) read in SQL order. */
+async function sqlPage(
+  q: ListActionsQuery,
+  columns: ReturnType<typeof scopedColumns>,
+  where: SQL | undefined,
+  cursor: ActionSortKey | null,
+  withTotal: boolean,
+): Promise<{ rows: ScopedRow[]; total: number | undefined }> {
+  const conditions: SQL[] = [];
+  if (where) conditions.push(where);
+  if (cursor !== null && q.sort !== 'distance') conditions.push(actionCursorCondition(q.sort, cursor));
+  const [page, count] = await Promise.all([
+    db
+      .select(columns)
+      .from(item_actions)
+      .where(sql.join(conditions.length > 0 ? conditions : [sql`true`], sql` and `))
+      .orderBy(...actionOrderBy(q.sort))
+      .limit(q.limit + 1),
+    withTotal
+      ? db.select({ n: sql<number>`count(*)` }).from(item_actions).where(where)
+      : Promise.resolve(undefined),
+  ]);
+  return { rows: page, total: count === undefined ? undefined : Number(count[0]?.n ?? 0) };
+}
+
+/** Filters, sorts and pages the loaded rows in memory (facets, `q`, distance). */
+async function memoryPage(
+  rows: ScopedRow[],
+  view: ActionView,
+  q: ListActionsQuery,
+  cursor: ActionSortKey | null,
+  keyOf: (row: ScopedRow) => ActionSortKey,
+): Promise<{ page: ScopedRow[]; total: number }> {
+  if (q.q) await view.resolveRevealStatuses(rows);
+  const passing: ScopedRow[] = [];
+  for (const row of rows) {
+    if ((await view.passesFacets(row)) && view.passesSearch(row)) passing.push(row);
+  }
+  const keyed = passing.map((row) => ({ row, key: keyOf(row) }));
+  keyed.sort((a, b) => compareActionKeys(q.sort, a.key, b.key));
+  const after = cursor === null ? keyed : keyed.filter((e) => compareActionKeys(q.sort, e.key, cursor) > 0);
+  return { page: after.slice(0, q.limit + 1).map((e) => e.row), total: keyed.length };
+}
+
+/** The page's counterparties and saved-view counts, when asked for. */
+async function pageExtras(
+  page: ScopedRow[],
+  view: ActionView,
+  includes: readonly string[],
+  ctx: { scope: ActionScope; q: ListActionsQuery; ids: string[]; log: FastifyBaseLogger },
+) {
+  const [counterparties, counts] = await Promise.all([
+    includes.includes('column_fields') ? counterpartiesOf(page, view) : Promise.resolve(null),
+    includes.includes('counts')
+      ? countScopedActionsForViews(ctx.scope, {
+          action_type: ctx.q.action_type,
+          item_ids: ctx.ids,
+          getNetworkConfig: view.getNetworkConfig,
+          onError: (err) => ctx.log.warn({ err }, 'saved-view count resolution failed for a group'),
+        })
+      : Promise.resolve(undefined),
+  ]);
+  return { counterparties, counts };
+}
+
+async function counterpartiesOf(page: ScopedRow[], view: ActionView) {
+  const entries = await Promise.all(page.map(async (row) => [row.action_id, await view.counterpartyFor(row)] as const));
+  return new Map(entries);
+}
+
+/** One listed action, without the internal sort and side columns. */
+function listedAction(
+  row: ScopedRow,
+  view: ActionView,
+  counterparties: Awaited<ReturnType<typeof counterpartiesOf>> | null,
+) {
+  const { updated_at_key: _key, viewer_source: _source, viewer_target: _target, ...action } = row;
+  return {
+    ...action,
+    source_item_name: view.displayName(row.source_item_id, row.action_id, row.action_status),
+    target_item_name: view.displayName(row.target_item_id, row.action_id, row.action_status),
+    ownership_roles: view.ownershipRoles(row),
+    distance_m: view.distanceFor(row),
+    ...(counterparties ? { counterparty: counterparties.get(row.action_id) ?? null } : {}),
+  };
 }
