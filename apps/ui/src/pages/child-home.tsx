@@ -71,14 +71,14 @@ export function ChildHome() {
         </p>
         {isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" />}
         {isError && (
-          <div className="space-y-2" role="status">
+          <output className="block space-y-2">
             <p className="text-sm text-muted-foreground">
               {t('child_home.load_error', 'Your profiles could not be loaded. Please try again.')}
             </p>
-            <Button type="button" variant="outline" onClick={() => void refetch()}>
+            <Button type="button" variant="outline" onClick={() => refetch()}>
               {t('child_home.retry', 'Try again')}
             </Button>
-          </div>
+          </output>
         )}
         {network && items.length > 0 && (
           <ul className="space-y-3">
