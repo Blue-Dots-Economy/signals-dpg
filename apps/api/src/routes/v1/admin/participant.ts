@@ -211,6 +211,31 @@ async function checkAgeGates(
 }
 
 /**
+ * A custodian that did not onboard the account holds the named profile only: the
+ * account's age (which also promotes the person's other drafts) and its
+ * user-level consent stay with the onboarding org. Checked before the age gates,
+ * so such a custodian learns nothing about the account's age.
+ */
+function accountLevelWriteFailure(
+  ctx: ParticipantCtx,
+  existing: ExistingUser,
+): ParticipantFailure | null {
+  const custodianOrgId = custodianScopeFor(ctx.request.acting_org);
+  if (
+    custodianOrgId !== undefined &&
+    existing.onboardedByOrgId !== custodianOrgId &&
+    (ctx.body.age != null || acceptsUserLevelConsent(ctx.body.compliance))
+  ) {
+    return {
+      status: 403,
+      error: 'ACCOUNT_NOT_OWNED_BY_ORG',
+      message: 'age and user-level consent can only be set by the organisation that onboarded this person',
+    };
+  }
+  return null;
+}
+
+/**
  * Failure mapping shared by the `update_item` and `insert_item` branches. A typed
  * service error (errorCode) is surfaced with its curated message, logged at warn
  * when it is a 4xx; an untyped error is logged at error and answered generically,
@@ -446,19 +471,6 @@ async function handleUpdateItem(
     return reply.code(400).send({
       error: 'U18_NOT_ALLOWED',
       message: "A minor's profile is managed by their parent or guardian in the app",
-    });
-  }
-  // A custodian that did not onboard the account holds this profile only: the
-  // account's age (which also promotes the person's other drafts) and its
-  // user-level consent stay with the onboarding org.
-  if (
-    custodianOrgId !== undefined &&
-    existing.onboardedByOrgId !== custodianOrgId &&
-    (body.age != null || acceptsUserLevelConsent(body.compliance))
-  ) {
-    return reply.code(403).send({
-      error: 'ACCOUNT_NOT_OWNED_BY_ORG',
-      message: 'age and user-level consent can only be set by the organisation that onboarded this person',
     });
   }
   const namedItem: ItemEventKey = {
@@ -822,9 +834,11 @@ export const participant_handler = async (
     });
   }
 
-  // A new user's phone, then the age gates (age from this call, else what's on file).
+  // A new user's phone, account-level fields from a non-onboarding custodian,
+  // then the age gates (age from this call, else what's on file).
   const gateFailure =
     newUserPhoneFailure(body.phone_number, existing) ??
+    (verdict.kind === 'update_item' ? accountLevelWriteFailure(ctx, existing!) : null) ??
     (await checkAgeGates(ctx, body.age ?? existing?.age ?? null));
   if (gateFailure) return failureReply(reply, gateFailure);
 
