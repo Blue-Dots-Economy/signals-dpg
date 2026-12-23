@@ -416,6 +416,72 @@ function contactPatchFromToken(details: ContactDetails | null, identity: TokenId
 }
 
 /**
+ * A child's realm user from a minor sign-up whose link has gone: never an
+ * ordinary account. The mark lives on the realm user, so it outlasts Redis.
+ * The ordinary sign-up (`selfSignup`) clears a mark nothing uses any more.
+ * Null when the subject may go on.
+ */
+async function expiredMinorSignupRefusal(
+  identity: TokenIdentity,
+  log: FastifyBaseLogger
+): Promise<ProvisioningResult | null> {
+  try {
+    if ((await readMinorSignupMark(identity.sub)) === 'marked') {
+      log.warn({ sub: identity.sub }, 'provisioning: refused a minor sign-up realm user with no pending link');
+      return {
+        ok: false,
+        code: 'MINOR_SIGNUP_EXPIRED',
+        message: 'This sign-up has expired. Sign up again to continue.',
+      };
+    }
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: could not read the minor sign-up mark');
+    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not verify the local user record' };
+  }
+  return null;
+}
+
+/**
+ * An account holding these identifiers under a different id means the
+ * Keycloak subject and the signals account have diverged. Never create a
+ * second account; never rewrite the first one's id (domain data points at it).
+ * Null when no other account holds them.
+ */
+async function identifierClashRefusal(
+  identity: TokenIdentity,
+  log: FastifyBaseLogger
+): Promise<ProvisioningResult | null> {
+  try {
+    const [byEmail, byPhone] = await Promise.all([
+      identity.email ? findAccountByEmail(identity.email) : null,
+      identity.phoneE164 ? findAccountByPhone(identity.phoneE164) : null,
+    ]);
+    const clash = [byEmail, byPhone].find((found) => found !== null && found.id !== identity.sub);
+
+    if (clash) {
+      log.error(
+        { sub: identity.sub, existing_user_id: clash.id },
+        'provisioning: token subject does not match the local user holding its identifiers',
+      );
+      return {
+        ok: false,
+        code: 'IDENTITY_CONFLICT',
+        message:
+          'This email or phone number is already registered under a different account.',
+      };
+    }
+  } catch (err) {
+    log.error({ err, sub: identity.sub }, 'provisioning: identifier pre-check failed');
+    return {
+      ok: false,
+      code: 'PROVISIONING_FAILED',
+      message: 'Could not verify the local user record',
+    };
+  }
+  return null;
+}
+
+/**
  * First sign-in for this subject: create the account.
  *
  * Two gates run before anything is written: the self-signup gate and a check
@@ -451,53 +517,8 @@ async function createFromToken(
     };
   }
 
-  // A child's realm user from a minor sign-up whose link has gone: never an
-  // ordinary account. The mark lives on the realm user, so it outlasts Redis.
-  // The ordinary sign-up (`selfSignup`) clears a mark nothing uses any more.
-  try {
-    if ((await readMinorSignupMark(identity.sub)) === 'marked') {
-      log.warn({ sub: identity.sub }, 'provisioning: refused a minor sign-up realm user with no pending link');
-      return {
-        ok: false,
-        code: 'MINOR_SIGNUP_EXPIRED',
-        message: 'This sign-up has expired. Sign up again to continue.',
-      };
-    }
-  } catch (err) {
-    log.error({ err, sub: identity.sub }, 'provisioning: could not read the minor sign-up mark');
-    return { ok: false, code: 'PROVISIONING_FAILED', message: 'Could not verify the local user record' };
-  }
-
-  // An account holding these identifiers under a different id means the
-  // Keycloak subject and the signals account have diverged. Never create a
-  // second account; never rewrite the first one's id (domain data points at it).
-  try {
-    const [byEmail, byPhone] = await Promise.all([
-      identity.email ? findAccountByEmail(identity.email) : null,
-      identity.phoneE164 ? findAccountByPhone(identity.phoneE164) : null,
-    ]);
-    const clash = [byEmail, byPhone].find((found) => found !== null && found.id !== identity.sub);
-
-    if (clash) {
-      log.error(
-        { sub: identity.sub, existing_user_id: clash.id },
-        'provisioning: token subject does not match the local user holding its identifiers',
-      );
-      return {
-        ok: false,
-        code: 'IDENTITY_CONFLICT',
-        message:
-          'This email or phone number is already registered under a different account.',
-      };
-    }
-  } catch (err) {
-    log.error({ err, sub: identity.sub }, 'provisioning: identifier pre-check failed');
-    return {
-      ok: false,
-      code: 'PROVISIONING_FAILED',
-      message: 'Could not verify the local user record',
-    };
-  }
+  const refusal = (await expiredMinorSignupRefusal(identity, log)) ?? (await identifierClashRefusal(identity, log));
+  if (refusal) return refusal;
 
   // `insertLocalUser` is shared with admin onboarding and rejects any id that
   // is not a bare UUID, since the primary key must be the Keycloak subject.

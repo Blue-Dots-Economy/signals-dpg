@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import z from '@dpg/schemas';
-import {
+import z, {
   compareCodeUnits,
   GetItemParams,
   GetItemQuery,
