@@ -252,7 +252,7 @@
     {
       "clientId": "voice-dpg",
       "name": "voice-dpg (service auth into signals)",
-      "description": "Client-credentials client replacing voice-dpg's x-api-key on the signals service path (§5). Resolves to a type='network_service' org in signals (#518 retired the separate 'voice' org type); this client id is also what distinguishes the voice channel in signals' audit logs. NOTE: signals maps a client id to an organization.slug, and the voice bot's org slug is 'raya-voice-bot', not 'voice-dpg' — see docs/operations/integrating-dpgs.md.",
+      "description": "Client-credentials client for the voice bot on the signals service path, replacing its x-api-key. Resolves to the network_service org with slug 'raya-voice-bot', not 'voice-dpg' (docs/operations/integrating-dpgs.md). Keycloak caps this field at 255 chars.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
