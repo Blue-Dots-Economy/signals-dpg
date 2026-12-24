@@ -53,6 +53,8 @@ interface DomainCardProps {
    * records).
    */
   originExchangeName?: string;
+  /** Overrides the tag otherwise read from `networkItem` / `shareItem`. */
+  verified?: boolean;
 }
 
 export function DomainCard({
@@ -78,6 +80,7 @@ export function DomainCard({
   actionsDisabled = false,
   actionsDisabledReason,
   originExchangeName,
+  verified,
 }: Readonly<DomainCardProps>) {
   if (loading) {
     return (
@@ -158,6 +161,7 @@ export function DomainCard({
       cardConfig={cardConfig}
       data={data}
       domainLabel={domainLabel}
+      verified={verified ?? (networkItem ?? shareItem)?.verification_status === 'verified'}
       // In select mode the SelectableCard wrapper owns the interaction, so the
       // card must not add a focusable control inside its `role="button"`.
       onClick={selectionMode ? undefined : onClick}

@@ -114,6 +114,21 @@ const fakeTx = {
   }),
 };
 
+vi.mock('@/services/verification/edit_check', () => ({
+  applyVerificationEditCheck: vi.fn(async () => 'none'),
+  invalidateActiveVerification: vi.fn(async () => undefined),
+}));
+vi.mock('@/services/verification/records', () => ({
+  loadVerificationRows: vi.fn(async () => new Map()),
+  buildVerificationBlock: vi.fn(async () => null),
+  settingsFor: vi.fn(async () => null),
+  itemSchemaProperties: vi.fn(async () => ({})),
+}));
+vi.mock('@/feature_configs', () => ({
+  getFeatureConfig: vi.fn(async () => null),
+  getVerificationSettings: vi.fn(async () => null),
+}));
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -777,11 +792,7 @@ describe('item_lifecycle_handler — retire (terminal & destructive)', () => {
       },
       log,
     );
-    expect(dispatchRetireCancelNotifications).toHaveBeenCalledWith(
-      counterparties,
-      'blue_dot',
-      log,
-    );
+    expect(dispatchRetireCancelNotifications).toHaveBeenCalledWith(counterparties, log);
     // Counterparties are internal plumbing, never part of the response body.
     expect(reply.body).not.toHaveProperty('counterparties');
   });

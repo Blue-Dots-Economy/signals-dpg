@@ -34,6 +34,11 @@ export interface BrowseFiltersPanelProps {
   /** Current browse view — tailors the help text (map markers vs listings). */
   viewMode?: ViewMode;
   /**
+   * The "Verified only" chip, shown in the list view only (the map's markers are
+   * not filtered). Omitted when verification is off for the domain.
+   */
+  verifiedOnly?: { selected: boolean; onChange: (selected: boolean) => void };
+  /**
    * Where the trigger is mounted. `'toolbar'` matches the Sort and Location
    * pills beside it; `'overlay'` is the raised, blurred chip for floating over
    * map tiles.
@@ -123,6 +128,7 @@ export function BrowseFiltersPanel({
   viewMode = 'map',
   trigger = 'toolbar',
   source,
+  verifiedOnly,
 }: Readonly<BrowseFiltersPanelProps>) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -136,17 +142,21 @@ export function BrowseFiltersPanel({
   );
 
   const showEnumGroups = enumFilterFields.length > 0 || source !== undefined;
+  const showVerified = viewMode === 'list' && verifiedOnly !== undefined;
 
   const enumActiveCount = Object.values(selectedFields).reduce(
     (sum, vals) => sum + vals.length,
     0,
   );
 
-  const activeCount = enumActiveCount + (source?.value && !source.locked ? 1 : 0);
+  const activeCount = enumActiveCount
+    + (source?.value && !source.locked ? 1 : 0)
+    + (showVerified && verifiedOnly.selected ? 1 : 0);
 
   const handleClearAll = () => {
     onFieldsChange({});
     if (!source?.locked) source?.onChange(undefined);
+    if (showVerified) verifiedOnly.onChange(false);
   };
 
   // One choice at a time; choosing the selected one again clears it (both).
@@ -168,7 +178,7 @@ export function BrowseFiltersPanel({
     onFieldsChange(updated);
   };
 
-  if (!showEnumGroups) return null;
+  if (!showEnumGroups && !showVerified) return null;
 
   const renderTrigger = (onClick?: () => void) => (
     <Button
@@ -259,6 +269,15 @@ export function BrowseFiltersPanel({
                 if (!source.locked) toggleSource('other');
               }}
               icon={<Globe className="mr-1 size-3" aria-hidden="true" />}
+            />
+          </FilterGroup>
+        )}
+        {showVerified && (
+          <FilterGroup title={t('filters.group_verification')}>
+            <Chip
+              label={t('filters.verified_only')}
+              selected={verifiedOnly.selected}
+              onToggle={() => verifiedOnly.onChange(!verifiedOnly.selected)}
             />
           </FilterGroup>
         )}

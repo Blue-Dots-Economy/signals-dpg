@@ -254,9 +254,11 @@ vi.mock('@vis.gl/react-google-maps', async () => {
   };
 });
 
-// Imported AFTER the mocks are declared; importing each provider is also what
-// self-registers it with the map registry.
+// Imported AFTER the mocks are declared; importing each provider folder is also
+// what registers it with the map registry.
 import L from 'leaflet';
+import '../leaflet';
+import '../google-maps';
 import { LeafletMapProvider, createClusterDivIcon } from '../leaflet-provider';
 import { GoogleMapProvider } from '../google-maps-provider';
 import {
@@ -463,7 +465,7 @@ afterEach(() => {
 // ─── Registry ────────────────────────────────────────────────────────────────
 
 describe('map provider registry', () => {
-  it('self-registers both providers under their documented names on import', () => {
+  it('registers both providers under their folder names on import', () => {
     expect(getRegisteredProviders()).toEqual(
       expect.arrayContaining(['leaflet', 'google-maps']),
     );
@@ -1015,7 +1017,7 @@ describe('GoogleMapProvider', () => {
     render(googleElement());
 
     expect(screen.getByText('Google Maps provider not configured.')).toBeInTheDocument();
-    expect(screen.getByText(/VITE_GOOGLE_MAPS_API_KEY/)).toBeInTheDocument();
+    expect(screen.getByText(/VITE_MAP_PROVIDER_API_KEY/)).toBeInTheDocument();
     expect(screen.queryByTestId('google-map')).not.toBeInTheDocument();
   });
 

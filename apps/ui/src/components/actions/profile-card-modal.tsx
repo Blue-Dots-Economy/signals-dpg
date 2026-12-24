@@ -65,6 +65,7 @@ interface ResolvedItem {
   item_domain: string;
   item_type: string;
   item_state: Record<string, unknown>;
+  verification_status?: 'pending' | 'verified';
 }
 
 // masked: public profile, request not revealing; full: reveal succeeded;
@@ -124,6 +125,7 @@ export function ProfileCardModal({
         item_domain: item.item_domain,
         item_type: item.item_type,
         item_state: item.item_state,
+        verification_status: item.verification_status,
       };
     };
 
@@ -141,6 +143,7 @@ export function ProfileCardModal({
             item_domain: it.item_domain,
             item_type: it.item_type,
             item_state: it.item_state,
+            verification_status: it.verification_status,
           },
           mode: data.revealed
             ? 'full'
@@ -244,7 +247,13 @@ export function ProfileCardModal({
         {/* A retired profile shows only the notice; its leftover fields must
             not render as a card. */}
         {state.status === 'success' && state.mode !== 'reveal_retired' && item && schema && (
-          <DomainCard schema={schema} cardConfig={cardConfig} schemaName={item.item_domain} data={item.item_state} />
+          <DomainCard
+            schema={schema}
+            cardConfig={cardConfig}
+            schemaName={item.item_domain}
+            data={item.item_state}
+            verified={item.verification_status === 'verified'}
+          />
         )}
 
         {state.status === 'success' && state.mode !== 'reveal_retired' && item && !schema && (

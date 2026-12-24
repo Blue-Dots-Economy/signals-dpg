@@ -9,6 +9,7 @@ import {
 import {
   apiConfig,
   apiReferenceEnabled,
+  geocodingConfig,
   getCurrentApiBaseUrl,
   instance,
   uiHostBindings,
@@ -28,12 +29,11 @@ import { EXPORT_EXPOSED_HEADERS } from '@/services/action_export/headers';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
+import { getFeatureConfig } from '@/feature_configs';
 import {
   clearNetworkSchemaCache,
   refreshConsumedSchemas,
 } from '@/network_schema_cache';
-import { getEmailMessages } from '@/notifications/email/messages';
-import { getSmsTemplates } from '@/notifications/sms/templates';
 import { registerRawBodyCapture } from '@/plugins/raw_body';
 import { registerCompression } from '@/plugins/compression';
 
@@ -149,6 +149,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   for (const warning of uiHostBindings.warnings) {
     app.log.warn(warning);
   }
+  for (const warning of geocodingConfig.warnings) {
+    app.log.warn({ component: 'geocoding' }, warning);
+  }
   const unknown = unknownBindingDomains(
     uiHostBindings.byDomain,
     apiConfig.served_domains.map((b) => b.domain)
@@ -174,22 +177,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     await refreshConsumedSchemas();
   }
 
-  // Load email copy at boot: a defect in the required bundled defaults throws
-  // here rather than on the first send, and fallback warnings for an
-  // EMAIL_MESSAGES_PATH override land in deploy logs. Filesystem only, so it
-  // runs unconditionally.
-  await getEmailMessages();
-
-  // Loaded at boot so a bad registry shows in deploy logs. Never throws: SMS
-  // is best-effort and dispatchSms skips an unconfigured template.
-  await getSmsTemplates();
-
   // Country boundary for the supplied-coordinate check, loaded at boot so a
   // bad ConfigMap is a deploy-log warning. Never throws: an unloadable
   // boundary only disables that check.
   await loadCountryBoundary();
 
   const networkConfigs = await getNetworkConfigs();
+  await getFeatureConfig();
 
   const networkAllowedOrigins = networkConfigs.flatMap((networkConfig) =>
     getAllowedInstanceOriginsFromNetworkConfig(

@@ -158,7 +158,7 @@ On publish, a record that does not fit the item schema it is stored under is rej
 |---|---|
 | `items.item_network` | The source exchange's id, for example `exchange-b.local` |
 | Partition | `i_p_<exchange>`, then one per domain; created by signals-search on the first publish |
-| `created_by` | `system`, a user row added by signals-dpg migration `0021_items_copies` |
+| `created_by` | `system`, a user row added by signals-dpg migration `0023_items_copies` |
 | `expires_at` | Publish time plus `ttlSeconds`; NULL for local records |
 | `item_type`, `item_schema_url` | The target pack on this exchange (after mapping) |
 | Index | Queued on the same ingest stream as local records (`signals:item-events`) |

@@ -108,7 +108,11 @@ export async function scatterGatherPage<T extends MergeableRow>(input: {
   const union: T[] = [];
   settled.forEach((result, index) => {
     if (result.status === 'fulfilled') {
-      union.push(...result.value.rows);
+      union.push(
+        ...(input.filters.verified
+          ? result.value.rows.filter((row) => 'verification_status' in row && row.verification_status === 'verified')
+          : result.value.rows),
+      );
       return;
     }
     unavailableInstances.add(input.activeInstances[index]);
@@ -484,6 +488,7 @@ export async function getInstanceCount(input: {
     max_lng: input.filters.max_lng,
     lifecycle_filter: input.filters.lifecycle_filter,
     exchange_copies: input.filters.exchange_copies,
+    verified: input.filters.verified,
   };
 
   const count =

@@ -32,6 +32,12 @@ import { useAuthConfig } from '@/hooks/use-auth-config';
 import { getServedScope } from '@/lib/served-binding';
 import { useNetworkConfigs, useResolvedNetwork } from '@/hooks/use-network-config';
 import { useEditItem } from '@/hooks/use-edit-item';
+import { useVerificationSettings } from '@/hooks/use-verification-settings';
+import {
+  buildVerificationFormContext,
+  PendingVerificationNote,
+  ProfileVerificationPill,
+} from '@/components/verification/profile-verification';
 import { queryKeys } from '@/lib/query-keys';
 import { getStoredSignupDomain, clearStoredSignupDomain } from '@/lib/signup-domain';
 import { getUserDomains } from '@/lib/user-api';
@@ -58,6 +64,7 @@ import {
 } from '@/lib/item-api';
 import { parseLocationFields, buildLocationQueries } from '@dpg/schemas/location_fields';
 import { getGeoProvider } from '@/lib/geo/provider';
+import { pickPointForForm } from '@/lib/geo/pick-point';
 import type { GeoComponents } from '@/lib/geo/types';
 
 function parseNetworkIds(networkEnv: string | undefined): string[] {
@@ -184,6 +191,9 @@ export function ProfileFormPage() {
 
   // Existing profile for edit mode.
   const editItem = useEditItem(network, isEdit ? (id ?? null) : null);
+  const verificationSettings = useVerificationSettings(network?.id ?? '', selectedDomain ?? undefined);
+  const ownVerification = verificationSettings ? editItem.data?.verification : undefined;
+  const verificationFormContext = buildVerificationFormContext(verificationSettings, ownVerification, editItem.data?.item_state);
 
   // Edit-mode loading screen through the networks-list and network-resolve
   // phases and while the item loads. False on a list or resolve error, so the
@@ -491,20 +501,33 @@ export function ProfileFormPage() {
 
       let item_locations: Array<{ lat: number; lng: number; label?: string }> = [];
 
-      if (resolvedLocations.length > 0) {
-        // A suggestion was picked in the widget.
+      // Multi-value picks carry their row label; a single-field pick does not.
+      const pickedByLabel = new Map(
+        resolvedLocations.flatMap((p) => (p.label ? [[p.label, p] as const] : [])),
+      );
+
+      if (resolvedLocations.length > 0 && pickedByLabel.size === 0) {
+        // A suggestion was picked in the single-value widget.
         for (const place of resolvedLocations) {
           item_locations.push(toPoint(place.lat, place.lng, place.label));
         }
       } else if (profileSchema) {
-        // No suggestion picked — geocode the marked field(s) from the typed text.
+        // Geocode the marked field(s) from the typed text, except multi-value
+        // rows that already have a picked point.
         const { primary } = parseLocationFields(profileSchema as Record<string, unknown>);
         const queries = buildLocationQueries(data, primary);
         // In parallel; results keep the queries' order.
         const provider = getGeoProvider();
-        const found = await Promise.all(queries.map(({ query }) => provider.suggest(query)));
-        found.forEach(([best], i) => {
-          if (best) item_locations.push(toPoint(best.lat, best.lng, queries[i].label));
+        const points = await Promise.all(
+          queries.map(async ({ query, label }) => {
+            const picked = label ? pickedByLabel.get(label) : undefined;
+            if (picked) return picked;
+            const [best] = await provider.suggest(query);
+            return best ? pickPointForForm(provider, best) : null;
+          }),
+        );
+        points.forEach((point, i) => {
+          if (point) item_locations.push(toPoint(point.lat, point.lng, queries[i].label));
         });
       }
 
@@ -924,6 +947,7 @@ export function ProfileFormPage() {
               <p className="mt-0.5 text-xs text-white/70 leading-snug">
                 {selectedDomainInfo?.description ?? t('profile.fill_details')}
               </p>
+              <ProfileVerificationPill verification={ownVerification} />
             </div>
           </div>
         </div>
@@ -931,6 +955,7 @@ export function ProfileFormPage() {
         {/* Form card, flush to the hero strip. */}
         <Card className="rounded-t-none border-t-0 shadow-lg">
           <CardContent className="pt-6">
+            <PendingVerificationNote verification={ownVerification} />
             {/* "Why complete your profile" prompt: per-domain from network.json,
                 with a generic i18n fallback. */}
             {showCompletionPrompt && selectedDomain && (
@@ -976,6 +1001,7 @@ export function ProfileFormPage() {
                 domainId={selectedDomain ?? undefined}
                 networkId={network?.id}
                 formContext={{
+                  verification: verificationFormContext,
                   onLocationResolved: (
                     place: { lat: number; lng: number; components?: GeoComponents } | null,
                   ) => setResolvedLocations(place ? [place] : []),

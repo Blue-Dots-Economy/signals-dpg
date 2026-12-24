@@ -212,6 +212,39 @@ describe('useBrowseTotals', () => {
     await waitFor(() => expect(result.current.total).toBe(3));
   });
 
+  it('counts only the chosen source, as the map pins do', async () => {
+    vi.mocked(fetchDiscover).mockImplementation(async (q) =>
+      discoverTotal(q.exchange_scope === 'other' ? 2 : q.exchange_scope === 'local' ? 1 : 3),
+    );
+    vi.mocked(fetchNetworkMarkers).mockImplementation(async (q) =>
+      markersTotal(q.exchange_scope === 'other' ? 2 : q.exchange_scope === 'local' ? 1 : 3),
+    );
+
+    const { result, rerender } = renderHook<
+      ReturnType<typeof useBrowseTotals>,
+      { scope?: 'local' | 'other' }
+    >(
+      ({ scope }) => useBrowseTotals(network, [provider], {}, '', true, undefined, scope),
+      { wrapper, initialProps: {} },
+    );
+    await waitFor(() => expect(result.current.total).toBe(3));
+
+    rerender({ scope: 'other' });
+    await waitFor(() => expect(result.current.total).toBe(2));
+    expect(result.current.mappable).toBe(2);
+    expect(vi.mocked(fetchDiscover)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ exchange_scope: 'other' }),
+      expect.anything(),
+    );
+    expect(vi.mocked(fetchNetworkMarkers)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ exchange_scope: 'other' }),
+      expect.anything(),
+    );
+
+    rerender({ scope: 'local' });
+    await waitFor(() => expect(result.current.total).toBe(1));
+  });
+
   it('issues nothing at all when disabled', async () => {
     renderHook(() => useBrowseTotals(network, [seeker], {}, '', false), { wrapper });
     await new Promise((r) => setTimeout(r, 50));

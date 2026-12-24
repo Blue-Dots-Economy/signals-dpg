@@ -25,6 +25,7 @@ export interface ContactDetailsOtherActorItem {
   item_schema_url: string | null;
   item_state: Record<string, unknown>;
   item_locations: Array<{ lat: number; lng: number; label?: string }>;
+  verification_status?: 'pending' | 'verified';
   created_by: string;
   created_at: string;
   updated_at: string;

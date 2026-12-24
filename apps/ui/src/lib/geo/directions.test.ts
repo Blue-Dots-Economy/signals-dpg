@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import * as rt from '@/lib/runtime-env';
 import {
   detectPlatform,
   directionsUrl,
@@ -75,8 +76,16 @@ describe('openDirections', () => {
     const open = vi.fn();
     const assign = vi.fn();
     const win = { navigator: { userAgent: 'Windows NT 10.0' }, open, location: { assign } } as unknown as Window;
+    const env = vi.spyOn(rt, 'getRuntimeEnv').mockImplementation((key) =>
+      key === 'VITE_MAP_PROVIDER' ? 'leaflet' : undefined,
+    );
     openDirections({ lat: 1, lng: 2 }, 'X', win);
-    expect(open).toHaveBeenCalledWith('https://www.google.com/maps/dir/?api=1&destination=1,2', '_blank', 'noopener,noreferrer');
+    env.mockRestore();
+    expect(open).toHaveBeenCalledWith(
+      'https://www.google.com/maps/dir/?api=1&destination=1,2',
+      '_blank',
+      'noopener,noreferrer',
+    );
     expect(assign).not.toHaveBeenCalled();
   });
   it('navigates via location.assign on android', () => {

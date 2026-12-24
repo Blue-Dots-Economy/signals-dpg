@@ -10,8 +10,7 @@
 # the release tag creates. `base` only matters for v*.*.* and extra tags.
 # Run with dry_run first to preview the notes.
 #
-# The pin below is bluedots-automation's `feature` commit for #297. Repin to
-# @main once it is promoted. The same SHA is passed as automation-ref so the scripts match.
+# The pin below is a bluedots-automation `main` commit (#404). The same SHA is passed as automation-ref so the scripts match.
 
 name: Create release
 
@@ -44,7 +43,7 @@ permissions: {}
 jobs:
   release:
     permissions: { contents: write, actions: write }
-    uses: Blue-Dots-Economy/bluedots-automation/.github/workflows/create-release.yml@3c4286ff7897b30c1507e82209929a3fb4f4088e # feature 2026-10-29 (bluedots-automation#297) -- repin to @main once promoted
+    uses: Blue-Dots-Economy/bluedots-automation/.github/workflows/create-release.yml@14c62c786a84b6faa71ba8d24462d77e07986e0a # main 2026-12-15 (bluedots-automation#404)
     with:
       tag: ${{ inputs.tag }}
       base: ${{ inputs.base }}
@@ -53,6 +52,6 @@ jobs:
       docs_only: ${{ inputs.docs_only }}
       ci-workflow: ci.yaml
       build-workflow: build-images.yaml
-      automation-ref: 3c4286ff7897b30c1507e82209929a3fb4f4088e
+      automation-ref: 14c62c786a84b6faa71ba8d24462d77e07986e0a
     secrets:
       docs-token: ${{ secrets.DOCS_SYNC_TOKEN }}

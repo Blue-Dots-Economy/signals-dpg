@@ -20,6 +20,7 @@ import { hasAcceptedProfileConsent } from '@/services/consent_acceptance';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { buildRetiredItemState } from '@/services/items/retire_pii';
 import { cancelItemConnections } from '@/services/items/retire_connections';
+import { invalidateActiveVerification } from '@/services/verification/edit_check';
 import type { RetireCancelledCounterparty } from '@/services/items/retire_connections';
 import { dispatchRetireCancelNotifications } from '@/notifications/notify_retire';
 import { publishItemEvent } from '@/utils/publish_item_event';
@@ -255,8 +256,10 @@ const item_lifecycle_handler = async (
             item_locations: [],
             // Retired is terminal, so `updated_at` records the retire moment.
             updated_at: sql`now()`,
+            verification_status: 'pending',
           })
           .where(eq(items.item_id, item_id));
+        await invalidateActiveVerification(tx, item_id, 'retired');
 
         return {
           item_id,
@@ -351,13 +354,11 @@ const item_lifecycle_handler = async (
     );
 
     if (result.retired) {
-      // Fire-and-forget after commit. No-op when notifications are unconfigured
-      // or a counterparty has no local email.
-      void dispatchRetireCancelNotifications(
-        result.counterparties,
-        result.item_network,
-        request.log,
-      );
+      // Notify the counterparties whose connections were cancelled by the
+      // retire (#418). Fire-and-forget, AFTER commit — never blocks or fails
+      // the retire. No-op when notifications are unconfigured or a counterparty
+      // has no local email.
+      void dispatchRetireCancelNotifications(result.counterparties, request.log);
     }
 
     // Owner-facing pause/retire email, fire-and-forget after commit; unpause

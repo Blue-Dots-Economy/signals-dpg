@@ -28,6 +28,11 @@ const {
 
 // A minimal chainable zod stub: the route schemas are only declarations here,
 // never used to validate anything (we call handlers directly).
+vi.mock('@/feature_configs', () => ({
+  getFeatureConfig: vi.fn(async () => null),
+  getVerificationSettings: vi.fn(async () => null),
+}));
+
 vi.mock('@dpg/schemas', () => {
   const leaf: Record<string, unknown> = {};
   leaf.optional = () => leaf;
@@ -37,6 +42,7 @@ vi.mock('@dpg/schemas', () => {
     string: () => leaf,
     number: () => leaf,
     boolean: () => leaf,
+    enum: () => leaf,
   };
 
   class SchemaFetchError extends Error {

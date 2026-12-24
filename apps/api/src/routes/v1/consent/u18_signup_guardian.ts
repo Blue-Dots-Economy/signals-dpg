@@ -130,6 +130,7 @@ const start_handler = async (request: StartReq, reply: FastifyReply) => {
       guardianPhone: phone.value,
       guardianDeclarationAccepted: body.guardianDeclarationAccepted,
       sameContactAcknowledged: body.sameContactAcknowledged,
+      log: request.log,
     });
   } catch (err) {
     if (err instanceof SignupGuardianError) {

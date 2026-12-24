@@ -23,6 +23,7 @@ export const DashboardRequestQuery = z.object({
     .describe("Comma-separated lifecycle_status values, e.g. 'live,draft'. Default: live,draft."),
   q: z.string().min(1).max(200).optional(),
   refresh: z.enum(['true', 'false']).transform((v) => v === 'true').optional().default(false),
+  verification: z.enum(['all', 'needs_review', 'verified']).optional().default('all'),
 });
 
 export const ItemRollup = z.object({
@@ -41,6 +42,7 @@ export const ItemRollup = z.object({
   avg_items_per_user: z.number(),
   avg_actions_per_user: z.number(),
   mode_wise_counts: z.record(z.string(), z.number()),
+  verification: z.object({ needs_review: z.number(), verified: z.number() }).optional(),
 });
 
 /**
@@ -75,6 +77,17 @@ export const ItemRow = z.object({
   last_received_at: z.partialRecord(BucketEnum, z.string()),
 
   actionable_tags: z.array(z.string()),
+
+  verification: z
+    .object({
+      status: z.enum(['pending', 'verified', 'not_applicable']),
+      can_verify: z.boolean(),
+      changed_fields: z.array(z.string()),
+      fields_to_check_again: z.array(z.string()),
+      verified_at: z.string().nullable(),
+      verified_by: z.string().nullable(),
+    })
+    .optional(),
 });
 
 export const DomainBlock = z.object({

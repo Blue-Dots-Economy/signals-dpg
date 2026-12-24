@@ -34,6 +34,7 @@ export const queryKeys = {
     ['item-detail', networkId, itemId] as const,
   consentConfig: (themeId: string, brand: string | null) =>
     ['consent-config', themeId, brand] as const,
+  featureConfig: (networkId: string) => ['feature-config', networkId] as const,
   // The user's profile-creation-consent status for a network (set of consented
   // item ids). Config-ish; invalidated on consent-accept.
   profileConsent: (networkId: string) => ['profile-consent', networkId] as const,

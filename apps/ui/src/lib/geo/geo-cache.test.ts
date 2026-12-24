@@ -145,3 +145,35 @@ describe('withGeoCache', () => {
     expect(suggest).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('withGeoCache resolve', () => {
+  const suggest = vi.fn(() => Promise.resolve([]));
+
+  it('has no resolve when the provider has none', () => {
+    expect(withGeoCache({ suggest }).resolve).toBeUndefined();
+  });
+
+  it('caches a found point by ref', async () => {
+    const resolve = vi.fn(() => Promise.resolve({ lat: 1, lng: 2 }));
+    const cached = withGeoCache({ suggest, resolve });
+    expect(await cached.resolve!({ label: 'A', ref: 'ELOC1' })).toEqual({ lat: 1, lng: 2 });
+    expect(await cached.resolve!({ label: 'A again', ref: 'ELOC1' })).toEqual({ lat: 1, lng: 2 });
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not cache a null point', async () => {
+    const resolve = vi.fn(() => Promise.resolve(null));
+    const cached = withGeoCache({ suggest, resolve });
+    await cached.resolve!({ label: 'A', ref: 'ELOC1' });
+    await cached.resolve!({ label: 'A', ref: 'ELOC1' });
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes a suggestion without ref straight through', async () => {
+    const resolve = vi.fn(() => Promise.resolve({ lat: 1, lng: 2 }));
+    const cached = withGeoCache({ suggest, resolve });
+    await cached.resolve!({ label: 'A' });
+    await cached.resolve!({ label: 'A' });
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+});

@@ -4,7 +4,7 @@ import type {
   FastifyRequest,
 } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { eq, or } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureItemPartition, items } from '@dpg/database';
 import { user } from '../../../../db/postgres/schema/auth.js';
@@ -16,6 +16,7 @@ import {
   publishItemEvents,
   type ItemEventKey,
 } from '@/utils/publish_item_event';
+import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
   UpsertParticipantRequest,
   UpsertParticipantResponse,
@@ -831,6 +832,19 @@ async function handleUpdateItem(
         itemWritten = true;
         blockedByLiveLimit = updated.blockedByLiveLimit;
       }
+      if (body.source_id) {
+        await tx
+          .update(items)
+          .set({ source_id: body.source_id })
+          .where(
+            and(
+              eq(items.item_network, namedItem.item_network),
+              eq(items.item_domain, namedItem.item_domain),
+              eq(items.item_type, namedItem.item_type),
+              eq(items.item_id, item_id),
+            ),
+          );
+      }
       const consent = await recordParticipantConsent(tx, {
         compliance: body.compliance,
         userId: existing.id,
@@ -870,6 +884,11 @@ async function handleUpdateItem(
     'upsert',
     request.log,
   );
+  if (itemWritten) {
+    await invalidateItemFetchCache(namedItem.item_network, namedItem.item_domain).catch(
+      (err) => request.log.warn({ err }, 'cache invalidation after participant update failed'),
+    );
+  }
 
   return existingUserOk(reply, existing.id, consent_recorded, blockedByLiveLimit);
 }
@@ -910,6 +929,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         item_type,
         payload: body.item_state ?? {},
         item_locations: body.item_locations,
+        source_id: body.source_id,
       });
       const { item_id } = created;
       insertedItemId = item_id;
@@ -1003,6 +1023,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         item_type,
         payload: body.item_state ?? {},
         item_locations: body.item_locations,
+        source_id: body.source_id,
       });
       onboarded_item_id = item_id;
 

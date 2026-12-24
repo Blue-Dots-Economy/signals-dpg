@@ -1,4 +1,6 @@
 import type { LatLng } from './types';
+import '@/components/map/providers';
+import { getActiveProvider } from '@/engine/map/map-registry';
 
 export type PlatformKind = 'android' | 'ios' | 'other';
 
@@ -48,11 +50,13 @@ export function normalizeWebsiteUrl(url: string): string {
 
 /**
  * Opens directions to `dest`. Mobile navigates the current tab so the OS can
- * hand off to a native maps app; desktop opens a new tab.
+ * hand off to a native maps app; desktop opens the active map provider's
+ * directions in a new tab.
  */
 export function openDirections(dest: LatLng, label: string | undefined, win: Window = window): void {
   const platform = detectPlatform(win.navigator.userAgent);
-  const url = directionsUrl(dest, label, platform);
+  const url =
+    platform === 'other' ? getActiveProvider().directionsUrl(dest, label) : directionsUrl(dest, label, platform);
   if (platform === 'other') {
     win.open(url, '_blank', 'noopener,noreferrer');
   } else {

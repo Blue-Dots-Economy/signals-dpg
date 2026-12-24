@@ -12,6 +12,7 @@ import {
   OptionalSchemaRegistrySecretsSchema,
   PiiCryptoSecretsSchema,
   SignalsSearchSecretsSchema,
+  VerificationSecretsSchema,
 } from '@dpg/config';
 
 export function loadEnv() {
@@ -31,6 +32,7 @@ export function loadEnv() {
   const piiCrypto = PiiCryptoSecretsSchema.parse(process.env);
   const geocoding = GeocodingSecretsSchema.parse(process.env);
   const signalsSearch = SignalsSearchSecretsSchema.parse(process.env);
+  const verification = VerificationSecretsSchema.parse(process.env);
   return {
     instance,
     api,
@@ -44,5 +46,6 @@ export function loadEnv() {
     piiCrypto,
     geocoding,
     signalsSearch,
+    verification,
   };
 }

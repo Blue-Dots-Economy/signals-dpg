@@ -7,6 +7,7 @@ import { items } from '@dpg/database';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
+import { invalidateActiveVerification } from '@/services/verification/edit_check';
 
 type DeleteItemRequest = FastifyRequest<{
   Params: z.infer<typeof UpdateItemParamsSchema>;
@@ -51,15 +52,19 @@ export const delete_item_handler = async (
   }
 
   try {
-    const result = await db
-      .delete(items)
-      .where(and(eq(items.item_id, itemId), eq(items.created_by, callerId)))
-      .returning({
-        item_id: items.item_id,
-        item_network: items.item_network,
-        item_domain: items.item_domain,
-        item_type: items.item_type,
-      });
+    const result = await db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(items)
+        .where(and(eq(items.item_id, itemId), eq(items.created_by, callerId)))
+        .returning({
+          item_id: items.item_id,
+          item_network: items.item_network,
+          item_domain: items.item_domain,
+          item_type: items.item_type,
+        });
+      if (deleted.length > 0) await invalidateActiveVerification(tx, itemId, 'deleted');
+      return deleted;
+    });
 
     if (result.length === 0) {
       return reply.code(404).send({
