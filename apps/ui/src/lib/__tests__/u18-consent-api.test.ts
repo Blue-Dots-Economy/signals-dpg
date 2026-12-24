@@ -91,8 +91,8 @@ describe('action-api guardian_otp threading', () => {
 
     await performAction(performActionPayload);
 
-    // Feature #293: single-object body (not an array).
-    expect(post).toHaveBeenCalledWith('/api/v1/action/perform', performActionPayload);
+    // One action: a single-object body (not an array).
+    expect(post).toHaveBeenCalledWith('/api/v1/actions', performActionPayload);
     const sentBody = post.mock.calls[0][1];
     expect(sentBody).not.toHaveProperty('guardian_otp');
   });
@@ -107,7 +107,7 @@ describe('action-api guardian_otp threading', () => {
 
     await performAction(performActionPayload, undefined, '123456');
 
-    expect(post).toHaveBeenCalledWith('/api/v1/action/perform', {
+    expect(post).toHaveBeenCalledWith('/api/v1/actions', {
       ...performActionPayload,
       guardian_otp: '123456',
     });
@@ -123,12 +123,13 @@ describe('action-api guardian_otp threading', () => {
 
     const payload = { action_id: 'a1', action_status: 'accepted' };
     await updateActionStatus(payload);
-    expect(post).toHaveBeenCalledWith('/api/v1/action/update-status', [payload]);
+    expect(post).toHaveBeenCalledWith('/api/v1/actions/a1/status', { action_status: 'accepted' });
 
     await updateActionStatus(payload, '654321');
-    expect(post).toHaveBeenCalledWith('/api/v1/action/update-status', [
-      { ...payload, guardian_otp: '654321' },
-    ]);
+    expect(post).toHaveBeenCalledWith('/api/v1/actions/a1/status', {
+      action_status: 'accepted',
+      guardian_otp: '654321',
+    });
   });
 
   it('performActionsBulk applies guardian_otp to every payload only when passed', async () => {
@@ -147,12 +148,12 @@ describe('action-api guardian_otp threading', () => {
 
     const payloads = [performActionPayload, { ...performActionPayload, action_type: 'connect' }];
     await performActionsBulk(payloads);
-    // Feature #293: array goes to the dedicated /perform/bulk route.
-    expect(post).toHaveBeenCalledWith('/api/v1/action/perform/bulk', payloads);
+    // A batch is an array body on the same route.
+    expect(post).toHaveBeenCalledWith('/api/v1/actions', payloads);
 
     await performActionsBulk(payloads, undefined, 'abcdef');
     expect(post).toHaveBeenCalledWith(
-      '/api/v1/action/perform/bulk',
+      '/api/v1/actions',
       payloads.map((p) => ({ ...p, guardian_otp: 'abcdef' })),
     );
   });

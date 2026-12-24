@@ -9,7 +9,7 @@ import type { DotActionSchema, DotNetworkSchema } from '@/engine/types';
 import type { BulkEnvelope } from '@/lib/bulk';
 import type {
   Action,
-  ContactDetailsResponse,
+  ActionContact,
   UpdateActionStatusPayload,
   UpdateActionStatusResponse,
 } from '@/lib/action-api';
@@ -73,7 +73,7 @@ const mocks = vi.hoisted(() => ({
       update_count: 2,
     }),
   ),
-  getActionContactDetails: vi.fn(async (_actionId: string): Promise<ContactDetailsResponse> => {
+  getActionContactDetails: vi.fn(async (_actionId: string): Promise<ActionContact> => {
     throw new Error('getActionContactDetails not stubbed');
   }),
   fetchNetworkItems: vi.fn(async (): Promise<FetchItemsResponse> => ({
@@ -115,9 +115,12 @@ vi.mock('@/hooks/use-actions', () => ({
 vi.mock('@/lib/action-api', () => ({
   ACTION_CONSENT_SENTINEL: '__consent',
   MINOR_BULK_ACTION_BLOCKED: 'MINOR_BULK_ACTION_BLOCKED',
-  // Faithful to the real classifier for the codes these components branch on.
-  guardianOtpErrorOf: (entry: { error?: string } | null | undefined) =>
-    entry?.error === 'GUARDIAN_OTP_REQUIRED' ? 'GUARDIAN_OTP_REQUIRED' : null,
+  // Faithful to the real classifiers for the codes these components branch on:
+  // `code` (snake_case) first, then the upper-case `error` alias.
+  actionErrorCode: (entry: { code?: string; error?: string } | null | undefined) =>
+    entry?.code ? entry.code.toUpperCase() : entry?.error,
+  guardianOtpErrorOf: (entry: { code?: string; error?: string } | null | undefined) =>
+    (entry?.code ? entry.code.toUpperCase() : entry?.error) === 'GUARDIAN_OTP_REQUIRED' ? 'GUARDIAN_OTP_REQUIRED' : null,
   guardianSentToFromThrown: () => undefined,
   guardianOtpErrorFromThrown: (err: unknown) => {
     const code = (err as { code?: string } | null | undefined)?.code;
@@ -460,26 +463,7 @@ describe('ActionCard', () => {
 
   it('opens the counterparty profile dialog from "View profile"', async () => {
     const user = userEvent.setup();
-    mocks.getActionContactDetails.mockResolvedValue({
-      action_id: 'act-1',
-      action_status: 'accepted',
-      revealed: true,
-      other_actor: {
-        item: {
-          item_id: 'tgt444555666',
-          item_network: 'yellow_dot',
-          item_domain: 'provider',
-          item_type: 'profile_1.0',
-          item_instance_url: null,
-          item_schema_url: null,
-          item_state: { name: 'Bob Builder', phone: '+91 99999 00000' },
-          item_locations: [],
-          created_by: 'u-tgt',
-          created_at: '2026-08-01T10:00:00.000Z',
-          updated_at: '2026-08-01T10:00:00.000Z',
-        },
-      },
-    });
+    mocks.getActionContactDetails.mockResolvedValue(contactDetails());
 
     renderWithClient(
       <ActionCard
@@ -1309,8 +1293,8 @@ describe('BulkStatusDialog', () => {
     mocks.bulkMutateAsync
       .mockResolvedValueOnce({
         results: [
-          { index: 0, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', message: 'guardian needed' },
-          { index: 1, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', message: 'guardian needed' },
+          { index: 0, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', code: 'guardian_otp_required', message: 'guardian needed' },
+          { index: 1, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', code: 'guardian_otp_required', message: 'guardian needed' },
         ],
         summary: { total: 2, succeeded: 0, failed: 2 },
       })
@@ -1357,8 +1341,8 @@ describe('BulkStatusDialog', () => {
     const onSettled = vi.fn((_s: number, _t: number, _f: string[]) => {});
     mocks.bulkMutateAsync.mockResolvedValueOnce({
       results: [
-        { index: 0, status: 'error', error: 'MINOR_BULK_ACTION_BLOCKED', message: 'one at a time' },
-        { index: 1, status: 'error', error: 'MINOR_BULK_ACTION_BLOCKED', message: 'one at a time' },
+        { index: 0, status: 'error', error: 'MINOR_BULK_ACTION_BLOCKED', code: 'minor_bulk_action_blocked', message: 'one at a time' },
+        { index: 1, status: 'error', error: 'MINOR_BULK_ACTION_BLOCKED', code: 'minor_bulk_action_blocked', message: 'one at a time' },
       ],
       summary: { total: 2, succeeded: 0, failed: 2 },
     });
@@ -1376,13 +1360,30 @@ describe('BulkStatusDialog', () => {
     expect(mocks.toast.warning).not.toHaveBeenCalled();
   });
 
+  it('reads the minor-bulk block off `code` when the entry carries no matching `error` alias', async () => {
+    const user = userEvent.setup();
+    mocks.bulkMutateAsync.mockResolvedValueOnce({
+      results: [
+        { index: 0, status: 'error', error: 'BLOCKED', code: 'minor_bulk_action_blocked', message: 'one at a time' },
+        { index: 1, status: 'success', action_id: 'act-2', action_type: 'connect', action_status: 'accepted', update_count: 1 },
+      ],
+      summary: { total: 2, succeeded: 1, failed: 1 },
+    });
+
+    renderWithClient(<BulkHarness actions={twoActions} targetStatus="accepted" onSettled={vi.fn()} />);
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText(/one request at a time/i)).toBeInTheDocument();
+  });
+
   it('a mixed batch keeps the non-guardian failures selected after the guardian code succeeds', async () => {
     const user = userEvent.setup();
     const onSettled = vi.fn((_s: number, _t: number, _f: string[]) => {});
     mocks.bulkMutateAsync
       .mockResolvedValueOnce({
         results: [
-          { index: 0, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', message: 'guardian needed' },
+          { index: 0, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', code: 'guardian_otp_required', message: 'guardian needed' },
           { index: 1, status: 'error', error: 'ACTION_ALREADY_FINAL', message: 'already final' },
         ],
         summary: { total: 2, succeeded: 0, failed: 2 },
@@ -1425,13 +1426,13 @@ describe('BulkStatusDialog', () => {
     mocks.bulkMutateAsync
       .mockResolvedValueOnce({
         results: [
-          { index: 0, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', message: 'guardian needed' },
+          { index: 0, status: 'error', error: 'GUARDIAN_OTP_REQUIRED', code: 'guardian_otp_required', message: 'guardian needed' },
         ],
         summary: { total: 1, succeeded: 0, failed: 1 },
       })
       .mockResolvedValueOnce({
         results: [
-          { index: 0, status: 'error', error: 'GUARDIAN_OTP_INVALID', message: 'bad code' },
+          { index: 0, status: 'error', error: 'GUARDIAN_OTP_INVALID', code: 'guardian_otp_invalid', message: 'bad code' },
         ],
         summary: { total: 1, succeeded: 0, failed: 1 },
       });
@@ -1465,28 +1466,24 @@ const counterparty = {
   itemType: 'profile_1.0',
 };
 
+/** The `contact` part of `GET /actions/{id}?reveal=contact`. */
 function contactDetails(
-  overrides: Partial<ContactDetailsResponse> = {},
+  overrides: Partial<ActionContact> = {},
   itemState: Record<string, unknown> = { name: 'Bob Builder', phone: '+91 99999 00000' },
-): ContactDetailsResponse {
+): ActionContact {
   return {
-    action_id: 'act-1',
-    action_status: 'accepted',
     revealed: true,
-    other_actor: {
-      item: {
-        item_id: 'tgt444555666',
-        item_network: 'yellow_dot',
-        item_domain: 'provider',
-        item_type: 'profile_1.0',
-        item_instance_url: null,
-        item_schema_url: null,
-        item_state: itemState,
-        item_locations: [],
-        created_by: 'u-tgt',
-        created_at: '2026-08-01T10:00:00.000Z',
-        updated_at: '2026-08-01T10:00:00.000Z',
-      },
+    item: {
+      item_id: 'tgt444555666',
+      item_network: 'yellow_dot',
+      item_domain: 'provider',
+      item_type: 'profile_1.0',
+      item_instance_url: null,
+      item_schema_url: null,
+      item_state: itemState,
+      item_locations: [],
+      created_at: '2026-08-01T10:00:00.000Z',
+      updated_at: '2026-08-01T10:00:00.000Z',
     },
     ...overrides,
   };
@@ -1531,9 +1528,9 @@ describe('ProfileCardModal', () => {
     expect(screen.queryByText('Bob Builder')).not.toBeInTheDocument();
   });
 
-  it('falls back to the masked public profile when the reveal returns PII_NOT_REVEALED', async () => {
+  it('falls back to the masked public profile when the status does not reveal the contact', async () => {
     mocks.getActionContactDetails.mockRejectedValue(
-      Object.assign(new Error('not revealed'), { code: 'PII_NOT_REVEALED' }),
+      Object.assign(new Error('not revealed'), { code: 'CONTACT_NOT_REVEALABLE', status: 403 }),
     );
     mocks.fetchNetworkItems.mockResolvedValue(maskedItemsResponse());
 
@@ -1585,19 +1582,19 @@ describe('ProfileCardModal', () => {
 
   it('surfaces a real reveal failure as a translated error instead of masked copy', async () => {
     mocks.getActionContactDetails.mockRejectedValue(
-      Object.assign(new Error('nope'), { code: 'NOT_ACTION_PARTICIPANT' }),
+      Object.assign(new Error('nope'), { code: 'ACTION_NOT_FOUND', status: 404 }),
     );
 
     renderProfileModal('accepted');
 
     expect(await screen.findByText("Couldn't load contact details")).toBeInTheDocument();
-    expect(screen.getByText("You don't have access to these details.")).toBeInTheDocument();
+    expect(screen.getByText('This action no longer exists.')).toBeInTheDocument();
     expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
   });
 
   it('errors when the masked fallback finds no live profile', async () => {
     mocks.getActionContactDetails.mockRejectedValue(
-      Object.assign(new Error('not revealed'), { code: 'PII_NOT_REVEALED' }),
+      Object.assign(new Error('not revealed'), { code: 'CONTACT_NOT_REVEALABLE', status: 403 }),
     );
     mocks.fetchNetworkItems.mockResolvedValue({
       meta: { total: 0, limit: 1, offset: 0 },

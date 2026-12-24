@@ -84,7 +84,7 @@ global error hook, so a session dying mid-use is discovered ONLY here. Without
 it the app keeps rendering as signed-in and polls 401s indefinitely.
 
 `lib/auth-events.ts` sits between them and **fires once per page lifetime**.
-That latch matters: four queries poll `/api/v1/action/fetch`, so one expiry
+That latch matters: four queries poll `GET /api/v1/actions`, so one expiry
 surfaces as a burst of concurrent 401s, and without it each would trigger its
 own logout and navigation. It is also why the anonymous-caller gate lives in the
 interceptor rather than the handler — an anonymous 401 reaching the emitter

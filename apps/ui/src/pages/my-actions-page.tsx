@@ -304,16 +304,21 @@ export function MyActionsPage() {
 
   const query = React.useMemo(() => toFetchQuery(filter), [filter]);
   const isBootstrapping = availableNetworkIds === null || !network || myItemsLoading;
-  const actionsQuery = useOwnedActionsPage(query, !isBootstrapping && liveItems.length > 0);
-  const rows = React.useMemo(() => actionsQuery.data?.actions ?? [], [actionsQuery.data]);
-  const total = actionsQuery.data?.meta.total ?? 0;
-  const counts = actionsQuery.data?.meta.counts;
+  const actionsQuery = useOwnedActionsPage(query, filter.page, !isBootstrapping && liveItems.length > 0);
+  const rows = React.useMemo(() => actionsQuery.data?.data ?? [], [actionsQuery.data]);
+  const total = actionsQuery.data?.total ?? 0;
+  const counts = actionsQuery.data?.counts;
 
-  // A filter change can shrink the result set below the current page.
+  // A filter change can shrink the result set below the current page, and a
+  // far page the cursor walk could not reach lands on an earlier one: show the
+  // page the answer is. A placeholder answer belongs to the previous page.
   React.useEffect(() => {
+    const data = actionsQuery.data;
+    if (!data || actionsQuery.isPlaceholderData) return;
     const pages = Math.max(1, Math.ceil(total / filter.per));
-    if (actionsQuery.data && filter.page > pages) setFilter({ ...filter, page: pages });
-  }, [total, filter, actionsQuery.data, setFilter]);
+    const shown = Math.min(data.page, pages);
+    if (filter.page > shown) setFilter({ ...filter, page: shown });
+  }, [total, filter, actionsQuery.data, actionsQuery.isPlaceholderData, setFilter]);
 
   const [columns, setColumns] = React.useState<Record<ColumnId, boolean>>(loadColumns);
   const toggleColumn = (id: ColumnId) =>
@@ -331,7 +336,7 @@ export function MyActionsPage() {
   // matching", which exports by filter instead of by ids.
   const [picked, setPicked] = React.useState<Map<string, Action>>(new Map());
   const [allMatching, setAllMatching] = React.useState(false);
-  const filterKey = JSON.stringify({ ...query, limit: 0, offset: 0 });
+  const filterKey = JSON.stringify({ ...query, limit: 0 });
   React.useEffect(() => {
     setPicked(new Map());
     setAllMatching(false);

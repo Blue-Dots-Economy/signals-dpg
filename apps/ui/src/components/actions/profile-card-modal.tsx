@@ -32,12 +32,15 @@ interface ProfileCardModalProps {
 
 // Server error codes to i18n keys, so the user never sees raw server text.
 const errorMessageKeys: Record<string, string> = {
-  PII_NOT_REVEALED: 'contact.error_pii_not_revealed',
+  CONTACT_NOT_REVEALABLE: 'contact.error_pii_not_revealed',
   CROSS_INSTANCE_REVEAL_NOT_SUPPORTED: 'contact.error_cross_instance',
-  NOT_ACTION_PARTICIPANT: 'contact.error_not_participant',
   UNAUTHORIZED: 'contact.error_unauthorized',
   ACTION_NOT_FOUND: 'contact.error_action_not_found',
+  ITEM_NOT_FOUND: 'contact.error_other_item_not_found',
+  // Thrown here when the masked fallback finds no live profile.
   OTHER_ITEM_NOT_FOUND: 'contact.error_other_item_not_found',
+  REVEAL_AUDIT_FAILED: 'contact.error_internal',
+  INTERNAL_ERROR: 'contact.error_internal',
   INTERNAL_SERVER_ERROR: 'contact.error_internal',
 };
 
@@ -56,7 +59,7 @@ function statusRevealsPii(status: string): boolean {
 // an error rather than masked copy that contradicts an accepted request.
 const REVEAL_UNAVAILABLE_CODES = new Set([
   'CROSS_INSTANCE_REVEAL_NOT_SUPPORTED',
-  'PII_NOT_REVEALED',
+  'CONTACT_NOT_REVEALABLE',
 ]);
 
 /** Minimal shape both fetch paths normalise to for rendering. */
@@ -136,7 +139,7 @@ export function ProfileCardModal({
       // reveal_blocked_reason.
       try {
         const data = await getActionContactDetails(actionId);
-        const it = data.other_actor.item;
+        const it = data.item;
         return {
           item: {
             item_network: it.item_network,
@@ -156,7 +159,7 @@ export function ProfileCardModal({
       } catch (err) {
         const code = (err as { code?: string }).code ?? 'INTERNAL_SERVER_ERROR';
         // Not at a revealing status and the counterparty is live.
-        if (code === 'PII_NOT_REVEALED') {
+        if (code === 'CONTACT_NOT_REVEALABLE') {
           return { item: await fetchMasked(), mode: 'masked' };
         }
         if (REVEAL_UNAVAILABLE_CODES.has(code)) {

@@ -28,8 +28,7 @@ const mocks = vi.hoisted(() => ({
   signOut: vi.fn(async (): Promise<void> => {}),
   fetchMyActions: vi.fn(
     async (_query: FetchMyActionsQuery, _signal?: AbortSignal): Promise<FetchMyActionsResponse> => ({
-      meta: { total: 0, limit: 100, offset: 0 },
-      actions: [],
+      data: [],
     }),
   ),
   updateActionStatus: vi.fn(
@@ -435,10 +434,7 @@ describe('useBrowserLocation', () => {
 // ─── use-actions ──────────────────────────────────────────────────
 
 function actionsResponse(total: number): FetchMyActionsResponse {
-  return {
-    meta: { total, limit: 100, offset: 0 },
-    actions: [],
-  };
+  return { data: [], total };
 }
 
 describe('use-actions', () => {
@@ -460,10 +456,10 @@ describe('use-actions', () => {
     });
   });
 
-  it('useActions() fetches all ownership roles and exposes actions + meta', async () => {
+  it('useActions() fetches all ownership roles and exposes the first page of actions', async () => {
     mocks.fetchMyActions.mockResolvedValue({
-      meta: { total: 1, limit: ACTIONS_PAGE_SIZE, offset: 0 },
-      actions: [
+      next_cursor: 'c2',
+      data: [
         {
           action_id: 'act-1',
           action_type: 'connect',
@@ -492,13 +488,11 @@ describe('use-actions', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual({
       actions: [expect.objectContaining({ action_id: 'act-1' })],
-      meta: { total: 1, limit: ACTIONS_PAGE_SIZE, offset: 0 },
     });
     // #439 replaced the old hardcoded `limit: 100` with the shared page size.
     expect(mocks.fetchMyActions.mock.calls[0][0]).toEqual({
       ownership_role: 'all',
       limit: ACTIONS_PAGE_SIZE,
-      offset: 0,
     });
   });
 
@@ -531,12 +525,12 @@ describe('use-actions', () => {
       wrapper: queryWrapper(),
     });
     await waitFor(() => expect(initiated.current.isSuccess).toBe(true));
-    // #439: both hooks are now scoped to one profile and paged from offset 0.
+    // #439: both hooks are scoped to one profile; the first page has no cursor.
     expect(mocks.fetchMyActions.mock.calls[0][0]).toEqual({
       ownership_role: 'initiated',
       item_id: 'item-1',
       limit: ACTIONS_PAGE_SIZE,
-      offset: 0,
+      cursor: undefined,
     });
 
     mocks.fetchMyActions.mockClear();
@@ -567,7 +561,6 @@ describe('use-actions', () => {
       ownership_role: 'received',
       action_status: 'created',
       limit: 100,
-      offset: 0,
     });
   });
 
@@ -581,7 +574,7 @@ describe('use-actions', () => {
       ownership_role: 'received',
       action_status: 'created',
       limit: 1,
-      offset: 0,
+      include: ['total'],
     });
   });
 

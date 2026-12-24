@@ -37,7 +37,7 @@ export interface ActionFiltersSheetProps {
   domains: DotNetworkDomain[];
   /**
    * Selected facet values by `EnumFilterField.key`. Excludes action type,
-   * which `/action/fetch` takes as its own `action_type` param, so a schema
+   * which `GET /actions` takes as its own `action_type` param, so a schema
    * field named `action_type` cannot collide.
    */
   selected: Record<string, string[]>;

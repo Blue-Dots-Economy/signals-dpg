@@ -6,11 +6,12 @@ import type { PerformActionPayload } from './action-api';
 const targets = [{ item_id: 'a' }, { item_id: 'b' }, { item_id: 'c' }];
 const payloads = ['pa', 'pb', 'pc'] as unknown as PerformActionPayload[];
 
-/** A per-item error carrying a machine code, the shape `guardianOtpErrorOf` reads. */
+/** A failed entry as `/actions` batches answer it: the `error` alias and its snake_case `code`. */
 const err = (index: number, error: string, message = 'nope') => ({
   index,
   status: 'error' as const,
   error,
+  code: error.toLowerCase(),
   message,
 });
 const ok = (index: number) => ({ index, status: 'success' as const });
@@ -41,6 +42,22 @@ describe('resolveBulkOutcome', () => {
       payloads,
     );
     expect(out).toEqual({ kind: 'minor_bulk_blocked', failedIds: ['a', 'b'] });
+  });
+
+  it('reads the minor-bulk block off `code`, not the `error` alias', () => {
+    const blocked = { ...err(0, 'X'), error: 'SOMETHING_ELSE', code: 'minor_bulk_action_blocked' };
+    expect(resolveBulkOutcome(envelope([blocked, ok(1)]), targets, payloads)).toEqual({
+      kind: 'minor_bulk_blocked',
+      failedIds: ['a'],
+    });
+  });
+
+  it('reads the guardian code off `code` too', () => {
+    const otp = { ...err(1, 'X'), error: 'SOMETHING_ELSE', code: 'guardian_otp_required' };
+    expect(resolveBulkOutcome(envelope([ok(0), otp]), targets, payloads)).toMatchObject({
+      kind: 'guardian',
+      payloads: ['pb'],
+    });
   });
 
   it('routes a guardian-OTP failure to the OTP dialog, carrying only those payloads', () => {

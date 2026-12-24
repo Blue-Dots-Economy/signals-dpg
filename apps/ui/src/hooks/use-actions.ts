@@ -4,6 +4,7 @@ import {
   useInfiniteQuery,
   useMutation,
   useQueryClient,
+  type InfiniteData,
   type UseQueryOptions,
 } from '@tanstack/react-query';
 import {
@@ -15,6 +16,7 @@ import {
   type UpdateActionStatusResponse,
   type Action,
 } from '@/lib/action-api';
+import { fetchActionsPage, type ActionsPage as NumberedActionsPage } from '@/lib/action-pages';
 import type { BulkEnvelope } from '@/lib/bulk';
 import { useAuth } from '@/contexts/auth-context';
 import { queryKeys } from '@/lib/query-keys';
@@ -56,19 +58,18 @@ interface ActionQueryFields {
 
 type UseActionsOptions = ActionQueryFields &
   Omit<
-    UseQueryOptions<{ actions: Action[]; meta: { total: number } }, Error>,
+    UseQueryOptions<{ actions: Action[] }, Error>,
     'queryKey' | 'queryFn'
   >;
 
 /**
  * The FetchMyActionsQuery filter shape shared by the action hooks, without
- * `offset`: that is fixed for `useActions` and the page param for the infinite
- * hooks.
+ * `cursor`: `useActions` reads the first page and the infinite hooks page by it.
  */
 function buildActionsFilterKey(
   ownershipRole: 'initiated' | 'received' | 'all',
   fields: ActionQueryFields,
-): Omit<FetchMyActionsQuery, 'offset'> {
+): FetchMyActionsQuery {
   return {
     ownership_role: ownershipRole,
     ...(fields.itemId ? { item_id: fields.itemId } : {}),
@@ -92,16 +93,12 @@ export function useActions(
   const { enabled: callerEnabled, itemId, status, type, sort, facets, limit, ...restOptions } =
     options;
   const filterKey = buildActionsFilterKey(ownershipRole, { itemId, status, type, sort, facets, limit });
-  const query: FetchMyActionsQuery = { ...filterKey, offset: 0 };
 
   return useQuery({
-    queryKey: actionKeys.list(query),
+    queryKey: actionKeys.list(filterKey),
     queryFn: async ({ signal }) => {
-      const response = await fetchMyActions(query, signal);
-      return {
-        actions: response.actions,
-        meta: response.meta,
-      };
+      const response = await fetchMyActions(filterKey, signal);
+      return { actions: response.data };
     },
     refetchInterval: POLLING_INTERVAL,
     refetchIntervalInBackground: false, // Stop polling when tab is hidden
@@ -123,11 +120,11 @@ export function usePendingActionsCount() {
           ownership_role: 'received',
           action_status: 'created', // Only pending/new actions
           limit: 1,
-          offset: 0,
+          include: ['total'],
         },
         signal
       );
-      return response.meta.total;
+      return response.total ?? 0;
     },
     refetchInterval: POLLING_INTERVAL,
     refetchIntervalInBackground: false,
@@ -176,7 +173,7 @@ export function useUpdateActionStatusBulk() {
 export function useReceivedActionsByStatus(
   status?: string,
   options: Omit<
-    UseQueryOptions<{ actions: Action[]; meta: { total: number } }, Error>,
+    UseQueryOptions<{ actions: Action[] }, Error>,
     'queryKey' | 'queryFn'
   > = {}
 ) {
@@ -186,17 +183,13 @@ export function useReceivedActionsByStatus(
     ownership_role: 'received',
     action_status: status,
     limit: 100,
-    offset: 0,
   };
 
   return useQuery({
     queryKey: actionKeys.list(query),
     queryFn: async ({ signal }) => {
       const response = await fetchMyActions(query, signal);
-      return {
-        actions: response.actions,
-        meta: response.meta,
-      };
+      return { actions: response.data };
     },
     refetchInterval: POLLING_INTERVAL,
     refetchIntervalInBackground: false,
@@ -216,14 +209,15 @@ export interface UseOwnedActionsParams {
 
 interface ActionsPage {
   actions: Action[];
-  meta: { total: number; limit: number; offset: number };
+  nextCursor?: string;
 }
 
 /**
  * Shared infinite query for the received/initiated lists, scoped to one live
  * profile. With no `itemId` the query stays disabled (an empty list, never an
- * unscoped fetch). The key has no offset, so paging appends pages and a filter
- * change restarts at offset 0.
+ * unscoped fetch). The key has no cursor, so paging appends pages and a filter
+ * change restarts at the first page. A cursor already used ends the list, so a
+ * server that keeps answering the same cursor cannot page forever.
  */
 function useOwnedActionsInfinite(
   ownershipRole: 'initiated' | 'received',
@@ -233,16 +227,16 @@ function useOwnedActionsInfinite(
   const { isAuthenticated } = useAuth();
   const filterKey = buildActionsFilterKey(ownershipRole, { itemId, ...params });
 
-  return useInfiniteQuery<ActionsPage>({
+  return useInfiniteQuery<ActionsPage, Error, InfiniteData<ActionsPage>, readonly unknown[], string | undefined>({
     queryKey: actionKeys.list(filterKey),
-    initialPageParam: 0,
+    initialPageParam: undefined,
     queryFn: async ({ pageParam, signal }) => {
-      const response = await fetchMyActions({ ...filterKey, offset: pageParam as number }, signal);
-      return { actions: response.actions, meta: response.meta };
+      const response = await fetchMyActions({ ...filterKey, cursor: pageParam }, signal);
+      return { actions: response.data, nextCursor: response.next_cursor };
     },
-    getNextPageParam: (lastPage) => {
-      const nextOffset = lastPage.meta.offset + lastPage.meta.limit;
-      return nextOffset < lastPage.meta.total ? nextOffset : undefined;
+    getNextPageParam: (lastPage, _pages, _lastParam, allParams) => {
+      const next = lastPage.nextCursor;
+      return next && lastPage.actions.length > 0 && !allParams.includes(next) ? next : undefined;
     },
     // Polling refetches every loaded page.
     refetchInterval: POLLING_INTERVAL,
@@ -269,15 +263,16 @@ export function useReceivedActions(
 }
 
 /**
- * One page of the caller's sent and received actions, with filters and
- * `include` parts as the query says. Keeps the previous page on screen while
- * the next loads, so paging and filtering don't flash an empty table.
+ * Page `page` (1-based) of the caller's sent and received actions, with
+ * filters and `include` parts as the query says (`fetchActionsPage` turns the
+ * page number into a cursor). Keeps the previous page on screen while the next
+ * loads, so paging and filtering don't flash an empty table.
  */
-export function useOwnedActionsPage(query: FetchMyActionsQuery, enabled = true) {
+export function useOwnedActionsPage(query: FetchMyActionsQuery, page: number, enabled = true) {
   const { isAuthenticated } = useAuth();
-  return useQuery({
-    queryKey: actionKeys.list(query),
-    queryFn: ({ signal }) => fetchMyActions(query, signal),
+  return useQuery<NumberedActionsPage>({
+    queryKey: [...actionKeys.list(query), page],
+    queryFn: ({ signal }) => fetchActionsPage(query, page, signal),
     placeholderData: keepPreviousData,
     refetchInterval: POLLING_INTERVAL,
     refetchIntervalInBackground: false,

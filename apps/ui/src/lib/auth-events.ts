@@ -6,7 +6,7 @@
  * and the QueryClient, which `main.tsx` creates rather than exporting as a
  * module global.
  *
- * Fires once per page lifetime: several queries poll `/api/v1/action/fetch`
+ * Fires once per page lifetime: several queries poll `GET /api/v1/actions`
  * (`use-actions.ts`), so one expiry arrives as a burst of concurrent 401s, and
  * each would otherwise trigger its own logout and navigation. Never reset, since
  * the handler navigates away. The aggregator's client has the same guard

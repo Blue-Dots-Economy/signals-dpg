@@ -7,6 +7,9 @@ import { AuthProvider, useAuth, resolveKeycloakUser, HOLD } from './auth-context
 const { clearSchemaCache } = vi.hoisted(() => ({ clearSchemaCache: vi.fn() }));
 vi.mock('@/engine', () => ({ clearSchemaCache }));
 
+const { resetActionCursors } = vi.hoisted(() => ({ resetActionCursors: vi.fn() }));
+vi.mock('@/lib/action-pages', () => ({ resetActionCursors }));
+
 /**
  * The BFF session client (AUTH-VULN-03/04). Hoisted rather than `vi.doMock`d
  * inside a test, because `auth-context` imports it statically — a late
@@ -98,6 +101,15 @@ describe('AuthProvider signOut', () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ['edit-item'] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['actions'] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['consent-status'] });
+  });
+
+  it('forgets the remembered My Actions cursors on sign-out: they hold the last account\'s ids', async () => {
+    resetActionCursors.mockClear();
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper(new QueryClient()) });
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(resetActionCursors).toHaveBeenCalled();
   });
 
   /**
