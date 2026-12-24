@@ -1,4 +1,4 @@
-import Supercluster from 'supercluster';
+import Supercluster, { type ClusterProperties } from 'supercluster';
 import type { MapMarker, OpenSpotGroup } from '@/engine/types';
 import { breakdownFromCounts } from './cluster-breakdown';
 import type { DomainCount } from './cluster-breakdown';
@@ -116,7 +116,7 @@ export function queryClusters(index: MapClusterIndex, view: ClusterView): MapClu
 
 function clusterItems(
   index: MapClusterIndex,
-  props: Supercluster.ClusterProperties & ClusterProps,
+  props: ClusterProperties & ClusterProps,
   [lng, lat]: number[],
   zoom: number,
 ): MapClusterItem[] {
