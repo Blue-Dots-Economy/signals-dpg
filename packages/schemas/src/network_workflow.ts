@@ -197,8 +197,9 @@ const NetworkDomainSchema = z.object({
     }
     roles.add(entry.role);
   }
+  // An empty array is already reported by `.min(1)`; zod v4 still runs this refine.
   const last = domain.status_rules[domain.status_rules.length - 1];
-  if (last.when !== 'default') {
+  if (last !== undefined && last.when !== 'default') {
     ctx.addIssue({
       code: 'custom',
       message: 'status_rules must end with a `{ when: "default" }` tail rule',
