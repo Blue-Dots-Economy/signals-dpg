@@ -1,5 +1,6 @@
 import z from '@dpg/schemas';
-import type { FastifyInstance, RouteOptions } from 'fastify';
+import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
+import { narrowed_rate_limit } from '@/middleware/public_rate_limit';
 
 /**
  * Permissions a route may name. The names follow aggregator-dpg's permission
@@ -20,6 +21,11 @@ export const CAPABILITIES = [
  * Who may call a route.
  *
  * - `capability`: a caller acting for an org that holds the permission.
+ * - `owner` + `capability`: the signed-in owner of the record, or a caller
+ *   acting for an org that holds the permission; the route checks ownership
+ *   or custody (`services/authz/caller.ts`).
+ * - `narrowed_service`: a service client in `SERVICE_NARROWED_CLIENT_IDS` may
+ *   call the route too. Those clients may call no route without it.
  * - `signed_in`: any authenticated caller (user session, bearer token or API key).
  * - `service`: a service caller only (bearer service token or API key).
  * - `peer`: another Signals instance, through the peer instance guard.
@@ -28,6 +34,14 @@ export const CAPABILITIES = [
  */
 export const RouteAccessSchema = z.union([
   z.object({ capability: z.enum(CAPABILITIES) }).strict(),
+  z
+    .object({
+      owner: z.literal(true),
+      capability: z.enum(CAPABILITIES),
+      narrowed_service: z.literal(true).optional(),
+    })
+    .strict(),
+  z.object({ capability: z.enum(CAPABILITIES), narrowed_service: z.literal(true) }).strict(),
   z.object({ access: z.enum(['signed_in', 'service', 'peer', 'public']) }).strict(),
 ]);
 
@@ -39,6 +53,31 @@ declare module 'fastify' {
     /** Who may call this route; required on every route. */
     rbac?: RouteAccess;
   }
+}
+
+export interface RouteRule {
+  /** Set when the route acts for an org; `undefined` on an `access` rule. */
+  capability?: Capability;
+  owner: boolean;
+  narrowedService: boolean;
+}
+
+/**
+ * The route's `config.rbac`, read for the auth checks. A missing or invalid
+ * declaration gives no capability and neither flag, so it is refused wherever
+ * a capability is needed.
+ */
+export function routeRule(request: FastifyRequest): RouteRule {
+  const parsed = RouteAccessSchema.safeParse(request.routeOptions?.config?.rbac);
+  if (!parsed.success || !('capability' in parsed.data)) {
+    return { owner: false, narrowedService: false };
+  }
+  const rule = parsed.data;
+  return {
+    capability: rule.capability,
+    owner: 'owner' in rule,
+    narrowedService: 'narrowed_service' in rule && rule.narrowed_service === true,
+  };
 }
 
 /** Routes owned by plugins (API reference, CORS preflight), which declare nothing. */
@@ -59,12 +98,26 @@ export function assertRouteAccess(route: RouteOptions): void {
   if (decl === undefined) {
     throw new Error(`route ${where} has no config.rbac declaration`);
   }
-  if (!RouteAccessSchema.safeParse(decl).success) {
+  const parsed = RouteAccessSchema.safeParse(decl);
+  if (!parsed.success) {
     throw new Error(`route ${where} has an invalid config.rbac declaration`);
   }
+  if ('narrowed_service' in parsed.data) attachNarrowedRateLimit(route);
 }
 
-/** Refuses to register any later route without a valid access declaration. */
+/**
+ * Every `narrowed_service` route gets the per-org limit for narrowed callers,
+ * last in its preHandler chain so it runs after auth and acting_org.
+ */
+function attachNarrowedRateLimit(route: RouteOptions): void {
+  const existing = route.preHandler === undefined ? [] : [route.preHandler].flat();
+  route.preHandler = [...existing, narrowed_rate_limit()];
+}
+
+/**
+ * Refuses to register any later route without a valid access declaration, and
+ * adds the narrowed-caller rate limit to `narrowed_service` routes.
+ */
 export function registerRouteAccess(app: FastifyInstance): void {
   app.addHook('onRoute', assertRouteAccess);
 }

@@ -1,4 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { authConfig } from '@/config';
+import { callerChannel } from '@/services/authz/caller_channel';
 
 /**
  * Per-IP fixed-window limiter for unauthenticated routes. Kong limits per route
@@ -39,6 +41,46 @@ export function public_rate_limit(
       request.log.warn(
         { err, limiter: name },
         'public rate-limit check unavailable; allowing request'
+      );
+    }
+  };
+}
+
+/**
+ * Per-org fixed-window limiter for a narrowed service client
+ * (`SERVICE_NARROWED_CLIENT_IDS`): `QR_RATE_LIMIT_PER_MINUTE` requests a
+ * minute for each acting org, so one org's form cannot use up another's
+ * share. Every other caller passes untouched. Runs after acting_org; a
+ * narrowed caller acts only for an org, so one with none is refused.
+ *
+ * Fail-open on a Redis error, like `public_rate_limit`. Never throws.
+ */
+export function narrowed_rate_limit() {
+  return async function narrowed_rate_limit_preHandler(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ) {
+    if (callerChannel(request) !== 'narrowed') return;
+    const org = request.acting_org;
+    if (!org) {
+      return reply.code(400).send({
+        error: 'MISSING_ACTING_ORG',
+        message: 'x-acting-org-id header is required',
+      });
+    }
+    try {
+      const { incrWithinWindow } = await import('@/utils/rate_window');
+      const count = await incrWithinWindow(`qr:rl:${org.org_id}`, 60);
+      if (count > authConfig.qr_rate_limit_per_minute) {
+        return reply.code(429).send({
+          error: 'RATE_LIMITED',
+          message: 'Too many requests; please try again later.',
+        });
+      }
+    } catch (err) {
+      request.log.warn(
+        { err, limiter: 'narrowed' },
+        'narrowed rate-limit check unavailable; allowing request'
       );
     }
   };

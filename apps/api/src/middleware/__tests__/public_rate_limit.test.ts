@@ -15,7 +15,11 @@ vi.mock('@/utils/rate_window', () => ({
   }),
 }));
 
-import { public_rate_limit } from '../public_rate_limit.js';
+vi.mock('@/config', () => ({
+  authConfig: { service_narrowed_client_ids: ['qr-form'], qr_rate_limit_per_minute: 60 },
+}));
+
+import { narrowed_rate_limit, public_rate_limit } from '../public_rate_limit.js';
 
 const makeReply = () => {
   const reply = {
@@ -106,5 +110,74 @@ describe('public_rate_limit', () => {
 
     expect(reply.code).not.toHaveBeenCalled();
     expect(request.log.warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('narrowed_rate_limit', () => {
+  const ORG = '11111111-1111-4111-8111-111111111111';
+  const narrowedRequest = (fields: Record<string, unknown> = {}) =>
+    ({
+      ip: '203.0.113.7',
+      log: { warn: vi.fn() },
+      user: { id: 'usr_svc' },
+      service_client_id: 'qr-form',
+      acting_org: { org_id: ORG, org_type: 'aggregator', service_user_id: 'usr_svc' },
+      ...fields,
+    }) as unknown as FastifyRequest & { log: { warn: ReturnType<typeof vi.fn> } };
+
+  it('counts a narrowed caller per acting org in a one-minute window', async () => {
+    const reply = makeReply();
+    await narrowed_rate_limit()(narrowedRequest(), reply);
+    expect(rlState.keys).toEqual([`qr:rl:${ORG}`]);
+    expect(rlState.windows).toEqual([60]);
+    expect(reply.code).not.toHaveBeenCalled();
+  });
+
+  it('allows the request at QR_RATE_LIMIT_PER_MINUTE', async () => {
+    rlState.count = 60;
+    const reply = makeReply();
+    await narrowed_rate_limit()(narrowedRequest(), reply);
+    expect(reply.code).not.toHaveBeenCalled();
+  });
+
+  it('429s above QR_RATE_LIMIT_PER_MINUTE', async () => {
+    rlState.count = 61;
+    const reply = makeReply();
+    await narrowed_rate_limit()(narrowedRequest(), reply);
+    expect(reply.statusCode).toBe(429);
+    expect((reply.body as { error: string }).error).toBe('RATE_LIMITED');
+  });
+
+  it('allows the request when the counter is unavailable', async () => {
+    rlState.throw = true;
+    const request = narrowedRequest();
+    const reply = makeReply();
+    await narrowed_rate_limit()(request, reply);
+    expect(reply.code).not.toHaveBeenCalled();
+    expect(request.log.warn).toHaveBeenCalled();
+  });
+
+  it('refuses a narrowed caller acting for no org with 400 MISSING_ACTING_ORG', async () => {
+    const reply = makeReply();
+    await narrowed_rate_limit()(narrowedRequest({ acting_org: undefined }), reply);
+    expect(rlState.keys).toEqual([]);
+    expect(reply.statusCode).toBe(400);
+    expect((reply.body as { error: string }).error).toBe('MISSING_ACTING_ORG');
+  });
+
+  it.each([
+    ['another service token', { service_client_id: 'aggregator-dpg' }],
+    ['an api key', { service_client_id: undefined, api_key_user_id: 'usr_svc' }],
+    ['a cookie session', { service_client_id: undefined }],
+    [
+      'a forwarded token',
+      { service_client_id: 'qr-form', forwarded_user: { sub: 'kc-1', user_id: undefined, azp: 'p', roles: [] } },
+    ],
+  ])('leaves %s uncounted', async (_label, fields) => {
+    rlState.count = 1000;
+    const reply = makeReply();
+    await narrowed_rate_limit()(narrowedRequest(fields), reply);
+    expect(rlState.keys).toEqual([]);
+    expect(reply.code).not.toHaveBeenCalled();
   });
 });

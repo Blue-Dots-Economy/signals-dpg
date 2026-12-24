@@ -1,0 +1,137 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
+
+vi.mock('@/config', () => ({
+  authConfig: { service_narrowed_client_ids: ['qr-form'] },
+}));
+
+const checkOrgReach = vi.fn();
+vi.mock('../org_reach', () => ({
+  checkOrgReach: (...args: unknown[]) => checkOrgReach(...args),
+}));
+
+import { assertCustody, callerChannel, resolveCaller, type Caller } from '../caller';
+
+const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as FastifyBaseLogger;
+
+const ORG = '11111111-1111-4111-8111-111111111111';
+const OTHER_ORG = '22222222-2222-4222-8222-222222222222';
+const AGGREGATOR = { org_id: ORG, org_type: 'aggregator' as const, service_user_id: 'usr_svc' };
+const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: ['coordinator'] };
+
+// A partial request: these helpers read only the auth fields.
+const requestWith = (fields: Record<string, unknown>): FastifyRequest =>
+  fields as unknown as FastifyRequest;
+
+beforeEach(() => {
+  checkOrgReach.mockReset();
+});
+
+describe('callerChannel', () => {
+  it.each([
+    ['a cookie session', { user: { id: 'usr_1' } }, 'owner'],
+    ['a forwarded token', { user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg', forwarded_user: FORWARDED }, 'forwarded'],
+    ['a narrowed service token', { user: { id: 'usr_svc' }, service_client_id: 'qr-form' }, 'narrowed'],
+    ['another service token', { user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg' }, 'service'],
+    [
+      'a forwarded token whose service client is also narrowed',
+      { user: { id: 'usr_svc' }, service_client_id: 'qr-form', forwarded_user: FORWARDED },
+      'forwarded',
+    ],
+    ['an api key', { user: { id: 'usr_svc' }, api_key_user_id: 'usr_svc' }, 'service'],
+    ['no credential', {}, 'none'],
+  ])('reads %s', (_label, fields, expected) => {
+    expect(callerChannel(requestWith(fields))).toBe(expected);
+  });
+});
+
+describe('resolveCaller', () => {
+  it('makes a cookie session the owner', () => {
+    expect(resolveCaller(requestWith({ user: { id: 'usr_1' } }))).toEqual({
+      kind: 'owner',
+      account_id: 'usr_1',
+    });
+  });
+
+  it.each([
+    ['forwarded', { service_client_id: 'aggregator-dpg', forwarded_user: FORWARDED }],
+    ['narrowed', { service_client_id: 'qr-form' }],
+    ['service', { service_client_id: 'aggregator-dpg' }],
+    ['service', { api_key_user_id: 'usr_svc' }],
+  ])('makes a %s caller an org caller from acting_org', (via, fields) => {
+    const request = requestWith({ user: { id: 'usr_svc' }, acting_org: AGGREGATOR, ...fields });
+    expect(resolveCaller(request)).toEqual({
+      kind: 'org',
+      org_id: ORG,
+      org_type: 'aggregator',
+      via,
+    });
+  });
+
+  it('gives none for a service caller acting for no org', () => {
+    const request = requestWith({ user: { id: 'usr_svc' }, service_client_id: 'aggregator-dpg' });
+    expect(resolveCaller(request)).toEqual({ kind: 'none' });
+  });
+
+  it('gives none with no credential', () => {
+    expect(resolveCaller(requestWith({}))).toEqual({ kind: 'none' });
+  });
+});
+
+describe('assertCustody', () => {
+  const owner: Caller = { kind: 'owner', account_id: 'usr_1' };
+  const aggregator: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'forwarded' };
+  const networkService: Caller = {
+    kind: 'org',
+    org_id: ORG,
+    org_type: 'network_service',
+    via: 'service',
+  };
+  const item = { custodian_org_id: OTHER_ORG, created_by: 'usr_1' };
+
+  it('lets the owner reach their own item', async () => {
+    expect(await assertCustody(owner, item, log)).toBe('ok');
+    expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+
+  it("hides another account's item from the owner", async () => {
+    expect(await assertCustody(owner, { ...item, created_by: 'usr_2' }, log)).toBe('not_found');
+  });
+
+  it('lets a network_service org through', async () => {
+    expect(await assertCustody(networkService, { ...item, custodian_org_id: null }, log)).toBe('ok');
+    expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+
+  it.each(['forwarded', 'narrowed'] as const)(
+    'gives a network_service org reached %s only its own custody',
+    async (via) => {
+      const caller: Caller = { ...networkService, via };
+      expect(await assertCustody(caller, { ...item, custodian_org_id: null }, log)).toBe('not_found');
+      checkOrgReach.mockResolvedValueOnce({ kind: 'no_reach' });
+      expect(await assertCustody(caller, item, log)).toBe('not_found');
+      expect(checkOrgReach).toHaveBeenCalledWith({ callerOrgId: ORG, custodianOrgId: OTHER_ORG }, log);
+    },
+  );
+
+  it('asks the org tree for an aggregator and allows on reach', async () => {
+    checkOrgReach.mockResolvedValueOnce({ kind: 'reach', via: 'ancestor' });
+    expect(await assertCustody(aggregator, item, log)).toBe('ok');
+    expect(checkOrgReach).toHaveBeenCalledWith({ callerOrgId: ORG, custodianOrgId: OTHER_ORG }, log);
+  });
+
+  it('hides the item from an aggregator without reach', async () => {
+    checkOrgReach.mockResolvedValueOnce({ kind: 'no_reach' });
+    expect(await assertCustody(aggregator, item, log)).toBe('not_found');
+  });
+
+  it('reports unavailable when the org tree cannot answer', async () => {
+    checkOrgReach.mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
+    expect(await assertCustody(aggregator, item, log)).toBe('unavailable');
+  });
+
+  it('hides an item with no custodian from an aggregator', async () => {
+    expect(await assertCustody(aggregator, { ...item, custodian_org_id: null }, log)).toBe('not_found');
+    expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+});

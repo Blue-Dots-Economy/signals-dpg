@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 // `auth_middleware` has three dependencies here: the native api-key verifier,
@@ -14,7 +14,11 @@ const {
 } = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   verifyApiKey: vi.fn((_key: any): Promise<any> => Promise.resolve({ valid: false })),
-  authConfigState: { middleware_enabled: true, keycloak_enabled: true },
+  authConfigState: {
+    middleware_enabled: true,
+    keycloak_enabled: true,
+    service_narrowed_client_ids: ['qr-form'],
+  },
   // Set `failWith` to make the next query reject, without monkey-patching the
   // row queue (an override there leaks into every later test in the file).
   dbState: { failWith: null as Error | null },
@@ -91,13 +95,17 @@ vi.mock('../resolve_browser_session', () => ({
   clearSessionCookie: vi.fn(),
 }));
 
-// Allows by default so the earlier forwarded cases reach the route as before.
-vi.mock('@api/src/services/authz/opa_decision', () => ({
-  checkCapability: vi.fn(async () => ({ kind: 'decision', allow: true, reasons: [], mode: 'enforce' })),
+// The OPA call itself; the decision handling in `opa_decision.ts` runs for
+// real. Allows by default so the earlier forwarded cases reach the route as before.
+vi.mock('@api/src/services/authz/opa_client', () => ({
+  queryOpa: vi.fn(async () => ({
+    kind: 'ok',
+    body: { result: { allow: true, reasons: [], mode: 'enforce' } },
+  })),
 }));
 
 import { resolveKeycloakSession } from '../resolve_session';
-import { checkCapability } from '@api/src/services/authz/opa_decision';
+import { queryOpa } from '@api/src/services/authz/opa_client';
 import {
   auth_middleware,
   auth_middleware_if_enabled,
@@ -602,14 +610,16 @@ describe('forwarded coordinator token — OPA permission check', () => {
   it('sends the roles and the route capability', async () => {
     const { request } = forwardedOn('profiles.view');
     await run(auth_middleware, request);
-    expect(checkCapability).toHaveBeenCalledWith(
-      { roles: ['coordinator'], capability: 'profiles.view' },
+    expect(queryOpa).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { input: { roles: ['coordinator'], capability: 'profiles.view' } },
+      }),
       expect.anything(),
     );
   });
 
   it('refuses with 503 when the decision is unavailable', async () => {
-    vi.mocked(checkCapability).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
+    vi.mocked(queryOpa).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
     const { request } = forwardedOn('profiles.view');
     const reply = await run(auth_middleware, request);
     expect(reply.statusCode).toBe(503);
@@ -617,11 +627,11 @@ describe('forwarded coordinator token — OPA permission check', () => {
   });
 
   it('refuses with 403 naming the capability on an enforced deny', async () => {
-    vi.mocked(checkCapability).mockResolvedValueOnce({
-      kind: 'decision',
-      allow: false,
-      reasons: ['role coordinator lacks profiles.export'],
-      mode: 'enforce',
+    vi.mocked(queryOpa).mockResolvedValueOnce({
+      kind: 'ok',
+      body: {
+        result: { allow: false, reasons: ['role coordinator lacks profiles.export'], mode: 'enforce' },
+      },
     });
     const { request } = forwardedOn('profiles.export');
     const reply = await run(auth_middleware, request);
@@ -632,11 +642,9 @@ describe('forwarded coordinator token — OPA permission check', () => {
   });
 
   it('logs and continues on a deny in log mode, with no personal data', async () => {
-    vi.mocked(checkCapability).mockResolvedValueOnce({
-      kind: 'decision',
-      allow: false,
-      reasons: ['no role grants profiles.export'],
-      mode: 'log',
+    vi.mocked(queryOpa).mockResolvedValueOnce({
+      kind: 'ok',
+      body: { result: { allow: false, reasons: ['no role grants profiles.export'], mode: 'log' } },
     });
     const { request, log } = forwardedOn('profiles.export');
     const reply = await run(auth_middleware, request);
@@ -668,6 +676,211 @@ describe('forwarded coordinator token — OPA permission check', () => {
     const request = { headers: {}, routeOptions: { config: { rbac: { capability: 'profiles.view' } } } };
     const reply = await run(auth_middleware, request as unknown as FakeRequest);
     expect(reply.sendCount).toBe(0);
-    expect(checkCapability).not.toHaveBeenCalled();
+    expect(queryOpa).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Caller x route rule (#1060): owner routes, narrowed service tokens
+// ---------------------------------------------------------------------------
+
+describe('caller and route rule matrix', () => {
+  const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: ['coordinator'] };
+  const RULES = {
+    capability: { capability: 'profiles.view' },
+    owner: { owner: true, capability: 'profiles.view' },
+    ownerNarrowed: { owner: true, capability: 'profiles.view', narrowed_service: true },
+    capabilityNarrowed: { capability: 'profiles.onboard', narrowed_service: true },
+    access: { access: 'signed_in' },
+  } as const;
+  type RuleName = keyof typeof RULES;
+
+  function requestOn(rule: RuleName, headers: Record<string, string> = {}) {
+    const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() };
+    return {
+      headers,
+      log,
+      routeOptions: { config: { rbac: RULES[rule] } },
+    } as unknown as FakeRequest;
+  }
+
+  function bearer(fields: Record<string, unknown>) {
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, { user: { id: 'usr_service_1' }, ...fields });
+      return { ok: true };
+    });
+  }
+
+  const forwarded = () => bearer({ service_client_id: 'aggregator-dpg', forwarded_user: FORWARDED });
+  const narrowed = () => bearer({ service_client_id: 'qr-form' });
+  const service = () => bearer({ service_client_id: 'aggregator-dpg' });
+  const cookie = () => {
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { user: { id: 'usr_owner' } });
+      return { ok: true };
+    });
+  };
+
+  describe('forwarded coordinator (F)', () => {
+    it.each<RuleName>(['capability', 'owner', 'ownerNarrowed', 'capabilityNarrowed'])(
+      'asks OPA on a %s route',
+      async (rule) => {
+        forwarded();
+        const reply = await run(auth_middleware, requestOn(rule));
+        expect(reply.sendCount).toBe(0);
+        expect(queryOpa).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('refuses with 403 on an owner route the coordinator lacks the capability for', async () => {
+      vi.mocked(queryOpa).mockResolvedValueOnce({
+        kind: 'ok',
+        body: { result: { allow: false, reasons: [], mode: 'enforce' } },
+      });
+      forwarded();
+      const reply = await run(auth_middleware, requestOn('owner'));
+      expect(reply.statusCode).toBe(403);
+      expect(bodyOf(reply).code).toBe('CAPABILITY_NOT_HELD');
+    });
+
+    it('refuses an access route', async () => {
+      forwarded();
+      const reply = await run(auth_middleware, requestOn('access'));
+      expect(reply.statusCode).toBe(403);
+      expect(bodyOf(reply).code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
+    });
+  });
+
+  describe('rollout and default settings', () => {
+    afterEach(() => {
+      authConfigState.service_narrowed_client_ids = ['qr-form'];
+    });
+
+    it("checks a forwarded token through OPA when its service client is also narrowed", async () => {
+      authConfigState.service_narrowed_client_ids = ['aggregator-dpg'];
+      forwarded();
+      const reply = await run(auth_middleware, requestOn('owner'));
+      expect(reply.sendCount).toBe(0);
+      expect(queryOpa).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses that forwarded token on an access route', async () => {
+      authConfigState.service_narrowed_client_ids = ['aggregator-dpg'];
+      forwarded();
+      const reply = await run(auth_middleware, requestOn('access'));
+      expect(bodyOf(reply).code).toBe('FORWARDED_ROUTE_NOT_ALLOWED');
+    });
+
+    it('treats every service token as an ordinary service caller when the list is empty', async () => {
+      authConfigState.service_narrowed_client_ids = [];
+      narrowed();
+      const reply = await run(auth_middleware, requestOn('capability'));
+      expect(reply.sendCount).toBe(0);
+      expect(queryOpa).not.toHaveBeenCalled();
+    });
+  });
+
+  it('replies 503 to a forwarded token on an owner route when OPA cannot answer', async () => {
+    vi.mocked(queryOpa).mockResolvedValueOnce({ kind: 'unavailable', reason: 'timeout' });
+    forwarded();
+    const reply = await run(auth_middleware, requestOn('owner'));
+    expect(reply.statusCode).toBe(503);
+    expect(bodyOf(reply).code).toBe('PERMISSIONS_UNAVAILABLE');
+  });
+
+  it.each([
+    ['no rbac', undefined],
+    ['an invalid rbac', { owner: true }],
+  ])('refuses a narrowed service token on a route with %s', async (_label, rbac) => {
+    narrowed();
+    const request = {
+      headers: {},
+      log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+      routeOptions: { config: { rbac } },
+    } as unknown as FakeRequest;
+    const reply = await run(auth_middleware, request);
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).code).toBe('SERVICE_ROUTE_NOT_ALLOWED');
+  });
+
+  describe('narrowed service token (Q)', () => {
+    it.each<RuleName>(['ownerNarrowed', 'capabilityNarrowed'])(
+      'lets it through a %s route without asking OPA',
+      async (rule) => {
+        narrowed();
+        const reply = await run(auth_middleware, requestOn(rule));
+        expect(reply.sendCount).toBe(0);
+        expect(queryOpa).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each<RuleName>(['capability', 'owner', 'access'])(
+      'refuses a %s route not marked narrowed_service',
+      async (rule) => {
+        narrowed();
+        const reply = await run(auth_middleware, requestOn(rule));
+        expect(reply.statusCode).toBe(403);
+        expect(bodyOf(reply)).toEqual({
+          code: 'SERVICE_ROUTE_NOT_ALLOWED',
+          error: 'Forbidden',
+          message: expect.any(String),
+        });
+      },
+    );
+  });
+
+  describe('other service caller (S)', () => {
+    it.each<RuleName>(['capability', 'owner', 'ownerNarrowed', 'capabilityNarrowed', 'access'])(
+      'lets a service token through a %s route without asking OPA',
+      async (rule) => {
+        service();
+        const reply = await run(auth_middleware, requestOn(rule));
+        expect(reply.sendCount).toBe(0);
+        expect(queryOpa).not.toHaveBeenCalled();
+      },
+    );
+
+    it('lets an api key through an owner route, acting-org header and all', async () => {
+      verifyApiKey.mockResolvedValue({ valid: true, userId: 'u1' });
+      rowQueue.push([{ id: 'u1', email: '', name: '', role: 'user' }]);
+      const request = requestOn('owner', { 'x-api-key': 'k', 'x-acting-org-id': 'org-1' });
+      const reply = await run(auth_middleware, request);
+      expect(reply.sendCount).toBe(0);
+    });
+  });
+
+  describe('cookie session owner (O)', () => {
+    it.each<RuleName>(['capability', 'owner', 'ownerNarrowed', 'capabilityNarrowed', 'access'])(
+      'lets it through a %s route without asking OPA',
+      async (rule) => {
+        cookie();
+        const reply = await run(auth_middleware, requestOn(rule));
+        expect(reply.sendCount).toBe(0);
+        expect(queryOpa).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each<RuleName>(['owner', 'ownerNarrowed'])(
+      'refuses an acting-org header on a %s route with 400',
+      async (rule) => {
+        cookie();
+        const reply = await run(auth_middleware, requestOn(rule, { 'x-acting-org-id': 'org-1' }));
+        expect(reply.statusCode).toBe(400);
+        expect(bodyOf(reply)).toEqual({
+          code: 'ACTING_ORG_NOT_ALLOWED',
+          error: 'Bad Request',
+          message: expect.any(String),
+        });
+      },
+    );
+
+    it.each<RuleName>(['capability', 'capabilityNarrowed', 'access'])(
+      'leaves the acting-org header alone on a %s route',
+      async (rule) => {
+        cookie();
+        const reply = await run(auth_middleware, requestOn(rule, { 'x-acting-org-id': 'org-1' }));
+        expect(reply.sendCount).toBe(0);
+      },
+    );
   });
 });

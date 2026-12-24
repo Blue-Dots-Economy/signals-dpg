@@ -25,6 +25,15 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 
+// `qr-form` is a narrowed service client (SERVICE_NARROWED_CLIENT_IDS).
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return {
+    ...actual,
+    authConfig: { ...actual.authConfig, service_narrowed_client_ids: ['qr-form'] },
+  };
+});
+
 // Import after mock so the mocked db is what acting_org_preHandler picks up.
 // (This import will FAIL today — that's the point of Task 3: failing tests.)
 import { acting_org_preHandler } from '../acting_org.js';
@@ -191,5 +200,52 @@ describe('acting_org preHandler', () => {
     await acting_org_preHandler(req, reply);
     expect(reply.code).not.toHaveBeenCalled();
     expect((req as any).acting_org?.org_id).toBe('org_bbmp');
+  });
+});
+
+describe('acting_org preHandler: narrowed service client', () => {
+  beforeEach(() => {
+    selectResults.organization = [];
+    selectResults.member = [{ id: 'mem_1' }];
+    selectResults.nextTable = 'organization';
+  });
+
+  const narrowedRequest = (orgId: string) =>
+    ({
+      headers: { 'x-acting-org-id': orgId },
+      user: { id: 'svc_qr' },
+      service_client_id: 'qr-form',
+      log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+    }) as unknown as FastifyRequest;
+
+  it('acts for an aggregator org', async () => {
+    selectResults.organization = [{ id: 'org_agg', type: 'aggregator' }];
+    const req = narrowedRequest('org_agg');
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(reply.code).not.toHaveBeenCalled();
+    expect(req.acting_org?.org_type).toBe('aggregator');
+  });
+
+  it('replies 403 ACTING_ORG_TYPE_NOT_ALLOWED for a network_service org', async () => {
+    selectResults.organization = [{ id: 'org_ns', type: 'network_service' }];
+    const req = narrowedRequest('org_ns');
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(reply.code).toHaveBeenCalledWith(403);
+    expect(reply.send).toHaveBeenCalledWith(
+      expect.objectContaining({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED' }),
+    );
+    expect(req.acting_org).toBeUndefined();
+  });
+
+  it('still accepts a network_service org for another service client', async () => {
+    selectResults.organization = [{ id: 'org_ns', type: 'network_service' }];
+    const req = narrowedRequest('org_ns');
+    Object.assign(req, { service_client_id: 'aggregator-dpg' });
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(reply.code).not.toHaveBeenCalled();
+    expect(req.acting_org?.org_type).toBe('network_service');
   });
 });
