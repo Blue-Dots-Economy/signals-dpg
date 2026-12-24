@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { OctagonX } from 'lucide-react';
 import type { RJSFSchema } from '@rjsf/utils';
+import { humaniseFieldKey } from '@/components/cards/resolve-card-fields';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { SchemaForm } from '@/components/forms/schema-form';
@@ -26,7 +27,8 @@ import { useEditItem } from '@/hooks/use-edit-item';
 import { useVerificationSettings } from '@/hooks/use-verification-settings';
 import {
   buildVerificationFormContext,
-  PendingVerificationNote,
+  VerificationBanner,
+  focusFormField,
   ProfileVerificationPill,
 } from '@/components/verification/profile-verification';
 import { queryKeys } from '@/lib/query-keys';
@@ -919,7 +921,12 @@ export function ProfileFormPage() {
         {/* Form card, flush to the hero strip. */}
         <Card className="rounded-t-none border-t-0 shadow-lg">
           <CardContent className="pt-6">
-            <PendingVerificationNote verification={ownVerification} />
+            <VerificationBanner
+              verification={ownVerification}
+              requiredFields={verificationSettings?.fields.required ?? []}
+              labelOf={(field) => schemaFieldTitle(profileSchema, field)}
+              onGoToField={focusFormField}
+            />
             {/* "Why complete your profile" prompt: per-domain from network.json,
                 with a generic i18n fallback. */}
             {showCompletionPrompt && selectedDomain && (
@@ -1012,4 +1019,9 @@ export function ProfileFormPage() {
       </div>
     </PageShell>
   );
+}
+
+function schemaFieldTitle(schema: RJSFSchema | null, field: string): string {
+  const prop = schema?.properties?.[field];
+  return typeof prop === 'object' && typeof prop.title === 'string' ? prop.title : humaniseFieldKey(field);
 }
