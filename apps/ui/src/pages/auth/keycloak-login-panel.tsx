@@ -797,7 +797,11 @@ function panelHeading(t: TFunction, minorSignup: boolean, mode: 'choose' | 'sign
 }
 
 /** The create-account button's label, with a spinner while busy. */
-function SignupButtonLabel({ busy, isSigningUp, t }: { busy: boolean; isSigningUp: boolean; t: TFunction }) {
+function SignupButtonLabel({
+  busy,
+  isSigningUp,
+  t,
+}: Readonly<{ busy: boolean; isSigningUp: boolean; t: TFunction }>) {
   if (!busy) return <>{t('auth.cta_create_account')}</>;
   return (
     <>
