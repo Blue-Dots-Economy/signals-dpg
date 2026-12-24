@@ -28,6 +28,7 @@ import { useNetworkTheme } from '@/theme/theme-provider';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { ConsentCheckbox } from '@/components/actions/consent-checkbox';
 import { useAuth } from '@/contexts/auth-context';
+import { useAuthConfig } from '@/hooks/use-auth-config';
 import { getServedScope } from '@/lib/served-binding';
 import { useNetworkConfigs, useResolvedNetwork } from '@/hooks/use-network-config';
 import { useEditItem } from '@/hooks/use-edit-item';
@@ -251,14 +252,20 @@ export function ProfileFormPage() {
     return () => { cancelled = true; };
   }, [isEdit, user]);
 
+  // Domains this API does not serve but shows as other exchanges' copies:
+  // never a profile domain here, so never offered.
+  const { config: authConfig } = useAuthConfig();
+  const exchangeOnlyDomains = authConfig?.exchangeOnlyDomains;
+
   // Picker domains: the served set (when scoped), narrowed to the user's roles.
   const selectableDomains = React.useMemo(() => {
     let list = servedScope
       ? domains.filter((d) => servedScope.domains.includes(d.id))
       : domains;
+    if (exchangeOnlyDomains?.length) list = list.filter((d) => !exchangeOnlyDomains.includes(d.id));
     if (userDomains.length > 0) list = list.filter((d) => userDomains.includes(d.id));
     return list;
-  }, [domains, servedScope, userDomains]);
+  }, [domains, servedScope, userDomains, exchangeOnlyDomains]);
 
   // Single-role users skip the picker (stored role or single served domain).
   const roleLocked = selectableDomains.length <= 1;

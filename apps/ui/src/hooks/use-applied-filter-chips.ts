@@ -18,6 +18,8 @@ export interface UseAppliedFilterChipsInput {
   fieldLabels: Record<string, string>;
   area: BrowseArea;
   setArea: (next: BrowseArea) => void;
+  /** Blue Dots exchange: the SOURCE filter and its localized label. */
+  source?: { label: string; clear: () => void };
   /** The list's "Verified only" filter; omitted when it can't apply. */
   verifiedOnly?: { selected: boolean; label: string; onChange: (selected: boolean) => void };
 }
@@ -52,6 +54,7 @@ export function useAppliedFilterChips(
     fieldLabels,
     area,
     setArea,
+    source,
     verifiedOnly,
   } = input;
 
@@ -71,10 +74,11 @@ export function useAppliedFilterChips(
       });
     }
 
+    if (source) out.push({ kind: 'source', id: 'source', label: source.label, removable: true });
     if (verifiedOnly?.selected) out.push({ kind: 'facet', id: 'verified', label: verifiedOnly.label, removable: true });
 
     return out;
-  }, [search, activeFieldFilters, fieldLabels, verifiedOnly]);
+  }, [search, activeFieldFilters, fieldLabels, source, verifiedOnly]);
 
   const onRemove = React.useCallback(
     (chip: AppliedChip) => {
@@ -97,22 +101,26 @@ export function useAppliedFilterChips(
         case 'area':
           setArea(DEFAULT_BROWSE_AREA);
           break;
+        case 'source':
+          source?.clear();
+          break;
         default:
           // 'domain' is not removable — the list always needs exactly one.
           break;
       }
     },
-    [setSearch, setFieldFilters, activeFieldFilters, setArea, verifiedOnly],
+    [setSearch, setFieldFilters, activeFieldFilters, setArea, source, verifiedOnly],
   );
 
   const onClearAll = React.useCallback(() => {
     setSearch('');
     setFieldFilters({});
     setArea(DEFAULT_BROWSE_AREA);
+    source?.clear();
     // Sort is not reset: a list always has some order, and reordering results
     // while clearing filters is a change the user did not ask for.
     verifiedOnly?.onChange(false);
-  }, [setSearch, setFieldFilters, setArea, verifiedOnly]);
+  }, [setSearch, setFieldFilters, setArea, source, verifiedOnly]);
 
   // Sort does not count, since there is no unsorted state to clear back to.
   const canClearAll = chips.length > 0 || area.mode !== 'anywhere';

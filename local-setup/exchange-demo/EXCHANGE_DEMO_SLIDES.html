@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Dots Exchange — demo</title>
+<style>
+  :root { --ink: #1c2430; --muted: #5b6675; --a: #1f6feb; --b: #b35900;
+    --ok: #1a7f37; --no: #c0392b; --demo: #0f766e; --demo-soft: #e6f4f2; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #eef1f5; color: var(--ink);
+    font: 18px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .deck { min-height: 100vh; display: grid; place-items: center; }
+  .slide { width: min(1200px, 96vw); height: min(720px, 92vh); background: var(--demo-soft);
+    border-radius: 14px; box-shadow: 0 6px 30px rgba(20,30,50,.10); padding: 56px 64px;
+    display: flex; flex-direction: column; justify-content: center; }
+  .kicker { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--demo); font-weight: 600; }
+  h1 { font-size: 46px; line-height: 1.15; margin: 6px 0 14px; color: var(--demo); }
+  .story { font-size: 23px; margin: 0 0 44px; max-width: 980px; }
+  .a { color: var(--a); font-weight: 700; } .b { color: var(--b); font-weight: 700; }
+  .flow { display: grid; grid-template-columns: 1fr 24px 1fr 24px 1fr 24px 1fr; align-items: stretch; }
+  .arrow { align-self: center; text-align: center; color: var(--muted); font-size: 28px; }
+  .step { background: #fff; border-radius: 12px; padding: 20px 18px; border-top: 5px solid var(--demo); }
+  .step.fix { border-top-color: var(--no); }
+  .step h2 { font-size: 24px; margin: 0 0 8px; }
+  .step p { margin: 0 0 12px; font-size: 18px; }
+  .result { font-size: 16px; font-weight: 600; color: var(--ok); }
+  .result .no { color: var(--no); }
+  @media print {
+    body { background: #fff; } .deck { display: block; }
+    .slide { box-shadow: none; width: 1200px; height: 720px; border-radius: 0; zoom: .86; }
+    @page { size: A4 landscape; margin: 8mm; }
+  }
+</style>
+</head>
+<body>
+<div class="deck">
+<section class="slide">
+  <div class="kicker">Blue Dots Exchange · live demo</div>
+  <h1>A job posted on B, found on A</h1>
+  <p class="story">Two independent instances. <span class="b">B</span> publishes job postings in its own schema; <span class="a">A</span> shows them to its job seekers in a different schema.</p>
+
+  <div class="flow">
+    <div class="step">
+      <h2>1. Handshake</h2>
+      <p>B and A trust each other and agree what to share, with a mapping from B's schema to A's</p>
+      <div class="result">Agreement active</div>
+    </div>
+    <div class="arrow">›</div>
+    <div class="step">
+      <h2>2. Sync</h2>
+      <p>A copies B's job postings and converts each one</p>
+      <div class="result">3 copied, <span class="no">1 rejected</span></div>
+    </div>
+    <div class="arrow">›</div>
+    <div class="step">
+      <h2>3. Discover</h2>
+      <p>B's jobs appear on A's portal, next to A's own, marked "from B"</p>
+      <div class="result">Read-only on A</div>
+    </div>
+    <div class="arrow">›</div>
+    <div class="step fix">
+      <h2>4. Fix</h2>
+      <p>The rejected job's type was missing from the mapping. Fix it and apply it again</p>
+      <div class="result">Rejected job now copied</div>
+    </div>
+  </div>
+</section>
+</div>
+</body>
+</html>

@@ -5322,6 +5322,19 @@
             "in": "query",
             "name": "q",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "local",
+                "other"
+              ]
+            },
+            "in": "query",
+            "name": "exchange_scope",
+            "required": false
           }
         ],
         "responses": {
@@ -5406,6 +5419,16 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "item_type": {
+                            "type": "string"
+                          },
+                          "item_state": {
+                            "type": "object",
+                            "additionalProperties": {}
+                          },
+                          "item_network": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -5618,6 +5641,16 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "item_type": {
+                            "type": "string"
+                          },
+                          "item_state": {
+                            "type": "object",
+                            "additionalProperties": {}
+                          },
+                          "item_network": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -5761,6 +5794,14 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
+                  "exchange_scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "local",
+                      "other"
+                    ]
+                  },
                   "verified": {
                     "type": "boolean"
                   },
@@ -5829,6 +5870,12 @@
                         },
                         "anchor_applied": {
                           "type": "boolean"
+                        },
+                        "totalLocal": {
+                          "type": "number"
+                        },
+                        "totalOther": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -9162,6 +9209,16 @@
                     },
                     "minorBulkActionsEnabled": {
                       "type": "boolean"
+                    },
+                    "exchangeNetworkId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "exchangeOnlyDomains": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -9169,7 +9226,9 @@
                     "loginChannels",
                     "authProvider",
                     "keycloak",
-                    "minorBulkActionsEnabled"
+                    "minorBulkActionsEnabled",
+                    "exchangeNetworkId",
+                    "exchangeOnlyDomains"
                   ],
                   "additionalProperties": false
                 }

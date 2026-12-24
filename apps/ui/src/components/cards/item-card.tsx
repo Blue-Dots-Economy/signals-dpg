@@ -47,7 +47,7 @@ const LONG_VALUE_PREVIEW_CHARS = 140;
 function FieldRow({ row, compact = false }: { row: CardRow; compact?: boolean }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = React.useState(false);
-  const formatted = formatCardValue(row.value, row.type);
+  const formatted = formatCardValue(row.value, row.type, row.schema);
   // A link row skips the "Show more" toggle: UriValue elides its own display
   // text and keeps the full value in the href + tooltip.
   const isLong = !row.isUri && formatted.length > LONG_VALUE_PREVIEW_CHARS;

@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { fetchDiscover, fetchNetworkItems, PROFILE_PAGE_SIZE } from '@/lib/network-api';
+import { fetchDiscover, fetchNetworkItems, PROFILE_PAGE_SIZE, type ExchangeScope } from '@/lib/network-api';
 import type { DiscoverFacetFilter, DiscoverSource, FetchDiscoverQuery } from '@/lib/network-api';
 import type { Item } from '@/lib/item-api';
 import type { DotNetworkSchema, DotNetworkDomain } from '@/engine/types';
@@ -32,6 +32,10 @@ interface UseInfiniteBrowseItemsOpts {
   area?: BrowseArea;
   // Explicit ordering; part of the query key.
   sort?: BrowseSort;
+  // Blue Dots exchange: this network's records only (`local`) or
+  // other exchanges' copies only (`other`). Set means the discover path: the
+  // native list has no copies. Part of the query key.
+  exchangeScope?: Exclude<ExchangeScope, 'all'>;
   // Only Verified profiles (list view). Routes to discover; part of the key.
   verified?: boolean;
 }
@@ -63,6 +67,10 @@ interface UseInfiniteBrowseItemsResult {
   sortApplied?: BrowseSort;
   /** A response arrived without an order; see `isSortUnreported`. */
   sortUnreported: boolean;
+  // Discover only, with the exchange layer on: counts of this network's
+  // records and other exchanges' copies matching the browse.
+  totalLocal?: number;
+  totalOther?: number;
 }
 
 interface BrowsePage {
@@ -76,6 +84,8 @@ interface BrowsePage {
     partial?: boolean;
     distanceMeters?: number;
     sortApplied?: BrowseSort;
+    totalLocal?: number;
+    totalOther?: number;
   };
 }
 
@@ -110,8 +120,10 @@ export function useInfiniteBrowseItems(
 
   const q = opts?.q?.trim() ?? '';
   const filters = opts?.filters ?? [];
+  const exchangeScope = opts?.exchangeScope;
   const verified = opts?.verified ?? false;
-  const useDiscover = q.length > 0 || filters.length > 0 || verified || (opts?.relevance ?? false);
+  const useDiscover = q.length > 0 || filters.length > 0 || verified || (opts?.relevance ?? false)
+    || exchangeScope !== undefined;
   const anchorItemId = opts?.anchorItemId;
   const area = opts?.area ?? DEFAULT_BROWSE_AREA;
   const sort = opts?.sort ?? 'relevance';
@@ -173,6 +185,7 @@ export function useInfiniteBrowseItems(
           sort,
           anchorItemId: anchorItemId ?? null,
           ordering: orderingCenter ?? null,
+          exchangeScope: exchangeScope ?? null,
         }
       : { lat: userLocation?.lat ?? null, lng: userLocation?.lng ?? null }),
   };
@@ -199,6 +212,7 @@ export function useInfiniteBrowseItems(
             ...orderingCenter,
             sort,
             ...(anchorItemId ? { anchor_item_id: anchorItemId } : {}),
+            ...(exchangeScope ? { exchange_scope: exchangeScope } : {}),
             ...(verified ? { verified: true } : {}),
           },
           signal,
@@ -213,6 +227,8 @@ export function useInfiniteBrowseItems(
             degraded: res.meta.degraded,
             distanceMeters: res.meta.distance_meters,
             sortApplied: res.meta.sort_applied,
+            totalLocal: res.meta.totalLocal,
+            totalOther: res.meta.totalOther,
           },
         };
       }
@@ -285,5 +301,7 @@ export function useInfiniteBrowseItems(
     sortApplied: lastPage?.meta.sortApplied,
     // See `isSortUnreported`.
     sortUnreported: isSortUnreported(lastPage),
+    totalLocal: lastPage?.meta.totalLocal,
+    totalOther: lastPage?.meta.totalOther,
   };
 }
