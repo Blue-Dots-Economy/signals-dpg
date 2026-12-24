@@ -18,6 +18,8 @@ const {
     middleware_enabled: true,
     keycloak_enabled: true,
     service_narrowed_client_ids: ['qr-form'],
+    voice_fence_mode: 'off',
+    voice_client_ids: [] as string[],
   },
   // Set `failWith` to make the next query reject, without monkey-patching the
   // row queue (an override there leaks into every later test in the file).
