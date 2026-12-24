@@ -80,7 +80,8 @@
     "SUPPORT_ATTACHMENT_MAX_TOTAL_BYTES",
     "SUPPORT_CC_EMAIL",
     "SUPPORT_EMAIL",
-    "UI_HOST_BINDINGS"
+    "UI_HOST_BINDINGS",
+    "VOICE_*"
   ],
   "tasks": {
     "build": {

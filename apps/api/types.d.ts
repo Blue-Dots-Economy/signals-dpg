@@ -85,6 +85,12 @@ declare module 'fastify' {
      */
     api_key_user_id?: string;
     /**
+     * Set when the verified service principal is in `VOICE_CLIENT_IDS` and
+     * `VOICE_FENCE_MODE` is not `off` (#1050). Set only by
+     * `services/authz/voice_fence.ts`, from the verified credential.
+     */
+    voice_caller?: { principal: string };
+    /**
      * Set when a cookie session is bound to a child identity row: the request
      * runs as the guardian account (`request.user`) and sees only that child's
      * profiles. Set only by `resolve_browser_session.ts`, from the session's

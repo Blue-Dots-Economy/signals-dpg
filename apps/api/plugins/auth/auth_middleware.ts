@@ -7,6 +7,7 @@ import { verifyApiKey } from './verify_api_key';
 import { routeRule, type Capability } from '../../src/plugins/route_access';
 import { checkForwardedCapability } from '../../src/services/authz/opa_decision';
 import { callerChannel } from '../../src/services/authz/caller_channel';
+import { voiceRouteGate } from '../../src/services/authz/voice_fence';
 import { sendProblem } from '../../src/utils/problem';
 
 /**
@@ -119,6 +120,8 @@ async function authenticateApiKey(
         role: owner.role,
       }
     : ({ id: keyUserId } as typeof request.user);
+
+  return voiceRouteGate(request, reply);
 }
 
 /**
@@ -137,7 +140,7 @@ async function authorizeServiceBearer(request: FastifyRequest, reply: FastifyRep
         message: 'This service client may not call this route',
       });
     }
-    return;
+    return voiceRouteGate(request, reply);
   }
   const { capability } = routeRule(request);
   if (capability === undefined) {

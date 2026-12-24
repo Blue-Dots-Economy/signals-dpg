@@ -240,6 +240,17 @@ vi.mock('@dpg/schemas', () => ({
 
 vi.mock('@/config', () => ({ apiConfig: configState }));
 
+// `@dpg/schemas` is stubbed above, so the phone reader runs the real parser
+// directly, with India as the default country (as `parseKnownPhone` does).
+vi.mock('@/services/phone', async () => {
+  const { parsePhone, ALL_PHONE_COUNTRIES } = await vi.importActual<
+    typeof import('../../../../../../../packages/schemas/src/phone_rules')
+  >('../../../../../../../packages/schemas/src/phone_rules');
+  return {
+    parseKnownPhone: (raw: string) => parsePhone(raw, { countries: ['IN', ...ALL_PHONE_COUNTRIES], kind: 'any' }),
+  };
+});
+
 // #692: the reads resolve the live document version per category. Mocked so
 // these stay unit tests — `consentVersionState` drives what "current" is, which
 // is exactly the axis the version-scoping tests need to vary.
@@ -452,6 +463,28 @@ describe('participant_read_handler — identifier normalisation', () => {
     });
 
     expect(accountState.lookups).toEqual([{ by: 'phone', value: '+919876543210' }]);
+  });
+
+  it('reads a national number with the default country, as the voice fence does', async () => {
+    rowQueue.push([]);
+
+    await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { phone_number: '9876543210' },
+    });
+
+    expect(accountState.lookups).toEqual([{ by: 'phone', value: '+919876543210' }]);
+  });
+
+  it('looks up a number the parser rejects as typed, with a "+"', async () => {
+    rowQueue.push([]);
+
+    await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { phone_number: '12345' },
+    });
+
+    expect(accountState.lookups).toEqual([{ by: 'phone', value: '+12345' }]);
   });
 
   it('keeps an already-canonical phone untouched', async () => {

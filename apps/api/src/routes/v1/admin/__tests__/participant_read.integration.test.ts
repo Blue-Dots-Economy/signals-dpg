@@ -413,6 +413,37 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     expect(res.json().user_id).toBe(seeded_id);
   });
 
+  it('a national number without country code finds the same participant the voice fence checks', async () => {
+    // The voice fence reads `9876543210` as +919876543210 (default country first); the handler must look up that same number.
+    const seed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: {
+        'x-api-key': ns.raw_key,
+        'x-acting-org-id': ns.org_id,
+        'content-type': 'application/json',
+      },
+      payload: {
+        phone_number: '+919876543210',
+        name: 'National Number',
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+      },
+    });
+    expect(seed.statusCode).toBe(200);
+    const seeded_id: string = seed.json().user_id;
+    onboarded_user_ids.push(seeded_id);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/participant?phone_number=9876543210',
+      headers: { 'x-api-key': ns.raw_key, 'x-acting-org-id': ns.org_id },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user_id).toBe(seeded_id);
+  });
+
   it('missing both email and phone_number returns 400', async () => {
     const res = await app.inject({
       method: 'GET',
