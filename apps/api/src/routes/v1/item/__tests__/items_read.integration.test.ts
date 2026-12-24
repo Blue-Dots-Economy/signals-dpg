@@ -17,6 +17,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
@@ -285,7 +286,7 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
     await new Promise<void>((resolve) => opaServer.close(() => resolve()));
     if (accountIds.length > 0) {
       await db.delete(pii_reveal_audit).where(inArray(pii_reveal_audit.revealedItemOwner, accountIds));
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
       await db.delete(items).where(inArray(items.created_by, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
@@ -479,7 +480,10 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       const res = await getItem(await ownerSession(ownerId), itemId, '?fields=item_state,lifecycle_status&include=consent');
       expect(res.statusCode, res.body).toBe(200);
       expect(Object.keys(res.json()).sort()).toEqual(['consent', 'item_id', 'item_state', 'lifecycle_status']);
-      expect(res.json().consent).toEqual({ profile_creation: true });
+      expect(res.json().consent).toEqual({
+        profile_creation: true,
+        record: expect.objectContaining({ category: 'profile_creation', decision: 'given', item_id: itemId }),
+      });
     });
   });
 

@@ -60,6 +60,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { and, eq, inArray } from 'drizzle-orm';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // Guardian OTP send -> recorded, no real notifier. Only the code's hash is in
 // Redis, so the test reads the code from the recorded send. Mocked before app import.
@@ -343,9 +344,7 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
             adult_provider_user_id,
           ]),
         );
-      await db
-        .delete(consentRecordTable)
-        .where(inArray(consentRecordTable.userId, seeded_user_ids));
+      await deleteConsentRecords(inArray(consentRecordTable.userId, seeded_user_ids));
       await db
         .delete(itemsTable)
         .where(

@@ -19,6 +19,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/utils/notificationClient', () => ({ getNotificationClient: () => undefined }));
 vi.mock('@/notifications/notify_actions', () => ({ dispatchActionNotifications: async () => {} }));
@@ -290,7 +291,7 @@ describeIf('standard action routes in a child session (integration, minor sessio
       const owned = db.select({ id: items.item_id }).from(items).where(inArray(items.created_by, accountIds));
       await db.delete(item_actions).where(inArray(item_actions.source_item_owner, accountIds));
       await db.delete(profile_contact).where(inArray(profile_contact.itemId, owned));
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
       await db.delete(items).where(inArray(items.created_by, accountIds));
       await db.delete(user_identities).where(and(inArray(user_identities.userId, accountIds), eq(user_identities.role, 'child')));
     }
