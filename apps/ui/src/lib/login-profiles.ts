@@ -19,10 +19,9 @@ export async function fetchMyProfilesLite(networkId: string): Promise<ProfileLit
         item_network: networkId,
         item_domain: domain.id,
         item_type: itemType,
-        created_by_me: true,
         // Include retired so a retired-only user counts as set up and is not
         // redirected to create. The sidebar's useMyItems still excludes retired.
-        include_retired: true,
+        lifecycle_status: ['draft', 'live', 'paused', 'retired'],
       })
         .then((items) =>
           items.map((i) => ({

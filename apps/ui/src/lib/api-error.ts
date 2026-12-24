@@ -22,31 +22,9 @@ export function readApiError(err: unknown): ApiErrorInfo {
   const response = (
     err as { response?: { status?: number; data?: unknown; headers?: Record<string, unknown> } } | null
   )?.response;
-  if (!response) {
-    // A cancelled request (closed dialog, aborted query) is not a connection problem.
-    const cancelled = axios.isCancel(err) || (axios.isAxiosError(err) && err.code === 'ERR_CANCELED');
-    const network =
-      !cancelled && (axios.isAxiosError(err) || (err instanceof TypeError && /fetch|network/i.test(err.message)));
-    return { network };
-  }
+  if (!response) return { network: isConnectionError(err) };
   const data = (response.data ?? {}) as Record<string, unknown>;
-  const rawFields = data.fields;
-  let fields: Record<string, string> | undefined;
-  if (rawFields && typeof rawFields === 'object' && !Array.isArray(rawFields)) {
-    fields = Object.fromEntries(
-      Object.entries(rawFields as Record<string, unknown>).filter(
-        (entry): entry is [string, string] => typeof entry[1] === 'string',
-      ),
-    );
-    if (Object.keys(fields).length === 0) fields = undefined;
-  }
-  // Fastify's request-schema 400: "body/guardianEmail Invalid email, body/name …".
-  if (!fields && typeof data.message === 'string') {
-    for (const m of data.message.matchAll(/(?:^|, )body\/([\w./]+) ([^,]+)/g)) {
-      fields ??= {};
-      fields[m[1]!.replaceAll('/', '.')] = m[2]!.trim();
-    }
-  }
+  const fields = fieldsOf(data.fields) ?? problemFields(data.errors) ?? requestSchemaFields(data.message);
   return {
     status: response.status,
     code: readCode(data),
@@ -57,6 +35,61 @@ export function readApiError(err: unknown): ApiErrorInfo {
       ? { requestId: response.headers['x-request-id'] }
       : {}),
   };
+}
+
+/** Whether a request with no response never reached the server. */
+function isConnectionError(err: unknown): boolean {
+  // A cancelled request (closed dialog, aborted query) is not a connection problem.
+  const cancelled = axios.isCancel(err) || (axios.isAxiosError(err) && err.code === 'ERR_CANCELED');
+  if (cancelled) return false;
+  return axios.isAxiosError(err) || (err instanceof TypeError && /fetch|network/i.test(err.message));
+}
+
+/** The body's `fields` object, its string entries only; undefined when none. */
+function fieldsOf(rawFields: unknown): Record<string, string> | undefined {
+  if (!rawFields || typeof rawFields !== 'object' || Array.isArray(rawFields)) return undefined;
+  const fields = Object.fromEntries(
+    Object.entries(rawFields as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+  return Object.keys(fields).length === 0 ? undefined : fields;
+}
+
+/**
+ * A problem body (RFC 9457) names each bad `item_state` field in `errors[]`
+ * by JSON pointer: `/item_state/address/city` is the form's `address.city`.
+ */
+function problemFields(errors: unknown): Record<string, string> | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  let fields: Record<string, string> | undefined;
+  for (const entry of errors) {
+    const field = problemField(entry);
+    if (!field) continue;
+    fields ??= {};
+    fields[field[0]] = field[1];
+  }
+  return fields;
+}
+
+/** One `errors[]` entry as [dotted field, detail], when it names an `item_state` field. */
+function problemField(entry: unknown): [string, string] | null {
+  if (typeof entry !== 'object' || entry === null || !('pointer' in entry) || !('detail' in entry)) return null;
+  const { pointer, detail } = entry;
+  if (typeof pointer !== 'string' || typeof detail !== 'string') return null;
+  const match = /^\/item_state\/(.+)$/.exec(pointer);
+  return match ? [match[1]!.replaceAll('/', '.'), detail] : null;
+}
+
+/** Fastify's request-schema 400: "body/guardianEmail Invalid email, body/name …". */
+function requestSchemaFields(message: unknown): Record<string, string> | undefined {
+  if (typeof message !== 'string') return undefined;
+  let fields: Record<string, string> | undefined;
+  for (const m of message.matchAll(/(?:^|, )body\/([\w./]+) ([^,]+)/g)) {
+    fields ??= {};
+    fields[m[1]!.replaceAll('/', '.')] = m[2]!.trim();
+  }
+  return fields;
 }
 
 /**
@@ -88,7 +121,12 @@ const CODE_SHAPE = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
  */
 function readCode(data: Record<string, unknown>): string | undefined {
   if (typeof data.error === 'string' && CODE_SHAPE.test(data.error)) return data.error;
-  if (typeof data.code === 'string' && CODE_SHAPE.test(data.code)) return data.code;
+  // A problem body (RFC 9457) without the upper-case `error` alias gives only
+  // the snake_case `code`; every branch matches on the upper-case form.
+  if (typeof data.code === 'string') {
+    const code = data.code.toUpperCase();
+    if (CODE_SHAPE.test(code) || typeof data.error !== 'string') return code;
+  }
   return typeof data.error === 'string' ? data.error : undefined;
 }
 

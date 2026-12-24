@@ -49,16 +49,20 @@ describe('resolveHeldDomains', () => {
 
   it('returns the domains where the user has at least one item', async () => {
     mockedFetchItems.mockImplementation(async ({ item_domain }) =>
-      ({ items: item_domain === 'seeker' ? [{ item_id: 'x' }] : [] }) as unknown as Awaited<
+      ({ data: item_domain === 'seeker' ? [{ item_id: 'x' }] : [] }) as unknown as Awaited<
         ReturnType<typeof fetchItems>
       >);
     expect(await resolveHeldDomains('purple_dot')).toEqual(['seeker']);
+    expect(mockedFetchItems).toHaveBeenCalledWith(
+      { item_network: 'purple_dot', item_domain: 'seeker', item_type: 'profile_1.0', limit: 1 },
+      undefined,
+    );
   });
 
   it('fail-open: a probe that rejects is treated as no item in that domain', async () => {
     mockedFetchItems.mockImplementation(async ({ item_domain }) => {
       if (item_domain === 'seeker') throw new Error('transient');
-      return { items: [] } as unknown as Awaited<ReturnType<typeof fetchItems>>;
+      return { data: [] } as unknown as Awaited<ReturnType<typeof fetchItems>>;
     });
     expect(await resolveHeldDomains('purple_dot')).toEqual([]);
   });

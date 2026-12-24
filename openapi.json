@@ -2835,6 +2835,13 @@
                                   "type": "string"
                                 }
                               },
+                              "verified_fields": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Fields the verifier signed that still stand: not due a re-check, shown and filled in."
+                              },
                               "verified_by": {
                                 "nullable": true,
                                 "type": "string"
@@ -3608,6 +3615,13 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "verified_fields": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Fields the verifier signed that still stand: not due a re-check, shown and filled in."
                         },
                         "verified_by": {
                           "nullable": true,
@@ -17635,6 +17649,13 @@
                                   "type": "string"
                                 }
                               },
+                              "verified_fields": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Fields the verifier signed that still stand: not due a re-check, shown and filled in."
+                              },
                               "verified_by": {
                                 "nullable": true,
                                 "type": "string"
@@ -17682,6 +17703,7 @@
                               "missing_required",
                               "changed_fields",
                               "fields_to_check_again",
+                              "verified_fields",
                               "verified_by",
                               "verified_at",
                               "to_sign"

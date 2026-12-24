@@ -49,6 +49,7 @@ function row(overrides: Record<string, unknown>) {
     statusReason: null,
     changedFields: [],
     fieldsToCheckAgain: [],
+    attributes: {},
     verifiedBy: 'org-1',
     signatureCheckedAt: new Date('2026-12-09T10:00:00Z'),
     ...overrides,
@@ -122,6 +123,41 @@ describe('verification records', () => {
       verified_at: '2026-12-09T10:00:00.000Z',
     });
     expect(Object.keys(block.to_sign?.attributes ?? {}).sort()).toEqual(['name', 'phone']);
+  });
+
+  it('lists as verified what was signed, not what the current settings would sign', async () => {
+    // Signed: name and trade. `phone` is in the settings and filled in, but no
+    // one signed it, so it is not ticked. `trade` is due a re-check.
+    const block = await buildVerificationBlock({
+      key: KEY_OF_ITEM,
+      state: { name: 'Ganga', phone: '+919876543210', email: 'g@example.org', trade: 'Welding' },
+      settings: SETTINGS,
+      rows: {
+        active: row({
+          attributes: { name: { hash: 'h1', required: true }, email: { hash: 'h2', required: false }, trade: { hash: 'h3', required: false } },
+          fieldsToCheckAgain: ['trade'],
+        }) as never,
+      },
+    });
+    expect(block.verified_fields).toEqual(['email', 'name']);
+  });
+
+  it('keeps the signed fields on a verified profile that now misses a required field', async () => {
+    const block = await buildVerificationBlock({
+      key: KEY_OF_ITEM,
+      state: { name: 'Ganga' },
+      settings: SETTINGS,
+      rows: { active: row({ attributes: { name: { hash: 'h1', required: true } } }) as never },
+    });
+    expect(block.to_sign).toBeNull();
+    expect(block.verified_fields).toEqual(['name']);
+  });
+
+  it('lists no verified fields while pending or not applicable', async () => {
+    const pending = await buildVerificationBlock({ key: KEY_OF_ITEM, state: { name: 'Ganga' }, settings: SETTINGS, rows: undefined });
+    expect(pending.verified_fields).toEqual([]);
+    const off = await buildVerificationBlock({ key: KEY_OF_ITEM, state: {}, settings: null, rows: undefined });
+    expect(off.verified_fields).toEqual([]);
   });
 
   it('leaves hidden fields out of every list, even with a stored value or an old flag', async () => {

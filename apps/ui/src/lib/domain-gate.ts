@@ -44,12 +44,11 @@ export async function resolveHeldDomains(
           item_network: networkId,
           item_domain: domain.id,
           item_type: itemType,
-          created_by_me: true,
           limit: 1,
         },
         signal,
       )
-        .then((res) => (res.items.length > 0 ? domain.id : null))
+        .then((res) => (res.data.length > 0 ? domain.id : null))
         .catch(() => null);
     }),
   );

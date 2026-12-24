@@ -26,7 +26,7 @@ import {
   unknownBindingDomains,
 } from '@dpg/config';
 import v1_routes from '@/routes/v1/v1_routes';
-import { EXPORT_EXPOSED_HEADERS } from '@/services/action_export/headers';
+import { apiCorsOptions } from '@/plugins/cors';
 import { registerRouteAccess } from '@/plugins/route_access';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
 import health_routes from '@/routes/health/health_route';
@@ -308,19 +308,7 @@ export async function buildApp(): Promise<FastifyInstance> {
    */
   await app.register(cookie);
 
-  await app.register(cors, {
-    origin: (origin, cb) => {
-      if (!origin || corsAllowedOrigins.includes(origin)) {
-        return cb(null, true);
-      } else {
-        return cb(new Error('Not allowed'), false);
-      }
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-    // Lets the cross-origin UI read the export filename and counts.
-    exposedHeaders: [...EXPORT_EXPOSED_HEADERS],
-  });
+  await app.register(cors, apiCorsOptions(corsAllowedOrigins));
 
   // Query string parser - supports bracket notation (e.g. itemState[userId]=value)
   await app.register(fastifyQs, {});

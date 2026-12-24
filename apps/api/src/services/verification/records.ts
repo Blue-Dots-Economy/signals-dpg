@@ -7,6 +7,7 @@ import { item_verification, type VerifiedAttribute } from '@api/db/postgres/sche
 import { verificationConfig } from '@/config';
 import { getVerificationSettings } from '@/feature_configs';
 import { getNetworkConfigById } from '@/network_configs';
+import { is_populated } from '@/services/metrics/profile_completion.js';
 import { computeVerificationFields } from './hashing.js';
 
 export type VerificationRow = typeof item_verification.$inferSelect;
@@ -20,6 +21,8 @@ export type VerificationBlock = {
   missing_required: string[];
   changed_fields: string[];
   fields_to_check_again: string[];
+  /** What the verifier signed that still stands: not due a re-check, shown on the form and filled in. */
+  verified_fields: string[];
   verified_by: string | null;
   verified_at: string | null;
   to_sign: { attributes: Record<string, VerifiedAttribute> } | null;
@@ -71,6 +74,7 @@ const NOT_APPLICABLE: VerificationBlock = {
   missing_required: [],
   changed_fields: [],
   fields_to_check_again: [],
+  verified_fields: [],
   verified_by: null,
   verified_at: null,
   to_sign: null,
@@ -104,10 +108,25 @@ export async function buildVerificationBlock(input: {
     missing_required: [...fields.missingRequired].sort(compareCodeUnits),
     changed_fields: active ? [] : shown(changed),
     fields_to_check_again: shown(active?.fieldsToCheckAgain ?? []),
+    verified_fields: active ? signedFields(active, input.state, shown) : [],
     verified_by: active?.verifiedBy ?? null,
     verified_at: active?.signatureCheckedAt.toISOString() ?? null,
     to_sign: fields.missingRequired.length > 0 ? null : { attributes: fields.attributes },
   };
+}
+
+/**
+ * The fields of the active record's signature, less any due a re-check, hidden
+ * or now empty. Taken from the record, not the current settings, so a field
+ * added to the settings later is never shown as verified.
+ */
+function signedFields(
+  active: VerificationRow,
+  state: Record<string, unknown>,
+  shown: (fields: readonly string[]) => string[],
+): string[] {
+  const recheck = new Set(active.fieldsToCheckAgain);
+  return shown(Object.keys(active.attributes)).filter((field) => !recheck.has(field) && is_populated(state[field]));
 }
 
 /** Verification settings for a profile's domain, or `null` when verification is off there. */

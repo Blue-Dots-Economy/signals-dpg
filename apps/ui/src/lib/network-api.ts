@@ -55,8 +55,7 @@ export function resolveMapFetchLimit(): number {
 
 export const MAP_FETCH_LIMIT = resolveMapFetchLimit();
 
-export interface FetchNetworkItemsQuery
-  extends Omit<FetchItemsQuery, 'created_by_me'> {
+export interface FetchNetworkItemsQuery extends FetchItemsQuery {
   item_latitude?: number;
   item_longitude?: number;
   radius_meters?: number;

@@ -140,7 +140,7 @@ describe('OtpPage — first-time profile redirect (#376)', () => {
 
   it('a retired-only user stays on the map (retired counts as already set up)', async () => {
     currentState = { userExists: true, phoneNumber: '+911234' };
-    // fetchMyProfilesLite includes retired (via include_retired), so a retired
+    // fetchMyProfilesLite includes retired (every lifecycle_status), so a retired
     // profile is seen here and the user is NOT nudged to create a new one.
     fetchMyProfilesLite.mockResolvedValue([
       { item_id: 'r1', item_domain: 'seeker', lifecycle_status: 'retired' },
