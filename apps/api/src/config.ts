@@ -108,8 +108,14 @@ export const authConfig = {
   service_narrowed_client_ids: parseKeycloakAcceptedClientIds(auth.SERVICE_NARROWED_CLIENT_IDS),
   /** Per-org requests per minute for a narrowed service client. */
   qr_rate_limit_per_minute: auth.QR_RATE_LIMIT_PER_MINUTE,
+  /** Voice fence rollout (#1050): `off`, `log` (would-be refusals logged) or `enforce`. */
+  voice_fence_mode: auth.VOICE_FENCE_MODE,
   /** Service principals treated as voice bots; empty means none. */
   voice_client_ids: parseKeycloakAcceptedClientIds(auth.VOICE_CLIENT_IDS),
+  /** Requests per minute for each voice principal. */
+  voice_rate_limit_per_minute: auth.VOICE_RATE_LIMIT_PER_MINUTE,
+  /** Distinct caller numbers per voice principal per hour before a warning. */
+  voice_numbers_alert_per_hour: auth.VOICE_NUMBERS_ALERT_PER_HOUR,
 };
 
 /**

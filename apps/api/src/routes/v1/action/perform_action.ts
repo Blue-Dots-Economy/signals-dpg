@@ -25,7 +25,7 @@ export const perform_action: FastifyPluginAsyncZod = async function (fastify) {
   // Single-object body: voice tools (Raya/Litwiz) can only send a JSON object.
   fastify.route({
     url: '/perform',
-    config: { rbac: { access: 'service' } },
+    config: { rbac: { access: 'service' }, voice_allowed: true },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     onRequest: deprecated,
