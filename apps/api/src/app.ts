@@ -253,7 +253,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     apiConfig.schema_cache_warmup_enabled
   ) {
     await clearNetworkSchemaCache();
-    await refreshConsumedSchemas();
+    await refreshConsumedSchemas(app.log);
   }
 
   // Country boundary for the supplied-coordinate check, loaded at boot so a

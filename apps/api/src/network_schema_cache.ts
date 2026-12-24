@@ -2,10 +2,10 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import type { FastifyBaseLogger } from 'fastify';
 import {
   fetchSchema,
   getDomainItemSchema,
-  SchemaFetchError,
   type NetworkConfigDocument,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -205,9 +205,16 @@ async function cacheConsentConfigs() {
   }
 }
 
-async function cacheReferencedItemSchemas() {
+async function cacheReferencedItemSchemas(log: FastifyBaseLogger) {
+  // Provenance is read too, so the warmed entry's cache key matches the one
+  // the item read/update/lifecycle paths look up.
   const referencedSchemas = await db
-    .selectDistinct({ item_schema_url: items.item_schema_url })
+    .selectDistinct({
+      item_schema_url: items.item_schema_url,
+      item_network: items.item_network,
+      item_domain: items.item_domain,
+      item_type: items.item_type,
+    })
     .from(items);
 
   for (const entry of referencedSchemas) {
@@ -215,16 +222,17 @@ async function cacheReferencedItemSchemas() {
       continue;
     }
 
+    // One bad schema must not abort the warm-up (in local mode that would stop
+    // boot); it is fetched again on first use.
     try {
       await getOrFetchSchemaByUrl({
         schemaUrl: entry.item_schema_url,
+        network: entry.item_network,
+        domain: entry.item_domain,
+        itemType: entry.item_type,
       });
     } catch (err) {
-      if (err instanceof SchemaFetchError) {
-        continue;
-      }
-
-      throw err;
+      log.warn({ err, schema_url: entry.item_schema_url }, 'schema warm-up skipped a schema');
     }
   }
 }
@@ -239,7 +247,7 @@ export async function clearNetworkSchemaCache() {
   await rm(CACHE_ROOT, { recursive: true, force: true });
 }
 
-export async function refreshConsumedSchemas() {
+export async function refreshConsumedSchemas(log: FastifyBaseLogger) {
   const networkConfigs = await refreshNetworkConfigs();
 
   for (const networkConfig of networkConfigs) {
@@ -248,7 +256,7 @@ export async function refreshConsumedSchemas() {
 
   await cacheConsentConfigs();
 
-  await cacheReferencedItemSchemas();
+  await cacheReferencedItemSchemas(log);
 
   return getCachedSchemas();
 }
@@ -296,8 +304,16 @@ export async function getOrFetchSchemaByUrl(input: {
   instanceUrl?: string;
   kind?: Extract<CachedSchemaKind, 'instance_custom_item_schema' | 'item_schema_url'>;
 }) {
+  const cacheKey = createCacheKey([
+    input.kind ?? 'item_schema_url',
+    input.network,
+    input.domain,
+    input.itemType,
+    input.instanceUrl,
+    input.schemaUrl,
+  ]);
   const index = await readIndex();
-  const cachedEntry = index.entries.find((entry) => entry.schema_url === input.schemaUrl);
+  const cachedEntry = index.entries.find((entry) => entry.cache_key === cacheKey);
 
   if (cachedEntry) {
     return readSchemaFile(cachedEntry.file_name);
@@ -315,14 +331,7 @@ export async function getOrFetchSchemaByUrl(input: {
 
   await cacheSchemaDocument(
     {
-      cache_key: createCacheKey([
-        input.kind ?? 'item_schema_url',
-        input.network,
-        input.domain,
-        input.itemType,
-        input.instanceUrl,
-        input.schemaUrl,
-      ]),
+      cache_key: cacheKey,
       kind: input.kind ?? 'item_schema_url',
       network: input.network,
       domain: input.domain,
