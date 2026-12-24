@@ -26,6 +26,7 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '../../../routes/v1/__tests__/integration_helpers';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/utils/notificationClient', () => ({
   getNotificationClient: () => ({ notify: async () => {} }),
@@ -128,7 +129,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
     const { organization, apikey } = authSchema;
     try {
       if (owner_ids.length > 0) {
-        await db.delete(consentRecordTable).where(inArray(consentRecordTable.userId, owner_ids));
+        await deleteConsentRecords(inArray(consentRecordTable.userId, owner_ids));
         await db.delete(itemsTable).where(inArray(itemsTable.created_by, owner_ids));
         await Promise.all(owner_ids.map((id) => deleteAccount(id)));
       }

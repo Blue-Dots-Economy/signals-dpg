@@ -54,6 +54,7 @@ import {
 import { apiConfig, authConfig } from '@/config';
 import { guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // Keycloak is outside this suite: the realm identity is stubbed so onboarding
 // reaches the database.
@@ -322,9 +323,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     try {
       if (onboarded_user_ids.length > 0) {
         try {
-          await db
-            .delete(consentRecordTable)
-            .where(inArray(consentRecordTable.userId, onboarded_user_ids));
+          await deleteConsentRecords(inArray(consentRecordTable.userId, onboarded_user_ids));
         } catch {
           /* swallow cleanup errors */
         }
@@ -340,7 +339,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       await db
         .delete(member)
         .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id, voice.member_id]));
-      await db.delete(consentRecordTable).where(eq(consentRecordTable.actorAccountId, voice.user_id));
+      await deleteConsentRecords(eq(consentRecordTable.actorAccountId, voice.user_id));
       await store.deleteAccount(voice.user_id);
       await store.deleteAccount(svc_user_id);
       await db
