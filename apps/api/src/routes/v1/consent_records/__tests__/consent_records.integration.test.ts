@@ -11,6 +11,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
@@ -263,7 +264,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     if (accountIds.length > 0) {
       await db.delete(items).where(inArray(items.created_by, accountIds));
       // The push-built test database has no insert-only trigger, so cleanup can delete.
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
     await Promise.all(accountIds.map((id) => deleteAccount(id)));
