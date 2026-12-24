@@ -72,6 +72,12 @@ declare module 'fastify' {
     scoped_precheck?: (
       request: FastifyRequest,
     ) => Promise<{ status: number; error: string; message: string; current_version?: number } | null>;
+    /**
+     * Answers a voice bot (`VOICE_CLIENT_IDS`, #1050). Every other route
+     * refuses one with 403 `VOICE_ROUTE_NOT_ALLOWED`. The route also gets the
+     * voice fence (`middleware/voice_fence.ts`).
+     */
+    voice_allowed?: true;
   }
 }
 
@@ -112,6 +118,8 @@ const isPluginRoute = (url: string, methods: string[]): boolean =>
 export function assertRouteAccess(route: RouteOptions): void {
   const url = route.url ?? '';
   const methods = [route.method].flat().map(String);
+  // A HEAD twin answers the same lookup as its GET, so it gets the fence too.
+  if (route.config?.voice_allowed === true) attachVoiceFence(route, methods);
   if (methods.every((m) => m === 'HEAD') || isPluginRoute(url, methods)) return;
   const where = `${methods.join(',')} ${url}`;
   const decl: unknown = route.config?.rbac;
@@ -124,6 +132,30 @@ export function assertRouteAccess(route: RouteOptions): void {
   }
   if ('narrowed_service' in parsed.data) attachNarrowedRateLimit(route);
   if (route.config?.subject_scope_allowed === true) attachScopedWriteGate(route);
+}
+
+/**
+ * Every route open to a voice bot gets the voice fence last in its
+ * preHandler chain, and a read gets the filter of its listed profiles.
+ */
+function attachVoiceFence(route: RouteOptions, methods: string[]): void {
+  const existing = route.preHandler === undefined ? [] : [route.preHandler].flat();
+  route.preHandler = [...existing, voiceFence];
+  if (methods.includes('GET')) {
+    const onSend = route.onSend === undefined ? [] : [route.onSend].flat();
+    route.onSend = [...onSend, voiceFenceOnSend];
+  }
+}
+
+// Loaded on first use, like the scoped write gate.
+async function voiceFence(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const { voice_fence_preHandler } = await import('@/middleware/voice_fence');
+  await voice_fence_preHandler(request, reply);
+}
+
+async function voiceFenceOnSend(request: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
+  const { voice_fence_onSend } = await import('@/middleware/voice_fence');
+  return voice_fence_onSend(request, reply, payload);
 }
 
 /**
