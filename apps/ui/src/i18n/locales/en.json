@@ -937,5 +937,6 @@
   "consent.withdraw_failed": "Could not withdraw consent. Try again.",
   "consent.gate_error_title": "We could not save your agreement",
   "consent.gate_error_desc": "Check your connection and try again. You can use the app once this is done.",
-  "consent.gate_checking": "Checking your account"
+  "consent.gate_checking": "Checking your account",
+  "verification.public_hint": "Checked by the person's coordinator. Verified."
 }

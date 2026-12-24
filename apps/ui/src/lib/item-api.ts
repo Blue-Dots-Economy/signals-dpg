@@ -66,6 +66,8 @@ export interface Item {
   updated_at: string;
   lifecycle_status?: ItemLifecycleStatus;
   verification_status?: 'pending' | 'verified';
+  /** Names of the details the person's coordinator has verified; missing on older instances. */
+  verified_fields?: string[];
   /** Row version; the write routes take `"<version>"` as an If-Match tag. */
   version?: number;
   /** Owner reads only: the participant's own verification view. */

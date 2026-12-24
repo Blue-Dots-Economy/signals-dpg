@@ -69,6 +69,7 @@ interface ResolvedItem {
   item_type: string;
   item_state: Record<string, unknown>;
   verification_status?: 'pending' | 'verified';
+  verified_fields?: string[];
 }
 
 // masked: public profile, request not revealing; full: reveal succeeded;
@@ -129,6 +130,7 @@ export function ProfileCardModal({
         item_type: item.item_type,
         item_state: item.item_state,
         verification_status: item.verification_status,
+        verified_fields: item.verified_fields,
       };
     };
 
@@ -256,6 +258,7 @@ export function ProfileCardModal({
             schemaName={item.item_domain}
             data={item.item_state}
             verified={item.verification_status === 'verified'}
+            verifiedFields={item.verified_fields}
           />
         )}
 
