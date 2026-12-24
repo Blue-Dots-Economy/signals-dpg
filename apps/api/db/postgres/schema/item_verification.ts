@@ -13,7 +13,7 @@ export const item_verification = pgTable(
   'item_verification',
   {
     recordId: text('record_id').primaryKey(),
-    id: uuid('id').notNull().default(sql`signals_uuidv7()`).unique('item_verification_id_unique').$defaultFn(uuidv7),
+    id: uuid('id').notNull().unique('item_verification_id_unique').$defaultFn(uuidv7),
     network: text('network').notNull(),
     domain: text('domain').notNull(),
     itemType: text('item_type').notNull(),

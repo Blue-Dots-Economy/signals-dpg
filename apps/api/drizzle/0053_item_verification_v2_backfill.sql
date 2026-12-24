@@ -13,6 +13,7 @@ LANGUAGE sql VOLATILE AS $$
 $$;--> statement-breakpoint
 COMMENT ON FUNCTION "signals_uuidv7"(timestamptz) IS 'RFC 9562 uuid v7 for the given time (default now), for column defaults and backfills; Postgres before 18 has no uuidv7().';--> statement-breakpoint
 UPDATE "item_verification" SET "id" = "signals_uuidv7"("created_at") WHERE "id" IS NULL;--> statement-breakpoint
+ALTER TABLE "item_verification" ALTER COLUMN "id" SET DEFAULT "signals_uuidv7"();--> statement-breakpoint
 DELETE FROM "item_verification" v
 WHERE NOT EXISTS (
   SELECT 1 FROM "items" i
