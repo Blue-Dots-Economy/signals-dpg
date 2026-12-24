@@ -267,7 +267,7 @@ describe('item verification block (v2)', () => {
     const block = await buildItemVerificationBlock({ key: KEY_OF_ITEM, state: { name: 'Ganga' }, settings: SETTINGS, row: undefined });
     expect(block.fields).toMatchObject({ name: { state: 'not_checked' }, phone: { state: 'not_added' }, email: { state: 'not_added' } });
     expect(Object.keys(block.current)).toEqual(['name']);
-    expect(block).toMatchObject({ status: 'pending', missing_required: ['phone'], to_sign: null, needs_review: false, verified_by: null });
+    expect(block).toMatchObject({ status: 'pending', missing_required: ['phone'], to_sign: null, needs_review: true, verified_by: null });
   });
 
   it('hashes with the row normalisation version, not the configured one', async () => {
@@ -294,5 +294,19 @@ describe('item verification block (v2)', () => {
     expect(Object.keys(block.current)).toEqual(['name']);
     const off = await buildItemVerificationBlock({ key: KEY_OF_ITEM, state: {}, settings: null, row: undefined });
     expect(off).toMatchObject({ status: 'not_applicable', fields: {}, current: {}, needs_review: false, pending_recheck: [] });
+  });
+
+  it('reads a profile with no row as needing review only when a shown detail is filled', async () => {
+    const filled = await buildItemVerificationBlock({ key: KEY_OF_ITEM, state: { email: 'g@example.org' }, settings: SETTINGS, row: undefined });
+    expect(filled.needs_review).toBe(true);
+    const empty = await buildItemVerificationBlock({ key: KEY_OF_ITEM, state: {}, settings: SETTINGS, row: undefined });
+    expect(empty.needs_review).toBe(false);
+    const stored = await buildItemVerificationBlock({
+      key: KEY_OF_ITEM,
+      state: { email: 'g@example.org' },
+      settings: SETTINGS,
+      row: row({ recordStatus: 'pending', needsReview: false, normalisationVersion: 1, attributes: {} }) as never,
+    });
+    expect(stored.needs_review).toBe(false);
   });
 });

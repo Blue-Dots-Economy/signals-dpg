@@ -504,7 +504,7 @@ describe('GET /aggregator/dashboard — verification', () => {
   });
 
   it('adds the tab counts and a per-row block from the current row when verification is on', async () => {
-    verificationMocks.settings = { enabled: true };
+    verificationMocks.settings = { enabled: true, fields: { required: ['name', 'dob'], optional: ['email'] } };
     state.rollup_row = { ...state.rollup_row, v_needs_review: 3, v_verified: 2 };
     verificationMocks.rows = new Map([
       [
@@ -566,8 +566,32 @@ describe('GET /aggregator/dashboard — verification', () => {
     });
   });
 
+  it('counts only ticked details that are required in today\'s config', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: ['dob', 'email'] } };
+    verificationMocks.rows = new Map([
+      [
+        'itm_1',
+        {
+          recordStatus: 'active',
+          needsReview: false,
+          fieldsToCheckAgain: [],
+          issuedAt: new Date('2026-12-09T10:00:00Z'),
+          verifiedBy: 'org-1',
+          attributes: {
+            name: { hash: 'h1', required: true, valid: true },
+            dob: { hash: 'h2', required: true, valid: true },
+            phone: { hash: 'h3', required: true, valid: true },
+          },
+        },
+      ],
+    ]);
+    const app = await buildApp();
+    const row = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items[0];
+    expect(row.verification.required_verified).toBe(1);
+  });
+
   it('a profile with no verification row reads as nothing checked yet', async () => {
-    verificationMocks.settings = { enabled: true };
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: '/dashboard' });
     expect(res.json().by_domain.seeker.items[0].verification).toMatchObject({
