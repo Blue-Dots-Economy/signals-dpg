@@ -351,3 +351,65 @@ export const ActionContactDetailsResponseSchema = z.object({
     item: ItemResponseSchema,
   }),
 });
+
+/** A query list sent as a comma list, repeated, or both, as an array of `values`. */
+const listParam = <T extends readonly [string, ...string[]]>(values: T) =>
+  z
+    .union([z.string(), z.array(z.string())])
+    .transform((v) =>
+      (Array.isArray(v) ? v : [v]).flatMap((s) =>
+        s
+          .split(',')
+          .map((x) => x.trim())
+          .filter((x) => x !== ''),
+      ),
+    )
+    .pipe(z.array(z.enum(values)));
+
+/**
+ * `GET /api/v1/actions` (X4, signals-dpg#1060): the filters of
+ * `GET /action/fetch`, paged by an opaque `cursor` instead of an offset.
+ */
+export const ListActionsQuerySchema = FetchOwnedActionsQuerySchema.omit({ offset: true, include: true }).extend({
+  cursor: z.string().min(1).max(1024).optional().describe('`next_cursor` of the previous page, for the same sort.'),
+  include: listParam(['counts', 'column_fields', 'total'] as const)
+    .optional()
+    .describe('Extra parts: `counts` (saved-view totals), `column_fields` (per row), `total` (matching rows).'),
+});
+export type ListActionsQuery = z.infer<typeof ListActionsQuerySchema>;
+
+export const ActionListResponseSchema = z.object({
+  data: OwnedItemActionSchema.array(),
+  next_cursor: z.string().optional().describe('Absent on the last page.'),
+  total: z.number().int().optional(),
+  counts: OwnedActionCountsSchema.optional(),
+});
+
+export const GetActionParamsSchema = z.object({ action_id: z.uuid() });
+
+/** `GET /api/v1/actions/{action_id}` (X5). */
+export const GetActionQuerySchema = z.object({
+  include: listParam(['events', 'counterparty'] as const).optional(),
+  reveal: listParam(['contact'] as const)
+    .optional()
+    .describe(
+      "`contact`: the counterparty's profile with its private fields, at a status that reveals them. " +
+        'An org caller needs `profiles.view_pii`. Every reveal is audited.',
+    ),
+});
+export type GetActionQuery = z.infer<typeof GetActionQuerySchema>;
+
+export const ActionReadResponseSchema = OwnedItemActionSchema.extend({
+  // Org and service callers get no location snapshots on events.
+  events: ActionEventSelectSchema.partial({ source_item_locations: true, target_item_locations: true })
+    .array()
+    .optional(),
+  contact: z
+    .object({
+      // true: `item` carries the counterparty's private fields; false: the masked view.
+      revealed: z.boolean(),
+      reveal_blocked_reason: z.enum(['self', 'other', 'retired']).optional(),
+      item: ItemResponseSchema,
+    })
+    .optional(),
+});

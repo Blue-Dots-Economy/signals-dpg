@@ -1,8 +1,8 @@
-import { count } from 'drizzle-orm';
+import { count, sql } from 'drizzle-orm';
 import { item_actions } from '@dpg/database';
 import { getActionInteraction, interactionInputOf, type NetworkConfigDocument } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
-import { buildOwnedActionsWhere } from '@/services/actions/owned_actions';
+import { buildOwnedActionsWhere, buildScopedActionsWhere, type ActionScope } from '@/services/actions/owned_actions';
 
 export interface OwnedActionViewCounts {
   all: number;
@@ -107,6 +107,68 @@ export async function countOwnedActionsForViews(
       item_actions.target_item_owner
     );
 
+  return tallyViews(
+    groups.map((row) => ({
+      ...row,
+      initiated: row.source_item_owner === userId,
+      received: row.target_item_owner === userId,
+    })),
+    opts,
+  );
+}
+
+/**
+ * As `countOwnedActionsForViews`, for any viewer scope: an org counts the
+ * actions on the profiles in its custody, `sent` being those its profiles
+ * started.
+ */
+export async function countScopedActionsForViews(
+  scope: ActionScope,
+  opts: CountOptions
+): Promise<OwnedActionViewCounts> {
+  // Grouped by the output names: the scope's parameters would make a repeated
+  // expression a different one to Postgres.
+  const groups = await db
+    .select({
+      action_type: item_actions.action_type,
+      action_status: item_actions.action_status,
+      source_item_network: item_actions.source_item_network,
+      source_item_domain: item_actions.source_item_domain,
+      source_item_type: item_actions.source_item_type,
+      target_item_network: item_actions.target_item_network,
+      target_item_domain: item_actions.target_item_domain,
+      target_item_type: item_actions.target_item_type,
+      initiated: sql<boolean>`coalesce(${scope.source}, false)`.as('initiated'),
+      received: sql<boolean>`coalesce(${scope.target}, false)`.as('received'),
+      n: count(),
+    })
+    .from(item_actions)
+    .where(
+      buildScopedActionsWhere(scope, {
+        action_type: opts.action_type,
+        item_ids: opts.item_ids,
+        ownership_role: 'all',
+      })
+    )
+    .groupBy(
+      item_actions.action_type,
+      item_actions.action_status,
+      item_actions.source_item_network,
+      item_actions.source_item_domain,
+      item_actions.source_item_type,
+      item_actions.target_item_network,
+      item_actions.target_item_domain,
+      item_actions.target_item_type,
+      sql`initiated`,
+      sql`received`
+    );
+  return tallyViews(groups, opts);
+}
+
+async function tallyViews(
+  groups: ReadonlyArray<Omit<CountGroup, 'n'> & { n: number | string }>,
+  opts: CountOptions
+): Promise<OwnedActionViewCounts> {
   // Each network's config once, in parallel; a failed load only drops that
   // network's status views (reported), never the whole count.
   const configs = new Map(
@@ -124,12 +186,7 @@ export async function countOwnedActionsForViews(
 
   const counts: OwnedActionViewCounts = { all: 0, needs_response: 0, ready_to_export: 0, sent: 0 };
   for (const row of groups) {
-    const g: CountGroup = {
-      ...row,
-      n: Number(row.n),
-      initiated: row.source_item_owner === userId,
-      received: row.target_item_owner === userId,
-    };
+    const g: CountGroup = { ...row, n: Number(row.n) };
     counts.all += g.n;
     if (g.initiated) counts.sent += g.n;
     const cfg = configs.get(g.target_item_network);

@@ -1,19 +1,12 @@
 import { eq } from 'drizzle-orm';
-import z, {
-  ActionContactDetailsParamsSchema,
-  ActionContactDetailsResponseSchema,
-  getInteractionPiiRevealStatuses,
-} from '@dpg/schemas';
+import z, { ActionContactDetailsParamsSchema, ActionContactDetailsResponseSchema } from '@dpg/schemas';
 import { item_actions } from '@dpg/database';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { pii_reveal_audit } from '@api/db/postgres/schema';
-import { getCurrentApiBaseUrl } from '@/config';
-import { getNetworkConfigById } from '@/network_configs';
-import { fetchLocalItems } from '@/utils/item_fetch_runtime';
-import { fetchLocalItemSnapshot } from '@/utils/action_event_runtime';
+import { normalizeDates, resolveActionContact } from '@/services/actions/action_contact';
 
 type Params = z.infer<typeof ActionContactDetailsParamsSchema>;
 
@@ -72,190 +65,65 @@ export const get_action_contact_details_handler = async (
     });
   }
 
-  const other = callerIsSource
-    ? {
-        network: action.target_item_network,
-        domain: action.target_item_domain,
-        type: action.target_item_type,
-        id: action.target_item_id,
-        instance_url: action.target_item_instance_url,
-        owner: action.target_item_owner,
+  const outcome = await resolveActionContact(action, callerIsSource ? 'source' : 'target', userId, request.log);
+  switch (outcome.kind) {
+    case 'cross_instance':
+      return reply.code(501).send({
+        error: 'CROSS_INSTANCE_REVEAL_NOT_SUPPORTED',
+        message: 'Reveal for cross-instance actions is not yet supported',
+      });
+    case 'other_missing':
+      return reply.code(404).send({
+        error: 'OTHER_ITEM_NOT_FOUND',
+        message: 'Other-actor item missing locally despite same instance',
+      });
+    case 'interaction_unresolved':
+      return reply.code(500).send({
+        error: 'INTERNAL_SERVER_ERROR',
+        message: 'Failed to resolve action interaction',
+      });
+    case 'not_revealable':
+      return reply.code(403).send({
+        error: 'PII_NOT_REVEALED',
+        message: 'Contact details are not currently available for this action',
+      });
+    case 'retired':
+      reply.header('Cache-Control', 'no-store');
+      return reply.code(200).send({
+        action_id: action.action_id,
+        action_status: action.action_status,
+        revealed: false,
+        reveal_blocked_reason: 'retired',
+        other_actor: { item: normalizeDates(outcome.item) },
+      });
+    case 'masked':
+      reply.header('Cache-Control', 'no-store');
+      return reply.code(200).send({
+        action_id: action.action_id,
+        action_status: action.action_status,
+        revealed: false,
+        reveal_blocked_reason: outcome.reason,
+        other_actor: { item: normalizeDates(outcome.item) },
+      });
+    case 'revealed':
+      // This route answers even when the audit row cannot be written;
+      // `GET /actions/{id}?reveal=contact` refuses instead.
+      if (outcome.audit) {
+        try {
+          await db.insert(pii_reveal_audit).values(outcome.audit);
+        } catch (err) {
+          request.log.error(
+            { err, action_id, viewer_user_id: userId, revealed_item_id: outcome.audit.revealedItemId },
+            'Failed to write pii_reveal_audit row'
+          );
+        }
       }
-    : {
-        network: action.source_item_network,
-        domain: action.source_item_domain,
-        type: action.source_item_type,
-        id: action.source_item_id,
-        instance_url: action.source_item_instance_url,
-        owner: action.source_item_owner,
-      };
-
-  if (other.instance_url !== getCurrentApiBaseUrl()) {
-    return reply.code(501).send({
-      error: 'CROSS_INSTANCE_REVEAL_NOT_SUPPORTED',
-      message: 'Cross-instance contact-detail reveal is not yet supported',
-    });
+      reply.header('Cache-Control', 'no-store');
+      return reply.code(200).send({
+        action_id: action.action_id,
+        action_status: action.action_status,
+        revealed: true,
+        other_actor: { item: normalizeDates(outcome.item) },
+      });
   }
-
-  // Masked view of the counterparty first; private state is decrypted only
-  // once a reveal is allowed. Retired items are included so the response can
-  // say "retired" rather than 404/500.
-  const maskedResult = await fetchLocalItems({
-    item_id: other.id,
-    item_network: other.network,
-    item_domain: other.domain,
-    item_type: other.type,
-    item_instance_url: other.instance_url,
-    limit: 1,
-    offset: 0,
-    includePrivateState: false,
-  });
-
-  const [maskedItem] = maskedResult.items;
-  if (!maskedItem) {
-    return reply.code(404).send({
-      error: 'OTHER_ITEM_NOT_FOUND',
-      message: 'Other-actor item missing locally despite same instance',
-    });
-  }
-
-  const normalizeDates = <T extends { created_at: unknown; updated_at: unknown }>(item: T) => ({
-    ...item,
-    created_at: item.created_at instanceof Date ? item.created_at : new Date(item.created_at as string),
-    updated_at: item.updated_at instanceof Date ? item.updated_at : new Date(item.updated_at as string),
-  });
-
-  // Counterparty retired: PII is wiped and the connection cancelled. Answer a
-  // "retired" state (masked view, revealed:false); must run before the
-  // reveal-status gate, since the action is now cancelled.
-  if (maskedItem.lifecycle_status === 'retired') {
-    reply.header('Cache-Control', 'no-store');
-    return reply.code(200).send({
-      action_id: action.action_id,
-      action_status: action.action_status,
-      revealed: false,
-      reveal_blocked_reason: 'retired',
-      other_actor: { item: normalizeDates(maskedItem) },
-    });
-  }
-
-  let revealStatuses: readonly string[];
-  try {
-    const networkConfig = await getNetworkConfigById(action.target_item_network);
-    revealStatuses = getInteractionPiiRevealStatuses(networkConfig, {
-      actionType: action.action_type,
-      fromNetwork: action.source_item_network,
-      fromDomain: action.source_item_domain,
-      fromItemType: action.source_item_type,
-      toNetwork: action.target_item_network,
-      toDomain: action.target_item_domain,
-      toItemType: action.target_item_type,
-    });
-  } catch (err) {
-    request.log.error({ err, action_id }, 'Failed to resolve interaction for reveal');
-    return reply.code(500).send({
-      error: 'INTERNAL_SERVER_ERROR',
-      message: 'Failed to resolve action interaction',
-    });
-  }
-
-  if (!revealStatuses.includes(action.action_status)) {
-    return reply.code(403).send({
-      error: 'PII_NOT_REVEALED',
-      message: 'Contact details are not currently available for this action',
-    });
-  }
-
-  // Gate: caller's own item must be live. The target is always local (this is the target side);
-  // gating the source is only possible when it is also local.
-  const callerItem = callerIsSource
-    ? {
-        item_network: action.source_item_network,
-        item_domain: action.source_item_domain,
-        item_type: action.source_item_type,
-        item_id: action.source_item_id,
-        item_instance_url: action.source_item_instance_url,
-      }
-    : {
-        item_network: action.target_item_network,
-        item_domain: action.target_item_domain,
-        item_type: action.target_item_type,
-        item_id: action.target_item_id,
-        item_instance_url: action.target_item_instance_url,
-      };
-
-  const callerSnapshot = await fetchLocalItemSnapshot(db, callerItem);
-  // A null snapshot (caller item not local) is treated as live — the gate can
-  // only apply to a locally-resolvable profile.
-  const callerLive = callerSnapshot ? callerSnapshot.lifecycle_status === 'live' : true;
-
-  const revealAllowed = callerLive && maskedItem.lifecycle_status === 'live';
-  // Whose profile blocks the reveal: `self` (the viewer's own is not live)
-  // takes precedence over `other`, since it is the one the viewer can act on.
-  const revealBlockedReason: 'self' | 'other' | undefined = revealAllowed
-    ? undefined
-    : !callerLive
-      ? 'self'
-      : 'other';
-  let otherItem = maskedItem;
-
-  // Audit only an actual PII reveal — the masked view discloses nothing.
-  if (revealAllowed) {
-    const revealedResult = await fetchLocalItems({
-      item_id: other.id,
-      item_network: other.network,
-      item_domain: other.domain,
-      item_type: other.type,
-      item_instance_url: other.instance_url,
-      limit: 1,
-      offset: 0,
-      includePrivateState: true,
-    });
-    otherItem = revealedResult.items[0] ?? maskedItem;
-    // An empty string is no owner either: the column is uuid.
-    const revealedItemOwner = other.owner || otherItem.created_by || null;
-    if (revealedItemOwner === null) {
-      request.log.warn(
-        { action_id, viewer_user_id: userId, revealed_item_id: other.id },
-        'pii_reveal_audit row skipped: the revealed item has no owner'
-      );
-    } else {
-      try {
-        await db.insert(pii_reveal_audit).values({
-          actionId: action.action_id,
-          viewerUserId: userId,
-          revealedItemId: other.id,
-          revealedItemOwner,
-          revealedActionType: action.action_type,
-          revealedActionStatusAtView: action.action_status,
-        });
-      } catch (err) {
-        request.log.error(
-          { err, action_id, viewer_user_id: userId, revealed_item_id: other.id },
-          'Failed to write pii_reveal_audit row'
-        );
-      }
-    }
-  }
-
-  reply.header('Cache-Control', 'no-store');
-  return reply.code(200).send({
-    action_id: action.action_id,
-    action_status: action.action_status,
-    revealed: revealAllowed,
-    reveal_blocked_reason: revealBlockedReason,
-    other_actor: {
-      item: {
-        ...otherItem,
-        created_at:
-          otherItem.created_at instanceof Date
-            ? otherItem.created_at
-            : new Date(otherItem.created_at),
-        updated_at:
-          otherItem.updated_at instanceof Date
-            ? otherItem.updated_at
-            : new Date(otherItem.updated_at),
-      },
-    },
-  });
 };

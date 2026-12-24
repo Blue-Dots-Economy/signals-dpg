@@ -3,6 +3,8 @@ import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { acting_org_preHandler_optional } from '@/middleware/acting_org_optional';
 import { create_actions } from './create_actions';
 import { change_action_status } from './change_action_status';
+import { list_actions } from './list_actions';
+import { get_action } from './get_action';
 
 /**
  * `/api/v1/actions` (signals-dpg#1060): one set of action routes for the
@@ -16,6 +18,8 @@ const actions_routes: FastifyPluginAsync = async (fastify) => {
 
   fastify.register(create_actions);
   fastify.register(change_action_status);
+  fastify.register(list_actions);
+  fastify.register(get_action);
 };
 
 export default actions_routes;
