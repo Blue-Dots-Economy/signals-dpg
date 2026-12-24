@@ -1,0 +1,2 @@
+ALTER TABLE "pii_reveal_audit" ADD CONSTRAINT "pii_reveal_audit_action_columns_together" CHECK (("pii_reveal_audit"."action_id" IS NULL AND "pii_reveal_audit"."revealed_action_type" IS NULL AND "pii_reveal_audit"."revealed_action_status_at_view" IS NULL)
+        OR ("pii_reveal_audit"."action_id" IS NOT NULL AND "pii_reveal_audit"."revealed_action_type" IS NOT NULL AND "pii_reveal_audit"."revealed_action_status_at_view" IS NOT NULL));

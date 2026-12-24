@@ -12,6 +12,11 @@ export interface OrgReachInput {
   custodianOrgId: string;
 }
 
+/** The `unavailable` reason for a custodian a loaded tree does not list. */
+export const ORG_NOT_IN_TREE = 'org not in tree';
+/** The `unavailable` reason when OPA answers but lists neither org: no tree bundle loaded. */
+export const TREE_NOT_LOADED = 'org tree not loaded';
+
 // Signals stores an org id as `org_<uuid>` (POST /admin/aggregator/upsert);
 // older rows may hold a bare uuid. Both are safe as one URL path segment.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -60,8 +65,7 @@ export async function checkOrgReach(
 
   const envelope = OrgNodeResponseSchema.safeParse(reply.body);
   if (!envelope.success || envelope.data.result === undefined) {
-    log.error(logContext, 'org_reach_unknown_org');
-    return { kind: 'unavailable', reason: 'org not in tree' };
+    return missingCustodian(input, logContext, log);
   }
   const node = OrgNodeSchema.safeParse(envelope.data.result);
   if (!node.success) {
@@ -71,4 +75,33 @@ export async function checkOrgReach(
   return node.data.ancestors.includes(input.callerOrgId)
     ? { kind: 'reach', via: 'ancestor' }
     : { kind: 'no_reach' };
+}
+
+/**
+ * The custodian is not in the tree. The caller's own org is always in a loaded
+ * tree, so it is read once to tell a custodian the tree does not list from a
+ * tree that is not loaded at all (OPA up, no bundle yet).
+ */
+async function missingCustodian(
+  input: OrgReachInput,
+  logContext: Record<string, string>,
+  log: FastifyBaseLogger,
+): Promise<OrgReach> {
+  const callerNode = await queryOpa(
+    {
+      method: 'GET',
+      path: `/v1/data/org_tree/${encodeURIComponent(input.callerOrgId)}`,
+      logPrefix: 'org_reach',
+      logContext,
+    },
+    log,
+  );
+  if (callerNode.kind === 'unavailable') return callerNode;
+  const envelope = OrgNodeResponseSchema.safeParse(callerNode.body);
+  if (!envelope.success || envelope.data.result === undefined) {
+    log.error(logContext, 'org_reach_tree_not_loaded');
+    return { kind: 'unavailable', reason: TREE_NOT_LOADED };
+  }
+  log.error(logContext, 'org_reach_unknown_org');
+  return { kind: 'unavailable', reason: ORG_NOT_IN_TREE };
 }

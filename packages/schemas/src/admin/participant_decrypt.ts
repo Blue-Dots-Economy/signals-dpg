@@ -36,7 +36,7 @@ export const DecryptParticipantRequest = z
     { message: 'exactly one of item_ids or user_id is required' },
   );
 
-const ContactResolutionSchema = z.object({
+export const ContactResolutionSchema = z.object({
   value: z.string().nullable(),
   source: z.enum(['item', 'user']).nullable(),
 });

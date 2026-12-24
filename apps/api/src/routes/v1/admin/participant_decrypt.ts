@@ -12,21 +12,17 @@ import {
   type DecryptParticipantRequest as DecryptParticipantRequestType,
   type DecryptedProfileSnapshot,
 } from '@dpg/schemas';
-import { decryptItemPrivate } from '@/utils/item_decrypt';
+import { decryptRowSafe, resolveDomainContext } from '@/services/items/read_items';
 import { readConfiguredDomains } from '@/utils/org_metadata';
 import { ITEMS_NEWEST_FIRST, servedNetworks } from './_participant_items.js';
 import { findAccountsByIds, readContacts, type ContactDetails } from '@/services/accounts/account_store';
 import { notMinorProfile } from '@/services/minor_profile';
 import { isAccountId } from '@/utils/account_id';
-import { getNetworkConfigById } from '@/network_configs';
 import {
   projectItemState,
   resolveContact,
   normalizeContact,
-  resolveNameFallbackField,
   type CanonicalContact,
-  type DomainConfigForName,
-  type DomainContactContext,
 } from '@/utils/contact_fields';
 import {
   buildVerificationBlock,
@@ -107,6 +103,8 @@ type DecryptableRow = {
 /** The creator's account contact per account id; empty unless `contact` was requested. */
 type CreatorContacts = Map<string, ContactDetails>;
 
+const LOG_PREFIX = 'admin.participant.decrypt';
+
 /**
  * Keeps the rows whose creator has an account and, for an aggregator, whose
  * profile it holds (`items.custodian_org_id`): the ownership half of the scope.
@@ -121,75 +119,6 @@ async function scopeRowsToCreators(
   const accounts = await findAccountsByIds(inCustody.map((r) => r.created_by));
   const withAccount = new Set(accounts.map((a) => a.id));
   return inCustody.filter((r) => withAccount.has(r.created_by));
-}
-
-/**
- * Decrypts one row's private blob, isolating failures: a corrupt or
- * wrong-key `item_private_state` returns null (the id is reported as
- * skipped) instead of throwing and 500-ing the whole batch.
- */
-const decryptRowSafe = (
-  r: DecryptableRow,
-  log: FastifyRequest['log'],
-): Record<string, unknown> | null => {
-  try {
-    const { mergedState } = decryptItemPrivate({
-      item_state: r.item_state as Record<string, unknown>,
-      item_private_state: r.item_private_state,
-    });
-    return mergedState;
-  } catch (err) {
-    log.error(
-      { operation: 'admin.participant.decrypt.row_failed', item_id: r.item_id, err },
-      'failed to decrypt item_private_state; excluding item from results',
-    );
-    return null;
-  }
-};
-
-/**
- * Resolves the per-row domain contact-field context (name fallback =
- * item-type display_name_field, then domain card.title_field).
- *
- * Failure-isolated like `decryptRowSafe`: a config lookup failure degrades this
- * row to an empty context (account contact for every requested field) instead
- * of 500-ing the batch. `getNetworkConfigById` is process-memoized, so no
- * per-request cache is needed.
- */
-async function resolveDomainContext(
-  r: DecryptableRow,
-  log: FastifyRequest['log'],
-): Promise<DomainContactContext> {
-  const base: DomainContactContext = {
-    network: r.item_network,
-    domain: r.item_domain,
-    itemType: r.item_type,
-  };
-  let cfg;
-  try {
-    cfg = await getNetworkConfigById(r.item_network);
-  } catch (err) {
-    log.error(
-      {
-        operation: 'admin.participant.decrypt.config_lookup_failed',
-        network: r.item_network,
-        domain: r.item_domain,
-        err,
-      },
-      'failed to resolve network config for contact resolution; falling back to empty context (account contact)',
-    );
-    return base;
-  }
-  const domainCfg = cfg.domains.find((d) => d.id === r.item_domain);
-  const nameFallbackField = resolveNameFallbackField(
-    domainCfg as DomainConfigForName | undefined,
-    r.item_type,
-  );
-  return {
-    ...base,
-    contactFields: domainCfg?.contact_fields,
-    ...(nameFallbackField ? { nameFallbackField } : {}),
-  };
 }
 
 /** Clamps a stored (possibly jitter-nudged) coordinate into the WGS84 range so
@@ -251,7 +180,7 @@ async function buildSnapshot(
         phone: creatorContacts.get(r.created_by)?.phone ?? null,
       },
       opts.contact,
-      await resolveDomainContext(r, log),
+      await resolveDomainContext(r, log, LOG_PREFIX),
       log,
     );
   }
@@ -290,7 +219,7 @@ async function collectProfiles(
     ? await readContacts(rows.map((r) => r.created_by))
     : new Map();
   for (const r of rows) {
-    const mergedState = decryptRowSafe(r, log);
+    const mergedState = decryptRowSafe(r, log, LOG_PREFIX);
     if (mergedState) {
       profiles.push(await buildSnapshot(r, mergedState, opts, verificationRows, creatorContacts, log)); // NOSONAR typescript:S9382 item_ids is unbounded, so rows are built one at a time
     } else {
