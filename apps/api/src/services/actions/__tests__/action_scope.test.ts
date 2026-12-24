@@ -24,7 +24,13 @@ vi.mock('@/services/authz/org_reach', async (importOriginal) => ({
   checkOrgReach: vi.fn(),
 }));
 
+vi.mock('@/services/authz/subject_scope', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/authz/subject_scope')>()),
+  subjectProfileIds: vi.fn(),
+}));
+
 const { actionReadScope } = await import('../action_scope');
+const { subjectProfileIds } = await import('@/services/authz/subject_scope');
 const { checkOrgReach, ORG_NOT_IN_TREE } = await import('@/services/authz/org_reach');
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
@@ -115,5 +121,21 @@ describe('actionReadScope', () => {
     dbState.custodians = [{ custodian: 'c-1' }, { custodian: 'c-2' }];
     vi.mocked(checkOrgReach).mockResolvedValue({ kind: 'unavailable', reason: 'opa timeout' });
     expect(await actionReadScope(org('aggregator', 'service'), log)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('limits a child session to the guardian profiles linked to the child', async () => {
+    vi.mocked(subjectProfileIds).mockResolvedValue(new Set(['i1']));
+    const read = await actionReadScope({ kind: 'owner', account_id: 'u1', subject_identity_id: 'ident-1' }, log);
+    if (read.kind !== 'scope') throw new Error('expected a scope');
+    const source = dialect.sqlToQuery(read.scope.source);
+    const target = dialect.sqlToQuery(read.scope.target);
+    expect(source.sql).toContain('"item_actions"."source_item_owner" = $1');
+    expect(source.sql).toContain('"item_actions"."source_item_id"');
+    expect(source.params).toEqual(['u1', 'subject', 'ident-1']);
+    expect(target.sql).toContain('"item_actions"."target_item_id"');
+    expect(read.holds(item({}))).toBe(true);
+    expect(read.holds(item({ item_id: 'sibling' }))).toBe(false);
+    expect(read.holds(item({ created_by: 'u2' }))).toBe(false);
+    expect(checkOrgReach).not.toHaveBeenCalled();
   });
 });

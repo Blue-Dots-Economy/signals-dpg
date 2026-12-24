@@ -128,13 +128,16 @@ export type LifecycleRefusal =
   | { wardLimitReached: true }
   | { invalidAction: keyof typeof LIFECYCLE_REFUSAL_MESSAGES };
 
+/** A lifecycle status an item can still leave (retire is terminal). */
+type OpenLifecycleStatus = 'draft' | 'live' | 'paused';
+
 export interface LifecycleChange {
   item_id: string;
   item_network: string;
   item_domain: string;
   item_type: string;
-  previous_status: 'draft' | 'live' | 'paused';
-  lifecycle_status: 'draft' | 'live' | 'paused' | 'retired';
+  previous_status: OpenLifecycleStatus;
+  lifecycle_status: OpenLifecycleStatus | 'retired';
   retired: boolean;
   counterparties: RetireCancelledCounterparty[];
 }
@@ -305,8 +308,20 @@ export async function changeItemLifecycle(input: {
     return changed;
   });
 
-  if (!('lifecycle_status' in result)) return result;
+  if ('lifecycle_status' in result) await afterLifecycleChange(result, action, ownerCreatedBy, log);
+  return result;
+}
 
+/**
+ * After commit: invalidates the fetch caches, publishes the item event and
+ * sends the counterparty and owner notices for a written change.
+ */
+async function afterLifecycleChange(
+  result: LifecycleChange,
+  action: LifecycleAction,
+  ownerCreatedBy: string | null,
+  log: FastifyBaseLogger,
+): Promise<void> {
   await invalidateItemFetchCache(result.item_network, result.item_domain).catch(
     (err) => log.warn({ err }, 'cache invalidation after lifecycle change failed'),
   );
@@ -356,6 +371,4 @@ export async function changeItemLifecycle(input: {
       )
       .catch((err) => log.warn({ err }, 'item-lifecycle notify (lifecycle) failed'));
   }
-
-  return result;
 }

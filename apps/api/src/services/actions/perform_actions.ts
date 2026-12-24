@@ -148,26 +148,7 @@ export async function performActions<B extends CreateActionBody>(
       const sourceItem = { ...body.source_item, item_instance_url: sourceInstanceUrl };
       const targetItem = buildNetworkActionTargetItem(body.target_item);
 
-      const sourceItemSnapshot = await fetchLocalItemSnapshot(db, sourceItem);
-      if (!sourceItemSnapshot) {
-        throw new BulkItemFailure('SOURCE_ITEM_NOT_FOUND', 'Source item does not exist on this instance');
-      }
-      if (sourceItemSnapshot.created_by !== actor.effective_user_id) {
-        throw new BulkItemFailure(
-          'SOURCE_ITEM_NOT_OWNED_BY_ACTOR',
-          'source_item must be owned by the effective actor (request.user or acting_as_user_id)',
-        );
-      }
-
-      // Withdrawn terms or privacy stop new actions until given again (#1061 §2g).
-      if (await accountConsentWithdrawn(actor.effective_user_id, body.source_item.item_network)) {
-        throw new BulkItemFailure('CONSENT_REQUIRED', CONSENT_WITHDRAWN.message);
-      }
-
-      // Aggregate response code is set by runBulk (207/422); the per-entry error carries the machine-readable code.
-      if (sourceItemSnapshot.lifecycle_status !== 'live') {
-        throw new BulkItemFailure('PROFILE_NOT_LIVE', 'source_item is not live; cannot perform actions');
-      }
+      const sourceItemSnapshot = await liveOwnedSource(sourceItem, actor.effective_user_id, body.source_item.item_network);
 
       // U18 guardian gate: `not_required` for adults and ungated domains. For
       // a gated minor it issues/verifies a guardian OTP scoped to this action;
@@ -192,75 +173,9 @@ export async function performActions<B extends CreateActionBody>(
       const guardianGateFail = guardianGateFailure(guardianGate);
       if (guardianGateFail) throw guardianGateFail;
 
-      let requirementsSnapshot = body.requirements_snapshot;
-
+      let requirementsSnapshot: CreateActionBody['requirements_snapshot'];
       try {
-        const networkConfig = await getNetworkConfigById(targetItem.item_network);
-        const matchedDomain = networkConfig.domains.find(
-          (domain) => domain.id === targetItem.item_domain,
-        );
-
-        if (!matchedDomain) {
-          throw new BulkItemFailure(
-            'INVALID_TARGET_ITEM',
-            `Domain "${targetItem.item_domain}" is not defined for network "${targetItem.item_network}".`,
-          );
-        }
-
-        const allowedInstance = networkConfig.instances.some(
-          (instance) =>
-            instance.domain_id === targetItem.item_domain &&
-            normalizeInstanceUrl(instance.instance_url) ===
-              normalizeInstanceUrl(targetItem.item_instance_url),
-        );
-
-        if (!allowedInstance) {
-          throw new BulkItemFailure(
-            'INVALID_TARGET_INSTANCE',
-            'Target item instance URL is not allowed for this network/domain',
-          );
-        }
-
-        const interaction = getActionInteraction(networkConfig, {
-          actionType: body.action_type,
-          fromNetwork: sourceItem.item_network,
-          fromDomain: sourceItem.item_domain,
-          fromItemType: sourceItem.item_type,
-          toNetwork: targetItem.item_network,
-          toDomain: targetItem.item_domain,
-          toItemType: targetItem.item_type,
-        });
-
-        if (interaction.reveals_pii_on_status.length > 0 && !body.consent?.acknowledged) {
-          throw new BulkItemFailure('CONSENT_REQUIRED', 'Initiator consent acknowledgment required for this action.');
-        }
-
-        if (interaction.reveals_pii_on_status.length > 0 && body.consent?.acknowledged) {
-          log.info(
-            {
-              side: 'initiator',
-              action_type: body.action_type,
-              target_item_id: body.target_item.item_id,
-              consent_version: body.consent.version,
-            },
-            'consent recorded',
-          );
-        }
-
-        requirementsSnapshot = mergeItemStateWithPrivate(
-          body.requirements_snapshot,
-          projectPrivateStateForSchema(
-            interaction.requirement_schema,
-            sourceItemSnapshot.private_state,
-          ),
-        );
-
-        validateAgainstJsonSchema(
-          interaction.requirement_schema,
-          requirementsSnapshot,
-          'action requirements',
-          { allowAdditionalProperties: apiConfig.allow_extra_schema_data },
-        );
+        requirementsSnapshot = await checkedRequirements(body, sourceItem, targetItem, sourceItemSnapshot, log);
       } catch (err) {
         if (err instanceof BulkItemFailure) throw err;
         log.error(
@@ -280,19 +195,8 @@ export async function performActions<B extends CreateActionBody>(
         );
       }
 
-      let responseOk: boolean;
-      let responseBody: Record<string, unknown>;
-      try {
-        // This body asserts identity (`source_item_owner`, `performed_by_*`),
-        // so it is signed (AUTH-VULN-05) and the receiver's strict peer guard
-        // rejects an unsigned or tampered request. The signature covers path +
-        // these exact bytes: build the body once, hash and send it, never
-        // re-stringify.
-        const target = new URL(
-          '/api/v1/network/action/perform',
-          targetItem.item_instance_url
-        );
-        const requestBody = JSON.stringify({
+      const result = await sendToTarget(
+        {
           action_type: body.action_type,
           source_item: sourceItem,
           target_item: targetItem,
@@ -301,91 +205,15 @@ export async function performActions<B extends CreateActionBody>(
           performed_by_org_id: actor.audit.performed_by_org_id,
           performed_by_service_user_id: actor.audit.performed_by_service_user_id,
           consent: body.consent,
-        });
-        const response = await fetch(target, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...buildPeerHeaders(target.pathname, requestBody),
-          },
-          body: requestBody,
-        });
-        responseOk = response.ok;
-        responseBody = (await response.json()) as Record<string, unknown>;
-      } catch (err) {
-        log.error(
-          {
-            err,
-            index,
-            action_type: body.action_type,
-            target_instance_url: targetItem.item_instance_url,
-          },
-          'Failed to call target instance perform action API',
-        );
-        throw new BulkItemFailure(
-          'TARGET_INSTANCE_UNAVAILABLE',
-          'Failed to reach the target instance perform action API',
-        );
-      }
-
-      if (!responseOk) {
-        const code = typeof responseBody.error === 'string' ? responseBody.error : 'TARGET_INSTANCE_ERROR';
-        const message =
-          typeof responseBody.message === 'string'
-            ? responseBody.message
-            : 'Target instance rejected the action';
-        throw new BulkItemFailure(code, message);
-      }
-
-      const result = responseBody as PerformedAction;
+        },
+        index,
+        log,
+      );
 
       // Guardian action consent, only after a verified guardian OTP for this
-      // action. Same shape as the adult initiate-consent row (see
-      // network/action/perform_action.ts), with `source:'guardian'` and the u18
-      // metadata tag. Action statements have no u18 variant, so the version
-      // comes from the same resolver.
+      // action.
       if (guardianGate.status === 'verified') {
-        const guardianVersion = await resolveConsentVersion({
-          network: body.source_item.item_network,
-          category: 'action',
-          actionType: body.action_type,
-          stage: 'initiate',
-        });
-        if (guardianVersion === null) {
-          // Fail-closed: the action already reached the target instance, but
-          // with no consent version the guardian row cannot be recorded, so
-          // this item is reported as failed rather than as a success.
-          throw new BulkItemFailure(
-            'CONSENT_VERSION_UNCONFIGURED',
-            'u18 action consent version not configured',
-          );
-        }
-        try {
-          // Minors act in-app only, so the guardian signed in is the actor.
-          await recordConsent(
-            db,
-            [
-              guardianActionConsentRow({
-                actionType: body.action_type,
-                actionStage: 'initiate',
-                userId: actor.effective_user_id,
-                itemId: body.source_item.item_id,
-                actionId: result.action_id,
-                network: body.source_item.item_network,
-                brand: body.consent?.brand ?? null,
-                documentVersion: guardianVersion,
-              }),
-            ],
-            { actor: `account:${actor.effective_user_id}`, channel: 'self' },
-          );
-        } catch (err) {
-          // The action already committed at the target instance; throwing would
-          // invite a double-submitting retry. Logged for reconciliation instead.
-          log.error(
-            { err, action_id: result.action_id, ward_user_id: actor.effective_user_id },
-            'guardian action consent row write FAILED after the action committed — reconcile',
-          );
-        }
+        await recordGuardianInitiateConsent(body, actor.effective_user_id, result.action_id, log);
       }
 
       return result;
@@ -397,4 +225,237 @@ export async function performActions<B extends CreateActionBody>(
         log.error({ err, index }, 'bulk perform action unexpected error'),
     },
   );
+}
+
+type ActionItemRef = ReturnType<typeof buildNetworkActionTargetItem>;
+type SourceSnapshot = NonNullable<Awaited<ReturnType<typeof fetchLocalItemSnapshot>>>;
+
+/** The source item's snapshot, refused unless it exists, is the actor's and is live. */
+async function liveOwnedSource(
+  sourceItem: ActionItemRef,
+  effectiveUserId: string,
+  network: string,
+): Promise<SourceSnapshot> {
+  const sourceItemSnapshot = await fetchLocalItemSnapshot(db, sourceItem);
+  if (!sourceItemSnapshot) {
+    throw new BulkItemFailure('SOURCE_ITEM_NOT_FOUND', 'Source item does not exist on this instance');
+  }
+  if (sourceItemSnapshot.created_by !== effectiveUserId) {
+    throw new BulkItemFailure(
+      'SOURCE_ITEM_NOT_OWNED_BY_ACTOR',
+      'source_item must be owned by the effective actor (request.user or acting_as_user_id)',
+    );
+  }
+
+  // Withdrawn terms or privacy stop new actions until given again (#1061 §2g).
+  if (await accountConsentWithdrawn(effectiveUserId, network)) {
+    throw new BulkItemFailure('CONSENT_REQUIRED', CONSENT_WITHDRAWN.message);
+  }
+
+  // Aggregate response code is set by runBulk (207/422); the per-entry error carries the machine-readable code.
+  if (sourceItemSnapshot.lifecycle_status !== 'live') {
+    throw new BulkItemFailure('PROFILE_NOT_LIVE', 'source_item is not live; cannot perform actions');
+  }
+  return sourceItemSnapshot;
+}
+
+/** Refuses a target whose domain or instance the network does not list. */
+function assertTargetListed(
+  networkConfig: Awaited<ReturnType<typeof getNetworkConfigById>>,
+  targetItem: ActionItemRef,
+): void {
+  const domainListed = networkConfig.domains.some((domain) => domain.id === targetItem.item_domain);
+  if (!domainListed) {
+    throw new BulkItemFailure(
+      'INVALID_TARGET_ITEM',
+      `Domain "${targetItem.item_domain}" is not defined for network "${targetItem.item_network}".`,
+    );
+  }
+
+  const allowedInstance = networkConfig.instances.some(
+    (instance) =>
+      instance.domain_id === targetItem.item_domain &&
+      normalizeInstanceUrl(instance.instance_url) ===
+        normalizeInstanceUrl(targetItem.item_instance_url),
+  );
+
+  if (!allowedInstance) {
+    throw new BulkItemFailure(
+      'INVALID_TARGET_INSTANCE',
+      'Target item instance URL is not allowed for this network/domain',
+    );
+  }
+}
+
+/**
+ * Checks the target and the initiator's consent against the network's
+ * interaction rule, and returns the requirements snapshot (with the source's
+ * private values the rule asks for) validated against its schema.
+ */
+async function checkedRequirements(
+  body: CreateActionBody,
+  sourceItem: ActionItemRef,
+  targetItem: ActionItemRef,
+  sourceItemSnapshot: SourceSnapshot,
+  log: FastifyBaseLogger,
+): Promise<CreateActionBody['requirements_snapshot']> {
+  const networkConfig = await getNetworkConfigById(targetItem.item_network);
+  assertTargetListed(networkConfig, targetItem);
+
+  const interaction = getActionInteraction(networkConfig, {
+    actionType: body.action_type,
+    fromNetwork: sourceItem.item_network,
+    fromDomain: sourceItem.item_domain,
+    fromItemType: sourceItem.item_type,
+    toNetwork: targetItem.item_network,
+    toDomain: targetItem.item_domain,
+    toItemType: targetItem.item_type,
+  });
+
+  if (interaction.reveals_pii_on_status.length > 0) {
+    if (!body.consent?.acknowledged) {
+      throw new BulkItemFailure('CONSENT_REQUIRED', 'Initiator consent acknowledgment required for this action.');
+    }
+    log.info(
+      {
+        side: 'initiator',
+        action_type: body.action_type,
+        target_item_id: body.target_item.item_id,
+        consent_version: body.consent.version,
+      },
+      'consent recorded',
+    );
+  }
+
+  const requirementsSnapshot = mergeItemStateWithPrivate(
+    body.requirements_snapshot,
+    projectPrivateStateForSchema(
+      interaction.requirement_schema,
+      sourceItemSnapshot.private_state,
+    ),
+  );
+
+  validateAgainstJsonSchema(
+    interaction.requirement_schema,
+    requirementsSnapshot,
+    'action requirements',
+    { allowAdditionalProperties: apiConfig.allow_extra_schema_data },
+  );
+  return requirementsSnapshot;
+}
+
+/**
+ * Sends the action to the target instance's `/network/action/perform` and
+ * returns the created action, or that entry's error.
+ */
+async function sendToTarget(
+  payload: Record<string, unknown> & { action_type: string; target_item: ActionItemRef },
+  index: number,
+  log: FastifyBaseLogger,
+): Promise<PerformedAction> {
+  const targetItem = payload.target_item;
+  let responseOk: boolean;
+  let responseBody: Record<string, unknown>;
+  try {
+    // This body asserts identity (`source_item_owner`, `performed_by_*`),
+    // so it is signed (AUTH-VULN-05) and the receiver's strict peer guard
+    // rejects an unsigned or tampered request. The signature covers path +
+    // these exact bytes: build the body once, hash and send it, never
+    // re-stringify.
+    const target = new URL(
+      '/api/v1/network/action/perform',
+      targetItem.item_instance_url
+    );
+    const requestBody = JSON.stringify(payload);
+    const response = await fetch(target, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...buildPeerHeaders(target.pathname, requestBody),
+      },
+      body: requestBody,
+    });
+    responseOk = response.ok;
+    responseBody = (await response.json()) as Record<string, unknown>;
+  } catch (err) {
+    log.error(
+      {
+        err,
+        index,
+        action_type: payload.action_type,
+        target_instance_url: targetItem.item_instance_url,
+      },
+      'Failed to call target instance perform action API',
+    );
+    throw new BulkItemFailure(
+      'TARGET_INSTANCE_UNAVAILABLE',
+      'Failed to reach the target instance perform action API',
+    );
+  }
+
+  if (!responseOk) {
+    const code = typeof responseBody.error === 'string' ? responseBody.error : 'TARGET_INSTANCE_ERROR';
+    const message =
+      typeof responseBody.message === 'string'
+        ? responseBody.message
+        : 'Target instance rejected the action';
+    throw new BulkItemFailure(code, message);
+  }
+
+  return responseBody as PerformedAction;
+}
+
+/**
+ * Writes the guardian initiate-consent row. Same shape as the adult
+ * initiate-consent row (see network/action/perform_action.ts), with
+ * `source:'guardian'` and the u18 metadata tag. Action statements have no u18
+ * variant, so the version comes from the same resolver.
+ */
+async function recordGuardianInitiateConsent(
+  body: CreateActionBody,
+  wardUserId: string,
+  actionId: string,
+  log: FastifyBaseLogger,
+): Promise<void> {
+  const guardianVersion = await resolveConsentVersion({
+    network: body.source_item.item_network,
+    category: 'action',
+    actionType: body.action_type,
+    stage: 'initiate',
+  });
+  if (guardianVersion === null) {
+    // Fail-closed: the action already reached the target instance, but
+    // with no consent version the guardian row cannot be recorded, so
+    // this item is reported as failed rather than as a success.
+    throw new BulkItemFailure(
+      'CONSENT_VERSION_UNCONFIGURED',
+      'u18 action consent version not configured',
+    );
+  }
+  try {
+    // Minors act in-app only, so the guardian signed in is the actor.
+    await recordConsent(
+      db,
+      [
+        guardianActionConsentRow({
+          actionType: body.action_type,
+          actionStage: 'initiate',
+          userId: wardUserId,
+          itemId: body.source_item.item_id,
+          actionId,
+          network: body.source_item.item_network,
+          brand: body.consent?.brand ?? null,
+          documentVersion: guardianVersion,
+        }),
+      ],
+      { actor: `account:${wardUserId}`, channel: 'self' },
+    );
+  } catch (err) {
+    // The action already committed at the target instance; throwing would
+    // invite a double-submitting retry. Logged for reconciliation instead.
+    log.error(
+      { err, action_id: actionId, ward_user_id: wardUserId },
+      'guardian action consent row write FAILED after the action committed — reconcile',
+    );
+  }
 }
