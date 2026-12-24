@@ -359,7 +359,7 @@ describeIf('profile verification (real database)', () => {
     const row = await current();
     expect(row).toMatchObject({ id: before?.id, recordStatus: 'active', needsReview: false, version: (before?.version ?? 0) + 1 });
     expect(row?.recordId).toMatch(/^urn:uuid:/);
-    expect((await recordRows()).length).toBe(1);
+    expect(await recordRows()).toHaveLength(1);
     expect(await verifiedFieldsOnItem()).toEqual([optionalField, requiredField].sort());
     const profileAfter = await profileRow();
     expect(profileAfter?.updatedAt).toEqual(profileBefore?.updatedAt);
@@ -387,7 +387,7 @@ describeIf('profile verification (real database)', () => {
   it('re-ticking the edited optional field signs again on the same row', async () => {
     expect(await tick([optionalField], [], signedRecord(state))).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
     expect(await current()).toMatchObject({ needsReview: false, fieldsToCheckAgain: [] });
-    expect((await recordRows()).length).toBe(1);
+    expect(await recordRows()).toHaveLength(1);
   });
 
   it('a required field edit sends the profile to pending and empties the record; replaying it is refused', async () => {

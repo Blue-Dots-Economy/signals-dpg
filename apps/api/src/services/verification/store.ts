@@ -34,6 +34,39 @@ export async function loadCurrentRow(tx: DbOrTx, itemId: string): Promise<Verifi
   return row;
 }
 
+function signingColumns(signing: Signing, id: string) {
+  switch (signing.kind) {
+    case 'sign':
+      return {
+        recordId: signing.recordId,
+        signedRecord: signing.raw,
+        issuerOrgId: signing.issuerOrgId,
+        issuerDid: signing.issuerDid,
+        issuerName: signing.issuerName,
+        verifiedBy: signing.actingOrgId,
+        source: signing.source,
+        uploadId: signing.uploadId,
+        issuedAt: signing.issuedAt,
+        signatureCheckedAt: signing.checkedAt,
+      };
+    case 'clear':
+      return {
+        recordId: id,
+        signedRecord: null,
+        issuerOrgId: null,
+        issuerDid: null,
+        issuerName: null,
+        verifiedBy: null,
+        source: null,
+        uploadId: null,
+        issuedAt: null,
+        signatureCheckedAt: null,
+      };
+    case 'keep':
+      return {};
+  }
+}
+
 /** Writes a profile's verification row and its copies on `items`, in the caller's transaction with the profile row locked. */
 export async function writeVerification(
   tx: DbOrTx,
@@ -49,35 +82,7 @@ export async function writeVerification(
   },
 ): Promise<VerificationRow> {
   const id = input.existing?.id ?? uuidv7();
-  const signing = input.signing;
-  const signed =
-    signing.kind === 'sign'
-      ? {
-          recordId: signing.recordId,
-          signedRecord: signing.raw,
-          issuerOrgId: signing.issuerOrgId,
-          issuerDid: signing.issuerDid,
-          issuerName: signing.issuerName,
-          verifiedBy: signing.actingOrgId,
-          source: signing.source,
-          uploadId: signing.uploadId,
-          issuedAt: signing.issuedAt,
-          signatureCheckedAt: signing.checkedAt,
-        }
-      : signing.kind === 'clear'
-        ? {
-            recordId: id,
-            signedRecord: null,
-            issuerOrgId: null,
-            issuerDid: null,
-            issuerName: null,
-            verifiedBy: null,
-            source: null,
-            uploadId: null,
-            issuedAt: null,
-            signatureCheckedAt: null,
-          }
-        : {};
+  const signed = signingColumns(input.signing, id);
   const state = {
     attributes: input.attributes,
     recordStatus: input.status,

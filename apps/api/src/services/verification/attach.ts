@@ -8,7 +8,7 @@ import { verificationConfig } from '@/config';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { servedNetworks } from '@/routes/v1/admin/_participant_items.js';
 import { currentFieldHashes } from './hashing.js';
-import { diffSigned, planSave, verifiedFields } from './field_state.js';
+import { diffSigned, planSave, verifiedFields, type SavePlan } from './field_state.js';
 import { itemKeyMatch, itemSchemaProperties, settingsFor, type VerificationRow } from './records.js';
 import { loadCurrentRow, reviewUnchanged, writeVerification, type Signing } from './store.js';
 import { checkSignedRecord } from './signature.js';
@@ -84,6 +84,7 @@ function successBody(row: VerificationRow, signed: boolean, actingOrgId: string)
 }
 
 type SignedRecord = z.infer<typeof SignedRecordSchema>;
+type PlannedSave = Extract<SavePlan, { ok: true }>;
 
 /** Parses the signed record and answers a replay of the one already on the row, before any signature check. */
 async function readRecord(
@@ -102,6 +103,38 @@ async function readRecord(
     return { record: null, replay: fail(409, 'DETAILS_CHANGED', 'a later save has moved past this signed record') };
   }
   return { record: null, replay: { ok: true, created: false, network: existing.network, domain: existing.domain, body: successBody(existing, true, input.actingOrgId) } };
+}
+
+function verifiableNow(lifecycle: string, draftFromUpload: boolean): boolean {
+  return lifecycle === 'live' || (draftFromUpload && lifecycle === 'draft');
+}
+
+function checkRecordFits(record: SignedRecord | null, plan: PlannedSave, signedAlready: boolean): AttachOutcome | null {
+  const needsRecord = plan.verified && (plan.changed || !signedAlready);
+  if (needsRecord && !record) return fail(409, 'DETAILS_CHANGED', 'a signed record of the verified fields is needed');
+  if (!needsRecord && record) return fail(409, 'DETAILS_CHANGED', 'nothing new to sign');
+  if (!record) return null;
+  const changed = diffSigned(record.attributes, plan.signedAttributes);
+  return changed.length > 0 ? fail(409, 'DETAILS_CHANGED', 'the signed record does not match the verified fields', changed) : null;
+}
+
+function signingFor(record: SignedRecord | null, status: 'pending' | 'active', input: AttachInput, now: Date): Signing {
+  if (record) {
+    return {
+      kind: 'sign',
+      recordId: record.id,
+      raw: input.signedRecord ?? {},
+      issuerOrgId: record.organisationId,
+      issuerDid: record.issuer.id,
+      issuerName: record.issuer.name,
+      issuedAt: new Date(record.issuedAt),
+      actingOrgId: input.actingOrgId,
+      source: input.source,
+      uploadId: input.uploadId,
+      checkedAt: now,
+    };
+  }
+  return status === 'pending' ? { kind: 'clear' } : { kind: 'keep' };
 }
 
 /**
@@ -158,7 +191,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       .from(items)
       .where(itemKeyMatch(key))
       .for('update');
-    if (!locked || (locked.lifecycle !== 'live' && !(draftFromUpload && locked.lifecycle === 'draft'))) {
+    if (!locked || !verifiableNow(locked.lifecycle, draftFromUpload)) {
       return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
     }
     const { mergedState } = decryptItemPrivate({ item_state: locked.itemState, item_private_state: locked.itemPrivateState });
@@ -182,14 +215,8 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
     });
     if (!plan.ok) return plan;
 
-    const needsRecord = plan.verified && (plan.changed || existing?.recordStatus !== 'active');
-    if (needsRecord !== (record !== null)) {
-      return fail(409, 'DETAILS_CHANGED', needsRecord ? 'a signed record of the verified fields is needed' : 'nothing new to sign');
-    }
-    if (record) {
-      const changed = diffSigned(record.attributes, plan.signedAttributes);
-      if (changed.length > 0) return fail(409, 'DETAILS_CHANGED', 'the signed record does not match the verified fields', changed);
-    }
+    const recordProblem = checkRecordFits(record, plan, existing?.recordStatus === 'active');
+    if (recordProblem) return recordProblem;
 
     const status = plan.verified && (record !== null || existing?.recordStatus === 'active') ? 'active' : 'pending';
     if (existing && !plan.dirty && reviewUnchanged(existing, status, plan.reviewFields)) {
@@ -198,23 +225,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       return { ok: true, created: false, network: key.network, domain: key.domain, body };
     }
 
-    const signing: Signing = record
-      ? {
-          kind: 'sign',
-          recordId: record.id,
-          raw: input.signedRecord ?? {},
-          issuerOrgId: record.organisationId,
-          issuerDid: record.issuer.id,
-          issuerName: record.issuer.name,
-          issuedAt: new Date(record.issuedAt),
-          actingOrgId: input.actingOrgId,
-          source: input.source,
-          uploadId: input.uploadId,
-          checkedAt: now,
-        }
-      : status === 'pending'
-        ? { kind: 'clear' }
-        : { kind: 'keep' };
+    const signing = signingFor(record, status, input, now);
     const row = await writeVerification(tx, {
       key,
       existing,
