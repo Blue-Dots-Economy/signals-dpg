@@ -109,10 +109,8 @@ const fakeTx = {
   }),
 };
 
-vi.mock('@/services/verification/edit_check', () => ({
-  applyVerificationEditCheck: vi.fn(async () => 'none'),
-  invalidateActiveVerification: vi.fn(async () => undefined),
-}));
+const removeVerification = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/services/verification/store', () => ({ removeVerification }));
 vi.mock('@/services/verification/records', () => ({
   loadVerificationRows: vi.fn(async () => new Map()),
   buildVerificationBlock: vi.fn(async () => null),
@@ -475,7 +473,10 @@ describe('changeItemLifecycle — retire (terminal and destructive)', () => {
       item_state: { scrubbed: true },
       item_private_state: '',
       item_locations: [],
+      verification_status: 'pending',
+      verified_fields: [],
     });
+    expect(removeVerification).toHaveBeenCalledWith(fakeTx, ITEM_ID);
   });
 
   it('cancels every still-open connection inside the transaction', async () => {

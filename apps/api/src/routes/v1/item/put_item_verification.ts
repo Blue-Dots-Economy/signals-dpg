@@ -23,10 +23,13 @@ export type VerificationBody = z.infer<typeof VerificationBody>;
 export const VerificationStored = z.object({
   record_id: z.string(),
   item_id: z.uuid(),
-  status: z.literal('verified'),
+  status: z.enum(['pending', 'verified']),
   verified_at: z.iso.datetime(),
   verified_by: z.string(),
-  superseded_record_id: z.string().nullable(),
+  superseded_record_id: z.string().nullable().meta({ deprecated: true }),
+  signed: z.boolean().describe('This save stored a new signed record.'),
+  verified_fields: z.array(z.string()).describe('Names of the ticked details after this save.'),
+  version: z.number().int().describe('Version of the verification row after this save.'),
 });
 
 const PutVerificationParams = GetItemParams.extend({ item_id: z.uuid() });

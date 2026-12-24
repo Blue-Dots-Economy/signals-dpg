@@ -145,7 +145,7 @@ function verificationStatus(
 ): Pick<VerificationBlock, 'status' | 'verified_by' | 'verified_at'> {
   if (!settings || !verificationConfig.hash_key) return { status: 'not_applicable', verified_by: null, verified_at: null };
   return active
-    ? { status: 'verified', verified_by: active.verifiedBy, verified_at: active.signatureCheckedAt.toISOString() }
+    ? { status: 'verified', verified_by: active.verifiedBy, verified_at: active.signatureCheckedAt?.toISOString() ?? null }
     : { status: 'pending', verified_by: null, verified_at: null };
 }
 

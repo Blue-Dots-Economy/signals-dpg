@@ -23,6 +23,9 @@ const SUCCESS = {
   verified_at: '2026-12-09T10:00:00.000Z',
   verified_by: 'org-1',
   superseded_record_id: null,
+  signed: true,
+  verified_fields: ['name'],
+  version: 2,
 };
 
 async function buildApp(orgType: 'aggregator' | 'network_service' | null = 'aggregator') {
