@@ -15,6 +15,7 @@ import {
 } from '@/utils/publish_item_event';
 import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { requestActor } from '@/utils/audit_actor';
+import { sendProblem } from '@/utils/problem';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
   ProblemOrLegacyResponse,
