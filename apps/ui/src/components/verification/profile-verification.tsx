@@ -50,16 +50,62 @@ export function ProfileVerificationIcon({ verification }: Readonly<{ verificatio
   );
 }
 
-/** The note above the form while the participant's profile is pending verification. */
-export function PendingVerificationNote({ verification }: Readonly<{ verification: OwnVerification | undefined }>) {
+interface VerificationBannerProps {
+  verification: OwnVerification | undefined;
+  requiredFields: readonly string[];
+  labelOf: (field: string) => string;
+  onGoToField: (field: string) => void;
+}
+
+/** The one status banner above the participant's form; nothing once verified with nothing sent back. */
+export function VerificationBanner({ verification, requiredFields, labelOf, onGoToField }: Readonly<VerificationBannerProps>) {
   const { t } = useTranslation();
-  if (verification?.status !== 'pending') return null;
+  if (!verification || verification.status === 'not_applicable') return null;
+  const pending = verification.status === 'pending';
+  const missing = pending ? verification.missing_required : [];
+  const recheck = verification.pending_recheck;
+  if (!pending && recheck.length === 0) return null;
+
+  let heading = t('verification.waiting_title');
+  let body = t('verification.waiting_desc_ticks');
+  if (missing.length > 0) {
+    body = t('verification.waiting_desc_missing');
+  } else if (recheck.length > 0) {
+    heading = t('verification.sent_title');
+    body = t('verification.sent_desc', { fields: recheck.map((field) => labelOf(field)).join(', ') });
+    if (recheck.some((field) => requiredFields.includes(field))) body = `${body} ${t('verification.sent_desc_required')}`;
+  }
+
   return (
-    <div role="note" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
-      <p className="text-sm font-semibold">{t('verification.pending_title')}</p>
-      <p className="mt-0.5 text-xs">{t('verification.pending_desc')}</p>
+    <div role="note" className="mb-5 rounded-lg border border-brand-cta/30 bg-brand-cta/[0.06] p-4">
+      <p className="text-sm font-semibold text-foreground">{heading}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{body}</p>
+      {missing.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-2">
+          {missing.map((field) => (
+            <li key={field}>
+              <button
+                type="button"
+                onClick={() => onGoToField(field)}
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2.5 text-left"
+              >
+                <span className="min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{labelOf(field)}</span>
+                <span className="shrink-0 text-sm font-semibold text-primary">{t('verification.go_to_field')}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
+}
+
+/** Scrolls a form field into view and puts the cursor in it. */
+export function focusFormField(field: string) {
+  const input = document.getElementById(`root_${field}`);
+  if (!input) return;
+  input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  input.focus({ preventScroll: true });
 }
 
 /** What the form's fields need to label, tick and warn: the required fields and each verified field's saved value. */
@@ -72,5 +118,6 @@ export function buildVerificationFormContext(
   return {
     requiredFields: settings.fields.required,
     verifiedValues: Object.fromEntries((verification?.verified_fields ?? []).map((field) => [field, itemState?.[field]])),
+    pendingRecheck: verification?.pending_recheck ?? [],
   };
 }
