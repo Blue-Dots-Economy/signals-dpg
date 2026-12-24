@@ -24,6 +24,13 @@ export const DashboardRequestQuery = z.object({
   q: z.string().min(1).max(200).optional(),
   refresh: z.enum(['true', 'false']).transform((v) => v === 'true').optional().default(false),
   verification: z.enum(['all', 'needs_review', 'verified']).optional().default('all'),
+  joined_on_from: z.iso.date().optional().describe('Profiles created on or after this date (YYYY-MM-DD, India time).'),
+  joined_on_to: z.iso.date().optional().describe('Profiles created on or before this date (YYYY-MM-DD, India time).'),
+  onboarded_via: z
+    .string()
+    .regex(/^(bulk|link|self)(,(bulk|link|self))*$/)
+    .optional()
+    .describe("Comma-separated channels the participant joined through: 'bulk', 'link', 'self'."),
 });
 
 export const ItemRollup = z.object({
@@ -82,10 +89,14 @@ export const ItemRow = z.object({
     .object({
       status: z.enum(['pending', 'verified', 'not_applicable']),
       can_verify: z.boolean(),
-      changed_fields: z.array(z.string()),
-      fields_to_check_again: z.array(z.string()),
+      changed_fields: z.array(z.string()).meta({ deprecated: true }),
+      fields_to_check_again: z.array(z.string()).meta({ deprecated: true }),
       verified_at: z.string().nullable(),
       verified_by: z.string().nullable(),
+      verified_fields: z.array(z.string()).describe('Names of the ticked details.'),
+      required_verified: z.number().int().describe('Required details ticked.'),
+      has_check_again: z.boolean().describe('A ticked detail was edited and waits for a check.'),
+      needs_review: z.boolean().describe('The coordinator has a detail to check.'),
     })
     .optional(),
 });

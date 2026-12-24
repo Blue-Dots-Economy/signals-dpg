@@ -27,7 +27,6 @@ const SUCCESS = {
   verified_fields: ['name'],
   version: 2,
 };
-const { signed: _signed, verified_fields: _fields, version: _version, ...V1_BODY } = SUCCESS;
 
 async function buildApp(orgType: 'aggregator' | 'network_service' | null = 'aggregator') {
   const app = Fastify();
@@ -72,7 +71,7 @@ describe('POST /item/verification/attach', () => {
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body({ source: 'bulk_upload', upload_id: 'u1' }) });
     expect(res.statusCode).toBe(201);
-    expect(res.json()).toEqual(V1_BODY);
+    expect(res.json()).toEqual(SUCCESS);
     expect(attachVerification).toHaveBeenCalledWith(
       expect.objectContaining({ actor: 'service:aggregator-dpg', actingOrgId: 'org-1', source: 'bulk_upload', uploadId: 'u1' }),
     );
@@ -103,7 +102,50 @@ describe('POST /item/verification/attach', () => {
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body() });
     expect(res.statusCode).toBe(409);
-    expect(res.json()).toEqual({ error: 'DETAILS_CHANGED', message: 'the profile changed after it was signed', changed_fields: ['name'] });
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    expect(res.json()).toMatchObject({
+      status: 409,
+      code: 'details_changed',
+      error: 'DETAILS_CHANGED',
+      message: 'the profile changed after it was signed',
+      detail: 'the profile changed after it was signed',
+      changed_fields: ['name'],
+    });
+  });
+
+  it('passes the ticks and revokes to the service, with no signed record', async () => {
+    vi.mocked(attachVerification).mockResolvedValue({
+      ok: true,
+      created: true,
+      network: 'blue_dot',
+      domain: 'seeker',
+      body: { ...SUCCESS, status: 'pending', signed: false },
+    });
+    const app = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/item/verification/attach',
+      payload: { item_id: ITEM_ID, source: 'individual', verify: { name: 'h1' }, revoke: ['phone'] },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ status: 'pending', signed: false, verified_fields: ['name'], version: 2 });
+    expect(attachVerification).toHaveBeenCalledWith(
+      expect.objectContaining({ verify: { name: 'h1' }, revoke: ['phone'], signedRecord: null }),
+    );
+  });
+
+  it('keeps changed_fields on a 422 for a tick with no value', async () => {
+    vi.mocked(attachVerification).mockResolvedValue({
+      ok: false,
+      status: 422,
+      error: 'MISSING_VALUE',
+      message: 'a field to verify has no value',
+      changed_fields: ['dob'],
+    });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body({ verify: { dob: 'h' } }) });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'missing_value', changed_fields: ['dob'] });
   });
 
   describe('Idempotency-Key', () => {
@@ -125,7 +167,7 @@ describe('POST /item/verification/attach', () => {
       const app = await buildApp();
       const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
       expect(res.statusCode).toBe(201);
-      expect(res.json()).toEqual(V1_BODY);
+      expect(res.json()).toEqual(SUCCESS);
       expect(res.headers['idempotent-replayed']).toBe('true');
       expect(attachVerification).not.toHaveBeenCalled();
     });
@@ -146,7 +188,7 @@ describe('POST /item/verification/attach', () => {
       const app = await buildApp();
       const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
       expect(res.statusCode).toBe(201);
-      expect(res.json()).toEqual(V1_BODY);
+      expect(res.json()).toEqual(SUCCESS);
     });
   });
 });

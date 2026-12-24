@@ -1,6 +1,6 @@
 import z from 'zod';
 import { ContactResolutionSchema, ProfileVerificationBlock } from '../admin/participant_decrypt';
-import { CreatedItemResponse } from './item_schemas';
+import { CreatedItemResponse, VerifiedFieldsSchema } from './item_schemas';
 import { ConsentRecord } from './consent_record_schemas';
 
 /** A comma-separated query value as a trimmed list without empty entries. */
@@ -63,6 +63,21 @@ export const ListItemsQuery = ItemReadQueryBase.extend({
 });
 export type ListItemsQuery = z.infer<typeof ListItemsQuery>;
 
+const FieldStateSchema = z.enum(['verified', 'check_again', 'not_checked', 'not_added']);
+
+/** The verification block of an item read; the field detail comes only with `reveal=private_state`. */
+export const ItemVerificationBlock = ProfileVerificationBlock.extend({
+  fields: z
+    .record(z.string(), z.object({ state: FieldStateSchema, required: z.boolean() }))
+    .describe('Each shown verification detail: its state and whether it is required.'),
+  current: z
+    .record(z.string(), z.object({ hash: z.string(), required: z.boolean() }))
+    .describe('Keyed hash of every filled, shown verification detail, for a save that ticks it.'),
+  needs_review: z.boolean().describe('The coordinator has a detail to check: filled but not ticked, ticked and then edited, or filled and nothing checked yet.'),
+  pending_recheck: z.array(z.string()).describe('Details ticked and then edited by the participant, waiting for the coordinator.'),
+});
+export type ItemVerificationBlock = z.infer<typeof ItemVerificationBlock>;
+
 /**
  * One item as the read routes answer it. Private fields are masked in
  * `item_state` unless `reveal=private_state`; `reveal_failed` marks a row whose
@@ -72,6 +87,7 @@ export type ListItemsQuery = z.infer<typeof ListItemsQuery>;
 export const ItemReadResponse = CreatedItemResponse.partial()
   .extend({
     item_id: z.string(),
+    verified_fields: VerifiedFieldsSchema,
     contact: z
       .object({
         name: ContactResolutionSchema,
@@ -80,7 +96,7 @@ export const ItemReadResponse = CreatedItemResponse.partial()
       })
       .partial()
       .optional(),
-    verification: ProfileVerificationBlock.partial()
+    verification: ItemVerificationBlock.partial()
       .required({ status: true, verified_by: true, verified_at: true })
       .optional()
       .describe('Status only, unless `reveal=private_state`: the field detail is derived from private values.'),

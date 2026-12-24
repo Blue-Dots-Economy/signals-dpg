@@ -205,6 +205,30 @@ describe('POST /api/v1/network/item/discover — direct map (revised, no hydrate
     });
   });
 
+  it('passes verified_fields through from signals-search and from the native fallback, and leaves it out when absent', async () => {
+    searchSignalsMock.mockResolvedValueOnce({
+      items: [{ ...FULL_ITEM_A, verification_status: 'verified', verified_fields: ['name'] }, FULL_ITEM_B],
+      meta: { total: 2, limit: 20, offset: 0 },
+    });
+    const ranked = (await app.inject({ method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody() })).json() as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(ranked.items[0]).toMatchObject({ verification_status: 'verified', verified_fields: ['name'] });
+    expect(ranked.items[1]).not.toHaveProperty('verified_fields');
+
+    searchSignalsMock.mockRejectedValueOnce(new Error('signals-search down'));
+    fetchItemsAcrossInstancesMock.mockResolvedValueOnce({
+      meta: { total: 1, limit: 20, offset: 0, partial: false, unavailable_instances: [] },
+      items: [{ ...FULL_ITEM_A, verification_status: 'verified', verified_fields: ['dob', 'name'] }],
+    });
+    const fallback = (await app.inject({ method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody() })).json() as {
+      meta: { source: string };
+      items: Array<Record<string, unknown>>;
+    };
+    expect(fallback.meta.source).toBe('native_fallback');
+    expect(fallback.items[0]).toMatchObject({ verified_fields: ['dob', 'name'] });
+  });
+
   it('passes q, geo, and pagination through to searchSignals (no DB involved)', async () => {
     searchSignalsMock.mockResolvedValueOnce({
       items: [],

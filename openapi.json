@@ -1803,6 +1803,13 @@
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
                           },
+                          "verified_fields": {
+                            "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "contact": {
                             "type": "object",
                             "properties": {
@@ -1962,6 +1969,63 @@
                                   "attributes"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "fields": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "properties": {
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "verified",
+                                        "check_again",
+                                        "not_checked",
+                                        "not_added"
+                                      ]
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "state",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "Each shown verification detail: its state and whether it is required."
+                              },
+                              "current": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "properties": {
+                                    "hash": {
+                                      "type": "string"
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "hash",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "Keyed hash of every filled, shown verification detail, for a save that ticks it."
+                              },
+                              "needs_review": {
+                                "type": "boolean",
+                                "description": "The coordinator has a detail to check: filled but not ticked, ticked and then edited, or filled and nothing checked yet."
+                              },
+                              "pending_recheck": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Details ticked and then edited by the participant, waiting for the coordinator."
                               }
                             },
                             "required": [
@@ -2720,6 +2784,13 @@
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
                     },
+                    "verified_fields": {
+                      "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "contact": {
                       "type": "object",
                       "properties": {
@@ -2879,6 +2950,63 @@
                             "attributes"
                           ],
                           "additionalProperties": false
+                        },
+                        "fields": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "verified",
+                                  "check_again",
+                                  "not_checked",
+                                  "not_added"
+                                ]
+                              },
+                              "required": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "required"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Each shown verification detail: its state and whether it is required."
+                        },
+                        "current": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "hash": {
+                                "type": "string"
+                              },
+                              "required": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "hash",
+                              "required"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Keyed hash of every filled, shown verification detail, for a save that ticks it."
+                        },
+                        "needs_review": {
+                          "type": "boolean",
+                          "description": "The coordinator has a detail to check: filled but not ticked, ticked and then edited, or filled and nothing checked yet."
+                        },
+                        "pending_recheck": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Details ticked and then edited by the participant, waiting for the coordinator."
                         }
                       },
                       "required": [
@@ -12990,6 +13118,13 @@
                               "pending",
                               "verified"
                             ]
+                          },
+                          "verified_fields": {
+                            "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         },
                         "required": [
@@ -13424,6 +13559,13 @@
                               "pending",
                               "verified"
                             ]
+                          },
+                          "verified_fields": {
+                            "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         },
                         "required": [
@@ -14271,6 +14413,13 @@
                               "pending",
                               "verified"
                             ]
+                          },
+                          "verified_fields": {
+                            "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           },
                           "score": {
                             "type": "number"
@@ -15607,6 +15756,38 @@
           },
           {
             "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "in": "query",
+            "name": "joined_on_from",
+            "required": false,
+            "description": "Profiles created on or after this date (YYYY-MM-DD, India time)."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "in": "query",
+            "name": "joined_on_to",
+            "required": false,
+            "description": "Profiles created on or before this date (YYYY-MM-DD, India time)."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(bulk|link|self)(,(bulk|link|self))*$"
+            },
+            "in": "query",
+            "name": "onboarded_via",
+            "required": false,
+            "description": "Comma-separated channels the participant joined through: 'bulk', 'link', 'self'."
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "header",
@@ -15845,13 +16026,15 @@
                                       "type": "array",
                                       "items": {
                                         "type": "string"
-                                      }
+                                      },
+                                      "deprecated": true
                                     },
                                     "fields_to_check_again": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
-                                      }
+                                      },
+                                      "deprecated": true
                                     },
                                     "verified_at": {
                                       "nullable": true,
@@ -15860,6 +16043,27 @@
                                     "verified_by": {
                                       "nullable": true,
                                       "type": "string"
+                                    },
+                                    "verified_fields": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "description": "Names of the ticked details."
+                                    },
+                                    "required_verified": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991,
+                                      "description": "Required details ticked."
+                                    },
+                                    "has_check_again": {
+                                      "type": "boolean",
+                                      "description": "A ticked detail was edited and waits for a check."
+                                    },
+                                    "needs_review": {
+                                      "type": "boolean",
+                                      "description": "The coordinator has a detail to check."
                                     }
                                   },
                                   "required": [
@@ -15868,7 +16072,11 @@
                                     "changed_fields",
                                     "fields_to_check_again",
                                     "verified_at",
-                                    "verified_by"
+                                    "verified_by",
+                                    "verified_fields",
+                                    "required_verified",
+                                    "has_check_again",
+                                    "needs_review"
                                   ],
                                   "additionalProperties": false
                                 }
@@ -16046,12 +16254,27 @@
                   "signed_record": {
                     "type": "object",
                     "additionalProperties": {}
+                  },
+                  "verify": {
+                    "description": "Details newly ticked in this save, each with the hash of the value the coordinator saw.",
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "revoke": {
+                    "description": "Ticked details to untick in this save.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
                   }
                 },
                 "required": [
                   "item_id",
-                  "source",
-                  "signed_record"
+                  "source"
                 ]
               }
             }
@@ -16096,20 +16319,40 @@
                     "status": {
                       "type": "string",
                       "enum": [
+                        "pending",
                         "verified"
                       ]
                     },
                     "verified_at": {
                       "type": "string",
                       "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "description": "Time of this save."
                     },
                     "verified_by": {
                       "type": "string"
                     },
                     "superseded_record_id": {
                       "nullable": true,
+                      "deprecated": true,
                       "type": "string"
+                    },
+                    "signed": {
+                      "type": "boolean",
+                      "description": "This save stored a new signed record."
+                    },
+                    "verified_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Names of the ticked details after this save."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Version of the verification row after this save."
                     }
                   },
                   "required": [
@@ -16118,7 +16361,10 @@
                     "status",
                     "verified_at",
                     "verified_by",
-                    "superseded_record_id"
+                    "superseded_record_id",
+                    "signed",
+                    "verified_fields",
+                    "version"
                   ],
                   "additionalProperties": false
                 }
@@ -16143,20 +16389,40 @@
                     "status": {
                       "type": "string",
                       "enum": [
+                        "pending",
                         "verified"
                       ]
                     },
                     "verified_at": {
                       "type": "string",
                       "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "description": "Time of this save."
                     },
                     "verified_by": {
                       "type": "string"
                     },
                     "superseded_record_id": {
                       "nullable": true,
+                      "deprecated": true,
                       "type": "string"
+                    },
+                    "signed": {
+                      "type": "boolean",
+                      "description": "This save stored a new signed record."
+                    },
+                    "verified_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Names of the ticked details after this save."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Version of the verification row after this save."
                     }
                   },
                   "required": [
@@ -16165,7 +16431,10 @@
                     "status",
                     "verified_at",
                     "verified_by",
-                    "superseded_record_id"
+                    "superseded_record_id",
+                    "signed",
+                    "verified_fields",
+                    "version"
                   ],
                   "additionalProperties": false
                 }
@@ -16175,10 +16444,30 @@
           "400": {
             "description": "Default Response",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
                     "error": {
                       "type": "string"
                     },
@@ -16204,28 +16493,68 @@
           "403": {
             "description": "Default Response",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
                     "error": {
                       "type": "string"
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "changed_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code",
+                    "request_id",
+                    "detail",
                     "error",
                     "message"
                   ],
                   "additionalProperties": false
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }
@@ -16233,10 +16562,30 @@
           "404": {
             "description": "Default Response",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
                     "error": {
                       "type": "string"
                     },
@@ -16251,6 +16600,12 @@
                     }
                   },
                   "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "code",
+                    "request_id",
                     "error",
                     "message"
                   ],
@@ -16262,10 +16617,30 @@
           "409": {
             "description": "Default Response",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
                     "error": {
                       "type": "string"
                     },
@@ -16280,6 +16655,12 @@
                     }
                   },
                   "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "code",
+                    "request_id",
                     "error",
                     "message"
                   ],
@@ -16291,10 +16672,30 @@
           "422": {
             "description": "Default Response",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
                     "error": {
                       "type": "string"
                     },
@@ -16320,10 +16721,30 @@
           "503": {
             "description": "Default Response",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
                     "error": {
                       "type": "string"
                     },
@@ -16338,6 +16759,12 @@
                     }
                   },
                   "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "code",
+                    "request_id",
                     "error",
                     "message"
                   ],

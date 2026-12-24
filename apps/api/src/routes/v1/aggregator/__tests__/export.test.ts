@@ -15,7 +15,7 @@ import {
  *     domain in parallel before streaming the CSV.
  *   - Streams item_metrics rows ordered by (item_domain, item_id), so
  *     multi-domain output is grouped by domain.
- *   - Projects exactly the 29-column COLUMNS list (item_private_state is
+ *   - Projects exactly the 32-column COLUMNS list (item_private_state is
  *     never included).
  *
  * Strategy: vi.mock the drizzle db client + staleness service. The select
@@ -35,7 +35,18 @@ const state = {
   item_rows: [] as Array<Record<string, unknown>>,
   items_throw: false,
   decrypt_merge: {} as Record<string, unknown>,
+  verification_on: false,
+  verification_items: [] as Array<Record<string, unknown>>,
+  current_rows: new Map<string, unknown>(),
 };
+
+vi.mock('@/feature_configs', () => ({
+  getVerificationSettings: vi.fn(async () => (state.verification_on ? { enabled: true } : null)),
+}));
+
+vi.mock('@/services/verification/records', () => ({
+  loadCurrentRows: vi.fn(async () => state.current_rows),
+}));
 
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: vi.fn(async () => {
@@ -95,12 +106,20 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     return chain;
   };
 
+  const verificationItemsChain = () => {
+    const chain: Record<string, unknown> = {};
+    chain.from = () => chain;
+    chain.where = () => Promise.resolve(state.verification_items);
+    return chain;
+  };
+
   return {
     db: {
       select: vi.fn((projection?: Record<string, unknown>) => {
         const keys = Object.keys(projection ?? {});
         if (keys.length === 1 && keys[0] === 'metadata') return orgChain();
         if (keys.includes('item_private_state')) return itemsChain();
+        if (keys.includes('fields')) return verificationItemsChain();
         return listChain();
       }),
     },
@@ -162,7 +181,7 @@ const EXPECTED_HEADER =
   'received_create,received_accept,received_reject,received_cancel,' +
   'last_initiated_create_at,last_initiated_accept_at,last_initiated_reject_at,last_initiated_cancel_at,' +
   'last_received_create_at,last_received_accept_at,last_received_reject_at,last_received_cancel_at,' +
-  'actionable_tags';
+  'actionable_tags,verification_status,verified_fields,verified_at';
 
 describe('GET /aggregator/dashboard/export', () => {
   beforeEach(() => {
@@ -173,6 +192,35 @@ describe('GET /aggregator/dashboard/export', () => {
     state.item_rows = [];
     state.items_throw = false;
     state.decrypt_merge = {};
+    state.verification_on = false;
+    state.verification_items = [];
+    state.current_rows = new Map();
+  });
+
+  it('fills the verification columns from items and the signing time of the active row', async () => {
+    state.verification_on = true;
+    state.list_pages = [[sample(), sample({ itemId: 'itm_2' })]];
+    state.verification_items = [
+      { itemId: 'itm_1', status: 'verified', fields: ['dob', 'name'] },
+      { itemId: 'itm_2', status: 'pending', fields: ['name'] },
+    ];
+    state.current_rows = new Map([
+      ['itm_1', { recordStatus: 'active', issuedAt: new Date('2026-12-09T10:00:00Z') }],
+      ['itm_2', { recordStatus: 'pending', issuedAt: null }],
+    ]);
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/dashboard/export' });
+    const [, first, second] = res.body.trim().split('\n');
+    expect(first?.split(',').slice(-3)).toEqual(['verified', 'dob;name', '2026-12-09T10:00:00.000Z']);
+    expect(second?.split(',').slice(-3)).toEqual(['pending', 'name', '']);
+  });
+
+  it('leaves the verification columns empty where verification is off', async () => {
+    state.list_pages = [[sample()]];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/dashboard/export' });
+    const [, first] = res.body.trim().split('\n');
+    expect(first?.split(',').slice(-3)).toEqual(['', '', '']);
   });
 
   it('403 NOT_AGGREGATOR for network_service caller', async () => {
@@ -223,13 +271,13 @@ describe('GET /aggregator/dashboard/export', () => {
     );
   });
 
-  it('header line matches the 29-column COLUMNS list', async () => {
+  it('header line matches the 32-column COLUMNS list', async () => {
     state.list_pages = [[sample()]];
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: '/dashboard/export' });
     const lines = res.body.trim().split('\n');
     expect(lines[0]).toBe(EXPECTED_HEADER);
-    expect(lines[0].split(',')).toHaveLength(29);
+    expect(lines[0].split(',')).toHaveLength(32);
   });
 
   it('CSV body has header row + one data row for single-domain caller', async () => {
