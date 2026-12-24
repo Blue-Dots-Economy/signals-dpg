@@ -1,0 +1,79 @@
+import { z } from 'zod';
+
+/**
+ * The accounts resource (`/api/v1/accounts`): find-or-create by contact,
+ * look-up by contact in a POST body, read and update one account. Responses
+ * carry ids and status only, never contact details or profile fields.
+ */
+
+/** Account-level consent a caller records with a new or existing account. */
+export const AccountConsent = z.object({
+  type: z.enum(['platform_terms', 'privacy']),
+  // The document version the person was shown; it must be the current one.
+  version: z.number().int().min(1),
+});
+export type AccountConsent = z.infer<typeof AccountConsent>;
+
+// The phone is checked in the handler (`+<country code><number>`, one of the
+// deployment's countries), so a bad number is a 422 rather than a schema 400.
+const Phone = z.string().min(1);
+
+export const CreateAccountBody = z.object({
+  phone_number: Phone.optional().describe('Required when no account exists for the contact yet.'),
+  email: z.email().optional(),
+  name: z.string().min(1),
+  age: z.number().int().min(0).max(120).optional(),
+  channel: z.enum(['bulk', 'link', 'voice', 'self']),
+  source_id: z.string().min(1).optional(),
+  network: z.string().min(1),
+  domain: z.string().min(1),
+  consents: z.array(AccountConsent).max(2).optional(),
+});
+export type CreateAccountBody = z.infer<typeof CreateAccountBody>;
+
+/** A profile the account owns that the caller may see: ids and status only. */
+export const HeldItem = z.object({
+  item_id: z.uuid(),
+  item_network: z.string(),
+  item_domain: z.string(),
+  item_type: z.string(),
+  lifecycle_status: z.string(),
+  verification_status: z.string(),
+});
+export type HeldItem = z.infer<typeof HeldItem>;
+
+export const AccountSummary = z.object({
+  account_id: z.uuid(),
+  terms_accepted: z.boolean().describe('Terms and privacy accepted at account level, at any version.'),
+  contact_verified: z.boolean().describe('The phone or the email has been verified by a sign-in.'),
+  held_items: z
+    .array(HeldItem)
+    .describe("An org caller sees only the profiles in its custody; the owner sees all of theirs. Newest first."),
+});
+export type AccountSummary = z.infer<typeof AccountSummary>;
+
+export const CreateAccountResponse = AccountSummary.extend({
+  created: z.boolean().describe('true when this call created the account (201), false when it found it (200).'),
+});
+export type CreateAccountResponse = z.infer<typeof CreateAccountResponse>;
+
+export const SearchAccountsBody = z.object({
+  phone_number: Phone.optional(),
+  email: z.email().optional(),
+  network: z.string().min(1).optional().describe('Only held profiles in this network.'),
+  domain: z.string().min(1).optional().describe('Only held profiles in this domain.'),
+});
+export type SearchAccountsBody = z.infer<typeof SearchAccountsBody>;
+
+export const SearchAccountsResponse = z.object({
+  data: z.array(AccountSummary).max(1).describe('The account for the contact, or none.'),
+});
+export type SearchAccountsResponse = z.infer<typeof SearchAccountsResponse>;
+
+export const AccountParams = z.object({ account_id: z.string().min(1) });
+export type AccountParams = z.infer<typeof AccountParams>;
+
+export const PatchAccountBody = z
+  .object({ age: z.number().int().min(0).max(120) })
+  .strict();
+export type PatchAccountBody = z.infer<typeof PatchAccountBody>;

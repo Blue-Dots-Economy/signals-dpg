@@ -172,6 +172,18 @@ export async function readContact(accountId: string, exec: DbOrTx = db): Promise
   return row ? toContactDetails(row) : null;
 }
 
+/** Whether the account's phone or email has been verified by a sign-in. */
+export async function isContactVerified(accountId: string, exec: DbOrTx = db): Promise<boolean> {
+  if (!isAccountId(accountId)) return false;
+  const [row] = await exec
+    .select({ phone: contact.phoneVerifiedAt, email: contact.emailVerifiedAt })
+    .from(users)
+    .innerJoin(contact, eq(contact.id, users.contactId))
+    .where(eq(users.id, accountId))
+    .limit(1);
+  return row !== undefined && (row.phone !== null || row.email !== null);
+}
+
 /** Accounts by primary key in one query; ids that are not UUIDs or name no account are left out. */
 export async function findAccountsByIds(accountIds: string[], exec: DbOrTx = db): Promise<AccountRow[]> {
   const ids = [...new Set(accountIds.filter((id) => isAccountId(id)))];
@@ -580,6 +592,26 @@ export async function updateAccount(
     .update(users)
     .set({ ...patch, updatedAt: sql`now()`, updatedBy: actor, version: sql`${users.version} + 1` })
     .where(eq(users.id, accountId));
+}
+
+/**
+ * {@link updateAccount} only while the row is still at `expectedVersion`
+ * (optimistic concurrency, `If-Match`). False when another write got there
+ * first, or the account does not exist.
+ */
+export async function updateAccountIfVersion(
+  accountId: string,
+  expectedVersion: number,
+  patch: AccountPatch,
+  actor: string,
+  exec: DbOrTx = db,
+): Promise<boolean> {
+  const rows = await exec
+    .update(users)
+    .set({ ...patch, updatedAt: sql`now()`, updatedBy: actor, version: sql`${users.version} + 1` })
+    .where(and(eq(users.id, accountId), eq(users.version, expectedVersion)))
+    .returning({ id: users.id });
+  return rows.length > 0;
 }
 
 const contactIdByHash = async (

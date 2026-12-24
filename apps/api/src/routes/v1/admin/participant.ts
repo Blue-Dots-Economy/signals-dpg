@@ -3,13 +3,11 @@ import type {
   FastifyReply,
   FastifyRequest,
 } from 'fastify';
-import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureItemPartition, items } from '@dpg/database';
 import { create_profile_item } from '@/lib/profile_item';
-import { resolveDefaultAggregator } from '@/services/aggregator/default_aggregator';
-import { updateItemInternal, liveLimitMessage, type DbOrTx } from '@/services/item_service';
+import { updateItemInternal, liveLimitMessage } from '@/services/item_service';
 import {
   publishItemEvent,
   publishItemEvents,
@@ -32,16 +30,19 @@ import {
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { isMinorProfile } from '@/services/minor_profile';
-import { createParticipantKeycloakIdentity } from '@/services/auth/participant_identity';
-import { insertLocalUser } from '@/services/auth/user_writer';
+import { updateAccount, type AccountRow } from '@/services/accounts/account_store';
 import {
-  deleteAccount,
-  findAccountByEmail,
-  findAccountByPhone,
-  updateAccount,
-  type AccountRow,
-} from '@/services/accounts/account_store';
+  DOMAIN_REQUIRED_FOR_DEFAULT,
+  findAccountByContact,
+  notifyAggregatorInit,
+  resolveOnboardingOwnerOrg,
+  signUpAndOnboardUser,
+  writeExistingAccountState,
+  type OnboardingFields,
+} from '@/services/accounts/onboard_account';
 import { parseKnownPhone, parseMobilePhone } from '@/services/phone';
+
+export { DOMAIN_REQUIRED_FOR_DEFAULT };
 
 /**
  * POST /api/v1/admin/participant
@@ -75,304 +76,7 @@ export const participant: FastifyPluginCallback = (app, _opts, done) => {
   done();
 };
 
-type OnboardingFields = {
-  phone_norm: string | null;
-  age: number | undefined;
-  /**
-   * The aggregator that owns this participant, or null when nobody does yet.
-   * Not always the acting org: a `network_service` caller resolves the
-   * instance's default aggregator instead (see `resolveOnboardingOwnerOrg`).
-   */
-  owner_org_id: string | null;
-  /** True when `owner_org_id` came from the default rather than a real onboarding act. */
-  onboarded_by_default: boolean;
-  channel: UpsertBody['channel'];
-  source_id: string | undefined;
-  /**
-   * The domain this participant is being onboarded into, when the caller named
-   * one. Recorded on `users.domains`, which the profile form's domain picker
-   * reads.
-   *
-   * Undefined for an aggregator caller that omits `domain` on the account-only
-   * path; the column then stays empty.
-   */
-  domain: string | undefined;
-  now: Date;
-};
-
-/** A non-aggregator caller omitted `domain`, so no default can be resolved. */
-export const DOMAIN_REQUIRED_FOR_DEFAULT = {
-  error: 'DOMAIN_REQUIRED' as const,
-  message:
-    'domain is required when acting on behalf of a non-aggregator org: it selects which default aggregator owns the participant',
-};
-
-/**
- * Who owns a participant created through this route.
- *
- * An aggregator caller owns the participants it onboards. A `network_service`
- * caller (e.g. the network-hosted voice agent) is not an aggregator, so the
- * participant falls back to the default aggregator nominated for the
- * (network, domain) binding, or stays untagged when none is nominated.
- *
- * `domain` is required on that branch even though the request schema defaults
- * it to `'seeker'`: defaults are per (network, domain), so a silent `'seeker'`
- * fallback would hand a provider participant, and the right to decrypt their
- * PII, to the seeker aggregator.
- *
- * Works in `account_only` mode too, since `domain` is a top-level body field.
- *
- * @returns the resolved owner, or `null` when the caller omitted `domain`
- *   (the caller turns that into a 400).
- */
-async function resolveOnboardingOwnerOrg(
-  exec: DbOrTx,
-  acting: { org_id: string; org_type: 'aggregator' | 'network_service' },
-  network: string,
-  domain: string | undefined,
-  log: FastifyRequest['log'],
-): Promise<{ owner_org_id: string | null; onboarded_by_default: boolean } | null> {
-  if (acting.org_type === 'aggregator') {
-    return { owner_org_id: acting.org_id, onboarded_by_default: false };
-  }
-
-  if (!domain) return null;
-
-  const { org_id } = await resolveDefaultAggregator(exec, network, domain);
-  if (!org_id) {
-    log.info(
-      { acting_org_id: acting.org_id, org_type: acting.org_type, network, domain },
-      'participant: no default aggregator nominated for this binding — participant left untagged',
-    );
-    return { owner_org_id: null, onboarded_by_default: false };
-  }
-  return { owner_org_id: org_id, onboarded_by_default: true };
-}
-
-
-const buildOnboardingSet = (f: OnboardingFields) => ({
-  // Age snapshot: integrating DPGs derive it from the birth year; no birth date
-  // is accepted. Consent booleans are not written here; consent lives in the
-  // ledger.
-  age: f.age ?? null,
-  onboardedByOrgId: f.owner_org_id,
-  onboardedByDefault: f.onboarded_by_default,
-  onboardedVia: f.channel,
-  onboardedSourceId: f.source_id ?? null,
-  onboardedAt: f.now,
-  // Only when the caller named a domain — never write an empty array, which
-  // would read as "locked to nothing" rather than "not yet decided".
-  ...(f.domain ? { domains: [f.domain] } : {}),
-});
-
-type SignUpResult =
-  | { ok: true; user_id: string }
-  | {
-      ok: false;
-      statusCode: number;
-      error: string;
-      message: string;
-      /**
-       * A typed client error's curated extras (e.g. INVALID_ITEM_STATE's
-       * per-field `fields`), merged into the error body — the same body the
-       * existing-user branches return via replyItemWriteFailure.
-       */
-      details?: Record<string, unknown>;
-    };
-
-/** Postgres unique violation (23505), by code or message. */
-function isUniqueViolation(err: unknown): boolean {
-  const e = err as { code?: string; cause?: { code?: string }; message?: string } | null;
-  const pg_code = e?.code ?? e?.cause?.code;
-  const message = String(e?.message ?? '');
-  return (
-    pg_code === '23505' ||
-    message.includes('duplicate key value') ||
-    message.includes('unique constraint')
-  );
-}
-
-/**
- * Creates the participant's local `user` row with its onboarding columns, runs
- * the caller's `withinTx` work in the same transaction, then mints the Keycloak
- * identity. A failure inside the transaction rolls everything back, so there is
- * no orphan row to clean up. Used by `account_only` (new user) and
- * `create_new_user`.
- */
-async function signUpAndOnboardUser(params: {
-  /** The participant's real email, or null for a phone-only participant. Never a synthesised address. */
-  email_norm: string | null;
-  name: string;
-  fields: OnboardingFields;
-  log: FastifyRequest['log'];
-  /** Audit identity for the new account: `service:<client_id>` or `account:<uuid>`. */
-  actor: string;
-  /**
-   * Caller-specific work — consent, and the profile item for `create_new_user`.
-   * Runs inside the transaction that carries the onboarding columns. Must throw
-   * on failure.
-   */
-  withinTx: (tx: DbOrTx, user_id: string) => Promise<void>;
-}): Promise<SignUpResult> {
-  const { email_norm, name, fields, log, actor, withinTx } = params;
-
-  // Signals owns the id, and it must be a bare UUID because it becomes the
-  // Keycloak `sub` (enforced by insertLocalUser).
-  const user_id: string = randomUUID();
-
-  try {
-    await db.transaction(async (tx) => {
-      // The row and its onboarding columns in one insert. Consent is recorded
-      // in the ledger by `withinTx`, not as user columns.
-      const written = await insertLocalUser(
-        {
-          id: user_id,
-          name,
-          email: email_norm,
-          // Onboarding by an aggregator proves nothing about the identifier;
-          // the OTP login is what verifies it.
-          emailVerified: false,
-          phoneNumber: fields.phone_norm,
-          phoneNumberVerified: false,
-          actor,
-          extra: buildOnboardingSet(fields),
-        },
-        log,
-        tx
-      );
-
-      // Thrown so the transaction rolls back; classified by the catch below.
-      if (!written.ok) throw onboardWriteError(written.code, written.message);
-      // Onboarding never adopts an account it did not create: one that appeared
-      // between the lookup and this write is the same conflict as a taken identifier.
-      if (!written.created) {
-        throw onboardWriteError('IDENTITY_CONFLICT', 'email or phone already in use');
-      }
-
-      await withinTx(tx, user_id);
-    });
-  } catch (updateErr: unknown) {
-    // No orphan cleanup here: the row was written inside the transaction that
-    // just rolled back, so a delete could only be a no-op or remove a different
-    // row that reused the id.
-    return classifyOnboardFailure(updateErr, log);
-  }
-
-  // The realm identity comes last, once the local row is committed. Without a
-  // realm user the participant could never sign in, so a failure here fails the
-  // whole request: the committed local row is deleted so the caller can retry.
-  const identity = await createParticipantKeycloakIdentity({
-    userId: user_id,
-    name,
-    // The real email or null, never a placeholder: a fake address would become
-    // the realm username and match no lookup on either side.
-    email: email_norm,
-    phoneNumber: fields.phone_norm,
-    log,
-  });
-
-  if (!identity.ok) {
-    await deleteOrphanUser(
-      user_id,
-      log,
-      { identity_error: identity.code },
-      'cleaned up orphan user after the Keycloak identity could not be created',
-    );
-
-    return {
-      ok: false,
-      statusCode: identity.code === 'IDENTITY_CONFLICT' ? 409 : 500,
-      error: identity.code,
-      message: identity.message,
-    };
-  }
-
-  return { ok: true, user_id };
-}
-
-/** The route's response for a failed account write, as a throwable for the transaction. */
-function onboardWriteError(
-  code: 'IDENTITY_CONFLICT' | 'CONTACT_REQUIRED' | 'USER_WRITE_FAILED',
-  message: string,
-): Error {
-  if (code === 'IDENTITY_CONFLICT') {
-    return Object.assign(new Error(message), { statusCode: 409, errorCode: 'USER_ALREADY_EXISTS' });
-  }
-  if (code === 'CONTACT_REQUIRED') {
-    return Object.assign(new Error('either email or phone_number is required'), {
-      statusCode: 400,
-      errorCode: 'MISSING_IDENTIFIER',
-    });
-  }
-  return Object.assign(new Error(message), { statusCode: 500, errorCode: 'ONBOARD_FAILED' });
-}
-
-/** Best-effort orphan removal; a failed delete is logged for manual cleanup. */
-async function deleteOrphanUser(
-  user_id: string,
-  log: FastifyRequest['log'],
-  warnFields: Record<string, unknown>,
-  warnMessage: string,
-): Promise<void> {
-  try {
-    await deleteAccount(user_id);
-    log.warn({ orphan_user_id: user_id, ...warnFields }, warnMessage);
-  } catch (cleanupErr) {
-    log.error(
-      { cleanupErr, orphan_user_id: user_id },
-      'failed to clean up orphan user — manual cleanup needed',
-    );
-  }
-}
-
-/** Turns a transaction/update failure into the route's typed failure shape. */
-function classifyOnboardFailure(
-  updateErr: unknown,
-  log: FastifyRequest['log'],
-): Extract<SignUpResult, { ok: false }> {
-  const e = updateErr as {
-    code?: string;
-    message?: string;
-    cause?: { code?: string };
-    statusCode?: number;
-    errorCode?: string;
-    details?: Record<string, unknown>;
-  } | null;
-
-  // Propagate typed service errors (e.g. from create_profile_item, or the
-  // insert failure re-thrown above). A client error keeps its curated details
-  // (INVALID_ITEM_STATE's `fields`), so a new participant's rejection carries
-  // the same body as an existing participant's.
-  if (e?.statusCode && e?.errorCode) {
-    const isClientError = e.statusCode >= 400 && e.statusCode < 500;
-    return {
-      ok: false,
-      statusCode: e.statusCode,
-      error: e.errorCode,
-      message: e.message ?? 'request rejected',
-      ...(isClientError && e.details ? { details: e.details } : {}),
-    };
-  }
-
-  if (isUniqueViolation(updateErr)) {
-    return {
-      ok: false,
-      statusCode: 409,
-      error: 'USER_ALREADY_EXISTS',
-      message: 'email or phone already in use (race)',
-    };
-  }
-
-  log.error({ err: updateErr }, 'participant onboard failed');
-  return {
-    ok: false,
-    statusCode: 500,
-    error: 'ONBOARD_FAILED',
-    message: 'could not onboard participant',
-  };
-}
-
-/** The matched participant account, as found by {@link findExistingUser}. */
+/** The matched participant account, as found by {@link findAccountByContact}. */
 type ExistingUser = AccountRow;
 
 /** Everything the verdict branches below share; resolved once by the handler. */
@@ -457,16 +161,6 @@ function validateParticipantPayload(
     };
   }
   return null;
-}
-
-/** Resolve the participant by either identifier, email first. */
-async function findExistingUser(
-  email_norm: string | null,
-  phone_norm: string | null,
-): Promise<ExistingUser | null> {
-  const byEmail = email_norm ? await findAccountByEmail(email_norm) : null;
-  if (byEmail) return byEmail;
-  return phone_norm ? findAccountByPhone(phone_norm) : null;
 }
 
 /**
@@ -597,39 +291,6 @@ async function existingUserOk(
   });
 }
 
-/**
- * Aggregator-onboarding initiation email, new users only. Both onboarding
- * channels (bulk + link) land on this route, so this is the single place the
- * "activate your account" email is sent. Welcome is never sent for these users:
- * their local row already exists, so provisioning.createMirror is skipped on
- * first login.
- * `actingOrgType: 'aggregator'` is hard-coded so a network_service onboard also
- * gets the initiation email (its copy then names an aggregator, which is
- * accepted).
- * Fire-and-forget, lazy-imported to keep the notification chain off this
- * route's static graph.
- */
-function notifyAggregatorInit(
-  ctx: ParticipantCtx,
-  userId: string,
-  network: string,
-  domain: string,
-): void {
-  const orgId = ctx.request.acting_org?.org_id ?? null;
-  void (async () => {
-    const [{ dispatchItemLifecycleNotification }, { resolveOrgName }] = await Promise.all([
-      import('@/notifications/notify_item_lifecycle'),
-      import('@/notifications/resolve_owner'),
-    ]);
-    // Name the onboarding org in the email; fall back (dispatcher → network
-    // brand) when it can't be resolved.
-    const aggregatorOrgName = orgId ? await resolveOrgName(orgId) : null;
-    await dispatchItemLifecycleNotification(
-      { op: 'create', ownerId: userId, domain, network, actingOrgType: 'aggregator', aggregatorOrgName },
-      ctx.request.log,
-    );
-  })().catch((err) => ctx.request.log.warn({ err }, 'aggregator-init notify failed'));
-}
 
 /** `account_only`, new user: create the account, skip item creation. */
 async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
@@ -688,7 +349,13 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
     });
   }
 
-  notifyAggregatorInit(ctx, result.user_id, network, body.domain ?? 'seeker');
+  notifyAggregatorInit({
+    log: request.log,
+    actingOrgId: request.acting_org?.org_id ?? null,
+    userId: result.user_id,
+    network,
+    domain: body.domain ?? 'seeker',
+  });
 
   return reply.code(200).send({
     user_id: result.user_id,
@@ -708,61 +375,34 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
  */
 async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: ExistingUser) {
   const { request, reply, body } = ctx;
-  let consent_recorded = 0;
-  // Drafts promoted as a side effect of the age write. Age is user-level, so it
-  // can unblock several of the user's profiles at once.
-  let promotedDrafts: ItemEventKey[] = [];
-  let blockedByLiveLimit = false;
-
-  const hasCompliance = Boolean(body.compliance && body.compliance.length > 0);
-  if (hasCompliance || body.age != null) {
-    const network = body.network ?? 'blue_dot';
-    try {
-      await db.transaction(async (tx) => {
-        if (body.age != null) {
-          await updateAccount(existing.id, { age: body.age }, requestActor(request), tx);
-        }
-        if (hasCompliance) {
-          const consent = await recordParticipantConsent(tx, {
-            compliance: body.compliance,
-            userId: existing.id,
-            network,
-            brand: null,
-            channel: body.channel,
-            acceptedAt: new Date(),
-            actor: requestActor(request),
-          });
-          consent_recorded = consent.recorded;
-        }
-        if (body.age != null) {
-          const sweep = await promoteEligibleDraftsForUser(tx, existing.id, requestActor(request));
-          promotedDrafts = sweep.promoted;
-          // No profile named: say so only when this age could have unblocked a
-          // draft (none on file, or a minor's), not for drafts the limit was
-          // already holding before this call.
-          const ageWasBlocking = existing.age == null || isMinor(existing.age);
-          blockedByLiveLimit = ageWasBlocking && sweep.blockedItemIds.length > 0;
-        }
-      });
-    } catch (err) {
-      // Never surface the raw error message: a DB error's text can include the
-      // failed SQL + bound params. Log the full error, return a curated code.
-      request.log.error(
-        { err },
-        'participant existing-user consent/age update failed',
-      );
-      return reply.code(500).send({
-        error: 'CONSENT_WRITE_FAILED',
-        message: 'failed to record consent',
-      });
-    }
+  let written: Awaited<ReturnType<typeof writeExistingAccountState>>;
+  try {
+    written = await writeExistingAccountState({
+      account: existing,
+      age: body.age,
+      compliance: body.compliance,
+      network: body.network ?? 'blue_dot',
+      channel: body.channel,
+      actor: requestActor(request),
+    });
+  } catch (err) {
+    // Never surface the raw error message: a DB error's text can include the
+    // failed SQL + bound params. Log the full error, return a curated code.
+    request.log.error(
+      { err },
+      'participant existing-user consent/age update failed',
+    );
+    return reply.code(500).send({
+      error: 'CONSENT_WRITE_FAILED',
+      message: 'failed to record consent',
+    });
   }
 
   // Published after the transaction, never inside it: an event published
   // pre-commit lets the worker index the row before the promotion is visible.
-  await publishItemEvents(promotedDrafts, 'upsert', request.log);
+  await publishItemEvents(written.promotedDrafts, 'upsert', request.log);
 
-  return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit, false);
+  return existingUserOk(ctx, existing.id, written.consent_recorded, written.blockedByLiveLimit, false);
 }
 
 /** `update_item`: update the named item, record consent, publish. */
@@ -1094,7 +734,13 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
     );
   }
 
-  notifyAggregatorInit(ctx, result.user_id, network, domain);
+  notifyAggregatorInit({
+    log: request.log,
+    actingOrgId: request.acting_org?.org_id ?? null,
+    userId: result.user_id,
+    network,
+    domain,
+  });
 
   const itemsList = await readItemsForUser(result.user_id, {
     custodianOrgId: custodianScopeFor(request.acting_org),
@@ -1129,7 +775,7 @@ export const participant_handler = async (
 
   const ctx: ParticipantCtx = { request, reply, body, email_norm, phone_norm };
 
-  const existing = await findExistingUser(email_norm, phone_norm);
+  const existing = await findAccountByContact(email_norm, phone_norm);
 
   // An aggregator reaches an existing person it onboarded, or, to update one
   // profile, the person whose named profile it is the custodian of. A new
