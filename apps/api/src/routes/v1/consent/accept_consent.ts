@@ -6,7 +6,8 @@ import {
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
-import { consent_record } from '@api/db/postgres/schema';
+import { recordConsent } from '@/services/consent/ledger';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
 import { resolveConsentVersion } from '@/services/consent_version';
@@ -115,7 +116,7 @@ export const accept_consent_handler = async (
   }
 
   try {
-    await db.insert(consent_record).values(rows);
+    await recordConsent(db, rows, requestLedgerContext(request));
   } catch (err) {
     request.log.error({ err }, 'Failed to write consent_record rows');
     return reply.code(500).send({

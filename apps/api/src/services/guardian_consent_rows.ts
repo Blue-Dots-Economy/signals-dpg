@@ -1,11 +1,10 @@
 /**
  * Pure builders for U18 guardian `consent_record` rows, so every call site
- * writes the same `source` and `{ variant: 'u18' }` metadata. Callers own
- * version resolution and the insert.
+ * writes the same `source`, `given_by` and `u18` variant (column and the
+ * older metadata copy). Callers own version resolution; rows are inserted
+ * through `services/consent/ledger.ts`.
  */
-import { consent_record } from '@api/db/postgres/schema';
-
-type ConsentInsert = typeof consent_record.$inferInsert;
+import type { ConsentInsert } from '@/services/consent/ledger';
 
 /** User-level U18 consent (terms / privacy / guardian_declaration, and the guardian's own adult_declaration). */
 export function guardianUserConsentRow(args: {
@@ -26,12 +25,14 @@ export function guardianUserConsentRow(args: {
     brand: args.brand ?? null,
     documentVersion: args.documentVersion,
     source: args.source,
+    givenBy: args.source,
+    variant: 'u18',
     acceptedAt: args.acceptedAt ?? new Date(),
     metadata: { variant: 'u18' },
   };
 }
 
-/** Item-level guardian `profile_creation` consent (used for insert + upsert). */
+/** Item-level guardian `profile_creation` consent. */
 export function guardianProfileConsentRow(args: {
   userId: string;
   itemId: string;
@@ -49,6 +50,8 @@ export function guardianProfileConsentRow(args: {
     brand: args.brand ?? null,
     documentVersion: args.documentVersion,
     source: 'guardian',
+    givenBy: 'guardian',
+    variant: 'u18',
     acceptedAt: args.acceptedAt ?? new Date(),
     metadata: { variant: 'u18' },
   };
@@ -76,6 +79,8 @@ export function guardianItemDocumentRow(args: {
     brand: args.brand ?? null,
     documentVersion: args.documentVersion,
     source: 'guardian',
+    givenBy: 'guardian',
+    variant: 'u18',
     acceptedAt: args.acceptedAt ?? new Date(),
     metadata: { variant: 'u18' },
   };
@@ -92,7 +97,8 @@ export function actionConsentRow(args: {
   actionStage: 'initiate' | 'accept';
   userId: string;
   itemId: string;
-  actionId: string;
+  /** Null for an initiate statement signed off before the action exists. */
+  actionId: string | null;
   network: string;
   brand?: string | null;
   documentVersion: number;
@@ -112,8 +118,9 @@ export function actionConsentRow(args: {
     brand: args.brand ?? null,
     documentVersion: args.documentVersion,
     source: args.source,
+    givenBy: args.source === 'guardian' ? 'guardian' : 'self',
     acceptedAt: args.acceptedAt ?? new Date(),
-    ...(args.variant ? { metadata: { variant: args.variant } } : {}),
+    ...(args.variant ? { variant: args.variant, metadata: { variant: args.variant } } : {}),
   };
 }
 
@@ -123,7 +130,7 @@ export function guardianActionConsentRow(args: {
   actionStage: 'initiate' | 'accept';
   userId: string;
   itemId: string;
-  actionId: string;
+  actionId: string | null;
   network: string;
   brand?: string | null;
   documentVersion: number;

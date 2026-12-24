@@ -351,6 +351,20 @@
       "when": 1797932731811,
       "tag": "0049_user_identities_child_rows_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797962388298,
+      "tag": "0050_consent_record_ledger_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797962388812,
+      "tag": "0051_consent_record_insert_only",
+      "breakpoints": true
     }
   ]
 }

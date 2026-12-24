@@ -73,6 +73,8 @@ const { keycloakConfig } = await import('@/config');
 const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../items_routes');
+const { default: consent_records_routes } = await import('../../consent_records/consent_records_routes');
+const { default: guardian_sign_offs_routes } = await import('../../guardian_sign_offs/guardian_sign_offs_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 type Headers = Record<string, string>;
@@ -130,7 +132,7 @@ const session = async (sub: string, identityId?: string): Promise<Headers> => {
   return { cookie: `sid=${sid}`, 'x-csrf-token': csrf };
 };
 
-type Payload = Record<string, unknown>;
+type Payload = Record<string, unknown> | Array<Record<string, unknown>>;
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 const inject = (method: Method, url: string, headers: Headers, payload?: Payload) =>
   app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
@@ -143,6 +145,14 @@ const approved = async (method: Method, url: string, headers: Headers, payload?:
   const first = await inject(method, url, headers, payload);
   expect(first.statusCode, first.body).toBe(428);
   return inject(method, url, { ...headers, 'x-guardian-otp': TEST_OTP }, payload);
+};
+
+/** A refusal answered before any guardian code is sent. */
+const refusedBeforeCode = async (headers: Headers, payload: Payload) => {
+  const before = (await redis.keys('guardian_otp:code:*')).length;
+  const res = await inject('POST', '/api/v1/guardian-sign-offs', headers, payload);
+  expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+  return res;
 };
 
 /** A target the child does not hold: the route's 404 at once, and no code is sent. */
@@ -212,6 +222,8 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     registerRouteAccess(app);
     await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
+    await app.register(guardian_sign_offs_routes, { prefix: '/api/v1/guardian-sign-offs' });
     await app.ready();
 
     // With three rows on one sign-in the guardian, too, picks a row first.
@@ -446,6 +458,132 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
       const res = await inject('PATCH', `/api/v1/accounts/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
       expect(res.statusCode, res.body).toBe(403);
       expect(res.json().error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+    });
+  });
+
+  describe('/consent-records (#1061)', () => {
+    it('refuses account consent in a child session, before any code is sent', async () => {
+      const before = (await redis.keys('guardian_otp:code:*')).length;
+      const res = await inject('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'platform_terms',
+        version: 1,
+      });
+      expect(res.statusCode, res.body).toBe(403);
+      expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+      expect(res.json().code).toBe('subject_scope_forbidden');
+    });
+
+    it("records the child's profile consent as the guardian's, after the code", async () => {
+      // The guardian's own account consent comes first, from the guardian's session.
+      const account = await inject('POST', '/api/v1/consent-records', guardianHeaders, [
+        { network, category: 'platform_terms', version: 1 },
+        { network, category: 'privacy', version: 1 },
+      ]);
+      expect(account.json().summary, account.body).toMatchObject({ succeeded: 2 });
+      const res = await approved('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileA,
+        version: 1,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json()).toMatchObject({ item_id: profileA, given_by: 'guardian', variant: 'u18', account_id: guardianId });
+    });
+
+    it("hides a sibling's profile from a child session, before any code is sent", async () => {
+      await refusedUnasked('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileB,
+        version: 1,
+      });
+    });
+
+    it("lists only the child's profile rows and the account's terms and privacy", async () => {
+      const res = await inject('GET', '/api/v1/consent-records?limit=100', headersA);
+      expect(res.statusCode, res.body).toBe(200);
+      const rows = res.json().data as Array<{ item_id: string | null; category: string }>;
+      expect(rows.length).toBeGreaterThan(0);
+      for (const r of rows) {
+        if (r.item_id === null) expect(['platform_terms', 'privacy']).toContain(r.category);
+        else expect(r.item_id).toBe(profileA);
+      }
+      const sibling = await inject('GET', `/api/v1/consent-records?item_id=${profileB}`, headersA);
+      expect(sibling.statusCode).toBe(404);
+      const guardianRows = await inject('GET', `/api/v1/consent-records?item_id=${guardianProfile}`, guardianHeaders);
+      expect(guardianRows.statusCode, guardianRows.body).toBe(200);
+    });
+  });
+
+  describe('/guardian-sign-offs (#1061)', () => {
+    const signOff = (itemId: string) => ({
+      item_id: itemId,
+      network,
+      statements: [{ category: 'profile_creation', version: 1 }],
+    });
+
+    it('the guardian signs off with one code; every row is the guardian\'s', async () => {
+      const res = await approved('POST', '/api/v1/guardian-sign-offs', guardianHeaders, signOff(unlinkedWard));
+      expect(res.statusCode, res.body).toBe(201);
+      const records = res.json().records as Array<{ category: string; given_by: string; actor: string; item_id: string }>;
+      expect(records.map((r) => r.category)).toEqual(['guardian_declaration', 'platform_terms', 'privacy', 'profile_creation']);
+      for (const r of records) expect(r).toMatchObject({ given_by: 'guardian', actor: `account:${guardianId}`, item_id: unlinkedWard });
+      // The code is used once: the same request with the same code is refused.
+      const again = await inject('POST', '/api/v1/guardian-sign-offs', { ...guardianHeaders, 'x-guardian-otp': TEST_OTP }, signOff(unlinkedWard));
+      expect(again.statusCode, again.body).toBe(403);
+    });
+
+    it("the guardian creates a ward's draft with no inline consent, then the sign-off takes it live (J22)", async () => {
+      const { consent: _inline, ...noConsent } = minorBody({ subject_contact: { email: `ward2-${run}@signals.local` } });
+      const created = await inject('POST', '/api/v1/items', guardianHeaders, noConsent);
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json().lifecycle_status).toBe('draft');
+      const wardId = created.json().item_id as string;
+      const res = await approved('POST', '/api/v1/guardian-sign-offs', guardianHeaders, signOff(wardId));
+      expect(res.statusCode, res.body).toBe(201);
+      const [row] = await db.select({ s: items.lifecycle_status }).from(items).where(eq(items.item_id, wardId));
+      expect(row?.s).toBe('live');
+    });
+
+    it('an adult profile from the guardian still needs inline consent', async () => {
+      const { consent: _inline, subject_birth_year: _y, ...adult } = minorBody();
+      const res = await inject('POST', '/api/v1/items', guardianHeaders, adult);
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().code).toBe('consent_required');
+    });
+
+    it("refuses a stale version before any code, and an adult's profile", async () => {
+      const stale = await refusedBeforeCode(guardianHeaders, { ...signOff(unlinkedWard), statements: [{ category: 'profile_creation', version: 99 }] });
+      expect(stale.statusCode, stale.body).toBe(409);
+      expect(stale.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+      const adult = await refusedBeforeCode(guardianHeaders, signOff(guardianProfile));
+      expect(adult.statusCode, adult.body).toBe(422);
+    });
+
+    it("a child's stale version is refused before any code is sent, with current_version", async () => {
+      const stale = { ...signOff(profileA), statements: [{ category: 'profile_creation', version: 99 }] };
+      const signOffRes = await refusedBeforeCode(headersA, stale);
+      expect(signOffRes.statusCode, signOffRes.body).toBe(409);
+      expect(signOffRes.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+
+      const before = (await redis.keys('guardian_otp:code:*')).length;
+      const record = await inject('POST', '/api/v1/consent-records', headersA, {
+        network,
+        category: 'profile_creation',
+        item_id: profileA,
+        version: 99,
+      });
+      expect(record.statusCode, record.body).toBe(409);
+      expect(record.json()).toMatchObject({ code: 'consent_version_stale', current_version: 1 });
+      expect((await redis.keys('guardian_otp:code:*')).length).toBe(before);
+    });
+
+    it("a child signs off their own profile with the gate's one code; a sibling's is hidden", async () => {
+      const res = await approved('POST', '/api/v1/guardian-sign-offs', headersA, signOff(profileA));
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().records.at(-1)).toMatchObject({ category: 'profile_creation', given_by: 'guardian' });
+      await refusedUnasked('POST', '/api/v1/guardian-sign-offs', headersA, signOff(profileB));
     });
   });
 });

@@ -1,8 +1,10 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { AccountParams, AccountRead, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
+import { AccountParams, AccountRead, GetAccountQuery, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
 import { findAccountById } from '@/services/accounts/account_store';
 import { readAccountSummary } from '@/services/accounts/account_summary';
+import { latestAccountConsent } from '@/services/consent/latest_consent';
+import { isMinor } from '@/services/minor';
 import { resolveCaller } from '@/services/authz/caller';
 import {
   ACCOUNT_NOT_FOUND,
@@ -13,7 +15,7 @@ import {
   sendRefusal,
 } from './_account_access';
 
-type GetRequest = FastifyRequest<{ Params: AccountParams }>;
+type GetRequest = FastifyRequest<{ Params: AccountParams; Querystring: GetAccountQuery }>;
 
 /**
  * GET /api/v1/accounts/{account_id} — one account, ids and status only.
@@ -33,6 +35,7 @@ export const get_account: FastifyPluginAsyncZod = async (fastify) => {
       summary: 'Read one account',
       security: [{ apiKeyAuth: [] }, { sessionAuth: [] }],
       params: AccountParams,
+      querystring: GetAccountQuery,
       response: {
         200: AccountRead,
         400: ProblemOrLegacyResponse,
@@ -64,9 +67,15 @@ async function getAccountHandler(request: GetRequest, reply: FastifyReply) {
 
   const summary = await readAccountSummary(account.id, access.scope);
   if (summary === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
-  const body: AccountRead =
-    caller.kind === 'owner' && caller.subject_identity_id !== undefined
-      ? { account_id: summary.account_id, held_items: summary.held_items }
-      : summary;
+  if (caller.kind === 'owner' && caller.subject_identity_id !== undefined) {
+    const child: AccountRead = { account_id: summary.account_id, held_items: summary.held_items };
+    return reply.code(200).header('etag', etagFor(account.version)).send(child);
+  }
+  const body: AccountRead = {
+    ...summary,
+    age_known: account.age !== null,
+    is_minor: account.age !== null && isMinor(account.age),
+    ...(request.query.include === 'consent' ? { consent: await latestAccountConsent(account.id) } : {}),
+  };
   return reply.code(200).header('etag', etagFor(account.version)).send(body);
 }

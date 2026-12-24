@@ -483,6 +483,26 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
     expect(rows[0].source_item_owner).toBe(seeker_user_id);
     expect(rows[0].performed_by_org_id).toBe(agg_a.org_id);
     expect(rows[0].performed_by_service_user_id).toBe(agg_a.user_id);
+
+    // Voice bot contract (#1061): apply_job reads summary.succeeded and
+    // results[status=success].action_id; the envelope keeps its shape.
+    expect(Object.keys(body).sort()).toEqual(['results', 'summary']);
+    expect(body.results[0]).toMatchObject({ index: 0, status: 'success' });
+    if (initiator_consent !== undefined) {
+      const { consent_record } = await import('@api/db/postgres/schema');
+      const [consent] = await db
+        .select()
+        .from(consent_record)
+        .where(eq(consent_record.actionId, body.results[0].action_id));
+      expect(consent).toMatchObject({
+        consentCategory: 'action',
+        actionStage: 'initiate',
+        userId: seeker_user_id,
+        actorAccountId: agg_a.user_id,
+        onBehalfOrgId: agg_a.org_id,
+        channel: null,
+      });
+    }
   });
 
   it('aggregator B is rejected (422 NOT_AUTHORIZED_FOR_TARGET) when acting for a user onboarded by aggregator A', async () => {

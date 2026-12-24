@@ -34,6 +34,7 @@ function makeExec(results: unknown[][]): DbOrTx {
     select: () => chain,
     from: () => chain,
     where: () => chain,
+    orderBy: () => chain,
     limit: () => Promise.resolve(results[i++] ?? []),
   };
   return chain as unknown as DbOrTx;
@@ -78,9 +79,17 @@ describe('guardianGateBlocksGoLive', () => {
 
   it('does not block a minor once a guardian row exists', async () => {
     const blocked = await guardianGateBlocksGoLive(
-      makeExec([[{ age: 14 }], [{ id: 'consent-1' }]]),
+      makeExec([[{ age: 14 }], [{ decision: 'given' }]]),
       item,
     );
     expect(blocked).toBe(false);
+  });
+
+  it('blocks a minor when the latest guardian row is a withdrawal', async () => {
+    const blocked = await guardianGateBlocksGoLive(
+      makeExec([[{ age: 14 }], [{ decision: 'withdrawn' }]]),
+      item,
+    );
+    expect(blocked).toBe(true);
   });
 });

@@ -15,6 +15,7 @@ import { resolveCaller, type Caller } from '@/services/authz/caller';
 import { findStoredResponse, saveResponse, sendStored, type IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { changeActionStatuses, type StatusChangeOptions } from '@/services/actions/change_action_status';
 import { requestActor } from '@/utils/audit_actor';
 import { sendProblem } from '@/utils/problem';
@@ -50,6 +51,7 @@ function changeOptions(request: FastifyRequest, caller: Caller): StatusChangeOpt
     channel: caller.kind === 'org' ? 'external' : 'self',
     strictEntries: true,
     actor: requestActor(request),
+    consentContext: requestLedgerContext(request),
     log: request.log,
     guardianApproved: request.guardian_approved === true,
   };

@@ -1,11 +1,12 @@
 import z, {
   CreateItemBodySchema,
 } from '@dpg/schemas';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import type { FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError, ensureItemPartition } from '@dpg/database';
-import { consent_record } from '@api/db/postgres/schema';
+import { recordConsent, type LedgerContext } from '@/services/consent/ledger';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
@@ -368,6 +369,7 @@ export async function createProfile<B>(
         input,
         c.itemId,
         actor,
+        requestLedgerContext(request),
       );
 
       const done = {
@@ -414,6 +416,7 @@ async function recordCreateConsent<B>(
   input: ProfileCreateInput<B>,
   itemId: string,
   actor: ReturnType<typeof requestActor>,
+  ledger: LedgerContext,
 ): Promise<{ blockedByConsentPromotion: boolean; promotedByConsent: boolean }> {
   const consent = input.body.consent;
   if (consent && input.consent.kind === 'participant') {
@@ -428,13 +431,14 @@ async function recordCreateConsent<B>(
         channel: input.consent.channel,
         acceptedAt: new Date(),
         actor,
+        ledger,
       });
       return { blockedByConsentPromotion: recorded.blockedByLiveLimit, promotedByConsent: recorded.promoted };
     } catch (err) {
       throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
     }
   }
-  if (consent && input.consent.kind === 'self') await recordSelfConsent(tx, input, itemId, consent.brand);
+  if (consent && input.consent.kind === 'self') await recordSelfConsent(tx, input, itemId, consent.brand, ledger);
   return { blockedByConsentPromotion: false, promotedByConsent: false };
 }
 
@@ -444,6 +448,7 @@ async function recordSelfConsent<B>(
   input: ProfileCreateInput<B>,
   itemId: string,
   brand: string | null | undefined,
+  ledger: LedgerContext,
 ): Promise<void> {
   const network = input.body.item_network;
   // Version is derived server-side from the loaded consent config, never
@@ -453,17 +458,23 @@ async function recordSelfConsent<B>(
     throw new ConsentWriteError(`profile_creation consent version not configured for ${network}`);
   }
   try {
-    await tx.insert(consent_record).values({
-      level: 'item',
-      consentCategory: 'profile_creation',
-      userId: input.consentUserId,
-      itemId,
-      network,
-      brand: brand ?? null,
-      documentVersion: profileVersion,
-      source: 'profile',
-      acceptedAt: new Date(),
-    });
+    await recordConsent(
+      tx,
+      [
+        {
+          level: 'item',
+          consentCategory: 'profile_creation',
+          userId: input.consentUserId,
+          itemId,
+          network,
+          brand: brand ?? null,
+          documentVersion: profileVersion,
+          source: 'profile',
+          acceptedAt: new Date(),
+        },
+      ],
+      ledger,
+    );
   } catch (err) {
     throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
   }

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { and, count, eq, ne, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   getDomainItemSchema,
   getDomainNamedContacts,
@@ -35,6 +35,7 @@ import { findAccountById } from '@/services/accounts/account_store';
 import { db } from '@api/db/postgres/drizzle_config';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { guardianItemDocumentRow, guardianProfileConsentRow } from './guardian_consent_rows';
+import { recordConsent } from './consent/ledger';
 import { getNetworkConfigById } from '@/network_configs';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { isMinorProfile, lockProfileOwner } from '@/services/minor_profile';
@@ -807,18 +808,20 @@ export async function guardianGateBlocksGoLive(
   // By item, not by user: rows written before the guardian owned the profile
   // carry the ward's user id.
   const [guardianRow] = await exec
-    .select({ id: consent_record.id })
+    .select({ decision: consent_record.decision })
     .from(consent_record)
     .where(
       and(
         eq(consent_record.level, 'item'),
         eq(consent_record.consentCategory, 'profile_creation'),
         eq(consent_record.itemId, item.item_id),
-        eq(consent_record.source, 'guardian'),
+        // `source` too, for rows inserted without the ledger's `given_by` fill.
+        or(eq(consent_record.givenBy, 'guardian'), eq(consent_record.source, 'guardian')),
       ),
     )
+    .orderBy(desc(consent_record.seq))
     .limit(1);
-  return !guardianRow;
+  return guardianRow?.decision !== 'given';
 }
 
 export interface PromotionResult {
@@ -974,26 +977,17 @@ export async function recordGuardianProfileConsentAndPromote(
   },
 ): Promise<PromotionResult> {
   const acceptedAt = new Date();
-  await tx.insert(consent_record).values(
-    (['terms', 'privacy', 'guardian_declaration'] as const).map((category) =>
-      guardianItemDocumentRow({ ...args, category, documentVersion: args.versions[category], acceptedAt }),
-    ),
+  // A repeat acceptance adds rows; the ledger is never updated in place.
+  await recordConsent(
+    tx,
+    [
+      ...(['terms', 'privacy', 'guardian_declaration'] as const).map((category) =>
+        guardianItemDocumentRow({ ...args, category, documentVersion: args.versions[category], acceptedAt }),
+      ),
+      guardianProfileConsentRow({ ...args, documentVersion: args.versions.profile_creation, acceptedAt }),
+    ],
+    { actor: args.actor, channel: 'self' },
   );
-  const documentVersion = args.versions.profile_creation;
-  await tx
-    .insert(consent_record)
-    .values(guardianProfileConsentRow({ ...args, documentVersion, acceptedAt }))
-    // Adds a source='guardian' row beside the ward's own source='profile' row.
-    // A repeat guardian acceptance for the same item updates in place.
-    .onConflictDoUpdate({
-      target: [consent_record.userId, consent_record.itemId, consent_record.source],
-      targetWhere: sql`level = 'item' AND consent_category = 'profile_creation'`,
-      set: {
-        documentVersion,
-        acceptedAt,
-        metadata: { variant: 'u18' } as Record<string, unknown>,
-      },
-    });
   return promoteItemOnProfileConsent(tx, args.itemId, args.actor);
 }
 

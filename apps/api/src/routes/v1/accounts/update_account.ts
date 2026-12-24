@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
   AccountParams,
@@ -7,10 +8,12 @@ import z, {
   ProblemOrLegacyResponse,
   ProblemResponse,
 } from '@dpg/schemas';
-import { findAccountById } from '@/services/accounts/account_store';
+import { findAccountById, updateAccountIfVersion, type AccountRow } from '@/services/accounts/account_store';
+import { endMinorSession } from '@/services/auth/end_minor_session';
+import { isMinor } from '@/services/minor';
 import { readAccountSummary, readHeldItems } from '@/services/accounts/account_summary';
 import { StaleAccountVersionError, writeExistingAccountState } from '@/services/accounts/onboard_account';
-import { resolveCaller } from '@/services/authz/caller';
+import { resolveCaller, type Caller } from '@/services/authz/caller';
 import { requestActor } from '@/utils/audit_actor';
 import { publishItemEvents } from '@/utils/publish_item_event';
 import {
@@ -74,6 +77,29 @@ export const update_account: FastifyPluginAsyncZod = async (fastify) => {
   });
 };
 
+/**
+ * The account holder declaring their own under-18 age: the age is stored and
+ * the session ends, as `POST /consent/u18/dob` did, so a reload cannot sign the
+ * minor back in and provisioning refuses the account (`MINOR_ACCOUNT`). Only
+ * an unknown age is recorded: a recorded adult age never turns into a
+ * minor's. An org's declaration is refused and not stored.
+ */
+async function recordOwnMinorAge(
+  request: PatchRequest,
+  reply: FastifyReply,
+  caller: Caller,
+  account: AccountRow,
+  age: number,
+): Promise<void> {
+  if (caller.kind !== 'owner' || caller.account_id !== account.id || caller.subject_identity_id !== undefined) return;
+  if (account.age !== null && !isMinor(account.age)) return;
+  if (account.age === null) {
+    const applied = await updateAccountIfVersion(account.id, account.version, { age }, requestActor(request));
+    if (!applied) return;
+  }
+  await endMinorSession(request, reply);
+}
+
 const STALE = { status: 412, error: 'PRECONDITION_FAILED', message: 'the account changed since it was read' };
 
 async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) {
@@ -116,7 +142,10 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
     domain: undefined,
     log: request.log,
   });
-  if (gate) return sendRefusal(request, reply, gate);
+  if (gate) {
+    if (gate.error === 'U18_NOT_ALLOWED') await recordOwnMinorAge(request, reply, caller, account, age);
+    return sendRefusal(request, reply, gate);
+  }
 
   // Read the held profiles first: it fills this request's custody cache, so an
   // org tree that cannot answer refuses the call before anything is written.
@@ -133,6 +162,7 @@ async function updateAccountHandler(request: PatchRequest, reply: FastifyReply) 
       network: '',
       channel: 'self',
       actor: requestActor(request),
+      ledger: requestLedgerContext(request),
       expectedVersion: account.version,
     });
   } catch (err) {

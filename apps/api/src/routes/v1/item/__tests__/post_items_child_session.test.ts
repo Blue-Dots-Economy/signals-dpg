@@ -21,6 +21,7 @@ vi.mock('@/services/idempotency_route', () => ({
     },
 }));
 vi.mock('@/utils/served_domain_guard', () => ({ isServedDomainBinding: () => true }));
+vi.mock('@/services/consent/account_consent_gate', () => ({ withdrawnConsentRefusal: vi.fn(async () => null) }));
 vi.mock('../_item_create', () => ({
   createProfile: vi.fn(),
   mapCreateItemError: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('../_item_create', () => ({
 const { post_items } = await import('../post_items');
 const { findChildIdentityOfAccount } = await import('@/services/accounts/account_store');
 const { createProfile, selfCreateNeedsConsent } = await import('../_item_create');
+const { withdrawnConsentRefusal } = await import('@/services/consent/account_consent_gate');
 
 const GUARDIAN = '018f0000-0000-7000-8000-000000000010';
 const MINOR_YEAR = new Date().getUTCFullYear() - 12;
@@ -97,6 +99,7 @@ describe('POST /items in a child session', () => {
     const res = await post(body({ consent: { category: 'profile_creation', version: 1 } }));
     expect(res.json()).toMatchObject({ error: 'PARTITION_SETUP_FAILED' });
     expect(selfCreateNeedsConsent).not.toHaveBeenCalled();
+    expect(withdrawnConsentRefusal).toHaveBeenCalledWith(GUARDIAN, 'blue_dot');
     expect(vi.mocked(createProfile).mock.calls[0]?.[1]).toMatchObject({
       ownerId: GUARDIAN,
       consentUserId: GUARDIAN,

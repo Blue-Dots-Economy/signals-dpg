@@ -28,7 +28,10 @@ const mockAuthConfig = vi.hoisted(() => ({
   create_test_otp: false,
   keycloak_enabled: true,
   phone_countries: ['IN'],
+  voice_client_ids: ['voice-bot'],
 }));
+const servicePrincipal = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => servicePrincipal.value }));
 
 // --- mock @/config so loadEnv() never runs ---
 vi.mock('@/config', () => ({
@@ -113,6 +116,16 @@ vi.mock('@/utils/publish_item_event', () => {
 
 // --- mock the consent service: it is unit-tested separately; here we only
 //     assert the route calls it with the right args and stays green.
+const consentGate = vi.hoisted(() => ({ withdrawn: false, calls: [] as unknown[][] }));
+vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
+  withdrawnConsentRefusal: async (...a: unknown[]) => {
+    consentGate.calls.push(a);
+    return consentGate.withdrawn
+      ? { status: 422, error: 'CONSENT_REQUIRED', message: 'consent was withdrawn' }
+      : null;
+  },
+}));
 vi.mock('@/services/participant_consent', () => ({
   recordParticipantConsent: vi.fn(async () => ({ recorded: 0, promoted: false, blockedByLiveLimit: false })),
   // Returns the keys of the drafts an age write promoted (#557) — the route has to
@@ -507,6 +520,9 @@ const VALID_UUID_B = '22222222-2222-4222-8222-222222222222';
 
 /** Shared by both top-level describes; they must reset identically. */
 const resetDbState = () => {
+  servicePrincipal.value = null;
+  consentGate.withdrawn = false;
+  consentGate.calls = [];
     dbState.existingUserRows = [];
     dbState.itemsByUser = new Map();
     dbState.itemOwnerLookup = new Map();
@@ -839,6 +855,47 @@ describe('POST /admin/participant', () => {
     expect(body.items).toHaveLength(1);
     expect(dbState.updates).toHaveLength(0);
     expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it('after the holder withdrew terms or privacy, an org write is 422 CONSENT_REQUIRED and writes nothing; only the verified voice caller may give it again (#1061)', async () => {
+    const user_id = 'usr_own_withdrawn';
+    dbState.existingUserRows = [{ id: user_id, email: VALID_EMAIL, phoneNumber: null, onboardedByOrgId: 'org_agg_1' }];
+    dbState.itemsByUser.set(user_id, []);
+    lastQueriedUserId = user_id;
+    consentGate.withdrawn = true;
+    const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator' });
+    const compliance = [
+      { key: 'user_terms', value: true },
+      { key: 'user_privacy', value: true },
+    ];
+    for (const payload of [baseBody({ item_state: undefined, compliance }), baseBody()]) {
+      const res = await app.inject({ method: 'POST', url: '/participant', payload });
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json()).toEqual({ error: 'CONSENT_REQUIRED', message: 'consent was withdrawn' });
+    }
+    expect(consentGate.calls[0]).toEqual([user_id, 'blue_dot']);
+    expect(recordParticipantConsent).not.toHaveBeenCalled();
+
+    // channel 'voice' in the body is not the voice bot: the gate still applies.
+    const claimed = await app.inject({
+      method: 'POST',
+      url: '/participant',
+      payload: baseBody({ item_state: undefined, compliance, channel: 'voice' }),
+    });
+    expect(claimed.statusCode, claimed.body).toBe(422);
+    expect(claimed.json().error).toBe('CONSENT_REQUIRED');
+
+    // The verified voice principal is the holder on their own number.
+    servicePrincipal.value = 'voice-bot';
+    const calls = consentGate.calls.length;
+    vi.mocked(recordParticipantConsent).mockResolvedValueOnce({ recorded: 2, promoted: false, blockedByLiveLimit: false });
+    const voice = await app.inject({
+      method: 'POST',
+      url: '/participant',
+      payload: baseBody({ item_state: undefined, compliance, channel: 'voice' }),
+    });
+    expect(voice.statusCode, voice.body).toBe(200);
+    expect(consentGate.calls).toHaveLength(calls);
   });
 
   it('aggregator + existing OWN user + no item_state + compliance → records user-level consent, no itemId, consent_recorded from service', async () => {

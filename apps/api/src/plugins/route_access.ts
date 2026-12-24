@@ -65,6 +65,14 @@ declare module 'fastify' {
      */
     subject_scope_allowed?: true;
     /**
+     * Checks a child session's request before the guardian code is sent, after
+     * the target check: a refusal here costs no code. Answers the refusal, or
+     * null to go on.
+     */
+    scoped_precheck?: (
+      request: FastifyRequest,
+    ) => Promise<{ status: number; error: string; message: string; current_version?: number } | null>;
+    /**
      * Answers a voice bot (`VOICE_CLIENT_IDS`, #1050). Every other route
      * refuses one with 403 `VOICE_ROUTE_NOT_ALLOWED`. The route also gets the
      * voice fence (`middleware/voice_fence.ts`).

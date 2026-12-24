@@ -3,7 +3,7 @@ import type {
   FastifyReply,
   FastifyRequest,
 } from 'fastify';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { consent_record } from '@api/db/postgres/schema';
 import z, {
@@ -360,6 +360,7 @@ async function readCompliance(
       category: consent_record.consentCategory,
       version: consent_record.documentVersion,
       brand: consent_record.brand,
+      decision: consent_record.decision,
     })
     .from(consent_record)
     .where(
@@ -369,7 +370,8 @@ async function readCompliance(
         eq(consent_record.network, network),
         inArray(consent_record.consentCategory, ['terms', 'privacy']),
       ),
-    );
+    )
+    .orderBy(desc(consent_record.seq));
 
   const currentFor = await resolveVersionsFor(
     rows.map((r) => ({ category: r.category, brand: r.brand ?? null })),
@@ -379,12 +381,14 @@ async function readCompliance(
 
   // An unconfigured category resolves to `null` and is reported `false`, so the
   // caller goes to a consent flow rather than proceeding on an unverifiable claim.
-  const acceptedAt = (category: 'terms' | 'privacy'): boolean =>
-    rows.some((r) => {
-      if (r.category !== category) return false;
-      const current = currentFor.get(versionKey(r.category, r.brand ?? null));
-      return current != null && r.version === current;
-    });
+  // The latest row per category decides (#1061): a withdrawal, or a newer
+  // given row at an old version, reports `false`.
+  const acceptedAt = (category: 'terms' | 'privacy'): boolean => {
+    const latest = rows.find((r) => r.category === category);
+    if (latest?.decision !== 'given') return false;
+    const current = currentFor.get(versionKey(latest.category, latest.brand ?? null));
+    return current != null && latest.version === current;
+  };
 
   return [
     { key: 'user_terms', value: acceptedAt('terms') },
@@ -410,6 +414,8 @@ async function readProfileConsentedItemIds(
       itemId: consent_record.itemId,
       version: consent_record.documentVersion,
       brand: consent_record.brand,
+      decision: consent_record.decision,
+      givenBy: consent_record.givenBy,
     })
     .from(consent_record)
     .where(
@@ -419,7 +425,8 @@ async function readProfileConsentedItemIds(
         eq(consent_record.network, network),
         inArray(consent_record.itemId, itemIds),
       ),
-    );
+    )
+    .orderBy(desc(consent_record.seq));
 
   const currentFor = await resolveVersionsFor(
     rows.map((r) => ({ category: 'profile_creation', brand: r.brand ?? null })),
@@ -427,12 +434,16 @@ async function readProfileConsentedItemIds(
     variant,
   );
 
+  // Only the latest row per (item, given_by) counts (#1061): rows are newest
+  // first, so the first one seen for a key is its latest.
+  const seen = new Set<string>();
   const consented = new Set<string>();
   for (const r of rows) {
+    const key = `${r.itemId}:${r.givenBy}`;
+    if (!r.itemId || seen.has(key)) continue;
+    seen.add(key);
     const current = currentFor.get(versionKey('profile_creation', r.brand ?? null));
-    if (current != null && r.version === current && r.itemId) {
-      consented.add(r.itemId);
-    }
+    if (r.decision === 'given' && current != null && r.version === current) consented.add(r.itemId);
   }
   return consented;
 }

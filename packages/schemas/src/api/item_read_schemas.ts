@@ -1,6 +1,7 @@
 import z from 'zod';
 import { ContactResolutionSchema, ProfileVerificationBlock } from '../admin/participant_decrypt';
 import { CreatedItemResponse } from './item_schemas';
+import { ConsentRecord } from './consent_record_schemas';
 
 /** A comma-separated query value as a trimmed list without empty entries. */
 const commaList = (value: string): string[] =>
@@ -83,7 +84,12 @@ export const ItemReadResponse = CreatedItemResponse.partial()
       .required({ status: true, verified_by: true, verified_at: true })
       .optional()
       .describe('Status only, unless `reveal=private_state`: the field detail is derived from private values.'),
-    consent: z.object({ profile_creation: z.boolean() }).optional(),
+    consent: z
+      .object({
+        profile_creation: z.boolean().describe('The latest profile consent record is a given one, at any version.'),
+        record: ConsentRecord.nullable().optional().describe('The latest profile consent record; null when none.'),
+      })
+      .optional(),
     reveal_failed: z.literal(true).optional(),
   });
 export type ItemReadResponse = z.infer<typeof ItemReadResponse>;

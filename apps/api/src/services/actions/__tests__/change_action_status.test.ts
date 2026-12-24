@@ -9,6 +9,28 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const KNOWN_ACTION_ID = '00000000-0000-4000-8000-000000000aaa';
 
 // --- mock @/config so the env-validating loadEnv() never runs in tests ---
+
+// The ledger, passed through to the mocked insert one row at a time.
+
+// The §2g withdrawal gate (#1061) reads the ledger; these tests cover the action
+// paths, so no account here has withdrawn consent unless a test says so.
+vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
+  accountConsentWithdrawn: async () => consentGate.withdrawn,
+}));
+const consentGate = vi.hoisted(() => ({ withdrawn: false }));
+
+vi.mock('@/services/consent/ledger', async () => {
+  const { consent_record } = await import('@api/db/postgres/schema');
+  type Exec = { insert: (t: unknown) => { values: (v: unknown) => Promise<unknown> } };
+  return {
+    recordConsent: async (exec: Exec, rows: unknown[]) => {
+      for (const row of rows) await exec.insert(consent_record).values(row);
+      return rows;
+    },
+  };
+});
+
 vi.mock('@/config', () => ({
   apiConfig: {
     domain: 'http://source.local',
@@ -307,6 +329,21 @@ describe('changeActionStatuses (self party)', () => {
       updated_by: 'account:usr_agg_owned',
       version: expect.anything(),
     });
+  });
+
+  it('422 CONSENT_REQUIRED while the responder has withdrawn terms or privacy (#1061)', async () => {
+    consentGate.withdrawn = true;
+    try {
+      const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
+        method: 'POST',
+        url: '/update-status',
+        payload: [VALID_BODY],
+      });
+      expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'CONSENT_REQUIRED' });
+      expect(dbState.updates).toHaveLength(0);
+    } finally {
+      consentGate.withdrawn = false;
+    }
   });
 
   it('UPDATE does NOT write performed_by_org_id or performed_by_service_user_id', async () => {

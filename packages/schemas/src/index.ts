@@ -10,6 +10,7 @@ export * from './item/lifecycle.js';
 export * from './item/custodian.js';
 export * from './api/problem.js';
 export * from './api/account_schemas';
+export * from './api/consent_record_schemas';
 export * from './api/bulk_schemas';
 export * from './api/match_score_schemas';
 export * from './consent_config';

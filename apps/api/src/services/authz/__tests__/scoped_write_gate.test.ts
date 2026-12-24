@@ -33,6 +33,8 @@ vi.mock('@/services/guardian_otp', async (importOriginal) => {
     },
   };
 });
+const readItem = vi.hoisted(() => vi.fn());
+vi.mock('@/services/items/item_list_query', () => ({ readItemById: (id: string) => readItem(id) }));
 vi.mock('@/services/owner_contact', () => ({ getOwnerOtpContact: (id: string) => contactFor(id) }));
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveProviderServiceName: (itemId: string, network: string) => providerName(itemId, network),
@@ -89,6 +91,7 @@ function request(over: {
   scoped?: boolean;
   sid?: string;
   body?: unknown;
+  config?: Record<string, unknown>;
 }): FastifyRequest {
   const fields = {
     method: over.method ?? 'POST',
@@ -99,7 +102,7 @@ function request(over: {
     params: over.params ?? {},
     query: over.query ?? {},
     body: over.body,
-    routeOptions: { url: over.url ?? '/api/v1/items', config: {} },
+    routeOptions: { url: over.url ?? '/api/v1/items', config: over.config ?? {} },
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
     ...(over.scoped === false ? {} : { subject_scope: { identity_id: 'idn_child' } }),
   };
@@ -419,6 +422,53 @@ describe('scoped_write_gate', () => {
     expect(codeOf(reply)).toBe('ACTION_NOT_FOUND');
     expect(issued).toEqual([]);
     expect(contactFor).not.toHaveBeenCalled();
+  });
+
+  it("runs the route's precheck before sending a code and before using one (#1061)", async () => {
+    const scoped_precheck = vi.fn(async () => ({ status: 409, error: 'CONSENT_VERSION_STALE', message: 'stale', current_version: 2 }));
+    const req = { url: '/api/v1/consent-records', body: { item_id: ITEM_X }, config: { scoped_precheck } };
+    const first = makeReply();
+    await scoped_write_gate(request(req), first);
+    expect(first.statusCode).toBe(409);
+    expect(first.body).toMatchObject({ code: 'consent_version_stale', current_version: 2 });
+    expect(issued).toEqual([]);
+
+    // A code issued earlier is not used up by a refused repeat.
+    scoped_precheck.mockResolvedValueOnce(null as never);
+    await challenge(req);
+    const repeat = makeReply();
+    await scoped_write_gate(request({ ...req, otp: '123456' }), repeat);
+    expect(repeat.statusCode).toBe(409);
+    expect(codes.size).toBe(1);
+
+    scoped_precheck.mockResolvedValue(null as never);
+    const ok = makeReply();
+    const approved = request({ ...req, otp: '123456' });
+    await scoped_write_gate(approved, ok);
+    expect(approved.guardian_approved).toBe(true);
+  });
+
+  it('a profile sign-off sends guardian.otp.profile with the domain, as the precreate route did (#1061)', async () => {
+    const { buildGuardianOtpEvent } = await import('@/services/guardian_otp');
+    readItem.mockResolvedValue({ item_id: ITEM_X, created_by: 'usr_guardian', item_domain: 'seeker' });
+    await scoped_write_gate(request({ url: '/api/v1/guardian-sign-offs', body: { item_id: ITEM_X } }), makeReply());
+    const sent = issued.at(-1);
+    expect(sent?.scenario).toEqual({ kind: 'profile' });
+    expect(sent?.variables).toMatchObject({ domain: 'seeker' });
+    const event = buildGuardianOtpEvent({
+      contact: 'g@example.org',
+      contactType: 'email',
+      otp: '123456',
+      scenario: sent?.scenario as never,
+      variables: sent?.variables as never,
+      teamName: 'Team',
+    });
+    expect(event.event_type).toBe('guardian.otp.profile');
+
+    // A profile the guardian does not hold keeps the code-only message.
+    readItem.mockResolvedValue({ item_id: ITEM_X, created_by: 'someone-else', item_domain: 'seeker' });
+    await scoped_write_gate(request({ url: '/api/v1/guardian-sign-offs', body: { item_id: ITEM_X }, sid: 'other' }), makeReply());
+    expect(issued.at(-1)?.scenario).toEqual({ kind: 'scoped_write' });
   });
 
   it("never names another profile's action in the guardian's message", async () => {
