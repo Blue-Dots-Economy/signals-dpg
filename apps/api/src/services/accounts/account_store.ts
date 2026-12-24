@@ -6,7 +6,7 @@
  */
 
 import { and, eq, inArray, notExists, or, sql } from 'drizzle-orm';
-import { decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
+import { childLabelHash, decryptPiiBlob, emailLookupHash, encryptPiiBlob, getPiiKey, phoneLookupHash } from '@dpg/auth';
 import z, { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { contact, profile_contact, user_identities, users } from '@api/db/postgres/schema';
@@ -53,6 +53,8 @@ const CONFLICT_CONSTRAINTS = new Set([
   'contact_phone_hash_unique',
   'contact_email_hash_unique',
   'user_identities_pkey',
+  'user_identities_owner_unique',
+  'user_identities_child_name_unique',
   'users_pkey',
 ]);
 
@@ -64,6 +66,14 @@ function hasPgCode(err: unknown, code: string): boolean {
   return candidates.some((c) => {
     const parsed = pgErrorSchema.safeParse(c);
     return parsed.success && parsed.data.code === code;
+  });
+}
+
+function hasConstraintViolation(err: unknown, constraint: string): boolean {
+  const candidates = [err, err instanceof Error ? err.cause : undefined];
+  return candidates.some((c) => {
+    const parsed = pgErrorSchema.safeParse(c);
+    return parsed.success && parsed.data.code === PG_UNIQUE_VIOLATION && parsed.data.constraint === constraint;
   });
 }
 
@@ -103,11 +113,173 @@ export async function findAccountBySubject(subject: string, exec: DbOrTx = db): 
     .select({ account: users })
     .from(user_identities)
     .innerJoin(users, eq(users.id, user_identities.userId))
-    .where(and(eq(user_identities.provider, IDP_PROVIDER), eq(user_identities.subject, subject)))
+    .where(
+      and(
+        eq(user_identities.provider, IDP_PROVIDER),
+        eq(user_identities.subject, subject),
+        eq(user_identities.role, 'owner'),
+      ),
+    )
     .limit(1);
   return row?.account ?? null;
 }
 
+
+/** A sign-in identity row: the account holder (`owner`) or one of their children (`child`). */
+export interface IdentityRow {
+  id: string;
+  userId: string;
+  role: 'owner' | 'child';
+  subjectContactId: string | null;
+}
+
+const identityColumns = () => ({
+  id: user_identities.id,
+  userId: user_identities.userId,
+  role: user_identities.role,
+  subjectContactId: user_identities.subjectContactId,
+});
+
+/** Every identity row of a provider subject, the owner row first, then children oldest first. */
+export async function findIdentitiesBySubject(subject: string, exec: DbOrTx = db): Promise<IdentityRow[]> {
+  return exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(and(eq(user_identities.provider, IDP_PROVIDER), eq(user_identities.subject, subject)))
+    .orderBy(sql`${user_identities.role} = 'owner' DESC`, user_identities.createdAt, user_identities.id);
+}
+
+/** One identity row, only when it belongs to `subject`. */
+export async function findIdentityForSubject(
+  id: string,
+  subject: string,
+  exec: DbOrTx = db,
+): Promise<IdentityRow | null> {
+  if (!isAccountId(id)) return null;
+  const [row] = await exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(
+      and(
+        eq(user_identities.id, id),
+        eq(user_identities.provider, IDP_PROVIDER),
+        eq(user_identities.subject, subject),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** The child rows on an account, oldest first. */
+export async function findChildIdentities(accountId: string, exec: DbOrTx = db): Promise<IdentityRow[]> {
+  if (!isAccountId(accountId)) return [];
+  return exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(and(eq(user_identities.userId, accountId), eq(user_identities.role, 'child')))
+    .orderBy(user_identities.createdAt, user_identities.id);
+}
+
+/**
+ * The child row that signs in with this phone or email as its own contact,
+ * or null. Values are expected already normalised.
+ */
+export async function findChildIdentityByContact(
+  value: { phone: string } | { email: string },
+  exec: DbOrTx = db,
+): Promise<IdentityRow | null> {
+  const where =
+    'phone' in value ? eq(contact.phoneHash, phoneLookupHash(value.phone)) : eq(contact.emailHash, emailLookupHash(value.email));
+  const [row] = await exec
+    .select(identityColumns())
+    .from(user_identities)
+    .innerJoin(contact, eq(contact.id, user_identities.subjectContactId))
+    .where(and(where, eq(user_identities.role, 'child')))
+    .limit(1);
+  return row ?? null;
+}
+
+/** The id of the contact holding this phone or email, or null. Nothing is created. */
+export async function findContactIdByValue(
+  value: { phone: string } | { email: string },
+  exec: DbOrTx = db,
+): Promise<string | null> {
+  const where =
+    'phone' in value ? eq(contact.phoneHash, phoneLookupHash(value.phone)) : eq(contact.emailHash, emailLookupHash(value.email));
+  const [row] = await exec.select({ id: contact.id }).from(contact).where(where).limit(1);
+  return row?.id ?? null;
+}
+
+export interface NewChildIdentity {
+  /** The token `sub` the child signs in with: their own, or the guardian's on a shared contact. */
+  subject: string;
+  /** The guardian account the child acts through. */
+  userId: string;
+  subjectContactId: string;
+  /** The child's name as typed at sign-up; shown in the chooser. */
+  label: string;
+  actor: string;
+}
+
+/**
+ * Inserts a child row. A second child of the same name on one sign-in is
+ * refused by `user_identities_child_name_unique`, reported as
+ * `CHILD_NAME_TAKEN`. The insert runs in a savepoint so the caller's
+ * transaction stays usable after that refusal.
+ */
+export async function insertChildIdentity(
+  tx: Tx,
+  input: NewChildIdentity,
+): Promise<{ ok: true; row: IdentityRow } | { ok: false; code: 'CHILD_NAME_TAKEN' }> {
+  try {
+    const [row] = await tx.transaction((sp) =>
+      sp
+        .insert(user_identities)
+        .values({
+          provider: IDP_PROVIDER,
+          subject: input.subject,
+          userId: input.userId,
+          role: 'child',
+          subjectContactId: input.subjectContactId,
+          labelEnc: enc(input.label.trim()),
+          labelHash: childLabelHash(input.label),
+          createdBy: input.actor,
+        })
+        .returning(identityColumns()),
+    );
+    if (!row) throw new Error('child identity insert returned no row');
+    return { ok: true, row };
+  } catch (err) {
+    if (hasConstraintViolation(err, 'user_identities_child_name_unique')) return { ok: false, code: 'CHILD_NAME_TAKEN' };
+    throw err;
+  }
+}
+
+/** A child row on this account, or null. */
+export async function findChildIdentityOfAccount(
+  id: string,
+  accountId: string,
+  exec: DbOrTx = db,
+): Promise<IdentityRow | null> {
+  if (!isAccountId(id) || !isAccountId(accountId)) return null;
+  const [row] = await exec
+    .select(identityColumns())
+    .from(user_identities)
+    .where(and(eq(user_identities.id, id), eq(user_identities.userId, accountId), eq(user_identities.role, 'child')))
+    .limit(1);
+  return row ?? null;
+}
+
+/** The decrypted name on a child row; null for an owner row or an unknown id. */
+export async function readIdentityLabel(id: string, exec: DbOrTx = db): Promise<string | null> {
+  if (!isAccountId(id)) return null;
+  const [row] = await exec
+    .select({ labelEnc: user_identities.labelEnc })
+    .from(user_identities)
+    .where(eq(user_identities.id, id))
+    .limit(1);
+  return row?.labelEnc ? decryptPiiBlob(row.labelEnc, getPiiKey()) : null;
+}
 
 /**
  * Any account type, by primary key: the ids `member` and `apikey` hold. An id
@@ -257,9 +429,9 @@ async function hasAccount(tx: Tx, contactId: string, accountType?: NewAccount['a
 }
 
 /**
- * Folds a contact no account uses into `into`: its profile links move across
- * (a link `into` already has under the same role is dropped) and it is
- * deleted. Both rows must already be locked.
+ * Folds a contact no account uses into `into`: its profile links and child
+ * sign-ins move across (a link `into` already has under the same role is
+ * dropped) and it is deleted. Both rows must already be locked.
  */
 async function mergeNamedContact(tx: Tx, from: string, into: string): Promise<void> {
   if (await hasAccount(tx, from)) throw new ContactInUseError();
@@ -272,6 +444,7 @@ async function mergeNamedContact(tx: Tx, from: string, into: string): Promise<vo
           AND q.item_type = p.item_type AND q.contact_id = ${into} AND q.role = p.role
       )`);
   await tx.delete(profile_contact).where(eq(profile_contact.contactId, from));
+  await tx.update(user_identities).set({ subjectContactId: into }).where(eq(user_identities.subjectContactId, from));
   if (!(await deleteContactIfOrphan(tx, from))) throw new ContactInUseError();
 }
 
@@ -695,7 +868,8 @@ export async function findOrCreateContact(
 }
 
 /**
- * Deletes a contact no account and no profile link uses; true when deleted.
+ * Deletes a contact no account, no child sign-in and no profile link uses;
+ * true when deleted.
  * The row is locked first so a link added concurrently either commits before
  * the check (and is seen) or waits for the delete. A 23503 still means "in
  * use": the delete runs in a savepoint so it leaves the caller's transaction
@@ -712,6 +886,12 @@ export async function deleteContactIfOrphan(tx: Tx, contactId: string): Promise<
           and(
             eq(contact.id, contactId),
             notExists(sp.select({ id: users.id }).from(users).where(eq(users.contactId, contactId))),
+            notExists(
+              sp
+                .select({ id: user_identities.id })
+                .from(user_identities)
+                .where(eq(user_identities.subjectContactId, contactId)),
+            ),
             notExists(
               sp.select({ id: profile_contact.id }).from(profile_contact).where(eq(profile_contact.contactId, contactId)),
             ),

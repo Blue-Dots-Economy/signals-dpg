@@ -2,7 +2,7 @@
  * Keeps `profile_contact` in step with the profile fields a domain declares in
  * `named_contacts` (#1047). Runs inside the caller's write transaction.
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { isLookupPhone } from '@dpg/auth';
 import { items } from '@dpg/database';
 import z, {
@@ -212,6 +212,8 @@ export interface AddSubjectContactInput {
   itemDomain: string;
   itemType: string;
   value: { phone?: string; email?: string };
+  /** The child sign-in the profile belongs to, when a child created or claimed it. */
+  subjectIdentityId?: string;
   actor: string;
 }
 
@@ -222,6 +224,27 @@ export interface AddSubjectContactInput {
  */
 export async function addSubjectContact(tx: Tx, input: AddSubjectContactInput): Promise<void> {
   const contactId = await findOrCreateContact(tx, input.value, input.actor);
+  await insertSubjectLink(tx, { ...input, contactId, subjectIdentityId: input.subjectIdentityId ?? null });
+}
+
+/**
+ * The `subject` link of a profile a child session creates: the child's own
+ * identity row and the contact it signs in with, both from the server.
+ */
+export async function linkSubjectIdentity(
+  tx: Tx,
+  input: Omit<AddSubjectContactInput, 'value' | 'subjectIdentityId'> & { contactId: string; subjectIdentityId: string },
+): Promise<void> {
+  await insertSubjectLink(tx, input);
+}
+
+async function insertSubjectLink(
+  tx: Tx,
+  input: Omit<AddSubjectContactInput, 'value' | 'subjectIdentityId'> & {
+    contactId: string;
+    subjectIdentityId: string | null;
+  },
+): Promise<void> {
   await tx
     .insert(profile_contact)
     .values({
@@ -229,11 +252,93 @@ export async function addSubjectContact(tx: Tx, input: AddSubjectContactInput): 
       itemNetwork: input.itemNetwork,
       itemDomain: input.itemDomain,
       itemType: input.itemType,
-      contactId,
+      contactId: input.contactId,
       role: 'subject',
+      subjectIdentityId: input.subjectIdentityId,
       createdBy: input.actor,
     })
     .onConflictDoNothing();
+}
+
+/**
+ * Gives an own-phone child the guardian's minor profiles about them: every
+ * unclaimed `subject` link on the child's contact, on a profile the guardian
+ * owns, gets the child's row. Setting `subject_identity_id` once is the one
+ * edit this link row takes besides a contact merge. Returns how many profiles
+ * were claimed.
+ */
+export async function claimSubjectProfiles(
+  tx: Tx,
+  input: { guardianId: string; contactId: string; identityId: string },
+): Promise<number> {
+  const guardianMinorProfiles = tx
+    .select({ itemId: items.item_id })
+    .from(items)
+    .where(and(eq(items.created_by, input.guardianId), isNotNull(items.subject_birth_year)));
+  const claimed = await tx
+    .update(profile_contact)
+    .set({ subjectIdentityId: input.identityId })
+    .where(
+      and(
+        eq(profile_contact.role, 'subject'),
+        eq(profile_contact.contactId, input.contactId),
+        isNull(profile_contact.subjectIdentityId),
+        inArray(profile_contact.itemId, guardianMinorProfiles),
+      ),
+    )
+    .returning({ id: profile_contact.id });
+  return claimed.length;
+}
+
+export type AssignSubjectResult =
+  | { ok: true }
+  | { ok: false; code: 'PROFILE_ALREADY_ASSIGNED' | 'SUBJECT_CONTACT_MISMATCH' };
+
+/**
+ * Assigns one of the guardian's minor profiles to one of their child rows.
+ * The `subject` link is set once: a link that already names a child is
+ * refused. A link on a contact other than the child's sign-in contact is
+ * refused too, so the row never names one person by contact and another by
+ * identity. A profile with no `subject` link gets one, on the child's sign-in
+ * contact. The caller holds the profile's lock and checks that the profile and
+ * the child row are both the guardian's.
+ */
+export async function assignSubjectProfile(
+  tx: Tx,
+  input: {
+    item: { itemId: string; itemNetwork: string; itemDomain: string; itemType: string };
+    identity: { id: string; subjectContactId: string };
+    actor: string;
+  },
+): Promise<AssignSubjectResult> {
+  const links = await tx
+    .select({
+      id: profile_contact.id,
+      contactId: profile_contact.contactId,
+      subjectIdentityId: profile_contact.subjectIdentityId,
+    })
+    .from(profile_contact)
+    .where(and(eq(profile_contact.itemId, input.item.itemId), eq(profile_contact.role, 'subject')))
+    .for('update');
+  if (links.some((link) => link.subjectIdentityId !== null)) return { ok: false, code: 'PROFILE_ALREADY_ASSIGNED' };
+  if (links.some((link) => link.contactId !== input.identity.subjectContactId)) {
+    return { ok: false, code: 'SUBJECT_CONTACT_MISMATCH' };
+  }
+  if (links.length === 0) {
+    await tx.insert(profile_contact).values({
+      ...input.item,
+      contactId: input.identity.subjectContactId,
+      role: 'subject',
+      subjectIdentityId: input.identity.id,
+      createdBy: input.actor,
+    });
+    return { ok: true };
+  }
+  await tx
+    .update(profile_contact)
+    .set({ subjectIdentityId: input.identity.id })
+    .where(inArray(profile_contact.id, links.map((link) => link.id)));
+  return { ok: true };
 }
 
 /** Removes every link of a profile (retire) and deletes the contacts left orphaned. */

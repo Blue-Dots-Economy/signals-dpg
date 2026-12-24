@@ -411,6 +411,13 @@ export const NetworkRuntimeSecretsSchema = z.object({
     .string()
     .default('true')
     .transform((val) => val === 'true'),
+  // Lets a child use their own session on the guardian's account. Off by
+  // default: nothing creates a child sign-in while it is off. Turn it on only
+  // once every instance runs a release that knows child sign-ins.
+  MINOR_SESSIONS_ENABLED: z
+    .string()
+    .default('false')
+    .transform((val) => val === 'true'),
   // Default total cap on profiles a single user may own per (network, domain,
   // item_type). A network.json domain's `profile_limits` replaces it.
   MAX_PROFILES_PER_USER: z.coerce.number().int().positive().default(5),

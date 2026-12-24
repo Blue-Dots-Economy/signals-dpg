@@ -8,8 +8,8 @@ import type { FastifyBaseLogger } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { contact, profile_contact, users } from '@api/db/postgres/schema';
-import { emailLookupHash, phoneLookupHash } from '@dpg/auth';
+import { contact, profile_contact, user_identities, users } from '@api/db/postgres/schema';
+import { childLabelHash, emailLookupHash, phoneLookupHash } from '@dpg/auth';
 import { ensureItemPartition } from '@dpg/database';
 import { parseNetworkConfigDocument } from '@dpg/schemas';
 import * as auth from '@dpg/auth';
@@ -742,7 +742,12 @@ describeIf('profile contacts (integration)', () => {
   });
 
   describe('subject link (#1095)', () => {
-    const addSubject = (itemId: string, owner: string, value: { phone?: string; email?: string }) =>
+    const addSubject = (
+      itemId: string,
+      owner: string,
+      value: { phone?: string; email?: string },
+      subjectIdentityId?: string,
+    ) =>
       db.transaction((tx) =>
         addSubjectContact(tx, {
           itemId,
@@ -750,9 +755,43 @@ describeIf('profile contacts (integration)', () => {
           itemDomain: DOMAIN,
           itemType: ITEM_TYPE,
           value,
+          subjectIdentityId,
           actor: `account:${owner}`,
         }),
       );
+
+    it('records the child identity on the subject link, and a sync leaves it untouched', async () => {
+      const ownerPhone = freshPhone();
+      track(ownerPhone);
+      const owner = await seedOwner(ownerPhone);
+      const ownerContact = must(await findAccountById(owner)).contactId;
+      const [child] = await db
+        .insert(user_identities)
+        .values({
+          provider: 'keycloak',
+          subject: `sub-${owner}`,
+          userId: owner,
+          role: 'child',
+          subjectContactId: ownerContact,
+          labelEnc: 'enc',
+          labelHash: childLabelHash('Asha'),
+          createdBy: 'service:integration-test',
+        })
+        .returning();
+      const itemId = await insertItem(owner);
+      const hmPhone = freshPhone();
+      track(hmPhone);
+
+      await addSubject(itemId, owner, { phone: ownerPhone }, child?.id);
+      await sync(itemId, owner, { hmPhone });
+      await sync(itemId, owner, {});
+
+      const rows = await db
+        .select({ role: profile_contact.role, subjectIdentityId: profile_contact.subjectIdentityId })
+        .from(profile_contact)
+        .where(eq(profile_contact.itemId, itemId));
+      expect(rows).toEqual([{ role: 'subject', subjectIdentityId: child?.id }]);
+    });
 
     it('survives a sync, which only manages named-contact roles', async () => {
       const owner = await seedOwner();

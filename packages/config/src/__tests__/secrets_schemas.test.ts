@@ -251,6 +251,12 @@ describe('NetworkRuntimeSecretsSchema', () => {
     expect(parsed.SCHEMA_CACHE_WARMUP_ENABLED).toBe(true);
   });
 
+  it('keeps minor sessions off unless MINOR_SESSIONS_ENABLED is exactly "true"', () => {
+    expect(NetworkRuntimeSecretsSchema.parse(base).MINOR_SESSIONS_ENABLED).toBe(false);
+    expect(NetworkRuntimeSecretsSchema.parse({ ...base, MINOR_SESSIONS_ENABLED: 'true' }).MINOR_SESSIONS_ENABLED).toBe(true);
+    expect(NetworkRuntimeSecretsSchema.parse({ ...base, MINOR_SESSIONS_ENABLED: '1' }).MINOR_SESSIONS_ENABLED).toBe(false);
+  });
+
   it('coerces the numeric caps from env strings', () => {
     const parsed = NetworkRuntimeSecretsSchema.parse({
       ...base,
