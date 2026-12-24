@@ -3,6 +3,9 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { randomBytes } from 'node:crypto';
 import { authConfig, getCurrentApiBaseUrl, instance } from '@/config';
+import { completeMinorSignup, type CompleteMinorSignupResult } from '@/services/auth/minor_signup';
+import { clearMinorSignupCookie, MINOR_SIGNUP_COOKIE } from '@/routes/v1/auth/minor_signup';
+import { verifyKeycloakLogoutToken, verifyKeycloakToken } from '@/utils/keycloak_token';
 import {
   buildAuthorizeUrl,
   buildEndSessionUrl,
@@ -35,7 +38,6 @@ import {
   SESSION_COOKIE,
 } from '@api/plugins/auth/resolve_browser_session';
 import { public_rate_limit } from '@/middleware/public_rate_limit';
-import { verifyKeycloakLogoutToken } from '@/utils/keycloak_token';
 
 /**
  * Browser login, run server-side (AUTH-VULN-03/04).
@@ -151,7 +153,7 @@ function browserCookieOptions() {
   };
 }
 
-function cookieOptions() {
+export function cookieOptions() {
   return {
     httpOnly: true,
     // `secure` is not hardcoded: local dev is plain http, and a Secure cookie
@@ -307,6 +309,14 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
         return authError(flow.appOrigin);
       }
 
+      const minor = await finishMinorSignup(request, reply, tokens.accessToken);
+      if (minor.kind === 'refused') {
+        clearFlowCookie(reply);
+        return reply.redirect(
+          `${flow.appOrigin}/auth/login?auth_error=1&minor_signup_error=${encodeURIComponent(minor.refusal.code)}`
+        );
+      }
+
       const sessionId = newSessionId();
       const idpSid = idTokenSid(tokens.idToken);
       await createSession(sessionId, {
@@ -319,6 +329,8 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
         appOrigin: flow.appOrigin,
         createdAt: Date.now(),
         ...(idpSid ? { idpSid } : {}),
+        // A finished minor sign-up binds the new child row, with no chooser on this first login.
+        ...(minor.kind === 'bound' ? { identityId: minor.identityId } : {}),
       });
 
       reply.setCookie(SESSION_COOKIE, sessionId, cookieOptions());
@@ -507,3 +519,25 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
     },
   });
 };
+
+/**
+ * Finishes a minor-led sign-up on the login it asked for: a pending link for
+ * the token's `sub` plus this browser's `minor_signup` cookie create the child
+ * row. Without both, the login goes on as an ordinary one. The cookie is
+ * cleared once a link has been acted on.
+ */
+async function finishMinorSignup(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  accessToken: string
+): Promise<CompleteMinorSignupResult> {
+  const verified = await verifyKeycloakToken(accessToken);
+  if (!verified.ok) return { kind: 'none' };
+  const result = await completeMinorSignup({
+    sub: verified.claims.sub,
+    signupId: request.cookies?.[MINOR_SIGNUP_COOKIE],
+    log: request.log,
+  });
+  if (result.kind !== 'none') clearMinorSignupCookie(reply);
+  return result;
+}

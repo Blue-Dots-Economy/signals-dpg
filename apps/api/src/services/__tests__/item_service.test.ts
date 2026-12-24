@@ -88,6 +88,8 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 const { addSubjectContact } = vi.hoisted(() => ({ addSubjectContact: vi.fn() }));
+const { countWards } = vi.hoisted(() => ({ countWards: vi.fn(async (..._a: unknown[]) => 0) }));
+vi.mock('@/services/minor_wards', () => ({ countWards: (...a: unknown[]) => countWards(...a) }));
 vi.mock('../items/profile_contacts.js', () => ({
   addSubjectContact: (...a: unknown[]) => addSubjectContact(...a),
   syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
@@ -661,15 +663,14 @@ describe('createItemInternal — custodian', () => {
 describe("createItemInternal — a minor's profile (#1095)", () => {
   it('stores the subject birth year and links the subject contact', async () => {
     const { exec, queue, rec } = makeExec();
-    queue.push([{ n: 0 }]);
-    queue.push([{ n: 1 }]);
+    queue.push([{ n: 0 }]); // profile cap
+    countWards.mockResolvedValueOnce(1);
     queue.push([ROW]);
 
     await createItemInternal(
       exec,
       createParams({ subject_birth_year: 2014, subject_contact: { phone: '+919812345678' } }),
     );
-    // profile cap, then the ward count; neither is full
 
     expect(rec.inserts[0].values.subject_birth_year).toBe(2014);
     expect(addSubjectContact).toHaveBeenCalledWith(
@@ -681,11 +682,12 @@ describe("createItemInternal — a minor's profile (#1095)", () => {
   it('409 GUARDIAN_WARD_LIMIT when the owner already holds the maximum of minor profiles', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([{ n: 0 }]); // profile cap
-    queue.push([{ n: 2 }]); // ward count
+    countWards.mockResolvedValueOnce(2);
 
     await expect(
       createItemInternal(exec, createParams({ subject_birth_year: new Date().getUTCFullYear() - 10 })),
     ).rejects.toMatchObject({ statusCode: 409, errorCode: 'GUARDIAN_WARD_LIMIT' });
+    expect(countWards).toHaveBeenLastCalledWith(exec, 'u1');
     expect(rec.inserts).toHaveLength(0);
   });
 
@@ -1031,14 +1033,33 @@ describe('guardianGateBlocksGoLive', () => {
 
   it("blocks a minor's profile whose owner is not a known adult, even with a guardian row", async () => {
     guardianConsentRequired.mockReturnValue(true);
-    for (const owner of [{ age: null, createdBy: 'account:g1' }, { age: 15, createdBy: 'account:g1' }]) {
+    {
       const { exec, queue, rec } = makeExec();
-      queue.push([owner]);
+      queue.push([{ age: null, createdBy: 'account:g1' }]);
+      queue.push([]); // no adult_declaration
+      queue.push([{ id: 'c1' }]);
+
+      await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
+      expect(rec.selectWheres).toHaveLength(2);
+    }
+    {
+      const { exec, queue, rec } = makeExec();
+      queue.push([{ age: 15, createdBy: 'account:g1' }]);
       queue.push([{ id: 'c1' }]);
 
       await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(true);
       expect(rec.selectWheres).toHaveLength(1);
     }
+  });
+
+  it("allows a minor's profile whose unknown-age owner recorded an adult_declaration", async () => {
+    guardianConsentRequired.mockReturnValue(true);
+    const { exec, queue } = makeExec();
+    queue.push([{ id: 'g1', age: null, createdBy: 'account:g1' }]);
+    queue.push([{ id: 'd1' }]); // adult_declaration
+    queue.push([{ id: 'c1' }]); // guardian profile_creation row
+
+    await expect(guardianGateBlocksGoLive(exec, minorProfile)).resolves.toBe(false);
   });
 
   it('a profile whose subject is now an adult falls back to the owner age', async () => {

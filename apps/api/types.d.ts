@@ -84,5 +84,29 @@ declare module 'fastify' {
      * header itself.
      */
     api_key_user_id?: string;
+    /**
+     * Set when a cookie session is bound to a child identity row: the request
+     * runs as the guardian account (`request.user`) and sees only that child's
+     * profiles. Set only by `resolve_browser_session.ts`, from the session's
+     * stored `identityId`; `auth_middleware` clears it before resolving.
+     */
+    subject_scope?: { identity_id: string };
+    /**
+     * Set by `scoped_write_gate` when a child session's request carried a
+     * valid guardian OTP. The action gate takes it as the guardian's answer.
+     */
+    guardian_approved?: true;
+    /**
+     * Set when a cookie session's sign-in has several identity rows and none
+     * is chosen yet. `request.user` is not set, and only routes marked
+     * `identity_choice_allowed` answer.
+     */
+    identity_choice_pending?: true;
+    /**
+     * The verified token `sub` of a cookie session. Set only by
+     * `resolve_browser_session.ts`, so its presence also marks the cookie
+     * channel; the identity chooser lists and checks rows against it.
+     */
+    session_subject?: string;
   }
 }

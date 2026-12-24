@@ -30,15 +30,19 @@ type Rep = {
 const createUserPreservingId =
   vi.fn<(user: Rep) => Promise<{ kind: string; detail?: string; assignedId?: string }>>();
 
+const getUserById = vi.fn<(id: string) => Promise<{ id: string; attributes?: Record<string, string[]> } | null>>();
+const setUserAttribute = vi.fn<(id: string, name: string, values: string[]) => Promise<void>>();
+
 vi.mock('@/services/auth/keycloak_admin', () => ({
   KeycloakAdminClient: class {
     createUserPreservingId = createUserPreservingId;
+    getUserById = getUserById;
+    setUserAttribute = setUserAttribute;
   },
 }));
 
-const { createParticipantKeycloakIdentity, resetParticipantIdentityState } = await import(
-  '../participant_identity.js'
-);
+const { createParticipantKeycloakIdentity, resetParticipantIdentityState, readMinorSignupMark, releaseMinorSignupUser } =
+  await import('../participant_identity.js');
 
 const makeLog = () =>
   ({
@@ -62,6 +66,8 @@ beforeEach(() => {
   mockKeycloakConfig.internal_base_url = 'http://keycloak:8080';
   mockKeycloakConfig.api_client_secret = 'shh';
   createUserPreservingId.mockReset().mockResolvedValue({ kind: 'created' });
+  getUserById.mockReset();
+  setUserAttribute.mockReset().mockResolvedValue(undefined);
 });
 
 describe('provider modes', () => {
@@ -195,5 +201,32 @@ describe('phone-only participants', () => {
     const rep = createUserPreservingId.mock.calls[0]![0];
     expect(rep.id).toBe(USER_ID);
     expect(rep.attributes.phoneNumber).toEqual(['+919876543220']);
+  });
+});
+
+describe('the minor sign-up mark', () => {
+  it('reads marked, unmarked and absent users', async () => {
+    getUserById.mockResolvedValueOnce({ id: USER_ID, attributes: { signals_minor_signup: ['true'] } });
+    expect(await readMinorSignupMark(USER_ID)).toBe('marked');
+    getUserById.mockResolvedValueOnce({ id: USER_ID, attributes: {} });
+    expect(await readMinorSignupMark(USER_ID)).toBe('unmarked');
+    getUserById.mockResolvedValueOnce(null);
+    expect(await readMinorSignupMark(USER_ID)).toBe('absent');
+  });
+
+  it('is unconfigured without the admin client', async () => {
+    mockKeycloakConfig.api_client_secret = undefined;
+    resetParticipantIdentityState();
+    expect(await readMinorSignupMark(USER_ID)).toBe('unconfigured');
+    mockKeycloakConfig.api_client_secret = 'shh';
+  });
+
+  it('releases a user: clears the mark and the typed name, and asks for a name at next login, in one write', async () => {
+    await releaseMinorSignupUser(USER_ID);
+    expect(setUserAttribute).toHaveBeenCalledTimes(1);
+    expect(setUserAttribute).toHaveBeenCalledWith(USER_ID, 'signals_minor_signup', [], {
+      clearName: true,
+      addRequiredAction: 'UPDATE_PROFILE',
+    });
   });
 });

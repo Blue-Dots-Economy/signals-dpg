@@ -3,11 +3,23 @@
  * its subject, recorded as `items.subject_birth_year`. Null means the owner is
  * the subject.
  */
-import { and, count, eq, gte, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import type { DbOrTx } from '@/services/db_types';
 import { isMinor } from '@/services/minor';
+
+/**
+ * Transaction-scoped advisory lock on the profile owner, so concurrent writes
+ * can't both pass a limit count. Per user, not per scope: the age sweep promotes
+ * drafts across scopes, and one lock per user leaves no order to deadlock on.
+ * Re-entrant within one transaction; under autocommit it releases at once, so
+ * callers must be in one.
+ */
+export async function lockProfileOwner(exec: DbOrTx, ownerId: string): Promise<void> {
+  const key = `profile-limit:${ownerId}`;
+  await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
+}
 
 /** The earliest birth year that is still a minor this year (same `<= 18` rule as `isMinor`). */
 export function minorBirthYearFloor(now: Date = new Date()): number {
@@ -34,7 +46,7 @@ export function isMinorProfile(item: { subject_birth_year: number | null }, now:
   return typeof item.subject_birth_year === 'number' && isMinorBirthYear(item.subject_birth_year, now);
 }
 
-/** The owner's live and draft minor profiles: the wards counted against `MAX_WARDS_PER_GUARDIAN`. */
+/** The owner's live and draft minor profiles. */
 export async function countWardProfiles(exec: DbOrTx, ownerAccountId: string, now: Date = new Date()): Promise<number> {
   const [row] = await exec
     .select({ n: count() })
@@ -100,4 +112,36 @@ export async function readOwnedProfileSubject(
     )
     .limit(1);
   return row ?? null;
+}
+
+export interface WardTallyInput {
+  /** The guardian account's own contact. */
+  guardianContactId: string | null;
+  /** The account's child rows, plus a row about to be created when projecting a sign-up. */
+  children: Array<{ id: string; subjectContactId: string | null }>;
+  /** The guardian's live and draft minor profiles, with their `subject` link (null fields when none). */
+  profiles: Array<{ subjectContactId: string | null; subjectIdentityId: string | null }>;
+}
+
+/**
+ * The guardian's wards: each child row; each distinct subject contact of the
+ * minor profiles not yet linked to a child row; and each minor profile with
+ * no subject row at all. An unlinked profile on an own-phone child's contact
+ * is that child's, so it adds nothing. On the guardian's own contact it could
+ * be any sibling's, so it still counts once.
+ */
+export function tallyWards(input: WardTallyInput): number {
+  const ownPhoneContacts = new Set(
+    input.children
+      .map((child) => child.subjectContactId)
+      .filter((contactId) => contactId !== null && contactId !== input.guardianContactId),
+  );
+  const unlinkedContacts = new Set<string>();
+  let noSubject = 0;
+  for (const profile of input.profiles) {
+    if (profile.subjectIdentityId !== null) continue;
+    if (profile.subjectContactId === null) noSubject += 1;
+    else if (!ownPhoneContacts.has(profile.subjectContactId)) unlinkedContacts.add(profile.subjectContactId);
+  }
+  return input.children.length + unlinkedContacts.size + noSubject;
 }

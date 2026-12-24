@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isMinorBirthYear, isMinorProfile, minorBirthYearFloor, notMinorProfile } from '../minor_profile';
+import { isMinorBirthYear, isMinorProfile, minorBirthYearFloor, notMinorProfile, tallyWards } from '../minor_profile';
 
 const NOW = new Date('2026-06-01T00:00:00Z');
 
@@ -37,5 +37,69 @@ describe('notMinorProfile', () => {
     };
     walk(notMinorProfile());
     expect(names.has('subject_birth_year')).toBe(true);
+  });
+});
+
+describe('tallyWards', () => {
+  const GUARDIAN_CONTACT = 'c-guardian';
+
+  it('countWards counts children, not profiles', () => {
+    // One own-phone child with three linked profiles, and two more unlinked on the child's phone.
+    expect(
+      tallyWards({
+        guardianContactId: GUARDIAN_CONTACT,
+        children: [{ id: 'i-asha', subjectContactId: 'c-asha' }],
+        profiles: [
+          { subjectContactId: 'c-asha', subjectIdentityId: 'i-asha' },
+          { subjectContactId: 'c-asha', subjectIdentityId: 'i-asha' },
+          { subjectContactId: 'c-asha', subjectIdentityId: 'i-asha' },
+          { subjectContactId: 'c-asha', subjectIdentityId: null },
+          { subjectContactId: 'c-asha', subjectIdentityId: null },
+        ],
+      }),
+    ).toBe(1);
+  });
+
+  it('siblings on a shared phone count as two', () => {
+    expect(
+      tallyWards({
+        guardianContactId: GUARDIAN_CONTACT,
+        children: [
+          { id: 'i-asha', subjectContactId: GUARDIAN_CONTACT },
+          { id: 'i-ravi', subjectContactId: GUARDIAN_CONTACT },
+        ],
+        profiles: [
+          { subjectContactId: GUARDIAN_CONTACT, subjectIdentityId: 'i-asha' },
+          { subjectContactId: GUARDIAN_CONTACT, subjectIdentityId: 'i-ravi' },
+        ],
+      }),
+    ).toBe(2);
+  });
+
+  it('counts unlinked profiles once per distinct subject contact, and each profile with no subject row', () => {
+    expect(
+      tallyWards({
+        guardianContactId: GUARDIAN_CONTACT,
+        children: [],
+        profiles: [
+          { subjectContactId: GUARDIAN_CONTACT, subjectIdentityId: null },
+          { subjectContactId: GUARDIAN_CONTACT, subjectIdentityId: null },
+          { subjectContactId: 'c-own', subjectIdentityId: null },
+          { subjectContactId: null, subjectIdentityId: null },
+          { subjectContactId: null, subjectIdentityId: null },
+        ],
+      }),
+    ).toBe(4);
+  });
+
+  it("does not count unlinked profiles on a shared phone as the shared-phone child's", () => {
+    // The guardian's contact cannot say which sibling an unlinked profile is for.
+    expect(
+      tallyWards({
+        guardianContactId: GUARDIAN_CONTACT,
+        children: [{ id: 'i-asha', subjectContactId: GUARDIAN_CONTACT }],
+        profiles: [{ subjectContactId: GUARDIAN_CONTACT, subjectIdentityId: null }],
+      }),
+    ).toBe(2);
   });
 });

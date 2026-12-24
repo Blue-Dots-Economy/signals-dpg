@@ -1,14 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { getAccountAge, setAccountAge, destroySession } = vi.hoisted(() => ({
+const { getAccountAge, setAccountAge, destroySession, mockApiConfig } = vi.hoisted(() => ({
   getAccountAge: vi.fn(),
   setAccountAge: vi.fn(),
   destroySession: vi.fn(),
+  mockApiConfig: { served_domains: [{ network: 'blue_dot', domain: 'seeker' }], minor_sessions_enabled: false },
 }));
 
-vi.mock('@/config', () => ({
-  apiConfig: { served_domains: [{ network: 'blue_dot', domain: 'seeker' }] },
-}));
+vi.mock('@/config', () => ({ apiConfig: mockApiConfig }));
 vi.mock('@api/plugins/auth/auth_middleware', () => ({ auth_middleware_if_enabled: async () => {} }));
 vi.mock('@api/plugins/auth/resolve_browser_session', () => ({
   SESSION_COOKIE: 'sid',
@@ -58,6 +57,26 @@ describe('u18_dob_handler (#1095)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getAccountAge.mockResolvedValue(null);
+    mockApiConfig.minor_sessions_enabled = false;
+  });
+
+  it('answering 17 no longer ends the session', async () => {
+    mockApiConfig.minor_sessions_enabled = true;
+    const reply = await call(17);
+    expect(reply.statusCode).toBe(200);
+    expect(reply.body).toEqual({ isMinor: true });
+    // Stored, so the kept stored-age check refuses this account from now on.
+    expect(setAccountAge).toHaveBeenCalledWith('u1', 17);
+    expect(destroySession).not.toHaveBeenCalled();
+    expect(reply.cleared).toBeUndefined();
+  });
+
+  it('with minor sessions on, a stored minor age resent does not end the session either', async () => {
+    mockApiConfig.minor_sessions_enabled = true;
+    getAccountAge.mockResolvedValue(14);
+    const reply = await call(14);
+    expect(reply.body).toEqual({ isMinor: true });
+    expect(destroySession).not.toHaveBeenCalled();
   });
 
   it('stores an adult age and keeps the session', async () => {

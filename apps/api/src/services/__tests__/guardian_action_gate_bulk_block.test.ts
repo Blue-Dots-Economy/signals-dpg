@@ -32,7 +32,7 @@ vi.mock('@/services/guardian_eligibility', async () => {
     ...actual,
     readOwnerGuardianStatus: async (owner: string) => {
       const age = (await getWardAge(owner)) as number | null;
-      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner) }) };
+      return { age, eligibleGuardian: actual.isEligibleGuardian({ age, createdBy: ownerCreatedBy(owner), hasAdultDeclaration: false }) };
     },
   };
 });
@@ -130,6 +130,13 @@ describe('guardianBulkActionGate with MINOR_BULK_ACTIONS_ENABLED=false (#917)', 
     const map = await guardianBulkActionGate({ items: [row(0), row(1)], otp: '123456' });
     expect(map.get(0)).toEqual({ status: 'minor_bulk_blocked' });
     expect(verifyGuardianOtp).not.toHaveBeenCalled();
+  });
+
+  it("blocks a batch even when a child session's write was approved", async () => {
+    setting.enabled = false;
+    const map = await guardianBulkActionGate({ items: [row(0), row(1)], guardianApproved: true });
+    expect(map.get(0)).toEqual({ status: 'minor_bulk_blocked' });
+    expect(map.get(1)).toEqual({ status: 'minor_bulk_blocked' });
   });
 
   it('leaves a lone gated row to the per-action gate', async () => {

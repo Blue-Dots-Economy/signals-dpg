@@ -70,6 +70,12 @@ export const BrowserSessionSchema = z.object({
    * and an id token without `sid`, have none.
    */
   idpSid: z.string().optional(),
+  /**
+   * The `user_identities` row this session acts as. Written only by the
+   * server (first resolution with a single row, or the identity chooser) and
+   * re-checked against the token `sub` on every request.
+   */
+  identityId: z.uuid().optional(),
 });
 
 export type BrowserSession = z.infer<typeof BrowserSessionSchema>;
@@ -148,6 +154,24 @@ export async function updateSession(
   const next = { ...current, ...patch };
   await redis.set(storeKey(sessionId), JSON.stringify(next), 'EX', ttlFor(next));
   return next;
+}
+
+/**
+ * Moves a session to a fresh id and CSRF token with `patch` applied, then
+ * deletes the old id, so the cookie and token from before a change of
+ * identity stop working.
+ */
+export async function rotateSession(
+  sessionId: string,
+  patch: Partial<BrowserSession>,
+): Promise<{ sessionId: string; csrfToken: string } | null> {
+  const current = await readSession(sessionId);
+  if (!current) return null;
+  const next = { ...current, ...patch, csrfToken: newCsrfToken() };
+  const nextId = newSessionId();
+  await createSession(nextId, next);
+  await destroySession(sessionId);
+  return { sessionId: nextId, csrfToken: next.csrfToken };
 }
 
 export async function destroySession(sessionId: string): Promise<void> {

@@ -471,3 +471,100 @@ describe('createUserPreservingId', () => {
     expect(result.detail).toContain('already held by a different Keycloak user');
   });
 });
+
+describe('setUserAttribute', () => {
+  it('writes the whole user back with the attribute merged in, keeping the others', async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return json({ id: USER_ID, username: 'u', email: 'a@b.test', attributes: { phoneNumber: ['+91'] } });
+    };
+
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', ['true']);
+
+    expect(puts).toEqual([
+      {
+        id: USER_ID,
+        username: 'u',
+        email: 'a@b.test',
+        attributes: { phoneNumber: ['+91'], signals_minor_signup: ['true'] },
+      },
+    ]);
+  });
+
+  it('removes the attribute when given no values', async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return json({ id: USER_ID, attributes: { phoneNumber: ['+91'], signals_minor_signup: ['true'] } });
+    };
+
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', []);
+
+    expect(puts[0]).toMatchObject({ attributes: { phoneNumber: ['+91'] } });
+    expect(puts[0]?.attributes).not.toHaveProperty('signals_minor_signup');
+  });
+
+  it('blanks the first and last name in the same write when asked', async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return json({ id: USER_ID, firstName: 'Asha', lastName: 'Rao', attributes: { signals_minor_signup: ['true'] } });
+    };
+
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', [], { clearName: true });
+
+    // Keycloak keeps a name left out of the PUT, so it is sent empty.
+    expect(puts).toEqual([{ id: USER_ID, firstName: '', lastName: '', attributes: {} }]);
+  });
+
+  it('adds a required action in the same write, keeping existing ones and not repeating it', async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return json({ id: USER_ID, requiredActions: ['VERIFY_EMAIL'], attributes: { signals_minor_signup: ['true'] } });
+    };
+
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', [], {
+      clearName: true,
+      addRequiredAction: 'UPDATE_PROFILE',
+    });
+    await makeClient().setUserAttribute(USER_ID, 'signals_minor_signup', [], { addRequiredAction: 'VERIFY_EMAIL' });
+
+    expect(puts[0]).toEqual({
+      id: USER_ID,
+      firstName: '',
+      lastName: '',
+      requiredActions: ['VERIFY_EMAIL', 'UPDATE_PROFILE'],
+      attributes: {},
+    });
+    expect(puts[1]?.requiredActions).toEqual(['VERIFY_EMAIL']);
+  });
+
+  it('throws when the user is missing or the write fails', async () => {
+    handler = (url) => (url === TOKEN_URL ? json({ access_token: 'admin-token', expires_in: 300 }) : json({}, 404));
+    await expect(makeClient().setUserAttribute(USER_ID, 'x', ['1'])).rejects.toThrow(KeycloakAdminError);
+
+    handler = (url, init) => {
+      if (url === TOKEN_URL) return json({ access_token: 'admin-token', expires_in: 300 });
+      return init?.method === 'PUT' ? new Response('no', { status: 400 }) : json({ id: USER_ID });
+    };
+    await expect(makeClient().setUserAttribute(USER_ID, 'x', ['1'])).rejects.toThrow(KeycloakAdminError);
+  });
+});

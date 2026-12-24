@@ -71,3 +71,14 @@ describe('phone checks on the public auth routes', () => {
     await app.close();
   });
 });
+
+describe('POST /signup refusal status', () => {
+  it('answers 422 USE_MINOR_SIGNUP so the UI can route to minor sign-up', async () => {
+    selfSignup.mockResolvedValueOnce({ ok: false, code: 'USE_MINOR_SIGNUP', message: 'm' });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: '/signup', payload: { name: 'Asha', email: 'a@example.com', age: 15 } });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().code).toBe('USE_MINOR_SIGNUP');
+    await app.close();
+  });
+});

@@ -19,7 +19,9 @@ import type { FastifyBaseLogger } from 'fastify';
 import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { redis } from '@api/db/secondary/redis';
 import { apiConfig, authConfig, keycloakConfig } from '@/config';
+import { releaseStrayMinorSignupMark } from '@/services/auth/minor_link';
 import { stashSignupExtras } from '@/services/auth/signup_extras';
+import { isMinor } from '@/services/minor';
 import { KeycloakAdminClient } from '@/services/auth/keycloak_admin';
 import { mapUserToKeycloak } from '@/services/auth/user_to_keycloak';
 
@@ -46,6 +48,8 @@ export type SelfSignupErrorCode =
   /** Domain isn't one this instance serves. */
   | 'DOMAIN_NOT_SERVED'
   | 'INVALID_AGE'
+  /** MINOR_SESSIONS_ENABLED and the age given is a minor's: a minor signs up through the minor-led sign-up. */
+  | 'USE_MINOR_SIGNUP'
   | 'SIGNUP_FAILED';
 
 export type SelfSignupResult =
@@ -64,12 +68,12 @@ const RATE_LIMIT_WINDOW_SECONDS = 3600;
 const MAX_PER_IDENTIFIER = 10;
 const MAX_PER_IP = 10;
 
-function normalizeEmail(value: string | null | undefined): string | null {
+export function normalizeEmail(value: string | null | undefined): string | null {
   const trimmed = value?.trim().toLowerCase();
   return trimmed || null;
 }
 
-function normalizePhone(value: string | null | undefined): string | null {
+export function normalizePhone(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed || null;
 }
@@ -131,11 +135,11 @@ interface PreparedSignup {
 
 type SignupRejection = Extract<SelfSignupResult, { ok: false }>;
 
-/** Every up-front guard, in order. */
-async function prepareSignup(
-  input: SelfSignupInput,
-  log: FastifyBaseLogger
-): Promise<PreparedSignup | SignupRejection> {
+/**
+ * The refusal when this instance takes no self sign-up at all: Keycloak is off,
+ * or SELF_SIGNUP_MODE is gated. Shared with the minor-led sign-up.
+ */
+export function selfSignupRefusal(): SignupRejection | null {
   if (!authConfig.keycloak_enabled) {
     return {
       ok: false,
@@ -154,6 +158,42 @@ async function prepareSignup(
         'Self sign-up is disabled on this instance. Please contact your administrator to get onboarded.',
     };
   }
+  return null;
+}
+
+/** The refusal when neither given identifier is an enabled login channel (LOGIN_CHANNELS). */
+export function loginChannelRefusal(email: string | null, phoneNumber: string | null): SignupRejection | null {
+  const channels = authConfig.login_channels;
+  const channelOk =
+    (email !== null && channels.includes('email')) ||
+    (phoneNumber !== null && channels.includes('phone'));
+  if (channelOk) return null;
+  return {
+    ok: false,
+    code: 'LOGIN_CHANNEL_DISABLED',
+    message: 'That sign-in method is not enabled on this instance.',
+  };
+}
+
+/** Whether any identifier, or the client IP, is over its sign-up attempt limit. */
+export async function signupRateLimited(
+  identifiers: string[],
+  clientIp: string | null | undefined,
+  log: FastifyBaseLogger
+): Promise<boolean> {
+  for (const identifier of identifiers) {
+    if (await overLimit(`signup:id:${identifier}`, MAX_PER_IDENTIFIER, log)) return true;
+  }
+  return Boolean(clientIp) && (await overLimit(`signup:ip:${clientIp}`, MAX_PER_IP, log));
+}
+
+/** Every up-front guard, in order. */
+async function prepareSignup(
+  input: SelfSignupInput,
+  log: FastifyBaseLogger
+): Promise<PreparedSignup | SignupRejection> {
+  const closed = selfSignupRefusal();
+  if (closed) return closed;
 
   const email = normalizeEmail(input.email);
   const phoneNumber = normalizePhone(input.phoneNumber);
@@ -162,23 +202,11 @@ async function prepareSignup(
     return { ok: false, code: 'NO_IDENTIFIER', message: 'Enter an email or phone number.' };
   }
 
-  const channels = authConfig.login_channels;
-  const channelOk =
-    (email !== null && channels.includes('email')) ||
-    (phoneNumber !== null && channels.includes('phone'));
-  if (!channelOk) {
-    return {
-      ok: false,
-      code: 'LOGIN_CHANNEL_DISABLED',
-      message: 'That sign-in method is not enabled on this instance.',
-    };
-  }
+  const channel = loginChannelRefusal(email, phoneNumber);
+  if (channel) return channel;
 
   const identifier = email ?? phoneNumber;
-  if (
-    (await overLimit(`signup:id:${identifier}`, MAX_PER_IDENTIFIER, log)) ||
-    (input.clientIp && (await overLimit(`signup:ip:${input.clientIp}`, MAX_PER_IP, log)))
-  ) {
+  if (identifier && (await signupRateLimited([identifier], input.clientIp, log))) {
     return {
       ok: false,
       code: 'SIGNUP_RATE_LIMITED',
@@ -203,6 +231,15 @@ async function prepareSignup(
       ok: false,
       code: 'INVALID_AGE',
       message: 'Enter a valid age.',
+    };
+  }
+  // Decided on the input alone, before the realm is asked, so the answer says
+  // nothing about whether the contact is registered. The age is never parked.
+  if (age !== null && apiConfig.minor_sessions_enabled && isMinor(age)) {
+    return {
+      ok: false,
+      code: 'USE_MINOR_SIGNUP',
+      message: 'Aged 18 or under? Sign up with a parent or guardian instead.',
     };
   }
 
@@ -231,12 +268,18 @@ async function findInRealm(
   ];
 }
 
-/** True when the identifier already belongs to a signals account or realm user. */
-async function identifierAlreadyKnown(
+/**
+ * Who already holds the identifier: a signals account or realm user
+ * (`registered`), only a realm user left by an expired minor sign-up
+ * (`released`, its mark now cleared), or nobody (`free`).
+ */
+type IdentifierHolder = { kind: 'free' } | { kind: 'registered' } | { kind: 'released'; userId: string };
+
+async function identifierHolder(
   client: KeycloakAdminClient,
   email: string | null,
   phoneNumber: string | null
-): Promise<boolean> {
+): Promise<IdentifierHolder> {
   // Already a signals account? Send them to sign in instead of minting a
   // second identity for the same person. The store normalises the phone, so
   // any typed form of a stored number matches.
@@ -244,12 +287,38 @@ async function identifierAlreadyKnown(
     email ? findAccountByEmail(email) : null,
     phoneNumber ? findAccountByPhone(phoneNumber) : null,
   ]);
-  if (byEmail || byPhone) return true;
+  if (byEmail || byPhone) return { kind: 'registered' };
 
   // Already in the realm (e.g. an aggregator user, or a previous signup that
   // never completed its first login)? Same answer — never create a duplicate.
-  const inRealm = await findInRealm(client, email, phoneNumber);
-  return inRealm.length > 0;
+  const inRealm = [...new Set((await findInRealm(client, email, phoneNumber)).map((user) => user.id))];
+  if (inRealm.length === 0) return { kind: 'free' };
+
+  // A minor sign-up someone else started on this contact and never finished
+  // leaves a marked realm user that would refuse every login. The holder of the
+  // contact takes it over as a normal sign-up.
+  const [only] = inRealm;
+  if (inRealm.length === 1 && only && (await releaseStrayMinorSignupMark(only))) {
+    return { kind: 'released', userId: only };
+  }
+  return { kind: 'registered' };
+}
+
+/**
+ * Parks the signals-only fields (domain, age) for provisioning to apply at first
+ * login; there is no local user row to write them to yet. Best-effort — losing
+ * them costs a re-selection, and must not fail the sign-up.
+ */
+async function parkSignupExtras(prepared: PreparedSignup, userId: string, log: FastifyBaseLogger): Promise<void> {
+  const { email, phoneNumber, domain, age } = prepared;
+  try {
+    await stashSignupExtras(
+      { email, phoneNumber },
+      { ...(domain ? { domain } : {}), ...(age !== null ? { age } : {}) }
+    );
+  } catch (err) {
+    log.error({ err, user_id: userId }, 'self-signup: could not stash signup extras');
+  }
 }
 
 /**
@@ -278,7 +347,7 @@ async function createRealmIdentity(
   name: string | undefined,
   log: FastifyBaseLogger
 ): Promise<SelfSignupResult> {
-  const { client, email, phoneNumber, domain, age } = prepared;
+  const { client, email, phoneNumber } = prepared;
 
   // The id minted here becomes the Keycloak `sub` and, at first login, the
   // local `user.id`.
@@ -308,17 +377,7 @@ async function createRealmIdentity(
 
   switch (outcome.kind) {
     case 'created':
-      // Park the signals-only fields for provisioning to apply at first login;
-      // there is no local user row to write them to yet. Best-effort — losing
-      // them costs a re-selection, and must not fail a created account.
-      try {
-        await stashSignupExtras(
-          { email, phoneNumber },
-          { ...(domain ? { domain } : {}), ...(age !== null ? { age } : {}) }
-        );
-      } catch (err) {
-        log.error({ err, user_id: id }, 'self-signup: could not stash signup extras');
-      }
+      await parkSignupExtras(prepared, id, log);
       log.info({ user_id: id }, 'self-signup: created a Keycloak identity');
       return { ok: true, alreadyRegistered: false };
     case 'already_exists':
@@ -352,8 +411,12 @@ export async function selfSignup(
   if (!prepared.ok) return prepared;
 
   try {
-    if (await identifierAlreadyKnown(prepared.client, prepared.email, prepared.phoneNumber)) {
-      return { ok: true, alreadyRegistered: true };
+    const holder = await identifierHolder(prepared.client, prepared.email, prepared.phoneNumber);
+    if (holder.kind === 'registered') return { ok: true, alreadyRegistered: true };
+    if (holder.kind === 'released') {
+      await parkSignupExtras(prepared, holder.userId, log);
+      log.info({ user_id: holder.userId }, 'self-signup: took over a realm user left by an expired minor sign-up');
+      return { ok: true, alreadyRegistered: false };
     }
 
     if (prepared.phoneNumber && !(await phoneAttributeWillPersist(prepared.client, log))) {

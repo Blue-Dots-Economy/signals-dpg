@@ -16,7 +16,8 @@ export type ConsentDocumentCategory =
   | 'terms'
   | 'privacy'
   | 'profile_creation'
-  | 'guardian_declaration';
+  | 'guardian_declaration'
+  | 'adult_declaration';
 /** Stage of an action-consent statement. */
 export type ActionStage = 'initiate' | 'accept';
 

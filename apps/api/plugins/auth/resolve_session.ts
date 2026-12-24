@@ -27,8 +27,9 @@ import {
   type KeycloakClaims,
   type KeycloakTokenErrorCode,
 } from '../../src/utils/keycloak_token';
-import { provisionUserFromClaims } from '../../src/services/auth/provisioning';
+import { checkSharedAccount, provisionUserFromClaims } from '../../src/services/auth/provisioning';
 import type { ProvisioningErrorCode } from '../../src/services/auth/provisioning';
+import type { IdentityRow } from '../../src/services/accounts/account_store';
 import {
   resolveServiceAccount,
   resolveServiceAccountForClient,
@@ -114,6 +115,24 @@ const PROVISIONING_FAILURES: Record<ProvisioningErrorCode, AuthFailure> = {
     code: 'MINOR_ACCOUNT',
     error: 'Forbidden',
     message: 'A parent or guardian signs in for anyone aged 18 and under',
+  },
+  MINOR_SIGNUP_EXPIRED: {
+    status: 409,
+    code: 'MINOR_SIGNUP_EXPIRED',
+    error: 'Conflict',
+    message: 'This sign-up has expired. Sign up again to continue',
+  },
+  MINOR_SESSIONS_DISABLED: {
+    status: 403,
+    code: 'MINOR_SESSIONS_DISABLED',
+    error: 'Forbidden',
+    message: 'Separate sign-ins for children are not available here',
+  },
+  MINOR_SIGNUP_PENDING: {
+    status: 409,
+    code: 'MINOR_SIGNUP_PENDING',
+    error: 'Conflict',
+    message: 'Finish the sign-up in the browser where it was started',
   },
   IDENTITY_CONFLICT: {
     status: 409,
@@ -399,7 +418,8 @@ async function resolveForwardedSession(
 
 /**
  * Human path: named-client and realm-role gates, then the local user mirror.
- * Reached only from the cookie path (`resolve_browser_session.ts`).
+ * Reached only from the cookie path (`resolve_browser_session.ts`), with the
+ * identity row the session is bound to, when there is one.
  *
  * A missing `azp` is a rejection, not a pass: `verifyKeycloakToken` accepts on
  * an `aud` match alone, so a token with no `azp` would otherwise skip the client
@@ -408,7 +428,62 @@ async function resolveForwardedSession(
 export async function resolveHumanSession(
   claims: KeycloakClaims,
   request: FastifyRequest,
+  identityRow?: IdentityRow,
 ): Promise<SessionResolution> {
+  const gateFailure = humanClientGate(claims, request);
+  if (gateFailure) return { ok: false, failure: gateFailure };
+
+  const provisioned = await provisionUserFromClaims(claims, request.log, identityRow);
+  if (!provisioned.ok) return { ok: false, failure: provisioningFailure(provisioned) };
+
+  if (provisioned.created) {
+    request.log.info(
+      { user_id: provisioned.user.id },
+      'provisioned a new local user mirror from a Keycloak token',
+    );
+  }
+
+  request.user = {
+    id: provisioned.user.id,
+    email: provisioned.user.email,
+    name: provisioned.user.name,
+    role: provisioned.user.role,
+  };
+  // A child's session acts for no org.
+  if (identityRow?.role !== 'child') request.acting_org_grant = actingOrgGrant(claims);
+
+  return { ok: true };
+}
+
+/**
+ * A cookie session whose sign-in has several identity rows and no choice yet:
+ * the same client, realm-role, channel and ban checks as `resolveHumanSession`,
+ * against the one account the rows share. Sets no `request.user`.
+ */
+export async function resolvePendingChoice(
+  claims: KeycloakClaims,
+  request: FastifyRequest,
+  accountId: string,
+): Promise<SessionResolution> {
+  const gateFailure = humanClientGate(claims, request);
+  if (gateFailure) return { ok: false, failure: gateFailure };
+  const checked = await checkSharedAccount(claims, request.log, accountId);
+  if (!checked.ok) return { ok: false, failure: provisioningFailure(checked) };
+  return { ok: true };
+}
+
+function provisioningFailure(refused: { code: ProvisioningErrorCode; message: string }): AuthFailure {
+  return {
+    ...PROVISIONING_FAILURES[refused.code],
+    // Provisioning writes a user-facing message per case; prefer it over
+    // the generic one, except for the 500 (which must not leak detail).
+    message:
+      refused.code === 'PROVISIONING_FAILED' ? PROVISIONING_FAILURES.PROVISIONING_FAILED.message : refused.message,
+  };
+}
+
+/** The named-client and realm-role gates of the human path; null when both pass. */
+function humanClientGate(claims: KeycloakClaims, request: FastifyRequest): AuthFailure | null {
   const azp = typeof claims.azp === 'string' ? claims.azp : undefined;
 
   if (azp === undefined || !keycloakConfig.session_client_ids.includes(azp)) {
@@ -418,7 +493,7 @@ export async function resolveHumanSession(
         ? 'keycloak token rejected: no azp claim, so the human session path cannot attribute it to a client'
         : 'keycloak token rejected: client may not use the human session path',
     );
-    return { ok: false, failure: WRONG_PATH_FOR_CLIENT };
+    return WRONG_PATH_FOR_CLIENT;
   }
 
   // Second gate on the shared realm (defence in depth). Skipped only when an
@@ -438,41 +513,9 @@ export async function resolveHumanSession(
         : 'keycloak token rejected: carries none of the required signals realm roles ' +
             '(check the client\'s `roles` scope and that migration assigned the role)',
     );
-    return { ok: false, failure: isAggregatorAccount ? AGGREGATOR_ACCOUNT : MISSING_REALM_ROLE };
+    return isAggregatorAccount ? AGGREGATOR_ACCOUNT : MISSING_REALM_ROLE;
   }
-
-  const provisioned = await provisionUserFromClaims(claims, request.log);
-  if (!provisioned.ok) {
-    return {
-      ok: false,
-      failure: {
-        ...PROVISIONING_FAILURES[provisioned.code],
-        // Provisioning writes a user-facing message per case; prefer it over
-        // the generic one, except for the 500 (which must not leak detail).
-        message:
-          provisioned.code === 'PROVISIONING_FAILED'
-            ? PROVISIONING_FAILURES.PROVISIONING_FAILED.message
-            : provisioned.message,
-      },
-    };
-  }
-
-  if (provisioned.created) {
-    request.log.info(
-      { user_id: provisioned.user.id },
-      'provisioned a new local user mirror from a Keycloak token',
-    );
-  }
-
-  request.user = {
-    id: provisioned.user.id,
-    email: provisioned.user.email,
-    name: provisioned.user.name,
-    role: provisioned.user.role,
-  };
-  request.acting_org_grant = actingOrgGrant(claims);
-
-  return { ok: true };
+  return null;
 }
 
 /** Send an auth failure using the shape the rest of the API already returns. */
