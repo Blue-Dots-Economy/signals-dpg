@@ -6,6 +6,7 @@ import {
   readIdempotencyKey,
   sendInvalidKey,
   sendStored,
+  type IdempotencyRefusal,
   type IdempotencyScope,
 } from '@/services/idempotency';
 
@@ -25,6 +26,7 @@ type KeyedHandler<R extends FastifyRequest> = (
 export function withIdempotencyKey<R extends FastifyRequest>(
   route: string,
   handler: KeyedHandler<R>,
+  options: { refusal?: (request: R, reply: FastifyReply) => IdempotencyRefusal } = {},
 ) {
   // Resolves undefined once the reply is sent, which is what Fastify's typed
   // route handlers accept.
@@ -36,13 +38,14 @@ export function withIdempotencyKey<R extends FastifyRequest>(
       route,
       body: request.body,
     });
+    const refuse = options.refusal?.(request, reply);
     if (!read.ok) {
-      sendInvalidKey(reply);
+      sendInvalidKey(reply, refuse);
       return;
     }
     const scope = read.scope;
     const stored = scope
-      ? sendStored(reply, await findStoredResponse(db, scope))
+      ? sendStored(reply, await findStoredResponse(db, scope), refuse)
       : undefined;
     if (stored) return;
     try {
@@ -50,7 +53,7 @@ export function withIdempotencyKey<R extends FastifyRequest>(
     } catch (err) {
       const winner =
         scope && isIdempotencyConflict(err)
-          ? sendStored(reply, await findStoredResponse(db, scope))
+          ? sendStored(reply, await findStoredResponse(db, scope), refuse)
           : undefined;
       if (winner) return;
       throw err;

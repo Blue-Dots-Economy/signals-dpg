@@ -1,5 +1,5 @@
 import z from 'zod';
-import { ItemLocationsArray } from '../api/item_schemas';
+import { ConsentChannel, ItemLocationsArray } from '../api/item_schemas';
 import { PHONE_E164_SHAPE } from '../phone_rules';
 
 /**
@@ -44,7 +44,7 @@ export const UpsertParticipantRequest = z
     compliance: z
       .array(z.object({ key: z.string().min(1), value: z.boolean() }))
       .optional(),
-    channel: z.enum(['bulk', 'link', 'voice', 'self']),
+    channel: ConsentChannel,
     source_id: z.string().min(1).optional(),
     item_state: z
       .record(z.string(), z.unknown())
