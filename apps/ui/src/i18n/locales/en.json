@@ -942,7 +942,8 @@
   "verification.waiting_desc_ticks": "Your coordinator checks the details marked \"Required for verification\". Details already checked show a tick.",
   "verification.go_to_field": "Go to field",
   "verification.sent_title": "Sent for verification",
-  "verification.sent_desc": "You updated {{fields}}. Your coordinator will check it again.",
   "verification.sent_desc_required": "Your profile shows \"Pending verification\" until then.",
-  "verification.recheck_note": "Updated. Waiting for your coordinator to check it again."
+  "verification.recheck_note": "Updated. Waiting for your coordinator to check it again.",
+  "verification.sent_desc_one": "You updated {{fields}}. Your coordinator will check it again.",
+  "verification.sent_desc_other": "You updated {{fields}}. Your coordinator will check them again."
 }

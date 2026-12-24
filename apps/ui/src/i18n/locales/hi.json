@@ -831,7 +831,8 @@
   "verification.waiting_desc_ticks": "आपके समन्वयक \"सत्यापन के लिए आवश्यक\" चिह्नित विवरणों की जाँच करते हैं। जिन विवरणों की जाँच हो चुकी है, उन पर टिक दिखता है।",
   "verification.go_to_field": "फ़ील्ड पर जाएँ",
   "verification.sent_title": "सत्यापन के लिए भेजा गया",
-  "verification.sent_desc": "आपने {{fields}} बदला है। आपके समन्वयक इसे फिर से जाँचेंगे।",
   "verification.sent_desc_required": "तब तक आपकी प्रोफ़ाइल पर \"सत्यापन लंबित\" दिखेगा।",
-  "verification.recheck_note": "बदला गया। आपके समन्वयक के फिर से जाँचने की प्रतीक्षा है।"
+  "verification.recheck_note": "बदला गया। आपके समन्वयक के फिर से जाँचने की प्रतीक्षा है।",
+  "verification.sent_desc_one": "आपने {{fields}} बदला है। आपके समन्वयक इसे फिर से जाँचेंगे।",
+  "verification.sent_desc_other": "आपने {{fields}} बदले हैं। आपके समन्वयक इन्हें फिर से जाँचेंगे।"
 }

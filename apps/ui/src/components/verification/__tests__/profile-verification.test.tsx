@@ -5,6 +5,7 @@ import {
   ProfileVerificationIcon,
   ProfileVerificationPill,
   VerificationBanner,
+  focusFormField,
 } from '../profile-verification';
 
 vi.mock('react-i18next', () => ({
@@ -76,6 +77,32 @@ describe('profile verification UI', () => {
       rerender(<VerificationBanner verification={notApplicable} requiredFields={[]} labelOf={String} onGoToField={vi.fn()} />);
       expect(container.firstChild).toBeNull();
     });
+  });
+
+  it('focuses the field, or the first input inside a widget whose id only starts with it', () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    render(
+      <>
+        <input id="root_name" aria-label="name" />
+        <div id="root_phone_wrapper">
+          <input aria-label="phone" />
+        </div>
+      </>,
+    );
+    focusFormField('name');
+    expect(document.activeElement).toBe(screen.getByLabelText('name'));
+    focusFormField('phone');
+    expect(document.activeElement).toBe(screen.getByLabelText('phone'));
+    focusFormField('missing');
+    expect(document.activeElement).toBe(screen.getByLabelText('phone'));
+  });
+
+  it('focuses the field row itself when it holds nothing focusable', () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    render(<div id="root_city_row" data-testid="row" />);
+    focusFormField('city');
+    expect(document.activeElement).toBe(screen.getByTestId('row'));
+    expect(screen.getByTestId('row').tabIndex).toBe(-1);
   });
 
   it('builds the form context from the settings and the saved values', () => {

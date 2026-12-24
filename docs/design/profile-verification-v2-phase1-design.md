@@ -213,12 +213,17 @@ Each detail's state:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> NotChecked
+    [*] --> NotAdded : detail empty
+    [*] --> NotChecked : detail filled
+    NotAdded --> NotChecked : participant fills it
+    NotChecked --> NotAdded : participant clears it
     NotChecked --> Verified : coordinator ticks
     Verified --> CheckAgain : participant edits it
     CheckAgain --> Verified : coordinator ticks the new value
-    Verified --> NotChecked : coordinator removes the tick, or participant clears it
-    CheckAgain --> NotChecked : coordinator removes the tick, or participant clears it
+    Verified --> NotChecked : coordinator removes the tick
+    CheckAgain --> NotChecked : coordinator removes the tick
+    Verified --> NotAdded : participant clears it
+    CheckAgain --> NotAdded : participant clears it
 ```
 
 Whether a field with `valid = false` is required comes from the entry's `required`.
