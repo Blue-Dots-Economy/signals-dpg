@@ -24,7 +24,8 @@ type KeyedHandler<R extends FastifyRequest> = (
  * write transaction, and must let an `isIdempotencyConflict` error propagate.
  */
 export function withIdempotencyKey<R extends FastifyRequest>(
-  route: string,
+  // A function when the target is in the path, so one key on two items is two scopes.
+  route: string | ((request: R) => string),
   handler: KeyedHandler<R>,
   options: { refusal?: (request: R, reply: FastifyReply) => IdempotencyRefusal } = {},
 ) {
@@ -35,7 +36,7 @@ export function withIdempotencyKey<R extends FastifyRequest>(
       header: request.headers['idempotency-key'],
       userId: request.user?.id,
       actingOrgId: request.acting_org?.org_id,
-      route,
+      route: typeof route === 'string' ? route : route(request),
       body: request.body,
     });
     const refuse = options.refusal?.(request, reply);

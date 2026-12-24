@@ -7,7 +7,6 @@ import z, {
   ProblemOrLegacyResponse,
   ProblemResponse,
   ProblemWithErrors,
-  type ProblemError,
 } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { findAccountById } from '@/services/accounts/account_store';
@@ -17,6 +16,7 @@ import { assertNoHeldProfile, type DbOrTx } from '@/services/item_service';
 import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { toResourceError } from './_item_write';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { sendProblem } from '@/utils/problem';
 import {
@@ -257,32 +257,4 @@ async function readCreated(tx: DbOrTx, created: CreatedItem) {
   // `item_state` is stored with private fields already masked, and the
   // response schema drops the private blob and the internal columns.
   return serialiseItem(row);
-}
-
-/**
- * The status and per-input detail this resource answers a create failure with.
- * Input that cannot be stored is 422 here (the older `/item/create` answers
- * 400 or 409 for the same codes).
- */
-function toResourceError(
-  status: number,
-  body: Record<string, unknown>,
-): { status: number; errors: ProblemError[] } {
-  const code = typeof body.error === 'string' ? body.error : '';
-  if (code === 'PROFILE_EXISTS' && typeof body.item_id === 'string') {
-    return { status: 409, errors: [{ code: 'profile_exists', item_id: body.item_id }] };
-  }
-  if (code === 'INVALID_ITEM_STATE') {
-    const fields = z.record(z.string(), z.string()).safeParse(body.fields);
-    const errors: ProblemError[] = fields.success
-      ? Object.entries(fields.data).map(([field, detail]): ProblemError => ({
-          code: 'invalid',
-          pointer: `/item_state/${field}`,
-          detail,
-        }))
-      : [];
-    return { status: 422, errors };
-  }
-  if (code === 'PROFILE_LIMIT_REACHED') return { status: 422, errors: [] };
-  return { status, errors: [] };
 }

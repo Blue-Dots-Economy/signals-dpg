@@ -5,14 +5,12 @@ import z, {
   UpdateItemParamsSchema,
 } from '@dpg/schemas';
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { db } from '@api/db/postgres/drizzle_config';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError } from '@dpg/database';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
-import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { requestActor } from '@/utils/audit_actor';
-import { publishItemEvent } from '@/utils/publish_item_event';
-import { updateItemInternal, ItemServiceError, liveLimitMessage } from '@/services/item_service';
+import { ItemServiceError, liveLimitMessage } from '@/services/item_service';
+import { updateItem } from '@/services/items/update_item';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 
 type UpdateItemRequest = FastifyRequest<{
@@ -62,50 +60,14 @@ export const update_item_handler = async (
   }
 
   try {
-    // updateItemInternal opens its own short transaction for the lock and write.
-    const { row: updated, blockedByLiveLimit, changed } = await updateItemInternal(
-      db,
+    const { row: updated, blockedByLiveLimit } = await updateItem({
       itemId,
-      callerId,
+      ownerId: callerId,
       isAdmin,
-      { item_state: body.item_state, item_locations: body.item_locations },
-      { actor: requestActor(request), log: request.log },
-    );
-
-    await publishItemEvent(
-      {
-        item_network: updated.item_network,
-        item_domain: updated.item_domain,
-        item_type: updated.item_type,
-        item_id: updated.item_id,
-        op: 'upsert',
-      },
-      request.log,
-    );
-
-    await invalidateItemFetchCache(updated.item_network, updated.item_domain).catch(
-      (err) => request.log.warn({ err }, 'cache invalidation after update failed'),
-    );
-
-    // Owner-facing update email. Fire-and-forget after commit.
-    // Lazy-imported to keep the notification chain out of the static graph.
-    // A no-op save (e.g. re-saving a draft to retry the live limit) sends nothing.
-    if (changed) {
-      void import('@/notifications/notify_item_lifecycle')
-        .then(({ dispatchItemLifecycleNotification }) =>
-          dispatchItemLifecycleNotification(
-            {
-              op: 'update',
-              ownerId: updated.created_by,
-              itemId: updated.item_id,
-              domain: updated.item_domain,
-              network: updated.item_network,
-            },
-            request.log,
-          ),
-        )
-        .catch((err) => request.log.warn({ err }, 'item-lifecycle notify (update) failed'));
-    }
+      body: { item_state: body.item_state, item_locations: body.item_locations },
+      actor: requestActor(request),
+      log: request.log,
+    });
 
     // Surface real (decrypted) private values to the owner.
     const { mergedState } = decryptItemPrivate({

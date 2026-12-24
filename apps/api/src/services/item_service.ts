@@ -1091,6 +1091,11 @@ function computeItemStateUpdate(
   };
 }
 
+/** 412 for an If-Match write whose row version moved on (a race included). */
+export function versionMismatchError(): ItemServiceError {
+  return new ItemServiceError(412, 'VERSION_MISMATCH', 'This profile changed since it was read. Reload it and try again.');
+}
+
 /** 409 for an edit whose item moved on (retire, pause, go-live) while it was being saved. */
 function itemChangedError(): ItemServiceError {
   return new ItemServiceError(
@@ -1191,17 +1196,75 @@ async function resolveLocationUpdate(
   return undefined;
 }
 
+/**
+ * Reads the row an edit applies to and refuses one that is missing, at
+ * another version than the If-Match one, or retired.
+ */
+async function readEditableItem(
+  exec: DbOrTx,
+  ownershipFilter: SQL | undefined,
+  expectedVersion: number | undefined,
+) {
+  const [existingItem] = await exec
+    .select({
+      item_id: items.item_id,
+      item_network: items.item_network,
+      item_domain: items.item_domain,
+      item_type: items.item_type,
+      item_schema_url: items.item_schema_url,
+      item_state: items.item_state,
+      item_private_state: items.item_private_state,
+      lifecycle_status: items.lifecycle_status,
+      created_by: items.created_by,
+      subject_birth_year: items.subject_birth_year,
+      item_locations: items.item_locations,
+      version: items.version,
+    })
+    .from(items)
+    .where(ownershipFilter)
+    .limit(1);
+
+  if (!existingItem) {
+    throw new ItemServiceError(
+      404,
+      'ITEM_NOT_FOUND_OR_FORBIDDEN',
+      'Item not found or does not belong to the authenticated user'
+    );
+  }
+
+  if (expectedVersion !== undefined && existingItem.version !== expectedVersion) {
+    throw versionMismatchError();
+  }
+
+  // Retire wiped this row's PII and is terminal. The owner still owns the row,
+  // so without this a PATCH would re-introduce the PII retire erased.
+  if (existingItem.lifecycle_status === 'retired') {
+    throw new ItemServiceError(
+      409,
+      'ITEM_RETIRED',
+      'This profile is retired and can no longer be edited',
+    );
+  }
+
+  return existingItem;
+}
+
 export async function updateItemInternal(
   exec: DbOrTx,
   itemId: string,
   callerId: string,
   isAdmin: boolean,
   body: UpdateItemServiceBody,
-  options: { actor: string; log?: ContactSyncLog },
+  // `expectedVersion`: the write lands only on that row version (If-Match),
+  // else 412 VERSION_MISMATCH.
+  options: { actor: string; log?: ContactSyncLog; expectedVersion?: number },
 ): Promise<UpdateItemInternalResult> {
   const ownershipFilter = isAdmin
     ? eq(items.item_id, itemId)
     : and(eq(items.item_id, itemId), eq(items.created_by, callerId));
+  const { expectedVersion } = options;
+  const writeFilter =
+    expectedVersion === undefined ? ownershipFilter : and(ownershipFilter, eq(items.version, expectedVersion));
 
   const updateValues: Record<string, unknown> = {
     updated_at: sql`now()`,
@@ -1222,41 +1285,7 @@ export async function updateItemInternal(
   // The schema is needed to merge/validate state, classify lifecycle, and
   // jitter a private location field.
   if (body.item_state !== undefined || body.item_locations !== undefined) {
-    const [existingItem] = await exec
-      .select({
-        item_id: items.item_id,
-        item_network: items.item_network,
-        item_domain: items.item_domain,
-        item_type: items.item_type,
-        item_schema_url: items.item_schema_url,
-        item_state: items.item_state,
-        item_private_state: items.item_private_state,
-        lifecycle_status: items.lifecycle_status,
-        created_by: items.created_by,
-        subject_birth_year: items.subject_birth_year,
-        item_locations: items.item_locations,
-      })
-      .from(items)
-      .where(ownershipFilter)
-      .limit(1);
-
-    if (!existingItem) {
-      throw new ItemServiceError(
-        404,
-        'ITEM_NOT_FOUND_OR_FORBIDDEN',
-        'Item not found or does not belong to the authenticated user'
-      );
-    }
-
-    // Retire wiped this row's PII and is terminal. The owner still owns the row,
-    // so without this a PATCH would re-introduce the PII retire erased.
-    if (existingItem.lifecycle_status === 'retired') {
-      throw new ItemServiceError(
-        409,
-        'ITEM_RETIRED',
-        'This profile is retired and can no longer be edited',
-      );
-    }
+    const existingItem = await readEditableItem(exec, ownershipFilter, expectedVersion);
 
     const itemSchema = await getOrFetchSchemaByUrl({
       schemaUrl: existingItem.item_schema_url,
@@ -1330,7 +1359,7 @@ export async function updateItemInternal(
   // no connection or owner lock is held across those external calls.
   const updateResult = await exec.transaction(async (tx) => {
     if (reclassify) await reclassify(tx);
-    const written = await writeItemUpdate(tx, updateValues, ownershipFilter, expectedStatus);
+    const written = await writeItemUpdate(tx, updateValues, writeFilter, expectedStatus);
     const savedRow = written[0];
     if (savedRow && contactSync) await contactSync(tx);
     if (savedRow && verificationState) {
@@ -1345,6 +1374,7 @@ export async function updateItemInternal(
   });
 
   if (updateResult.length === 0) {
+    if (expectedVersion !== undefined) throw versionMismatchError();
     throw expectedStatus
       ? itemChangedError()
       : new ItemServiceError(
