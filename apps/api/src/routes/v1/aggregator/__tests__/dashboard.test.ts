@@ -554,7 +554,7 @@ describe('GET /aggregator/dashboard — verification', () => {
     });
     expect(second.verification).toEqual({
       status: 'pending',
-      can_verify: false,
+      can_verify: true,
       changed_fields: ['name'],
       fields_to_check_again: [],
       verified_at: null,
@@ -588,6 +588,19 @@ describe('GET /aggregator/dashboard — verification', () => {
     const app = await buildApp();
     const row = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items[0];
     expect(row.verification.required_verified).toBe(1);
+  });
+
+  it('lets a pending profile be opened even with nothing left to check, but not a verified one', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const base = { needsReview: false, fieldsToCheckAgain: [], verifiedBy: null, issuedAt: null, attributes: { name: { hash: 'h', required: true, valid: true } } };
+    verificationMocks.rows = new Map([
+      ['itm_1', { ...base, recordStatus: 'pending' }],
+      ['itm_2', { ...base, recordStatus: 'active' }],
+    ]);
+    const app = await buildApp();
+    const [first, second] = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items;
+    expect(first.verification.can_verify).toBe(true);
+    expect(second.verification.can_verify).toBe(false);
   });
 
   it('a profile with no verification row reads as nothing checked yet', async () => {
