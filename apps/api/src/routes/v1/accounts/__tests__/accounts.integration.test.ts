@@ -16,6 +16,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
@@ -262,7 +263,7 @@ describeIf('accounts resource (integration, #1097)', () => {
     await new Promise<void>((resolve) => opaServer.close(() => resolve()));
     if (accountIds.length > 0) {
       await db.delete(items).where(inArray(items.created_by, accountIds));
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
     await Promise.all(accountIds.map((id) => deleteAccount(id)));
@@ -699,7 +700,25 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect((await findAccountById(id))?.age).toBeNull();
     });
 
-    it("stores the owner's own under-18 age and ends the session, as POST /consent/u18/dob did", async () => {
+    it.skipIf(apiConfig.minor_sessions_enabled)(
+      "stores the owner's own under-18 age and ends the session, as POST /consent/u18/dob did",
+      async () => {
+        const ownerId = randomUUID();
+        await seedAccount(ownerId, { accountType: 'participant' });
+        accountIds.push(ownerId);
+        const session = await ownerSession(ownerId);
+        const res = await send('PATCH', `/${ownerId}`, { ...session, 'if-match': '"1"' }, { age: 15 });
+        expect(res.statusCode, res.body).toBe(422);
+        expect(res.json()).toMatchObject({ error: 'U18_NOT_ALLOWED', code: 'u18_not_allowed' });
+        expect((await findAccountById(ownerId))?.age).toBe(15);
+        expect(String(res.headers['set-cookie'])).toMatch(/sid=;/);
+        // A reload cannot put the minor back in: the session is gone.
+        expect((await send('GET', `/${ownerId}`, session)).statusCode).toBe(401);
+      },
+    );
+
+    // With minor sessions on, the session stays so the app can send the person to minor sign-up.
+    it.runIf(apiConfig.minor_sessions_enabled)("stores the owner's own under-18 age and keeps the session", async () => {
       const ownerId = randomUUID();
       await seedAccount(ownerId, { accountType: 'participant' });
       accountIds.push(ownerId);
@@ -708,9 +727,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(res.statusCode, res.body).toBe(422);
       expect(res.json()).toMatchObject({ error: 'U18_NOT_ALLOWED', code: 'u18_not_allowed' });
       expect((await findAccountById(ownerId))?.age).toBe(15);
-      expect(String(res.headers['set-cookie'])).toMatch(/sid=;/);
-      // A reload cannot put the minor back in: the session is gone.
-      expect((await send('GET', `/${ownerId}`, session)).statusCode).toBe(401);
+      expect(String(res.headers['set-cookie'])).not.toMatch(/sid=;/);
     });
 
     it("never turns an owner's recorded adult age into a minor's", async () => {

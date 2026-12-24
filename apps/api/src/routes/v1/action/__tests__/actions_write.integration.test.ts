@@ -18,6 +18,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 const { sentOtps } = vi.hoisted(() => ({ sentOtps: [] as string[] }));
 vi.mock('@/utils/notificationClient', () => ({
@@ -298,7 +299,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     await new Promise<void>((resolve) => opaServer.close(() => resolve()));
     if (accountIds.length > 0) {
       await db.delete(item_actions).where(inArray(item_actions.source_item_owner, accountIds));
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
       await db.delete(items).where(inArray(items.created_by, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));

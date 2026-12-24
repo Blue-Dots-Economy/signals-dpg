@@ -57,6 +57,7 @@ import {
   resolveInteractionConsent,
   type ResolvedBinding,
 } from '../../../routes/v1/__tests__/integration_helpers';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // No Keycloak here: the participant's realm identity is reported as created.
 vi.mock('@/services/auth/participant_identity', () => ({
@@ -302,9 +303,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
       // consent_record has no FK to user/items, so it won't cascade — delete
       // the rows makeLive() inserted for our seeded users explicitly.
       const consentUserIds = [...onboarded_user_ids, svc_user_id];
-      await db
-        .delete(consentRecordTable)
-        .where(inArray(consentRecordTable.userId, consentUserIds));
+      await deleteConsentRecords(inArray(consentRecordTable.userId, consentUserIds));
       if (onboarded_user_ids.length > 0) {
         await db
           .delete(itemsTable)
