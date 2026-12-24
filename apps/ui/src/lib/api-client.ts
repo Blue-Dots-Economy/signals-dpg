@@ -173,47 +173,56 @@ export function createApiClient() {
       const failed = error as FailedRequest | undefined;
       const res = failed?.response;
       const code = failureCode(res?.data);
-      const sessionIsGone =
-        code === 'TOKEN_EXPIRED' ||
-        code === 'NO_ACTIVE_SESSION' ||
-        // The person this session was bound to is no longer on the sign-in (#1111).
-        code === 'SESSION_IDENTITY_GONE' ||
-        // Only the auth layer's `{ code: 'UNAUTHORIZED' }`: a route's own
-        // `{ error: 'UNAUTHORIZED' }` is a refusal, not a dead session.
-        (typeof res?.data?.code === 'string' && res.data.code.toUpperCase() === 'UNAUTHORIZED' && getCsrfToken() !== null);
-      if (res?.status === 401 && sessionIsGone) {
-        emitSessionExpired();
-      }
-      // The account belongs to someone aged 18 or under (#1095): the API
-      // refuses it on every request, so the app shows why instead of an error.
-      if (res?.status === 403 && code === 'MINOR_ACCOUNT') {
-        emitMinorAccount();
-      }
-      // Several people share this sign-in and none is chosen yet (#1111).
-      if (res?.status === 409 && code === 'IDENTITY_CHOICE_REQUIRED') {
-        emitIdentityChoiceRequired();
-      }
-      // A child session while minor sessions are turned off. Only for a signed-in
-      // browser: the public minor sign-up shows the same code on its own form.
-      if (res?.status === 403 && code === 'MINOR_SESSIONS_DISABLED' && getCsrfToken() !== null) {
-        emitMinorSessionsDisabled();
-      }
-      // A route closed to a child's own session (#1111). Every screen gets the
-      // same neutral notice; the request still fails for its caller.
-      if (res?.status === 403 && code === 'SESSION_SCOPE_NOT_ALLOWED') {
-        emitSessionScopeRefused();
-      }
+      emitSessionSignals(res, code);
       const config = failed?.config;
       if (res?.status === 428 && code === 'GUARDIAN_OTP_REQUIRED' && config && !config.guardianCodeRetry) {
         const sentTo = typeof res.data?.sent_to === 'string' ? res.data.sent_to : undefined;
         const retried = await retryWithGuardianCode(client, config, sentTo);
-        if (!retried) return Promise.reject(error);
-        return retried.ok ? retried.response : Promise.reject(retried.error);
+        if (!retried) throw error;
+        if (!retried.ok) throw retried.error;
+        return retried.response;
       }
       logFailure(error);
-      return Promise.reject(error);
+      throw error;
     },
   );
 
   return client;
+}
+
+/**
+ * Raises the app-wide signal a failed response stands for (session gone,
+ * minor account, identity choice, minor sessions off, scope refused).
+ */
+function emitSessionSignals(res: FailedRequest['response'], code: string | undefined): void {
+  const sessionIsGone =
+    code === 'TOKEN_EXPIRED' ||
+    code === 'NO_ACTIVE_SESSION' ||
+    // The person this session was bound to is no longer on the sign-in (#1111).
+    code === 'SESSION_IDENTITY_GONE' ||
+    // Only the auth layer's `{ code: 'UNAUTHORIZED' }`: a route's own
+    // `{ error: 'UNAUTHORIZED' }` is a refusal, not a dead session.
+    (typeof res?.data?.code === 'string' && res.data.code.toUpperCase() === 'UNAUTHORIZED' && getCsrfToken() !== null);
+  if (res?.status === 401 && sessionIsGone) {
+    emitSessionExpired();
+  }
+  // The account belongs to someone aged 18 or under (#1095): the API
+  // refuses it on every request, so the app shows why instead of an error.
+  if (res?.status === 403 && code === 'MINOR_ACCOUNT') {
+    emitMinorAccount();
+  }
+  // Several people share this sign-in and none is chosen yet (#1111).
+  if (res?.status === 409 && code === 'IDENTITY_CHOICE_REQUIRED') {
+    emitIdentityChoiceRequired();
+  }
+  // A child session while minor sessions are turned off. Only for a signed-in
+  // browser: the public minor sign-up shows the same code on its own form.
+  if (res?.status === 403 && code === 'MINOR_SESSIONS_DISABLED' && getCsrfToken() !== null) {
+    emitMinorSessionsDisabled();
+  }
+  // A route closed to a child's own session (#1111). Every screen gets the
+  // same neutral notice; the request still fails for its caller.
+  if (res?.status === 403 && code === 'SESSION_SCOPE_NOT_ALLOWED') {
+    emitSessionScopeRefused();
+  }
 }

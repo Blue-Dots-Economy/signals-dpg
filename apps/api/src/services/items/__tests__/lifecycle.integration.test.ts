@@ -38,6 +38,8 @@
 
 import { deleteAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
+import { registerRawBodyCapture } from '@/plugins/raw_body';
+import { buildPeerHeaders } from '@/utils/instance_token';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -94,6 +96,10 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   // live profile must consent first.
   const makeLive = async (userId: string, itemId: string, network: string) => {
     const now = new Date();
+    // blue_dot is guardian-gated: an owner with no recorded age is never
+    // treated as adult, so the profile would stay draft.
+    const { users } = await import('@api/db/postgres/schema');
+    await db.update(users).set({ age: 30 }).where(eq(users.id, userId));
     await db.insert(consentRecordTable).values([
       { level: 'user', consentCategory: 'terms', userId, network, documentVersion: 1, source: 'login', acceptedAt: now },
       { level: 'user', consentCategory: 'privacy', userId, network, documentVersion: 1, source: 'login', acceptedAt: now },
@@ -103,6 +109,19 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   };
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
+
+  // /network/action/perform takes only HMAC-signed peer calls, signed over the
+  // exact body bytes.
+  const peerPerform = (payload: object) => {
+    const path = '/api/v1/network/action/perform';
+    const body = JSON.stringify(payload);
+    return app.inject({
+      method: 'POST',
+      url: path,
+      headers: { 'content-type': 'application/json', ...buildPeerHeaders(path, body) },
+      payload: body,
+    });
+  };
   const ts = Date.now();
 
   const agg_a = {
@@ -176,6 +195,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     );
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
+    registerRawBodyCapture(app);
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
 
@@ -977,29 +997,24 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     // draft-until-consent source (aggregator-dpg#464).
     await makeLive(seedBody.user_id, src_item_id, primary.network);
 
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/network/action/perform',
-      headers: { 'content-type': 'application/json' },
-      payload: {
-        action_type: 'connect',
-        source_item: {
-          item_network: primary.network,
-          item_domain: primary.domain,
-          item_type: primary.item_type,
-          item_id: src_item_id,
-          item_instance_url: `http://localhost:${listen_port}`,
-        },
-        target_item: {
-          item_network: primary.network,
-          item_domain: primary.domain,
-          item_type: primary.item_type,
-          item_id: live_item_id,
-          item_instance_url: `http://localhost:${listen_port}`,
-        },
-        source_item_owner: seedBody.user_id,
-        requirements_snapshot: {},
+    const res = await peerPerform({
+      action_type: 'connect',
+      source_item: {
+        item_network: primary.network,
+        item_domain: primary.domain,
+        item_type: primary.item_type,
+        item_id: src_item_id,
+        item_instance_url: `http://localhost:${listen_port}`,
       },
+      target_item: {
+        item_network: primary.network,
+        item_domain: primary.domain,
+        item_type: primary.item_type,
+        item_id: live_item_id,
+        item_instance_url: `http://localhost:${listen_port}`,
+      },
+      source_item_owner: seedBody.user_id,
+      requirements_snapshot: {},
     });
 
     // If the network doesn't configure 'connect' as an action type, perform
@@ -1193,36 +1208,45 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     await makeLive(svc_user_id, target_item_id, to.network);
     await makeLive(srcBody.user_id, src_item_id, from.network);
 
+    // The chosen pair may declare required requirement fields (blue_dot
+    // provider→seeker is an interview invitation), so send a minimal valid set.
+    const { getActionInteraction } = await import('@dpg/schemas');
+    const { getNetworkConfigById } = await import('@/network_configs');
+    const { requirement_schema } = getActionInteraction(await getNetworkConfigById(to.network), {
+      actionType: 'connect',
+      fromNetwork: from.network,
+      fromDomain: from.domain,
+      fromItemType: from.item_type,
+      toNetwork: to.network,
+      toDomain: to.domain,
+      toItemType: to.item_type,
+    });
+
     // Create the action while both items are live.
-    const performRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/network/action/perform',
-      headers: { 'content-type': 'application/json' },
-      payload: {
-        action_type: 'connect',
-        source_item: {
-          item_network: from.network,
-          item_domain: from.domain,
-          item_type: from.item_type,
-          item_id: src_item_id,
-          item_instance_url: `http://localhost:${listen_port}`,
-        },
-        target_item: {
-          item_network: to.network,
-          item_domain: to.domain,
-          item_type: to.item_type,
-          item_id: target_item_id,
-          item_instance_url: `http://localhost:${listen_port}`,
-        },
-        source_item_owner: srcBody.user_id,
-        requirements_snapshot: {},
-        // Initiate-consent is now enforced on the write endpoint for any
-        // reveals_pii action (matching the /action/perform proxy), so send it
-        // when the interaction reveals PII.
-        ...(interaction.reveals_pii_on_status.length > 0
-          ? { consent: { acknowledged: true as const, version: 1 } }
-          : {}),
+    const performRes = await peerPerform({
+      action_type: 'connect',
+      source_item: {
+        item_network: from.network,
+        item_domain: from.domain,
+        item_type: from.item_type,
+        item_id: src_item_id,
+        item_instance_url: `http://localhost:${listen_port}`,
       },
+      target_item: {
+        item_network: to.network,
+        item_domain: to.domain,
+        item_type: to.item_type,
+        item_id: target_item_id,
+        item_instance_url: `http://localhost:${listen_port}`,
+      },
+      source_item_owner: srcBody.user_id,
+      requirements_snapshot: generateMinimalItemState(requirement_schema),
+      // Initiate-consent is now enforced on the write endpoint for any
+      // reveals_pii action (matching the /action/perform proxy), so send it
+      // when the interaction reveals PII.
+      ...(interaction.reveals_pii_on_status.length > 0
+        ? { consent: { acknowledged: true as const, version: 1 } }
+        : {}),
     });
     expect(performRes.statusCode).toBe(201);
     const { action_id } = performRes.json() as { action_id: string };

@@ -112,20 +112,31 @@ export async function resolveBrowserSession(
 
   request.session_subject = verified.claims.sub;
   const binding = await bindIdentity(request, reply, sessionId, session, verified.claims.sub);
+  return resolveBinding(request, verified.claims, binding);
+}
+
+/** The request's caller from the session's identity binding. */
+async function resolveBinding(
+  request: FastifyRequest,
+  claims: VerifiedClaims,
+  binding: Binding,
+): Promise<SessionResolution> {
   if (binding.kind === 'failed') return { ok: false, failure: binding.failure };
   if (binding.kind === 'choice_pending') {
-    const gated = await resolvePendingChoice(verified.claims, request, binding.accountId);
+    const gated = await resolvePendingChoice(claims, request, binding.accountId);
     if (!gated.ok) return gated;
     request.identity_choice_pending = true;
     return { ok: true };
   }
 
-  const resolved = await resolveHumanSession(verified.claims, request, binding.row);
+  const resolved = await resolveHumanSession(claims, request, binding.row);
   if (resolved.ok && binding.row?.role === 'child') {
     request.subject_scope = { identity_id: binding.row.id };
   }
   return resolved;
 }
+
+type VerifiedClaims = Extract<Awaited<ReturnType<typeof verifyKeycloakToken>>, { ok: true }>['claims'];
 
 type Binding =
   | { kind: 'bound'; row: IdentityRow | undefined }

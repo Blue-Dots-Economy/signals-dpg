@@ -273,7 +273,7 @@ async function orgPlan(
   const { account_id: accountId, source_id: sourceId } = routing;
   if (accountId === undefined) return ACCOUNT_NOT_FOUND;
   const account = z.uuid().safeParse(accountId).success ? await findAccountById(accountId) : null;
-  if (!account || account.accountType !== 'participant') return ACCOUNT_NOT_FOUND;
+  if (account?.accountType !== 'participant') return ACCOUNT_NOT_FOUND;
 
   // No under-18 refusal for org callers: a minor's profile is created and
   // stays draft until the guardian gate lets it go live.

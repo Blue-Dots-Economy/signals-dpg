@@ -158,7 +158,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
   const unmask = (id: string): string | null => {
     if (unmaskedCache.has(id)) return unmaskedCache.get(id) ?? null;
     const entry = resolvedNames.get(id);
-    if (!entry || entry.kind !== 'private') {
+    if (entry?.kind !== 'private') {
       unmaskedCache.set(id, null);
       return null;
     }
@@ -309,6 +309,15 @@ type ResolvedName =
       lifecycle_status: string;
     };
 
+/** The first private-name field holding a mask (e.g. "M***"), with its value. */
+function maskedPrivateName(publicState: Record<string, unknown>): { masked: string; fieldName: string } | null {
+  for (const f of PRIVATE_NAME_FIELDS) {
+    const v = publicState[f];
+    if (typeof v === 'string' && v.trim().length > 0) return { masked: v.trim(), fieldName: f };
+  }
+  return null;
+}
+
 /**
  * Batch-resolves a display name and a non-PII facet/geo projection for every
  * source + target item in one `items` query. `names` holds either a public
@@ -382,35 +391,15 @@ async function resolveItemNames(
 
     // 2. Private name: item_state holds the mask (e.g. "M***"); keep the
     //    encrypted blob so the handler can reveal post-accept.
-    let masked: string | null = null;
-    let fieldName: string | null = null;
-    for (const f of PRIVATE_NAME_FIELDS) {
-      const v = publicState[f];
-      if (typeof v === 'string' && v.trim().length > 0) {
-        masked = v.trim();
-        fieldName = f;
-        break;
-      }
-    }
-    if (!masked || !fieldName) continue;
+    const privateName = maskedPrivateName(publicState);
+    if (!privateName) continue;
 
-    const encrypted = item.item_private_state;
-    if (typeof encrypted !== 'string' || encrypted.length === 0) {
-      // No ciphertext (legacy row?) — surface the masked value only.
-      names.set(item.item_id, {
-        kind: 'private',
-        masked,
-        fieldName,
-        encrypted: '',
-        publicState,
-        lifecycle_status: item.lifecycle_status,
-      });
-      continue;
-    }
+    // No ciphertext (legacy row?) surfaces the masked value only.
+    const encrypted = typeof item.item_private_state === 'string' ? item.item_private_state : '';
     names.set(item.item_id, {
       kind: 'private',
-      masked,
-      fieldName,
+      masked: privateName.masked,
+      fieldName: privateName.fieldName,
       encrypted,
       publicState,
       lifecycle_status: item.lifecycle_status,
