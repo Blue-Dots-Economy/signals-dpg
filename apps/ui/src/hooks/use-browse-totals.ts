@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { fetchDiscover, fetchNetworkMarkers } from '@/lib/network-api';
+import { fetchDiscover, fetchNetworkMarkers, type ExchangeScope } from '@/lib/network-api';
 import { queryKeys } from '@/lib/query-keys';
 import { resolveFacetFieldLabels } from '@/lib/facet-fields';
 import type { DotNetworkSchema, DotNetworkDomain } from '@/engine/types';
@@ -53,6 +53,8 @@ export function useBrowseTotals(
    * candidate set.
    */
   anchorFor?: (domain: string) => string | undefined,
+  // Blue Dots exchange: own records only or copies only, as the map's pins.
+  exchangeScope?: Exclude<ExchangeScope, 'all'>,
 ): UseBrowseTotalsResult {
   const q = search.trim();
   const active = network && enabled ? domains : [];
@@ -86,7 +88,7 @@ export function useBrowseTotals(
   const results = useQueries({
     queries: routed.flatMap(({ domain, itemType, anchor, filters: domainFilters, satisfiable }) => {
       // `anchor` is in the key because it changes what a typed query matches.
-      const keyBase = { filters: domainFilters, q, satisfiable, anchor: anchor ?? null };
+      const keyBase = { filters: domainFilters, q, satisfiable, anchor: anchor ?? null, exchangeScope: exchangeScope ?? null };
       return [
         {
           queryKey: queryKeys.browseTotals(network!.id, domain.id, { ...keyBase, kind: 'all' }),
@@ -103,6 +105,7 @@ export function useBrowseTotals(
                 ...(q ? { q } : {}),
                 // Absent when the interaction matrix forbids it.
                 ...(anchor ? { anchor_item_id: anchor } : {}),
+                ...(exchangeScope ? { exchange_scope: exchangeScope } : {}),
                 ...(Object.keys(domainFilters).length > 0
                   ? {
                       filters: Object.entries(domainFilters).map(([field, values]) => ({
@@ -136,6 +139,7 @@ export function useBrowseTotals(
                 limit: 1,
                 ...(q ? { q } : {}),
                 ...(Object.keys(domainFilters).length > 0 ? { item_state: domainFilters } : {}),
+                ...(exchangeScope ? { exchange_scope: exchangeScope } : {}),
               },
               signal,
             ).then((r) => ({
