@@ -61,6 +61,7 @@ const DiscoverItemsBodyBase = z.object({
   // copies from other exchanges, `local` this network's only, `other` copies
   // only. Ignored where the exchange layer is off.
   exchange_scope: z.enum(['all', 'local', 'other']).optional(),
+  verified: z.boolean().optional(),
   // Matches the signals-search /v1/search page limit; oversized requests are
   // rejected rather than clamped.
   limit: z.number().int().min(1).max(100).default(20),

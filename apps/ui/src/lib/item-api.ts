@@ -49,6 +49,9 @@ export interface Item {
   created_at: string;
   updated_at: string;
   lifecycle_status?: 'draft' | 'live' | 'paused' | 'retired';
+  verification_status?: 'pending' | 'verified';
+  /** Owner reads only (`/item/fetch`): the participant's own verification view. */
+  verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
   // Set only on discover BFF items: the cosine relevance score, rescaled by
   // `fetchDiscover` from the wire's ~0-1 to 0-100 (see `toPercentScale`).
   // `distanceMeters` mirrors the discover response shape and is unused.

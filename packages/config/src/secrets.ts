@@ -219,20 +219,13 @@ export function assertCreateTestOtpSafe(
 }
 
 export const NotificationSecretsSchema = z.object({
+  // notification-service base URL. Signals posts every notification to its
+  // /v1/notify endpoint as an event, authenticated with a client_credentials
+  // bearer token for the Keycloak service client (KEYCLOAK_API_CLIENT_ID /
+  // KEYCLOAK_API_CLIENT_SECRET). Sender identity and all copy are
+  // notification-service config.
   NOTIFICATION_SERVICE_ENDPOINT: z.string().optional(),
-  NOTIFICATION_SERVICE_KEY_ID: z.string().optional(),
-  NOTIFICATION_SERVICE_SECRET: z.string().optional(),
-  SMS_TEMPLATE_ID: z.string().optional(),
-  // Mounted sms.properties override, layered over the bundled defaults and
-  // under the network/brand files.
-  SMS_MESSAGES_PATH: z.string().optional(),
-  // Sender for API emails. Under Gmail SMTP the notification-service sends as
-  // the authenticated account instead, so this mainly applies to SES.
-  NOTIFICATION_FROM_EMAIL: z.string().optional(),
-  // Defaults to NOTIFICATION_FROM_EMAIL.
-  NOTIFICATION_REPLY_TO: z.string().optional(),
-  // Base URL for email CTA links when UI_HOST_BINDINGS has no host for the
-  // recipient's domain.
+  // Base URL for the generic /auth/login CTA in action emails.
   FRONTEND_BASE_URL: z.string().optional(),
   // Host -> "network/domain" map; must be identical to the string the UI
   // ingress uses for VITE_SERVED_BINDINGS. Inverted at boot so an email CTA
@@ -249,9 +242,6 @@ export const NotificationSecretsSchema = z.object({
   // those alongside.
   SUPPORT_ATTACHMENT_MAX_TOTAL_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
   SUPPORT_ATTACHMENT_MAX_FILES: z.coerce.number().int().positive().default(3),
-  // Mounted override of the bundled email messages file. A bad or missing file
-  // never breaks email: the loader falls back per key with warnings.
-  EMAIL_MESSAGES_PATH: z.string().optional(),
 });
 
 export const MatchScoreSecretsSchema = z.object({
@@ -370,6 +360,31 @@ export const DatabaseSecretsSchema = z.object({
   INGEST_STREAM_MAXLEN: z.coerce.number().int().positive().default(100_000),
 });
 
+const blankToUndefined = (v: unknown) =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+
+export const VerificationSecretsSchema = z.object({
+  VERIFICATION_HASH_KEY: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9+/=]+$/, 'VERIFICATION_HASH_KEY must be base64')
+      .refine(
+        (s) => Buffer.from(s, 'base64').length >= 32,
+        'VERIFICATION_HASH_KEY must be base64-encoded and at least 32 bytes'
+      )
+      .optional()
+  ),
+  VERIFICATION_DID_HOST: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9.-]+(:\d+)?$/, 'VERIFICATION_DID_HOST must be host or host:port')
+      .optional()
+  ),
+  VERIFICATION_DID_FETCH_BASE_URL: z.preprocess(blankToUndefined, z.url().optional()),
+});
+
 export const PiiCryptoSecretsSchema = z.object({
   SIGNALS_PII_KEY: z
     .string()
@@ -380,8 +395,69 @@ export const PiiCryptoSecretsSchema = z.object({
     ),
 });
 
+const PUBLIC_PHOTON_URL = 'https://photon.komoot.io';
+
+/** The server geocoder settings; each provider checks its own at API startup. */
+export interface GeocoderSettings {
+  /** `MAP_PROVIDER`. */
+  provider: string;
+  apiKey?: string;
+  photonUrl: string;
+  /** `GEOCODING_COUNTRY`, upper-cased; unset means worldwide. */
+  country?: string;
+  warnings: string[];
+}
+
+/**
+ * Reads the server geocoder settings, applying the old setting names for one
+ * release. Provider-specific checks run where the providers are registered.
+ */
+export function resolveGeocoderSettings(env: {
+  MAP_PROVIDER?: string;
+  MAP_PROVIDER_API_KEY?: string;
+  MAP_GEOCODER_URL?: string;
+  GOOGLE_GEOCODING_API_KEY?: string;
+  PHOTON_URL?: string;
+  GEOCODING_COUNTRY?: string;
+}): GeocoderSettings {
+  const warnings: string[] = [];
+  const legacyGoogleKey = env.GOOGLE_GEOCODING_API_KEY?.trim() || undefined;
+  let provider = env.MAP_PROVIDER;
+  if (!provider) {
+    provider = legacyGoogleKey ? 'google-maps' : 'leaflet';
+    warnings.push(
+      `MAP_PROVIDER is unset; using ${provider} from the old settings. Set MAP_PROVIDER explicitly.`,
+    );
+  }
+  const apiKey =
+    env.MAP_PROVIDER_API_KEY ?? (provider === 'google-maps' ? legacyGoogleKey : undefined);
+  const legacyPhotonUrl = env.PHOTON_URL?.trim() || undefined;
+  const photonUrl = env.MAP_GEOCODER_URL ?? legacyPhotonUrl ?? PUBLIC_PHOTON_URL;
+  if (env.MAP_PROVIDER) {
+    if (!env.MAP_PROVIDER_API_KEY && apiKey) {
+      warnings.push('GOOGLE_GEOCODING_API_KEY is deprecated; set MAP_PROVIDER_API_KEY instead.');
+    }
+    if (!env.MAP_GEOCODER_URL && legacyPhotonUrl && provider === 'leaflet') {
+      warnings.push('PHOTON_URL is deprecated; set MAP_GEOCODER_URL instead.');
+    }
+  }
+  if (provider === 'leaflet' && photonUrl === PUBLIC_PHOTON_URL) {
+    warnings.push(
+      `Geocoding uses the public Photon server (${PUBLIC_PHOTON_URL}), which is not meant for production traffic. Set MAP_GEOCODER_URL.`,
+    );
+  }
+  const country = env.GEOCODING_COUNTRY?.trim().toUpperCase() || undefined;
+  return { provider, apiKey, photonUrl, country, warnings };
+}
+
 export const GeocodingSecretsSchema = z
   .object({
+    // Server geocoding provider, checked at API startup. Unset keeps the old
+    // rule (Google when GOOGLE_GEOCODING_API_KEY is set, else Photon) for one release.
+    MAP_PROVIDER: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    MAP_PROVIDER_API_KEY: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    MAP_GEOCODER_URL: z.preprocess(blankToUndefined, z.string().trim().optional()),
+    // Old names, read for one release.
     GOOGLE_GEOCODING_API_KEY: z.string().optional(),
     PHOTON_URL: z.string().optional(),
     // ISO 3166-1 alpha-2 country (e.g. `IN`) that geocodes and caller-supplied
@@ -411,8 +487,8 @@ export const GeocodingSecretsSchema = z
     PII_LOCATION_JITTER_MAX_METERS: z.coerce.number().min(50).max(1000).default(250),
     // Geocode cache TTLs. Hits are stable, so long; misses are cached briefly
     // so unresolvable strings don't hammer the paid API.
-    GEO_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(2592000),
-    GEO_CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+    GEO_CACHE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(2592000),
+    GEO_CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().nonnegative().default(3600),
     // Retries apply to transient provider failures only (network/HTTP error or
     // a rate-limit status such as OVER_QUERY_LIMIT), never to a not-found.
     // GEO_RETRY_ATTEMPTS is the total number of tries (2 = one retry);
@@ -424,6 +500,11 @@ export const GeocodingSecretsSchema = z
     GEO_RESOLVE_TIMEOUT_MS: z.coerce.number().int().min(1).default(1500),
     GEO_RESOLVE_DAILY_CAP: z.coerce.number().int().min(1).default(5000),
     GEO_RESOLVE_CLIENT_IDS: z.string().default('signals-search-client'),
+    // Live geocodes per UTC day for item creation. Unset means no cap.
+    GEO_CREATE_DAILY_CAP: z.preprocess(
+      blankToUndefined,
+      z.coerce.number().int().min(1).optional(),
+    ),
   })
   .refine((c) => c.PII_LOCATION_JITTER_MIN_METERS <= c.PII_LOCATION_JITTER_MAX_METERS, {
     message: 'PII_LOCATION_JITTER_MIN_METERS must be <= PII_LOCATION_JITTER_MAX_METERS',
