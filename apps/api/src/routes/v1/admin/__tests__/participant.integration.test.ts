@@ -464,6 +464,71 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     expect(res.json().user_id).toBe(canonical_user_id);
   });
 
+  describe('email and phone matching accounts (#1038)', () => {
+    const freshPhone = () => `+9198${randomInt(1e8).toString().padStart(8, '0')}`;
+    const freshEmail = () => `int_idm_${randomUUID().slice(0, 8)}@a.test`;
+    const onboard = (contact: { email?: string; phone_number?: string }) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/participant',
+        headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+        payload: {
+          ...contact,
+          name: 'Int Identity',
+          channel: 'bulk',
+          network: primary.network,
+          domain: primary.domain,
+          item_type: primary.item_type,
+          item_state: generateMinimalItemState(primary.schema),
+        },
+      });
+    const profileCount = async (userId: string) =>
+      (await db.select().from(itemsTable).where(eq(itemsTable.created_by, userId))).length;
+
+    // A has an email and a phone, B a phone only.
+    const a = { email: freshEmail(), phone_number: freshPhone(), id: '' };
+    const b = { phone_number: freshPhone(), id: '' };
+
+    beforeAll(async () => {
+      const resA = await onboard({ email: a.email, phone_number: a.phone_number });
+      const resB = await onboard({ phone_number: b.phone_number });
+      expect(resA.statusCode).toBe(200);
+      expect(resB.statusCode).toBe(200);
+      a.id = resA.json().user_id;
+      b.id = resB.json().user_id;
+      onboarded_user_ids.push(a.id, b.id);
+    });
+
+    it("A's email with B's phone → 409 IDENTITY_MISMATCH, nothing written", async () => {
+      const [beforeA, beforeB] = [await profileCount(a.id), await profileCount(b.id)];
+
+      const res = await onboard({ email: a.email, phone_number: b.phone_number });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'IDENTITY_MISMATCH' });
+      expect(await profileCount(a.id)).toBe(beforeA);
+      expect(await profileCount(b.id)).toBe(beforeB);
+    });
+
+    it('email and phone of the same person → that person', async () => {
+      const res = await onboard({ email: a.email, phone_number: a.phone_number });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().user_id).toBe(a.id);
+    });
+
+    it("A's email with a phone nobody has → A", async () => {
+      const res = await onboard({ email: a.email, phone_number: freshPhone() });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().user_id).toBe(a.id);
+    });
+
+    it("an email nobody has with B's phone → B", async () => {
+      const res = await onboard({ email: freshEmail(), phone_number: b.phone_number });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().user_id).toBe(b.id);
+    });
+  });
+
   // The total cap the server applies: the domain's `profile_limits.total`, else
   // MAX_PROFILES_PER_USER.
   const totalProfileLimit = async (): Promise<number> =>
