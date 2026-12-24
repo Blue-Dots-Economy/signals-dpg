@@ -5,15 +5,14 @@ import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { deleteAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 describe('consent_record table', () => {
   let insertedUserId: string | undefined;
 
   afterEach(async () => {
     if (insertedUserId !== undefined) {
-      await db
-        .delete(consent_record)
-        .where(eq(consent_record.userId, insertedUserId));
+      await deleteConsentRecords(eq(consent_record.userId, insertedUserId));
       await deleteAccount(insertedUserId);
       insertedUserId = undefined;
     }

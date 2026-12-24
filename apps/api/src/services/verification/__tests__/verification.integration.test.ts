@@ -9,6 +9,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { EnabledVerificationSettings } from '@dpg/schemas';
 import { generateMinimalItemState, resolveBindings, type ResolvedBinding } from '../../../routes/v1/__tests__/integration_helpers';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 const hoisted = vi.hoisted(() => ({
   key: Buffer.alloc(32, 9).toString('base64'),
@@ -258,7 +259,7 @@ describeIf('profile verification (real database)', () => {
     const { organization, apikey } = authSchema;
     if (itemId) await db.delete(item_verification).where(eq(item_verification.itemId, itemId));
     if (userId) {
-      await db.delete(consent_record).where(eq(consent_record.userId, userId));
+      await deleteConsentRecords(eq(consent_record.userId, userId));
       await db.delete(items).where(eq(items.created_by, userId));
       await deleteAccount(userId);
     }

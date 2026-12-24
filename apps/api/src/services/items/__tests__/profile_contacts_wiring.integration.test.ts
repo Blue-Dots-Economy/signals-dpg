@@ -21,6 +21,7 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '../../../routes/v1/__tests__/integration_helpers';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 const { named, syncSpy } = vi.hoisted(() => ({
   named: { domain: null as string | null, field: null as string | null },
@@ -117,7 +118,7 @@ describeIf('named-contact links on every item write (integration)', () => {
   afterAll(async () => {
     try {
       if (owners.length > 0) {
-        await db.delete(schema.consent_record).where(inArray(schema.consent_record.userId, owners));
+        await deleteConsentRecords(inArray(schema.consent_record.userId, owners));
         await db.delete(itemsTable).where(inArray(itemsTable.created_by, owners));
         await Promise.all(owners.map((id) => accountStore.deleteAccount(id)));
       }
