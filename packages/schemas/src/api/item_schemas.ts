@@ -21,17 +21,23 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   subject_birth_year: true,
   updated_by: true,
   version: true,
+  verified_fields: true,
 }).extend({
   // Optional so a response path that does not project this column cannot
   // cause a serialization 500.
   lifecycle_status: z.enum(['draft', 'live', 'paused', 'retired']).optional(),
   verification_status: z.enum(['pending', 'verified']).optional(),
-  verified_fields: z
-    .array(z.string())
-    .optional()
-    .describe('Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.'),
   item_locations: ItemLocationsArray,
 });
+
+/** Names of the details the coordinator verified, never their values. */
+export const VerifiedFieldsSchema = z
+  .array(z.string())
+  .optional()
+  .describe('Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.');
+
+/** An item as the network reads (discover, fetch) answer it: the item plus its verified details. */
+export const NetworkItemResponseSchema = ItemResponseSchema.extend({ verified_fields: VerifiedFieldsSchema });
 export const ItemInsertSchema = createInsertSchema(items, itemAccountColumns);
 // Item shape in a match-score request. Coordinates are flat scalars that the UI
 // derives from item_locations[0] (apps/ui/src/lib/match-score-api.ts).

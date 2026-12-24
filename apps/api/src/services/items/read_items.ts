@@ -234,6 +234,7 @@ async function buildRow(
   const item = serialiseItem(r);
   if (row.revealState && merged) item.item_state = merged;
   const out: ItemReadResponse = { ...project(item, row.opts.fields), item_id: r.item_id };
+  if (row.opts.fields === undefined || row.opts.fields.includes('verified_fields')) out.verified_fields = r.verified_fields;
   if (row.revealContact && merged) out.contact = await contactFor(r, merged, row.extras.contacts, row.log);
   if (row.withVerification) {
     out.verification = await verificationFor(r, row.revealState ? merged : null, row.extras.verificationRows);

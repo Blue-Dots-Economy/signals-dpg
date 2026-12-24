@@ -1,6 +1,6 @@
 import z from 'zod';
 import { ContactResolutionSchema, ProfileVerificationBlock } from '../admin/participant_decrypt';
-import { CreatedItemResponse } from './item_schemas';
+import { CreatedItemResponse, VerifiedFieldsSchema } from './item_schemas';
 import { ConsentRecord } from './consent_record_schemas';
 
 /** A comma-separated query value as a trimmed list without empty entries. */
@@ -87,6 +87,7 @@ export type ItemVerificationBlock = z.infer<typeof ItemVerificationBlock>;
 export const ItemReadResponse = CreatedItemResponse.partial()
   .extend({
     item_id: z.string(),
+    verified_fields: VerifiedFieldsSchema,
     contact: z
       .object({
         name: ContactResolutionSchema,

@@ -221,6 +221,7 @@ vi.mock('@dpg/schemas', () => {
     FetchItemsCountBodySchema: {},
     FetchItemsQuerySchema: {},
     ItemResponseSchema: { array: () => leaf },
+    NetworkItemResponseSchema: { array: () => leaf },
     getActionInteraction: pass(getActionInteraction),
     validateAgainstJsonSchema: pass(validateAgainstJsonSchema),
   };
