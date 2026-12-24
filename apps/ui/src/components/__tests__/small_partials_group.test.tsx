@@ -17,6 +17,14 @@ import { pickBirthYear } from '@/test/pick-dob';
 // `vi.mocked(...)`.
 vi.mock('@/contexts/auth-context', () => ({ useAuth: vi.fn() }));
 vi.mock('@/hooks/use-actions', () => ({ usePendingActionsCount: vi.fn() }));
+// The age gate's sign-out: true is the server ending it and Keycloak taking over.
+const endBffSession = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('@/lib/bff-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bff-session')>()),
+  endBffSession: () => endBffSession(),
+}));
+// AccountAgeGate reads MINOR_SESSIONS_ENABLED; these cases run with minor sign-up on.
+vi.mock('@/hooks/use-auth-config', () => ({ useAuthConfig: () => ({ config: { minor_sessions_enabled: true } }) }));
 vi.mock('@/lib/match-score-api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/match-score-api')>(
     '@/lib/match-score-api',
@@ -79,7 +87,8 @@ function authValue(
     signOut,
     isKeycloakLogin: false,
     startKeycloakLogin: async () => {},
-    completeKeycloakLogin: async () => {},
+    completeKeycloakLogin: async () => ada,
+    reloadUser: async () => ada,
     endLocalSession: () => {},
   };
 }
@@ -644,7 +653,7 @@ describe('AccountAgeGate', () => {
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
     await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
 
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/auth/minor'));
+    await waitFor(() => expect(endBffSession).toHaveBeenCalled());
     expect(screen.queryByTestId('minor-account-notice')).toBeNull();
   });
 
@@ -656,7 +665,7 @@ describe('AccountAgeGate', () => {
 
     expect(
       screen.getByText(
-        "You entered a year that makes you 18 or under. People under 18 can't have their own account. Is this your own year of birth?",
+        "You entered a year that makes you 18 or under. People aged 18 or under can't have their own account. Is this your own year of birth?",
       ),
     ).toBeInTheDocument();
     expect(submitU18Dob).not.toHaveBeenCalled();
@@ -666,7 +675,7 @@ describe('AccountAgeGate', () => {
     expect(screen.getByRole('combobox', { name: 'Your own year of birth' })).toBeInTheDocument();
   });
 
-  it('on a confirmed minor year, forgets the session on this device and shows the refusal page', async () => {
+  it('on a confirmed minor year, forgets the session on this device and opens minor sign-up', async () => {
     vi.mocked(submitU18Dob).mockResolvedValue({ isMinor: true });
     const endLocalSession = vi.fn();
     vi.mocked(useAuth).mockReturnValue({ ...authValue(ada), endLocalSession });
@@ -678,7 +687,8 @@ describe('AccountAgeGate', () => {
     await userEvent.click(screen.getByRole('button', { name: "Yes, it's my own year" }));
 
     await waitFor(() => expect(endLocalSession).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId('location')).toHaveTextContent('/auth/minor');
+    await waitFor(() => expect(endBffSession).toHaveBeenCalled());
+    expect(screen.getByTestId('location')).not.toHaveTextContent('/auth/minor');
     expect(onAdult).not.toHaveBeenCalled();
   });
 });

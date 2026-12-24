@@ -10,6 +10,9 @@ interface UseMyItemsResult {
   data: Item[];
   isLoading: boolean;
   isFetched: boolean;
+  /** The read failed. Only a child session's read can: see below. */
+  isError: boolean;
+  refetch: () => void;
 }
 
 /**
@@ -19,11 +22,18 @@ interface UseMyItemsResult {
  */
 export function useMyItems(network: DotNetworkSchema | null): UseMyItemsResult {
   const { user } = useAuth();
+  const childSession = Boolean(user?.sessionScope);
 
-  const { data, isLoading, isFetched } = useQuery({
+  const { data, isLoading, isFetched, isError, refetch } = useQuery({
     queryKey: network ? queryKeys.myItems(network.id) : ['my-items', null],
     queryFn: async ({ signal }) => {
       if (!network || !user) return [];
+      // A child's own session (#1111): a reveal needs the guardian's code, so
+      // the list reads public fields only (the editor reveals), in one request
+      // for the whole network. A failed read is an error, never an empty list.
+      if (childSession) {
+        return fetchAllItems({ item_network: network.id, account_id: user.id, include: ['verification'] }, signal);
+      }
       const results = await Promise.all(
         (network.domains ?? []).map((domain) => {
           const itemTypeKeys = domain.item_schemas ? Object.keys(domain.item_schemas) : [];
@@ -49,5 +59,13 @@ export function useMyItems(network: DotNetworkSchema | null): UseMyItemsResult {
     staleTime: 60 * 1000,
   });
 
-  return { data: data ?? NO_ITEMS, isLoading, isFetched };
+  return {
+    data: data ?? NO_ITEMS,
+    isLoading,
+    isFetched,
+    isError,
+    refetch: () => {
+      void refetch();
+    },
+  };
 }

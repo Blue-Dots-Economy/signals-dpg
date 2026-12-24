@@ -41,4 +41,27 @@ describe('locale consistency', () => {
       expect(typeof strings[key], key).toBe('string');
     }
   });
+
+  // A child's own session (#1111): every key its screens use is in en.json,
+  // the source the other locales are translated from.
+  it("en.json has every key the minor-session screens use", () => {
+    const sources = import.meta.glob<string>(
+      [
+        '../../components/auth/minor-signup/*.tsx',
+        '../../components/auth/guardian-code-host.tsx',
+        '../../components/auth/user-menu.tsx',
+        '../../components/forms/own-birth-year-field.tsx',
+        '../../pages/child-home.tsx',
+        '../../pages/auth/who-is-using-page.tsx',
+        '../../pages/auth/minor-sessions-off-page.tsx',
+      ],
+      { eager: true, query: '?raw', import: 'default' },
+    );
+    const en = locales['../locales/en.json'] ?? {};
+    const used = Object.values(sources).flatMap((src) =>
+      [...src.matchAll(/\bt\(\s*'([a-z0-9_]+(?:\.[a-z0-9_]+)+)'/g)].map((m) => m[1]),
+    );
+    expect(used.length).toBeGreaterThan(20);
+    expect(used.filter((key) => key !== undefined && !(key in en))).toEqual([]);
+  });
 });

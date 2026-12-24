@@ -43,6 +43,7 @@ import { getUserDomains } from '@/lib/user-api';
 import { isGuardianConsentRequiredDomain, toastGuardianSendError } from '@/lib/guardian-consent';
 import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
 import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
+import { OwnBirthYearField } from '@/components/forms/own-birth-year-field';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import {
   getU18Status,
@@ -144,7 +145,7 @@ export function ProfileFormPage() {
   // profile on "My child" with the year filled in. Read once, and only when
   // creating: an edit leaves it for the next create.
   const [subject, setSubject] = React.useState<ProfileSubject>(() => {
-    const parked = isEdit ? null : takePendingChildBirthYear();
+    const parked = isEdit ? null : takePendingChildBirthYear(user?.sessionScope?.label);
     return parked === null ? SELF_SUBJECT : childSubject(parked);
   });
   // Whether the signed-in account has a stored age. Confirming for a child
@@ -261,7 +262,8 @@ export function ProfileFormPage() {
   // guard). Empty falls back to the served set.
   const [userDomains, setUserDomainsState] = React.useState<string[]>([]);
   React.useEffect(() => {
-    if (isEdit || !user) return;
+    // A child session cannot read the account's roles; the served set applies.
+    if (isEdit || !user || user.sessionScope) return;
     let cancelled = false;
     getUserDomains()
       .then((d) => { if (!cancelled) setUserDomainsState(d); })
@@ -328,7 +330,10 @@ export function ProfileFormPage() {
   const domainNeedsConsent = selectedDomainGates
     ? selectedDomainGates.includes('consent_required')
     : true;
-  const consentRequired = !isEdit && !!statement && domainNeedsConsent;
+  // A child signed in as themselves (#1111) never consents: their profile
+  // stays a draft until a parent or guardian confirms it from their own sign-in.
+  const childSession = user?.sessionScope ?? null;
+  const consentRequired = !isEdit && !!statement && domainNeedsConsent && !childSession;
 
   // Whether this draft already recorded profile_creation consent (a plain
   // cache read of the set home-page's gate populates), so re-opening it does
@@ -340,13 +345,36 @@ export function ProfileFormPage() {
   // Create, or editing a draft. A live profile edit never re-captures consent.
   const isDraft = !isEdit || editItem.data?.lifecycle_status === 'draft';
   // Consent is needed when a statement is configured, on the draft path, and
-  // this item has not consented yet.
+  // this item has not consented yet. Never in a child's own session (above).
   const needsConsent =
-    !!statement && isDraft && !(existingItem && alreadyConsented?.has(existingItem.item_id));
+    !!statement &&
+    isDraft &&
+    !(existingItem && alreadyConsented?.has(existingItem.item_id)) &&
+    !childSession;
+
+  // A child signed in as themselves (#1111): every profile they create is
+  // about them, so there is no "Me / My child" choice and no child contact,
+  // only their own year of birth. Their writes carry the guardian's code
+  // through the api-client, not the pre-create code below.
+  const ownBirthYear = childSession && subject.kind === 'child' ? subject.birthYear : undefined;
+  /** A child's draft goes live once a parent or guardian confirms it, signed in as themselves. */
+  const childDraftNote = () =>
+    childSession
+      ? {
+          description: t(
+            'profile.child_draft_note',
+            'A parent or guardian confirms it before it is shown. Ask them to sign in as themselves to do this.',
+          ),
+        }
+      : undefined;
 
   // A child's profile is offered only on a create on a guardian-gated domain.
   const subjectChoiceShown = Boolean(
-    !isEdit && network && selectedDomain && isGuardianConsentRequiredDomain(network, selectedDomain),
+    !childSession &&
+      !isEdit &&
+      network &&
+      selectedDomain &&
+      isGuardianConsentRequiredDomain(network, selectedDomain),
   );
   const childSelected = subjectChoiceShown && subject.kind === 'child';
   const childBirthYear = childSelected && subject.kind === 'child' ? subject.birthYear : undefined;
@@ -597,7 +625,7 @@ export function ProfileFormPage() {
         // Plain edit (live, or no statement configured): refresh the lists now.
         refreshLists();
         if (updated.lifecycle_status === 'draft') {
-          toast.warning(t('profile.toast_saved_as_draft'));
+          toast.warning(t('profile.toast_saved_as_draft'), childDraftNote());
         } else {
           toast.success(t('profile.toast_updated'), {
             description: t('profile.toast_updated_desc'),
@@ -613,6 +641,7 @@ export function ProfileFormPage() {
 
         createPayload.item_locations = item_locations;
         if (childSelected) Object.assign(createPayload, subjectPayload(subject));
+        if (childSession && ownBirthYear !== undefined) createPayload.subject_birth_year = ownBirthYear;
 
         if (consentRequired && profileDoc) {
           createPayload.consent = {
@@ -663,7 +692,10 @@ export function ProfileFormPage() {
         // domain's browse cache for this network.
         void queryClient.invalidateQueries({ queryKey: ['browse-items', network.id] });
         if (keptDraft) {
-          toast.warning(t('profile.toast_saved_as_draft'), draftNote ? { description: draftNote } : undefined);
+          toast.warning(
+            t('profile.toast_saved_as_draft'),
+            draftNote ? { description: draftNote } : childDraftNote(),
+          );
         } else {
           toast.success(t('profile.toast_created'), {
             description: t('profile.toast_created_desc'),
@@ -843,7 +875,8 @@ export function ProfileFormPage() {
     consentPending ||
     (needsConsent && !consentChecked) ||
     (!isEdit && minorGatedCreate && !guardianVerifiedForCreate) ||
-    (childSelected && Object.keys(subjectErrors(subject)).length > 0);
+    (childSelected && Object.keys(subjectErrors(subject)).length > 0) ||
+    (!isEdit && childSession !== null && ownBirthYear === undefined);
   // Only a request in flight disables Submit; a click otherwise shows what is missing.
   const submitDisabled = isSubmitting || consentPending;
   const consentError =
@@ -979,6 +1012,15 @@ export function ProfileFormPage() {
                 <AlertTitle>{formError.title}</AlertTitle>
                 {formError.description && <AlertDescription>{formError.description}</AlertDescription>}
               </Alert>
+            )}
+
+            {childSession && !isEdit && (
+              <OwnBirthYearField
+                value={ownBirthYear}
+                showError={gateAttempted}
+                disabled={isSubmitting}
+                onChange={(year) => setSubject(childSubject(year))}
+              />
             )}
 
             {subjectChoiceShown && (

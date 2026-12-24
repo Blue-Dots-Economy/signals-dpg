@@ -1,7 +1,9 @@
-import { useNavigate } from 'react-router-dom';
 import { AuthShell } from '@/components/layout/auth-shell';
 import { MinorAccountNotice } from '@/components/consent/u18/minor-account-notice';
-import { endBffSession } from '@/lib/bff-session';
+import { useAuthConfig } from '@/hooks/use-auth-config';
+import { leaveForGuardianSignIn, leaveForMinorSignup } from '@/lib/minor-account';
+import { useLeaveSignIn } from '@/hooks/use-leave-sign-in';
+import { SignOutFailed } from '@/components/auth/sign-out-failed';
 
 /**
  * Where someone aged 18 or under lands once the API has refused their account
@@ -9,24 +11,18 @@ import { endBffSession } from '@/lib/bff-session';
  * session, so nothing signed-in can replace it.
  */
 export function MinorAccountPage() {
-  const navigate = useNavigate();
-
-  // Ending the single sign-on session too lets a parent or guardian sign in
-  // with their own phone or email, rather than the child being signed straight
-  // back in. `endBffSession` navigates to Keycloak itself when it can.
-  const restart = async (): Promise<void> => {
-    try {
-      if (await endBffSession()) return;
-    } catch {
-      // Fall through to the login page.
-    }
-    void navigate('/auth/login', { replace: true });
-  };
+  const minorSignup = useAuthConfig().config?.minor_sessions_enabled === true;
+  const leave = useLeaveSignIn(minorSignup ? leaveForMinorSignup : leaveForGuardianSignIn);
 
   return (
     <AuthShell>
       <div className="mx-auto max-w-md py-16">
-        <MinorAccountNotice onRestart={() => void restart()} />
+        <MinorAccountNotice minorSignup={minorSignup} busy={leave.busy} onRestart={leave.run} />
+        {leave.failed && (
+          <div className="mt-4">
+            <SignOutFailed />
+          </div>
+        )}
       </div>
     </AuthShell>
   );

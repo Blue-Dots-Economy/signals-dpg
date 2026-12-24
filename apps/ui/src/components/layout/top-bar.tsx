@@ -69,7 +69,9 @@ export function TopBar({
 }: Readonly<TopBarProps>) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
+  // A child signed in as themselves on a parent or guardian's account (#1111).
+  const childName = user?.sessionScope?.label;
 
   return (
     <header className="sticky top-0 z-40 flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-gradient-to-r from-background to-primary/5 px-4 py-2 sm:flex-nowrap sm:py-0 sm:px-6">
@@ -157,6 +159,11 @@ export function TopBar({
               <span className="hidden md:inline-flex">
                 <NotificationBell />
               </span>
+              {childName && (
+                <span className="max-w-[10rem] truncate text-sm text-muted-foreground">
+                  {t('who.signed_in_as', 'Signed in as {{name}}', { name: childName })}
+                </span>
+              )}
               <span data-tour="account" className="inline-flex">
                 <UserMenu />
               </span>

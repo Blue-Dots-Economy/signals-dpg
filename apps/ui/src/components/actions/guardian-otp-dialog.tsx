@@ -28,6 +28,10 @@ export interface GuardianOtpDialogProps {
   purpose?: GuardianPurpose;
   /** Masked guardian contact the code went to (`******7347`), from the API's `sent_to`. */
   sentTo?: string;
+  /** Replaces the guardian-facing heading, for a dialog the child reads. */
+  title?: string;
+  /** Replaces the "we sent a code" line. */
+  description?: string;
 }
 
 interface InlineErrorState {
@@ -77,7 +81,7 @@ function messageForCode(
   }
 }
 
-export function GuardianOtpDialog({ open, onOpenChange, onSubmitOtp, onLogout, purpose, sentTo }: Readonly<GuardianOtpDialogProps>) {
+export function GuardianOtpDialog({ open, onOpenChange, onSubmitOtp, onLogout, purpose, sentTo, title: titleOverride, description: descriptionOverride }: Readonly<GuardianOtpDialogProps>) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -107,11 +111,11 @@ export function GuardianOtpDialog({ open, onOpenChange, onSubmitOtp, onLogout, p
     }
   };
 
-  const title = t(
+  const title = titleOverride ?? t(
     'actions.guardian_otp_title',
     'Enter the code to confirm for your child',
   );
-  const description = sentTo
+  const description = descriptionOverride ?? (sentTo
     ? t('actions.guardian_otp_desc_sent_to', {
         sentTo,
         defaultValue: 'We sent a code to {{sentTo}}. Enter it below.',
@@ -119,7 +123,7 @@ export function GuardianOtpDialog({ open, onOpenChange, onSubmitOtp, onLogout, p
     : t(
         'actions.guardian_otp_desc',
         'We sent a code to your phone or email. Enter it below.',
-      );
+      ));
 
   const body = (
     <div className="flex flex-col gap-4">

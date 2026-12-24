@@ -146,3 +146,21 @@ describe('TopBar search row placement on mobile', () => {
     }
   });
 });
+
+describe("TopBar — a child's own session (#1111)", () => {
+  it('shows who is signed in', () => {
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      user: { id: 'g1', name: 'Asha', sessionScope: { kind: 'child', identity_id: 'c-1', label: 'Asha' } },
+    });
+    renderBar();
+    expect(screen.getByText('Signed in as Asha')).toBeInTheDocument();
+  });
+
+  it('says nothing for the account holder', () => {
+    mockUseAuth.mockReturnValue({ isAuthenticated: true, isLoading: false, user: { id: 'u1', name: 'Ravi' } });
+    renderBar();
+    expect(screen.queryByText(/signed in as/i)).toBeNull();
+  });
+});

@@ -104,6 +104,29 @@ describe('readApiError', () => {
   });
 });
 
+describe('readApiError — the code (readCode)', () => {
+  const codeOf = (data: unknown) => readApiError(httpError(403, data)).code;
+
+  it('takes a code-shaped `error` over `code`', () => {
+    expect(codeOf({ error: 'GUARDIAN_OTP_REQUIRED', code: 'guardian_otp_required' })).toBe('GUARDIAN_OTP_REQUIRED');
+    expect(codeOf({ error: 'MINOR_ACCOUNT', code: 'other_code' })).toBe('MINOR_ACCOUNT');
+  });
+
+  it('upper-cases a problem `code` when `error` is not a code', () => {
+    expect(codeOf({ code: 'minor_account', error: 'Forbidden' })).toBe('MINOR_ACCOUNT');
+    expect(codeOf({ code: 'identity_choice_required' })).toBe('IDENTITY_CHOICE_REQUIRED');
+  });
+
+  it('keeps a readable `error` over a `code` that is not code-shaped', () => {
+    expect(codeOf({ code: 'not a code', error: 'Forbidden' })).toBe('Forbidden');
+  });
+
+  it('falls back to `error` when there is no code at all', () => {
+    expect(codeOf({ error: 'Forbidden' })).toBe('Forbidden');
+    expect(codeOf({})).toBeUndefined();
+  });
+});
+
 describe('apiErrorMessage', () => {
   it('says the session ended only when this browser held one', () => {
     const spy = vi.spyOn(bffSession, 'getCsrfToken');
@@ -145,6 +168,26 @@ describe('apiErrorMessage — child-profile codes (#1095)', () => {
     const err = httpError(403, { code: 'MINOR_ACCOUNT', error: 'Forbidden', message: 'RAW' });
     expect(readApiError(err).code).toBe('MINOR_ACCOUNT');
     expect(apiErrorMessage(err, t)).toMatch(/parent or guardian must sign in/);
+  });
+});
+
+describe('apiErrorMessage — a minor\'s own session (#1111)', () => {
+  it.each([
+    ['WARD_LIMIT_REACHED', /most children/],
+    ['CHILD_NAME_TAKEN', /already has a child with this name/],
+    ['MINOR_SIGNUP_PENDING', /where you started it/],
+    ['MINOR_SIGNUP_EXPIRED', /start again/],
+    ['MINOR_SESSIONS_DISABLED', /18 or under/],
+    ['GUARDIAN_OTP_INVALID', /code/],
+    ['SESSION_SCOPE_NOT_ALLOWED', /ask your parent or guardian/i],
+  ])('%s has its own copy', (code, copy) => {
+    expect(apiErrorMessage(httpError(409, { error: code }), t)).toMatch(copy);
+  });
+
+  it('never says "under 18"', () => {
+    for (const code of ['MINOR_SESSIONS_DISABLED', 'NOT_A_MINOR', 'USE_MINOR_SIGNUP']) {
+      expect(apiErrorMessage(httpError(403, { error: code }), t)).not.toMatch(/under 18/i);
+    }
   });
 });
 

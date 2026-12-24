@@ -153,6 +153,9 @@ vi.mock('@/components/actions/action-status-updater', () => ({
     return null;
   },
 }));
+/** A child's own session (#1111) when set. */
+const authState = vi.hoisted(() => ({ sessionScope: null as null | { kind: 'child'; identity_id: string; label: string } }));
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { id: 'u1', sessionScope: authState.sessionScope } }) }));
 const minorBulk = vi.hoisted(() => ({ blocked: false }));
 vi.mock('@/hooks/use-minor-bulk-blocked', () => ({ useMinorBulkBlocked: () => minorBulk.blocked }));
 vi.mock('@/components/actions/minor-bulk-note-dialog', () => ({
@@ -225,6 +228,7 @@ beforeEach(() => {
   queries.length = 0;
   pages.length = 0;
   vi.clearAllMocks();
+  authState.sessionScope = null;
   exportActionsMock.mockResolvedValue({ blob: new Blob(), filename: 'f.xlsx', rowCount: 1, skipped: 0, exportId: 'x' });
 });
 
@@ -595,5 +599,17 @@ describe('MyActionsPage — sidebar, chips and bulk settle', () => {
     await userEvent.click(screen.getByRole('button', { name: 'bulk-settle-failed' }));
     await userEvent.click(screen.getByRole('button', { name: 'bulk-close' }));
     expect(screen.getByText('2 selected')).toBeInTheDocument();
+  });
+});
+
+describe("MyActionsPage — a child's own session (#1111)", () => {
+  it('offers no export (closed to the session); selecting still works for bulk responses', async () => {
+    authState.sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
+    rows = [row('a1', { action_status: 'accepted' })];
+    total = 1;
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: 'Select page' }));
+    expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull();
+    expect(exportActionsMock).not.toHaveBeenCalled();
   });
 });

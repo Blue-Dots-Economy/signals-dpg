@@ -28,6 +28,9 @@ export function createQueryClient(): QueryClient {
             (error as { response?: { status?: number }; status?: number })?.response?.status ??
             (error as { status?: number })?.status;
           if (status === 401 || status === 403) return false;
+          // A guardian-code challenge already had its one try in the api-client;
+          // retrying would send the guardian another code (#1111).
+          if (status === 428) return false;
           return failureCount < 2;
         },
       },

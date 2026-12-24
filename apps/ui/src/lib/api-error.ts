@@ -119,7 +119,7 @@ const CODE_SHAPE = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
  * The machine code. Most routes put it in `error`; sign-in refusals send
  * `{ code, error: 'Forbidden' }`, so `code` is used when `error` is not one.
  */
-function readCode(data: Record<string, unknown>): string | undefined {
+export function readCode(data: Record<string, unknown>): string | undefined {
   if (typeof data.error === 'string' && CODE_SHAPE.test(data.error)) return data.error;
   // A problem body (RFC 9457) without the upper-case `error` alias gives only
   // the snake_case `code`; every branch matches on the upper-case form.
@@ -168,6 +168,26 @@ const CODE_MESSAGES: Readonly<Record<string, readonly [key: string, english: str
     'errors.guardian_ward_limit',
     "You have reached the most children's profiles one account can hold.",
   ],
+  // A minor's own session on the guardian's account (#1111).
+  USE_MINOR_SIGNUP: ['errors.use_minor_signup', "If you are 18 or under, sign up with your parent or guardian's help. They confirm it with a code."],
+  NOT_A_MINOR: ['errors.not_a_minor', "This sign-up is only for someone aged 18 or under. Check the year of birth."],
+  WARD_LIMIT_REACHED: ['errors.ward_limit_reached', "This parent or guardian already has the most children one account can hold, so another cannot be added."],
+  GUARDIAN_ADULT_CONFIRMATION_REQUIRED: ['errors.guardian_adult_confirmation_required', "The parent or guardian needs to confirm they are an adult (over 18) before the sign-up can finish."],
+  CHILD_NAME_TAKEN: ['errors.child_name_taken', "This parent or guardian already has a child with this name on their account. Use a different name, for example with your surname or an initial."],
+  MINOR_SIGNUP_PENDING: ['errors.minor_signup_pending', "Your sign-up is not finished yet. Finish it on the device and browser where you started it."],
+  MINOR_SIGNUP_EXPIRED: ['errors.minor_signup_expired', "Your sign-up was not finished in time and has expired. Please start again."],
+  MINOR_SIGNUP_NOT_FOUND: ['errors.minor_signup_not_found', "Your sign-up could not be found. It may have expired. Please start again."],
+  MINOR_SIGNUP_IN_PROGRESS: ['errors.minor_signup_in_progress', "A sign-up for this phone number or email is already in progress. Finish it, or wait a while and start again."],
+  CONTACT_HAS_ACCOUNT: ['errors.contact_has_account', "This phone number or email already has its own account. Use a different one, or sign up on your parent or guardian's phone number or email."],
+  CHILD_ALREADY_LINKED: ['errors.child_already_linked', "This phone number or email is already linked to a parent or guardian's account. Sign in instead."],
+  MINOR_SESSIONS_DISABLED: ['errors.minor_sessions_disabled', "Sign-in for someone aged 18 or under is not available here. A parent or guardian can sign in with their own phone number or email and create the profile."],
+  GUARDIAN_OTP_INVALID: ['errors.guardian_otp_invalid', "That code is wrong, expired or already used. Use the newest code that was sent."],
+  GUARDIAN_CONTACT_UNAVAILABLE: ['errors.guardian_contact_unavailable', "Your parent or guardian's account has no verified phone number or email to send a code to. Ask them to sign in and add one."],
+  SESSION_SCOPE_NOT_ALLOWED: ['errors.session_scope_not_allowed', "Ask your parent or guardian to do this. It isn't available while you are signed in as yourself on their account."],
+  IDENTITY_NOT_FOUND: ['errors.identity_not_found', "That person is no longer on this sign-in. Please choose again."],
+  IDENTITY_CHOICE_REQUIRED: ['errors.identity_choice_required', "Choose who is using the app first."],
+  SUBJECT_BIRTH_YEAR_REQUIRED: ['errors.subject_birth_year_required', "Add your year of birth to create your profile."],
+  SUBJECT_SCOPE_MISMATCH: ['errors.subject_scope_mismatch', "You can only create a profile about yourself."],
 };
 
 /** The plain message for a code in `CODE_MESSAGES`, else undefined. */

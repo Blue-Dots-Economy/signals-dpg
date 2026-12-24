@@ -15,22 +15,34 @@
 
 const STORAGE_KEY = 'pendingChildBirthYear';
 
-export function setPendingChildBirthYear(birthYear: number): void {
+/**
+ * `forChild`: the name a child gave at minor sign-up (#1111). The year is then
+ * theirs only: it is offered to that child's own session (whose label is that
+ * name), never to the account holder or a sibling on the same sign-in. The
+ * identity id does not exist yet when the year is parked. Without it, the
+ * year is the guardian's, for a profile they create for a child.
+ */
+export function setPendingChildBirthYear(birthYear: number, forChild?: string): void {
   try {
-    sessionStorage.setItem(STORAGE_KEY, String(birthYear));
+    sessionStorage.setItem(STORAGE_KEY, forChild ? JSON.stringify({ year: birthYear, for: forChild }) : String(birthYear));
   } catch {
     // Storage unavailable: the guardian picks the year again on the form.
   }
 }
 
-/** Read and clear. Null when nothing was parked or the value is unusable. */
-export function takePendingChildBirthYear(): number | null {
+/**
+ * Read and clear. `child`: the signed-in child's label, in a child's own
+ * session. Null when nothing was parked for this person (left for them), or
+ * the value is unusable.
+ */
+export function takePendingChildBirthYear(child?: string): number | null {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (raw === null) return null;
+    const parked = parse(raw);
+    if (parked.for !== child) return null;
     sessionStorage.removeItem(STORAGE_KEY);
-    const year = Number(raw);
-    return Number.isInteger(year) ? year : null;
+    return parked.year;
   } catch {
     return null;
   }
@@ -42,4 +54,24 @@ export function clearPendingChildBirthYear(): void {
   } catch {
     // Nothing to clear.
   }
+}
+
+function parse(raw: string): { year: number | null; for: string | undefined } {
+  if (raw.startsWith('{')) {
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (typeof value === 'object' && value !== null && 'year' in value && 'for' in value) {
+        const { year, for: child } = value;
+        return {
+          year: typeof year === 'number' && Number.isInteger(year) ? year : null,
+          for: typeof child === 'string' ? child : undefined,
+        };
+      }
+    } catch {
+      // Unusable: dropped as the account holder's.
+    }
+    return { year: null, for: undefined };
+  }
+  const year = Number(raw);
+  return { year: Number.isInteger(year) ? year : null, for: undefined };
 }

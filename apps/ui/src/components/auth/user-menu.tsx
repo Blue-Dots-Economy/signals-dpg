@@ -7,13 +7,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { LogOut, LifeBuoy, Bell } from 'lucide-react';
+import { LogOut, LifeBuoy, Bell, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { SupportDialog } from '@/components/support/support-dialog';
 import { useSupportConfig } from '@/hooks/use-support-config';
 import { LanguageSwitcher } from '@/components/layout/language-switcher';
 import { ThemeModeToggle } from '@/components/layout/theme-mode-toggle';
 import { usePendingActionsCount } from '@/hooks/use-actions';
+import { isSharedSignIn, whoIsUsingUrl } from '@/lib/who-is-using';
 
 export function UserMenu() {
   const { user, signOut } = useAuth();
@@ -21,7 +22,9 @@ export function UserMenu() {
   const navigate = useNavigate();
   const [supportOpen, setSupportOpen] = useState(false);
   // Shared with the support dialog by query key, so menu opens do not refetch.
-  const { config: supportConfig } = useSupportConfig();
+  // Support is closed to a child's own session (#1111): no read, no entry.
+  const childSession = Boolean(user?.sessionScope);
+  const { config: supportConfig } = useSupportConfig(!childSession);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const { data: pendingCount = 0 } = usePendingActionsCount();
 
@@ -48,7 +51,17 @@ export function UserMenu() {
     return parts.map((n) => n[0]).join('').toUpperCase().slice(0, 2);
   };
 
-  const initials = getInitials(user.name);
+  // A child signed in as themselves acts on the guardian's account: show the
+  // child's own name, never the account's.
+  const child = user.sessionScope ?? null;
+  const displayName = child ? child.label : user.name;
+  const initials = getInitials(displayName);
+  const canSwitchPerson = child !== null || isSharedSignIn();
+
+  const handleSwitchPerson = () => {
+    setPopoverOpen(false);
+    void navigate(whoIsUsingUrl('/'));
+  };
 
   const handleNotificationsClick = () => {
     setPopoverOpen(false);
@@ -71,7 +84,7 @@ export function UserMenu() {
             {user.image ? (
               <img
                 src={user.image}
-                alt={user.name}
+                alt={displayName}
                 className="h-full w-full object-cover"
               />
             ) : (
@@ -90,8 +103,14 @@ export function UserMenu() {
               {initials}
             </div>
             <div className="flex flex-col">
-              <span className="text-sm font-medium">{user.name}</span>
-              {user.email && (
+              {child ? (
+                <span className="text-sm font-medium">
+                  {t('who.signed_in_as', 'Signed in as {{name}}', { name: child.label })}
+                </span>
+              ) : (
+                <span className="text-sm font-medium">{user.name}</span>
+              )}
+              {!child && user.email && (
                 <span className="text-xs text-muted-foreground">
                   {user.email}
                 </span>
@@ -125,7 +144,7 @@ export function UserMenu() {
           {/* Hidden when the instance has no SUPPORT_EMAIL, since every submit
               would 503. The fallback config is `enabled: true`, so a failed
               config fetch does not hide a working form. */}
-          {supportConfig.enabled && (
+          {supportConfig.enabled && !childSession && (
             <div className="border-t p-1">
               <button
                 type="button"
@@ -134,6 +153,18 @@ export function UserMenu() {
               >
                 <LifeBuoy className="h-4 w-4" />
                 {t('menu.contact_support')}
+              </button>
+            </div>
+          )}
+          {canSwitchPerson && (
+            <div className="border-t p-1">
+              <button
+                type="button"
+                onClick={handleSwitchPerson}
+                className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-accent"
+              >
+                <UsersRound className="h-4 w-4" />
+                {t('who.switch_person', 'Switch person')}
               </button>
             </div>
           )}

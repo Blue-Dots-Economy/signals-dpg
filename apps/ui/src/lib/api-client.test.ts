@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // or network. `use` is what we assert against.
 const requestUse = vi.fn();
 const responseUse = vi.fn();
+/** The client's own `request`, used to send a request again with the guardian's code. */
+const clientRequest = vi.fn();
 vi.mock('axios', () => ({
   default: {
     create: () => ({
@@ -11,6 +13,7 @@ vi.mock('axios', () => ({
         request: { use: requestUse },
         response: { use: responseUse },
       },
+      request: (config: unknown) => clientRequest(config),
     }),
   },
 }));
@@ -27,12 +30,19 @@ vi.mock('./bff-session', () => ({
 
 const emitSessionExpired = vi.fn();
 const emitMinorAccount = vi.fn();
+const emitIdentityChoiceRequired = vi.fn();
+const emitMinorSessionsDisabled = vi.fn();
+const emitSessionScopeRefused = vi.fn();
 vi.mock('./auth-events', () => ({
+  emitSessionScopeRefused: () => emitSessionScopeRefused(),
   emitSessionExpired: () => emitSessionExpired(),
   emitMinorAccount: () => emitMinorAccount(),
+  emitIdentityChoiceRequired: () => emitIdentityChoiceRequired(),
+  emitMinorSessionsDisabled: () => emitMinorSessionsDisabled(),
 }));
 
 import { createApiClient } from './api-client';
+import { askGuardianCode, setGuardianCodePrompt, type GuardianCodeAsk } from './guardian-code-prompt';
 
 /** The rejection handler the module installs on the response interceptor. */
 function onRejected(): (e: unknown) => Promise<never> {
@@ -140,5 +150,191 @@ describe('api-client — response interceptor', () => {
     const onFulfilled = responseUse.mock.calls.at(-1)?.[0] as (r: unknown) => unknown;
     const res = { status: 200, data: { ok: true } };
     expect(onFulfilled(res)).toBe(res);
+  });
+});
+
+describe('api-client — a child session (#1111)', () => {
+  const challenge = (config: Record<string, unknown>) => ({
+    config,
+    response: {
+      status: 428,
+      data: { error: 'GUARDIAN_OTP_REQUIRED', code: 'guardian_otp_required', sent_to: '+91******3210' },
+    },
+  });
+  const WRITE = {
+    method: 'patch',
+    url: '/api/v1/items/i-1',
+    params: undefined,
+    data: '{"item_state":{"name":"Asha"}}',
+    headers: { 'Content-Type': 'application/json', 'If-Match': '"3"' },
+  };
+
+  it('428 opens the dialog and retries once with the header', async () => {
+    let ask: GuardianCodeAsk | undefined;
+    const off = setGuardianCodePrompt(async (a) => {
+      ask = a;
+      await a.send('123456');
+    });
+    clientRequest.mockResolvedValue({ status: 200, data: { ok: true } });
+
+    const result = await onRejected()(challenge(WRITE));
+
+    expect(ask?.sentTo).toBe('+91******3210');
+    expect(ask?.reveal).toBe(false);
+    expect(clientRequest).toHaveBeenCalledTimes(1);
+    const sent = clientRequest.mock.calls[0]![0] as typeof WRITE & { guardianCodeRetry?: boolean };
+    // The same request: method, path, query and the body bytes untouched.
+    expect(sent.method).toBe(WRITE.method);
+    expect(sent.url).toBe(WRITE.url);
+    expect(sent.data).toBe(WRITE.data);
+    expect(sent.headers).toMatchObject({ 'If-Match': '"3"', 'x-guardian-otp': '123456' });
+    expect(sent.guardianCodeRetry).toBe(true);
+    expect(result).toEqual({ status: 200, data: { ok: true } });
+    off();
+  });
+
+  it('a reveal read asks for the code as a reveal and keeps its query', async () => {
+    const params = new URLSearchParams({ reveal: 'private_state', item_id: 'i-1' });
+    let ask: GuardianCodeAsk | undefined;
+    const off = setGuardianCodePrompt(async (a) => {
+      ask = a;
+      await a.send('654321');
+    });
+    clientRequest.mockResolvedValue({ status: 200, data: {} });
+    await onRejected()(challenge({ method: 'get', url: '/api/v1/items', params, headers: {} }));
+    expect(ask?.reveal).toBe(true);
+    expect((clientRequest.mock.calls[0]![0] as { params: URLSearchParams }).params).toBe(params);
+    off();
+  });
+
+  it('a refused code reaches the dialog and is not sent again by itself', async () => {
+    const refused = { response: { status: 403, data: { error: 'GUARDIAN_OTP_INVALID' } } };
+    clientRequest.mockRejectedValue(refused);
+    let caught: unknown;
+    const off = setGuardianCodePrompt(async (a) => {
+      try {
+        await a.send('000000');
+      } catch (err) {
+        caught = err;
+      }
+      throw new Error('closed');
+    });
+    const original = challenge(WRITE);
+    await expect(onRejected()(original)).rejects.toBe(original);
+    expect(caught).toBe(refused);
+    expect(clientRequest).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it.each([
+    ['412, saved elsewhere meanwhile', { status: 412, data: { error: 'PRECONDITION_FAILED' } }],
+    ['422 with field errors', { status: 422, data: { error: 'INVALID_ITEM_STATE', fields: { name: 'Required' } } }],
+  ])('a resend that fails for another reason (%s) closes the dialog and reaches the caller', async (_label, res) => {
+    const failure = { config: { ...WRITE, guardianCodeRetry: true }, response: res };
+    clientRequest.mockRejectedValue(failure);
+    let sent: Promise<void> | undefined;
+    const off = setGuardianCodePrompt(async (a) => {
+      sent = a.send('123456');
+      await sent;
+    });
+    await expect(onRejected()(challenge(WRITE))).rejects.toBe(failure);
+    // `send` resolved, so the dialog closed instead of showing the failure.
+    await expect(sent).resolves.toBeUndefined();
+    expect(clientRequest).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it.each(['GUARDIAN_OTP_THROTTLED', 'GUARDIAN_OTP_RATE_LIMITED'])('%s keeps the dialog open like a wrong code', async (code) => {
+    clientRequest.mockRejectedValue({ response: { status: 429, data: { error: code } } });
+    let kept = false;
+    const off = setGuardianCodePrompt(async (a) => {
+      await a.send('1').catch(() => {
+        kept = true;
+      });
+      throw new Error('closed');
+    });
+    const original = challenge(WRITE);
+    await expect(onRejected()(original)).rejects.toBe(original);
+    expect(kept).toBe(true);
+    off();
+  });
+
+  it('holds a write or a reveal while a guardian code is being asked, so its code is sent only after', async () => {
+    let release: () => void = () => undefined;
+    const off = setGuardianCodePrompt(() => new Promise<void>((r) => (release = r)));
+    createApiClient();
+    const onRequest = requestUse.mock.calls.at(-1)![0] as (c: Record<string, unknown>) => Promise<unknown>;
+    const asked = askGuardianCode({ reveal: false, send: async () => undefined });
+
+    let wrote = false;
+    let revealed = false;
+    void onRequest({ method: 'post', url: '/api/v1/actions', headers: {} }).then(() => (wrote = true));
+    void onRequest({ method: 'get', url: '/api/v1/items', params: new URLSearchParams({ reveal: 'private_state' }), headers: {} }).then(
+      () => (revealed = true),
+    );
+    // A plain read, and the dialog's own resend, go straight out.
+    await onRequest({ method: 'get', url: '/api/v1/items', params: new URLSearchParams({ item_id: 'i' }), headers: {} });
+    await onRequest({ method: 'patch', url: '/api/v1/items/i', headers: {}, guardianCodeRetry: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(wrote).toBe(false);
+    expect(revealed).toBe(false);
+
+    release();
+    await asked;
+    await vi.waitFor(() => expect(wrote && revealed).toBe(true));
+    off();
+  });
+
+  it('never asks again for a request that already carried a code', async () => {
+    const prompt = vi.fn();
+    const off = setGuardianCodePrompt(prompt);
+    await reject(challenge({ ...WRITE, guardianCodeRetry: true }));
+    expect(prompt).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('with no dialog mounted, the 428 is an ordinary error', async () => {
+    await reject(challenge(WRITE));
+    expect(clientRequest).not.toHaveBeenCalled();
+  });
+
+  it('a 428 that is not a guardian challenge is left alone', async () => {
+    const prompt = vi.fn();
+    const off = setGuardianCodePrompt(prompt);
+    await reject({ config: WRITE, response: { status: 428, data: { error: 'PRECONDITION_REQUIRED' } } });
+    expect(prompt).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('409 IDENTITY_CHOICE_REQUIRED sends the person to the chooser', async () => {
+    await reject({ response: { status: 409, data: { error: 'IDENTITY_CHOICE_REQUIRED' } } });
+    expect(emitIdentityChoiceRequired).toHaveBeenCalledTimes(1);
+  });
+
+  it('403 MINOR_SESSIONS_DISABLED on a signed-in browser offers the guardian', async () => {
+    await reject({ response: { status: 403, data: { error: 'MINOR_SESSIONS_DISABLED' } } });
+    expect(emitMinorSessionsDisabled).toHaveBeenCalledTimes(1);
+  });
+
+  it('403 SESSION_SCOPE_NOT_ALLOWED anywhere raises the ask-your-guardian notice, and still rejects', async () => {
+    await reject({ response: { status: 403, data: { error: 'SESSION_SCOPE_NOT_ALLOWED', code: 'session_scope_not_allowed' } } });
+    expect(emitSessionScopeRefused).toHaveBeenCalledTimes(1);
+    expect(emitSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it('reads a problem body that carries only the snake_case code (shared readCode)', async () => {
+    await reject({ response: { status: 403, data: { code: 'session_scope_not_allowed' } } });
+    expect(emitSessionScopeRefused).toHaveBeenCalledTimes(1);
+  });
+
+  it('403 MINOR_SESSIONS_DISABLED before any sign-in is left to the sign-up form', async () => {
+    csrfToken = null;
+    await reject({ response: { status: 403, data: { error: 'MINOR_SESSIONS_DISABLED' } } });
+    expect(emitMinorSessionsDisabled).not.toHaveBeenCalled();
+  });
+
+  it('401 SESSION_IDENTITY_GONE ends the session', async () => {
+    await reject({ response: { status: 401, data: { error: 'SESSION_IDENTITY_GONE', code: 'session_identity_gone' } } });
+    expect(emitSessionExpired).toHaveBeenCalledTimes(1);
   });
 });

@@ -128,11 +128,12 @@ function useNetwork(net: DotNetworkSchema): void {
 }
 
 const getServedScope = vi.fn();
+const getUserDomainsMock = vi.fn((): Promise<string[]> => Promise.resolve(userDomainsResult));
 const navigateMock = vi.fn();
 const signOutMock = vi.fn();
 
 const createItemMock = vi.fn(
-  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string }> =>
+  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string; lifecycle_status?: string }> =>
     Promise.resolve({ item_id: 'new-1', item_type: 'profile_1.0' }),
 );
 const updateItemMock = vi.fn(
@@ -262,9 +263,11 @@ vi.mock('@/theme/theme-provider', async () => {
   };
 });
 
+/** Set to a child's scope to render the page in that child's own session (#1111). */
+let sessionScope: { kind: 'child'; identity_id: string; label: string } | null = null;
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    user: { email: 'a@example.com', phoneNumber: null, name: 'Asha' },
+    user: { email: 'a@example.com', phoneNumber: null, name: 'Asha', sessionScope },
     signOut: () => signOutMock(),
   }),
 }));
@@ -275,7 +278,7 @@ vi.mock('@/lib/served-binding', async (orig) => ({
 }));
 
 vi.mock('@/lib/user-api', () => ({
-  getUserDomains: () => Promise.resolve(userDomainsResult),
+  getUserDomains: () => getUserDomainsMock(),
 }));
 
 vi.mock('@/lib/consent-api', () => ({
@@ -337,6 +340,7 @@ beforeEach(() => {
   consentConfigResult = { config: null, isLoading: false };
   paramsMock = {};
   userDomainsResult = [];
+  sessionScope = null;
   getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
   createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0' });
   updateItemMock.mockResolvedValue({});
@@ -1030,6 +1034,90 @@ describe('ProfileFormPage pre-create guardian OTP', () => {
     await waitFor(() => expect(issueOtpMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(OTP_TITLE)).not.toBeInTheDocument();
     await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
+    expect(createItemMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProfileFormPage in a child's own session (#1111)", () => {
+  const CHILD_YEAR = new Date().getFullYear() - 14;
+
+  beforeEach(() => {
+    sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
+    useNetwork(buildNetwork([GATED_SEEKER]));
+    consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
+    // Parked by this child's minor sign-up, for their session only.
+    sessionStorage.setItem('pendingChildBirthYear', JSON.stringify({ year: CHILD_YEAR, for: 'Asha' }));
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem('pendingChildBirthYear');
+  });
+
+  it('hides the subject contact, prefills the birth year and creates with it, with no pre-create code', async () => {
+    await renderPage();
+
+    expect(await screen.findByRole('combobox', { name: /your year of birth/i })).toHaveTextContent(String(CHILD_YEAR));
+    expect(screen.queryByRole('radio', { name: /my child/i })).toBeNull();
+    expect(screen.queryByLabelText(/child's (mobile|phone|email)/i)).toBeNull();
+
+    // No consent tick: the parent or guardian confirms, signed in as themselves.
+    expect(screen.queryByRole('checkbox', { name: /agree/i })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
+
+    await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
+    expect(createItemMock.mock.calls[0][0]).toMatchObject({ subject_birth_year: CHILD_YEAR });
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('consent');
+    expect(createItemMock.mock.calls[0][0]).not.toHaveProperty('subject_contact');
+    expect(issueOtpMock).not.toHaveBeenCalled();
+    expect(finalizeMock).not.toHaveBeenCalled();
+    // Routes a child session cannot call are not asked.
+    expect(getU18StatusMock).not.toHaveBeenCalled();
+    expect(getUserDomainsMock).not.toHaveBeenCalled();
+  });
+
+  it('a new profile kept as a draft says a parent or guardian confirms it', async () => {
+    createItemMock.mockResolvedValue({ item_id: 'new-1', item_type: 'profile_1.0', lifecycle_status: 'draft' });
+    await renderPage();
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
+
+    expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
+    expect(finalizeMock).not.toHaveBeenCalled();
+  });
+
+  it('editing a draft saves it with no consent step (closed to this session) and says the guardian confirms it', async () => {
+    paramsMock = { id: 'item-1' };
+    const item = { ...liveItem('draft'), item_domain: GATED_SEEKER.id, item_state: { 'Full Name': 'Ravi' } } as Item;
+    editItemResult = { data: item, isSuccess: true, isError: false, error: null };
+    updateItemMock.mockResolvedValue({ lifecycle_status: 'draft' });
+
+    await renderPage('/profile/item-1/edit');
+
+    const btn = await screen.findByRole('button', { name: 'Update' });
+    expect(screen.queryByRole('checkbox', { name: /agree/i })).toBeNull();
+    await waitFor(() => expect(btn).toBeEnabled());
+    await ui().click(btn);
+
+    await waitFor(() => expect(updateItemMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/ask them to sign in as themselves/i)).toBeInTheDocument();
+    expect(issueOtpMock).not.toHaveBeenCalled();
+    expect(navigateMock).toHaveBeenCalled();
+  });
+
+  it("does not take a year parked for a sibling, or the guardian's", async () => {
+    sessionStorage.setItem('pendingChildBirthYear', JSON.stringify({ year: CHILD_YEAR, for: 'Ravi' }));
+    await renderPage();
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
+    expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
+    expect(sessionStorage.getItem('pendingChildBirthYear')).not.toBeNull();
+  });
+
+  it('asks for the year when none was kept from sign-up', async () => {
+    sessionStorage.removeItem('pendingChildBirthYear');
+    await renderPage();
+    await ui().click(await screen.findByRole('button', { name: 'Create Profile' }));
+
+    expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
     expect(createItemMock).not.toHaveBeenCalled();
   });
 });

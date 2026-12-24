@@ -10,7 +10,11 @@ export type GuardianPurpose =
   | { kind: 'apply'; provider?: string }
   | { kind: 'connect'; provider?: string }
   | { kind: 'bulk'; action: 'apply' | 'connect'; count: number }
-  | { kind: 'accept'; provider?: string };
+  | { kind: 'accept'; provider?: string }
+  /** A child signed in as themselves saves a change (#1111). */
+  | { kind: 'own_change' }
+  /** A child signed in as themselves opens their own private details (#1111). */
+  | { kind: 'own_reveal' };
 
 type TFn = ReturnType<typeof useTranslation>['t'];
 
@@ -65,6 +69,10 @@ function describe(purpose: GuardianPurpose, t: TFn): { value: string; shares?: s
           'Shares your name, phone and email with them.',
         ),
       };
+    case 'own_change':
+      return { value: t('u18.otp_purpose_own_change', 'Saving your change') };
+    case 'own_reveal':
+      return { value: t('u18.otp_purpose_own_reveal', 'Showing your private details') };
     case 'accept': {
       const who = org(purpose.provider);
       return {

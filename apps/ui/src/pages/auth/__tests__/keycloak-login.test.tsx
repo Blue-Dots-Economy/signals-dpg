@@ -24,6 +24,7 @@ vi.mock('@/hooks/use-auth-config', () => ({
   useAuthConfig: () => ({
     config: {
       selfSignupAllowed: signupAllowed,
+      minor_sessions_enabled: true,
       loginChannels,
       authProvider: keycloakEnabled ? 'keycloak' : 'betterauth',
       keycloak: keycloakEnabled
@@ -42,7 +43,7 @@ vi.mock('sonner', async (orig) => ({
 }));
 
 const startKeycloakLogin = vi.fn(async () => {});
-const completeKeycloakLogin = vi.fn(async () => {});
+const completeKeycloakLogin = vi.fn(async (): Promise<unknown> => ({ id: 'user-1' }));
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
@@ -203,7 +204,7 @@ beforeEach(() => {
   ]);
   loginChannels = ['phone', 'email'];
   startKeycloakLogin.mockClear().mockResolvedValue(undefined);
-  completeKeycloakLogin.mockClear().mockResolvedValue(undefined);
+  completeKeycloakLogin.mockClear().mockResolvedValue({ id: 'user-1' });
   signupWithKeycloak.mockClear().mockResolvedValue({ ok: true, alreadyRegistered: false });
   // Default: consent already accepted for the current version, so no gate.
   fetchConsentConfigs.mockReset().mockResolvedValue([]);
@@ -711,7 +712,7 @@ describe('KeycloakLoginPanel — guardian-gated signup requires a birth year', (
     await pickBirthYear(2015);
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
-    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 });
@@ -815,7 +816,7 @@ describe('KeycloakLoginPanel — signup identifier channel', () => {
     await pickBirthYear(CURRENT_YEAR - 15);
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
-    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 });
@@ -1085,25 +1086,24 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
     sessionStorage.removeItem('pendingChildBirthYear');
   });
 
-  it('creates no account and asks a parent or guardian to sign in instead', async () => {
+  it('creates no account and starts the sign-up with a parent or guardian', async () => {
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
 
-    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
     expect(startKeycloakLogin).not.toHaveBeenCalled();
-    // Kept on this device so the guardian's profile form opens on "My child".
-    expect(sessionStorage.getItem('pendingChildBirthYear')).toBe('2015');
+    // Parked only once the child's name is known, for that child's own session.
+    expect(sessionStorage.getItem('pendingChildBirthYear')).toBeNull();
   });
 
-  it('goes back to the chooser so the parent or guardian can sign in', async () => {
+  it('Back leaves the minor sign-up for the sign-up form', async () => {
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Sign in as a parent or guardian' }),
-    );
+    await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' });
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
 
-    expect(await screen.findByText(/new here/i)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /create account/i })).toBeTruthy();
     expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 
@@ -1114,7 +1114,7 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
 
-    expect(await screen.findByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Sign up with a parent or guardian' })).toBeTruthy();
     expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 
@@ -1123,7 +1123,7 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
     await fillSignup({ domain: 'seeker', birthYear: 1990 });
 
     await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
-    expect(screen.queryByRole('heading', { name: 'A parent or guardian needs to sign in' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Sign up with a parent or guardian' })).toBeNull();
   });
 
   it('never asks an UNGATED domain for a birth year', async () => {

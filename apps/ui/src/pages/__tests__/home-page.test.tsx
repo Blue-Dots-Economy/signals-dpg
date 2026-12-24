@@ -194,7 +194,11 @@ function emptyBrowse(): BrowseEntry {
 const state = {
   networks: [networkFixture] as DotNetworkSchema[],
   network: networkFixture as DotNetworkSchema | null,
-  user: { id: 'u1', name: 'Seeker One' } as { id: string; name: string } | null,
+  user: { id: 'u1', name: 'Seeker One' } as {
+    id: string;
+    name: string;
+    sessionScope?: { kind: 'child'; identity_id: string; label: string } | null;
+  } | null,
   myItems: [] as Item[],
   actions: [] as ActionRow[],
   browse: {} as Record<string, BrowseEntry>,
@@ -1638,5 +1642,38 @@ describe('HomePage — clear-all only offers what the view applies', () => {
     renderHome('/?view=map&domain=provider&f_gender=female');
 
     expect(await screen.findByRole('button', { name: /clear all/i })).toBeInTheDocument();
+  });
+});
+
+describe("HomePage — a child's own session (#1111)", () => {
+  beforeEach(() => {
+    state.user = { id: 'g1', name: 'Asha', sessionScope: { kind: 'child', identity_id: 'c-1', label: 'Asha' } };
+    state.myItems = [myProfile];
+  });
+
+  it('scoped session lists only /items results and hides account edit', async () => {
+    renderHome();
+
+    expect(await screen.findByRole('heading', { name: /your profiles/i })).toBeInTheDocument();
+    expect(screen.getByText('My Seeker')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /edit/i })).toHaveAttribute('href', '/profile/me-1/edit');
+    expect(screen.getByRole('link', { name: /create a profile/i })).toHaveAttribute('href', '/profile/new');
+    // No browse, map, totals or account-level reads: those routes are closed
+    // to a child session.
+    expect(browseCalls.some((c) => c.enabled)).toBe(false);
+    expect(markerCalls).toHaveLength(0);
+    expect(totalsCalls).toHaveLength(0);
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.queryByText(/year of birth/i)).not.toBeInTheDocument();
+  });
+
+  it("a draft says a parent or guardian confirms it; a live profile shows no such note", async () => {
+    state.myItems = [
+      { ...myProfile, lifecycle_status: 'draft' },
+      { ...myProfile, item_id: 'me-2', lifecycle_status: 'live' },
+    ];
+    renderHome();
+
+    expect(await screen.findAllByText(/ask them to sign in as themselves/i)).toHaveLength(1);
   });
 });

@@ -46,4 +46,21 @@ describe('pending child birth year', () => {
     expect(() => setPendingChildBirthYear(2014)).not.toThrow();
     expect(takePendingChildBirthYear()).toBeNull();
   });
+
+  describe("a child's own session (#1111)", () => {
+    it('a year parked by minor sign-up is for that child only', () => {
+      setPendingChildBirthYear(2012, 'Asha');
+      // The account holder, or a sibling on the same sign-in, does not get it.
+      expect(takePendingChildBirthYear()).toBeNull();
+      expect(takePendingChildBirthYear('Ravi')).toBeNull();
+      expect(takePendingChildBirthYear('Asha')).toBe(2012);
+      expect(takePendingChildBirthYear('Asha')).toBeNull();
+    });
+
+    it("a guardian's parked year is not offered to a child session", () => {
+      setPendingChildBirthYear(2014);
+      expect(takePendingChildBirthYear('Asha')).toBeNull();
+      expect(takePendingChildBirthYear()).toBe(2014);
+    });
+  });
 });

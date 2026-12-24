@@ -48,7 +48,7 @@ vi.mock('@/lib/bff-session', async (orig) => ({
   startBffLogin: (...a: unknown[]) => startBffLogin(...a),
 }));
 
-const completeKeycloakLogin = vi.fn(async () => {});
+const completeKeycloakLogin = vi.fn(async (): Promise<unknown> => ({ id: 'user-1' }));
 const signOut = vi.fn(async () => {});
 const endLocalSession = vi.fn();
 vi.mock('@/contexts/auth-context', () => ({
@@ -550,6 +550,7 @@ describe('#558 — first-time-login profile redirect', () => {
     const order: string[] = [];
     completeKeycloakLogin.mockImplementation(async () => {
       order.push('session');
+      return { id: 'user-1' };
     });
     fetchMyProfilesLite.mockImplementation(async () => {
       order.push('profiles');

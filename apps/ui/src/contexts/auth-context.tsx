@@ -31,8 +31,10 @@ import { clearSchemaCache } from '@/engine';
 import { resetActionCursors } from '@/lib/action-pages';
 import { useAuthConfig } from '@/hooks/use-auth-config';
 import { clearPendingChildBirthYear } from '@/lib/pending-child-profile';
-import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
-import { onMinorAccount } from '@/lib/auth-events';
+import { setStorageIdentity } from '@/lib/person-storage';
+import { MINOR_ACCOUNT_PATH, showMinorSessionsOff } from '@/lib/minor-account';
+import { clearSharedSignIn, markSharedSignIn, WHO_IS_USING_PATH, whoIsUsingUrl } from '@/lib/who-is-using';
+import { onIdentityChoiceRequired, onMinorAccount, onMinorSessionsDisabled } from '@/lib/auth-events';
 import { readApiError } from '@/lib/api-error';
 
 interface AuthContextType {
@@ -46,8 +48,13 @@ interface AuthContextType {
   verifyOtp: (identifier: AuthIdentifier, otp: string, name?: string) => Promise<void>;
   /** Redirect to Keycloak. Only meaningful when `isKeycloakLogin`. */
   startKeycloakLogin: (returnTo?: string, consentAttempt?: string) => Promise<void>;
-  /** Adopt the session established by the OIDC callback page. */
-  completeKeycloakLogin: () => Promise<void>;
+  /** Adopt the session established by the OIDC callback page, and return its user. */
+  completeKeycloakLogin: () => Promise<User>;
+  /**
+   * Re-reads `/auth/me` after the person using the app changed (the chooser),
+   * dropping the previous person's cached data first.
+   */
+  reloadUser: () => Promise<User>;
   signOut: () => Promise<void>;
   /**
    * Forget the session on this device only, with no server call and no
@@ -84,6 +91,8 @@ function meToUser(me: MeResponse): User {
     createdAt: now,
     updatedAt: now,
     firstLogin: me.first_login,
+    identityChoiceRequired: me.identity_choice_required === true,
+    sessionScope: me.session_scope ?? null,
   };
 }
 
@@ -146,6 +155,9 @@ function isTransientAuthFailure(err: unknown): boolean {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  // Per-person storage keys follow the signed-in person (#1111). Set during
+  // render, before any child reads storage in its own render.
+  setStorageIdentity(user?.sessionScope?.identity_id ?? null);
   const [isLoading, setIsLoading] = useState(true);
   const queryClient = useQueryClient();
   // The login provider comes from the API's auth config.
@@ -189,6 +201,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [endLocalSession]);
 
   useEffect(() => onMinorAccount(refuseMinorAccount), [refuseMinorAccount]);
+
+  // #1111: a shared sign-in with no one chosen yet goes to "Who is using the
+  // app?" and back to this page after. A child session while minor sessions
+  // are off goes to its own notice: every route, the chooser's included,
+  // refuses that session, so the chooser would loop through sign-in.
+  // `window.location`: `AuthProvider` sits outside the router (`app.tsx`).
+  useEffect(() => {
+    const toChooser = () => {
+      const { pathname, search } = window.location;
+      if (pathname === WHO_IS_USING_PATH) return;
+      markSharedSignIn();
+      window.location.href = whoIsUsingUrl(`${pathname}${search}`);
+    };
+    const offChoice = onIdentityChoiceRequired(toChooser);
+    const offDisabled = onMinorSessionsDisabled(showMinorSessionsOff);
+    return () => {
+      offChoice();
+      offDisabled();
+    };
+  }, []);
 
   const fetchSession = useCallback(async () => {
     if (isConfigLoading) return;
@@ -308,16 +340,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * Called by the callback page once the API has established the session.
    * Resolving the user here keeps the context the single owner of `user`.
    */
-  const completeKeycloakLogin = useCallback(async (): Promise<void> => {
+  const completeKeycloakLogin = useCallback(async (): Promise<User> => {
     const me = meToUser(await fetchMe());
     // Claim precedence over any restore still in flight (see authEpochRef).
     authEpochRef.current += 1;
     setUser(me);
     setIsLoading(false);
+    return me;
   }, []);
+
+  const reloadUser = useCallback(async (): Promise<User> => {
+    // Each person on a shared sign-in sees only their own profiles, so nothing
+    // cached for the previous one may be shown to the next.
+    void queryClient.cancelQueries();
+    evictPerUserQueries(queryClient);
+    const me = meToUser(await fetchMe());
+    authEpochRef.current += 1;
+    setUser(me);
+    setIsLoading(false);
+    return me;
+  }, [queryClient]);
 
   const signOut = useCallback(async () => {
     clearPendingChildBirthYear();
+    clearSharedSignIn();
     if (isKeycloakLogin) {
       setUser(null);
       // Destroys the server-side session, then hands off to Keycloak so the SSO
@@ -362,6 +408,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyOtp,
       startKeycloakLogin,
       completeKeycloakLogin,
+      reloadUser,
       signOut,
       endLocalSession,
     }),
@@ -374,6 +421,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyOtp,
       startKeycloakLogin,
       completeKeycloakLogin,
+      reloadUser,
       signOut,
       endLocalSession,
     ],
