@@ -22,6 +22,11 @@ export type SavePlan =
 
 export type EditPlan = { attributes: Attributes; dirty: boolean; requiredLost: boolean };
 
+function stateOf(entry: FieldEntry | undefined, filled: boolean): FieldState {
+  if (entry) return entry.valid ? 'verified' : 'check_again';
+  return filled ? 'not_checked' : 'not_added';
+}
+
 /** Each visible verification field's state, from its stored entry and whether it is filled. */
 export function fieldStates(input: {
   fields: EnabledVerificationSettings['fields'];
@@ -33,8 +38,7 @@ export function fieldStates(input: {
   const add = (field: string, required: boolean) => {
     if (input.hidden.has(field)) return;
     const entry = input.attributes[field];
-    const state: FieldState = entry ? (entry.valid ? 'verified' : 'check_again') : input.filled.has(field) ? 'not_checked' : 'not_added';
-    out[field] = { state, required };
+    out[field] = { state: stateOf(entry, input.filled.has(field)), required };
   };
   for (const field of input.fields.required) add(field, true);
   for (const field of input.fields.optional) add(field, false);
@@ -97,13 +101,15 @@ export function planSave(input: {
   }
   const empty = Object.keys(verify).filter((field) => before[field]?.state === 'not_added');
   if (empty.length > 0) {
-    return { ok: false, status: 422, error: 'MISSING_VALUE', message: 'a field to verify has no value', changed_fields: empty.sort(compareCodeUnits) };
+    empty.sort(compareCodeUnits);
+    return { ok: false, status: 422, error: 'MISSING_VALUE', message: 'a field to verify has no value', changed_fields: empty };
   }
   const moved = Object.entries(verify)
     .filter(([field, hash]) => input.current[field]?.hash !== hash)
     .map(([field]) => field);
   if (moved.length > 0) {
-    return { ok: false, status: 409, error: 'DETAILS_CHANGED', message: 'the profile changed after it was read', changed_fields: moved.sort(compareCodeUnits) };
+    moved.sort(compareCodeUnits);
+    return { ok: false, status: 409, error: 'DETAILS_CHANGED', message: 'the profile changed after it was read', changed_fields: moved };
   }
 
   const next: Attributes = {};
