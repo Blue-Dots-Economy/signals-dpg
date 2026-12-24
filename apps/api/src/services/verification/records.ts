@@ -110,7 +110,7 @@ export async function buildVerificationBlock(input: {
     fields_to_check_again: shown(active?.fieldsToCheckAgain ?? []),
     verified_fields: active ? signedFields(active, input.state, shown) : [],
     verified_by: active?.verifiedBy ?? null,
-    verified_at: active?.signatureCheckedAt.toISOString() ?? null,
+    verified_at: active?.signatureCheckedAt?.toISOString() ?? null,
     to_sign: fields.missingRequired.length > 0 ? null : { attributes: fields.attributes },
   };
 }

@@ -59,6 +59,26 @@ export type VerificationFieldState = {
   attributes: Record<string, VerifiedAttribute>;
 };
 
+/** Keyed hashes of every visible, filled field in `fields`, each with whether it is required. */
+export function currentFieldHashes(input: {
+  state: Record<string, unknown>;
+  properties: Record<string, unknown>;
+  fields: EnabledVerificationSettings['fields'];
+  key: string;
+  normalisationVersion: number;
+}): Record<string, VerifiedAttribute> {
+  const hidden = new Set(hiddenFields(input.properties, input.state));
+  const out: Record<string, VerifiedAttribute> = {};
+  const add = (field: string, required: boolean) => {
+    if (hidden.has(field) || !is_populated(input.state[field])) return;
+    const normalised = normaliseValue(input.state[field], input.properties[field], input.normalisationVersion);
+    out[field] = { hash: hashField(field, normalised, input.key), required };
+  };
+  for (const field of input.fields.required) add(field, true);
+  for (const field of input.fields.optional) add(field, false);
+  return out;
+}
+
 /**
  * Works out what a profile's verification would sign right now. Fields hidden by
  * `x-show-if` are skipped: never required, never signed, even with a stored value.
@@ -71,19 +91,7 @@ export function computeVerificationFields(input: {
   normalisationVersion: number;
 }): VerificationFieldState {
   const hidden = new Set(hiddenFields(input.properties, input.state));
-  const attributes: Record<string, VerifiedAttribute> = {};
-  const missingRequired: string[] = [];
-  const add = (field: string, required: boolean) => {
-    const normalised = normaliseValue(input.state[field], input.properties[field], input.normalisationVersion);
-    attributes[field] = { hash: hashField(field, normalised, input.key), required };
-  };
-  for (const field of input.fields.required) {
-    if (hidden.has(field)) continue;
-    if (is_populated(input.state[field])) add(field, true);
-    else missingRequired.push(field);
-  }
-  for (const field of input.fields.optional) {
-    if (!hidden.has(field) && is_populated(input.state[field])) add(field, false);
-  }
+  const attributes = currentFieldHashes(input);
+  const missingRequired = input.fields.required.filter((field) => !hidden.has(field) && !(field in attributes));
   return { missingRequired, attributes: missingRequired.length > 0 ? {} : attributes };
 }

@@ -365,6 +365,27 @@
       "when": 1797962388812,
       "tag": "0051_consent_record_insert_only",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798111405733,
+      "tag": "0052_item_verification_v2_expand",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798111406406,
+      "tag": "0053_item_verification_v2_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798111407069,
+      "tag": "0054_item_verification_id_not_null",
+      "breakpoints": true
     }
   ]
 }

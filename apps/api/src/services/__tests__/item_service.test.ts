@@ -67,7 +67,6 @@ const {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 vi.mock('../verification/edit_check.js', () => ({
   applyVerificationEditCheck: vi.fn(async () => 'none'),
-  invalidateActiveVerification: vi.fn(async () => undefined),
 }));
 
 vi.mock('drizzle-orm', () => ({

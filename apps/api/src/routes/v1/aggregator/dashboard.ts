@@ -349,7 +349,7 @@ function rowVerification(lifecycle: string | null, records: RowRecords | undefin
     can_verify: lifecycle === 'live' && (!active || active.fieldsToCheckAgain.length > 0),
     changed_fields: !active && lastInvalid?.statusReason === 'edited' ? lastInvalid.changedFields : [],
     fields_to_check_again: active?.fieldsToCheckAgain ?? [],
-    verified_at: active?.signatureCheckedAt.toISOString() ?? null,
+    verified_at: active?.signatureCheckedAt?.toISOString() ?? null,
     verified_by: active?.verifiedBy ?? null,
   };
 }

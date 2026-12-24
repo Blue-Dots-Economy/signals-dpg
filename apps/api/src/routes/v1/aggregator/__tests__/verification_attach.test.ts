@@ -23,7 +23,11 @@ const SUCCESS = {
   verified_at: '2026-12-09T10:00:00.000Z',
   verified_by: 'org-1',
   superseded_record_id: null,
+  signed: true,
+  verified_fields: ['name'],
+  version: 2,
 };
+const { signed: _signed, verified_fields: _fields, version: _version, ...V1_BODY } = SUCCESS;
 
 async function buildApp(orgType: 'aggregator' | 'network_service' | null = 'aggregator') {
   const app = Fastify();
@@ -68,7 +72,7 @@ describe('POST /item/verification/attach', () => {
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body({ source: 'bulk_upload', upload_id: 'u1' }) });
     expect(res.statusCode).toBe(201);
-    expect(res.json()).toEqual(SUCCESS);
+    expect(res.json()).toEqual(V1_BODY);
     expect(attachVerification).toHaveBeenCalledWith(
       expect.objectContaining({ actor: 'service:aggregator-dpg', actingOrgId: 'org-1', source: 'bulk_upload', uploadId: 'u1' }),
     );
@@ -121,7 +125,7 @@ describe('POST /item/verification/attach', () => {
       const app = await buildApp();
       const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
       expect(res.statusCode).toBe(201);
-      expect(res.json()).toEqual(SUCCESS);
+      expect(res.json()).toEqual(V1_BODY);
       expect(res.headers['idempotent-replayed']).toBe('true');
       expect(attachVerification).not.toHaveBeenCalled();
     });
@@ -142,7 +146,7 @@ describe('POST /item/verification/attach', () => {
       const app = await buildApp();
       const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
       expect(res.statusCode).toBe(201);
-      expect(res.json()).toEqual(SUCCESS);
+      expect(res.json()).toEqual(V1_BODY);
     });
   });
 });

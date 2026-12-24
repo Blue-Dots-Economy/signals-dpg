@@ -1,11 +1,12 @@
-/** Profile verification against a real database: `items.verification_status` must always match the active record. */
+/** Profile verification against a real database: `items.verification_status` and `items.verified_fields` must always match the current row. */
 
 import { deleteAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { EnabledVerificationSettings } from '@dpg/schemas';
 import { generateMinimalItemState, resolveBindings, type ResolvedBinding } from '../../../routes/v1/__tests__/integration_helpers';
@@ -124,9 +125,6 @@ describeIf('profile verification (real database)', () => {
       proof: { type: 'Ed25519Signature2020', verificationMethod: `did:web:rc.example.org:${org.org_id}#key-0` },
     };
   }
-
-  const attach = (record: Record<string, unknown>) =>
-    attachVerification({ actor: 'account:test', actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: record });
 
   async function saveProfile(next: Record<string, unknown>) {
     const res = await app.inject({
@@ -269,58 +267,151 @@ describeIf('profile verification (real database)', () => {
     if (app) await app.close();
   });
 
-  it('starts pending with no record', async () => {
+  async function current() {
+    return (await recordRows()).find((r) => r.recordStatus === 'pending' || r.recordStatus === 'active');
+  }
+
+  async function verifiedFieldsOnItem() {
+    const [row] = await db.select({ fields: items.verified_fields }).from(items).where(eq(items.item_id, itemId));
+    return row?.fields;
+  }
+
+  const hashOf = (field: string, profile: Record<string, unknown> = state) =>
+    computeVerificationFields({
+      state: profile,
+      properties: Object.fromEntries(Object.entries(binding.schema.properties ?? {})),
+      fields: { required: [], optional: [field] },
+      key: hoisted.key,
+      normalisationVersion: 1,
+    }).attributes[field]?.hash ?? '';
+
+  const tick = (verify: string[], revoke: string[] = [], record: Record<string, unknown> | null = null) =>
+    attachVerification({
+      actor: 'account:test',
+      actingOrgId: org.org_id,
+      itemId,
+      source: 'individual',
+      uploadId: null,
+      verify: Object.fromEntries(verify.map((f) => [f, hashOf(f)])),
+      revoke,
+      signedRecord: record,
+    });
+
+  it('starts pending with no row', async () => {
     await expectConsistent('pending');
+    expect(await current()).toBeUndefined();
   });
 
-  it('attach verifies the profile without touching updated_at, and a repeat changes nothing', async () => {
-    const before = await profileRow();
-    const record = signedRecord(state);
-    expect(await attach(record)).toMatchObject({ ok: true, created: true });
-    const active = await expectConsistent('verified');
-    expect(active).toMatchObject({ createdBy: 'account:test', updatedBy: 'account:test', version: 1 });
-    const after = await profileRow();
-    expect(after?.updatedAt).toEqual(before?.updatedAt);
-    expect(after).toMatchObject({ updatedBy: 'account:test', version: (before?.version ?? 0) + 1 });
-    expect(await attach(record)).toMatchObject({ ok: true, created: false });
-    expect(await recordRows()).toHaveLength(1);
+  it('the expand migration fills v1 rows: a v7 id, per-field state, needs_review and the item copy', async () => {
+    const migration = await readFile(new URL('../../../../drizzle/0053_item_verification_v2_backfill.sql', import.meta.url), 'utf8');
+    const updates = migration.split('--> statement-breakpoint').map((part) => part.trim()).filter((part) => part.startsWith('UPDATE'));
+    expect(updates).toHaveLength(3);
+    const createdAt = new Date('2026-12-01T05:06:07.089Z');
+    const issuedAt = new Date('2026-12-01T05:00:00.123Z');
+    const v1 = { network: binding.network, domain: binding.domain, itemType: binding.item_type };
+    const rollback = new Error('rollback');
+    const run = db.transaction(async (tx) => {
+      await tx.execute(sql`ALTER TABLE item_verification ALTER COLUMN id DROP NOT NULL, ALTER COLUMN id DROP DEFAULT`);
+      await tx.execute(sql`INSERT INTO item_verification (record_id, network, domain, item_type, item_id, level, record_type, credential_service, issuer_org_id, issuer_did, issuer_name, verified_by, source, record_status, fields_to_check_again, attributes, normalisation_version, hash_key_version, signed_record, issued_at, signature_checked_at, created_at)
+        VALUES ('urn:uuid:v1-active', ${v1.network}, ${v1.domain}, ${v1.itemType}, ${itemId}, 'verification', 'BlueDotsVerification', 'sunbird-rc', ${org.org_id}, 'did:x', 'x', ${org.org_id}, 'individual', 'active', ARRAY[${optionalField}]::text[],
+          ${JSON.stringify({ [requiredField]: { hash: 'h1', required: true }, [optionalField]: { hash: 'h2', required: false } })}::jsonb, 1, 1, '{}'::jsonb, ${issuedAt.toISOString()}, ${issuedAt.toISOString()}, ${createdAt.toISOString()}),
+          ('urn:uuid:v1-old', ${v1.network}, ${v1.domain}, ${v1.itemType}, ${itemId}, 'verification', 'BlueDotsVerification', 'sunbird-rc', ${org.org_id}, 'did:x', 'x', ${org.org_id}, 'individual', 'superseded', '{}'::text[],
+          ${JSON.stringify({ [requiredField]: { hash: 'h0', required: true } })}::jsonb, 1, 1, '{}'::jsonb, ${issuedAt.toISOString()}, ${issuedAt.toISOString()}, ${createdAt.toISOString()})`);
+      for (const statement of updates) await tx.execute(sql.raw(statement));
+      const rows = await tx.select().from(item_verification).where(eq(item_verification.itemId, itemId));
+      const active = rows.find((r) => r.recordId === 'urn:uuid:v1-active');
+      const old = rows.find((r) => r.recordId === 'urn:uuid:v1-old');
+      for (const row of [active, old]) {
+        expect(row?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        expect(parseInt((row?.id ?? '').replace(/-/g, '').slice(0, 12), 16)).toBe(createdAt.getTime());
+      }
+      expect(active?.id).not.toBe(old?.id);
+      expect(active?.needsReview).toBe(true);
+      expect(active?.attributes).toEqual({
+        [requiredField]: { hash: 'h1', required: true, valid: true, verified_by: org.org_id, verified_at: issuedAt.toISOString() },
+        [optionalField]: { hash: 'h2', required: false, valid: false, verified_by: org.org_id, verified_at: issuedAt.toISOString() },
+      });
+      expect(old?.attributes).toEqual({ [requiredField]: { hash: 'h0', required: true } });
+      const [item] = await tx.select({ fields: items.verified_fields }).from(items).where(eq(items.item_id, itemId));
+      expect(item?.fields).toEqual([requiredField]);
+      throw rollback;
+    });
+    await expect(run).rejects.toBe(rollback);
+    expect(await current()).toBeUndefined();
   });
 
-  it('keeps one active record per profile', async () => {
-    const [active] = await recordRows();
-    await expect(
-      db.insert(item_verification).values({ ...active, recordId: `urn:uuid:${randomUUID()}` })
-    ).rejects.toThrow();
+  it('a part-way tick saves a pending row with no signature, and the item copy follows', async () => {
+    expect(await tick([optionalField])).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    await expectConsistent('pending');
+    const row = await current();
+    expect(row).toMatchObject({ recordStatus: 'pending', needsReview: true, signedRecord: null, fieldsToCheckAgain: [], createdBy: 'account:test' });
+    expect(row?.recordId).toBe(row?.id);
+    expect(row?.attributes[optionalField]).toMatchObject({ valid: true, verified_by: org.org_id });
+    expect(await verifiedFieldsOnItem()).toEqual([optionalField]);
   });
 
-  it('an optional field edit keeps Verified and asks for a check', async () => {
+  it('finishing the required fields needs a signed record, and stores it on the same row', async () => {
+    const before = await current();
+    expect(await tick([requiredField])).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+    const profileBefore = await profileRow();
+    expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    await expectConsistent('verified');
+    const row = await current();
+    expect(row).toMatchObject({ id: before?.id, recordStatus: 'active', needsReview: false, version: (before?.version ?? 0) + 1 });
+    expect(row?.recordId).toMatch(/^urn:uuid:/);
+    expect((await recordRows()).length).toBe(1);
+    expect(await verifiedFieldsOnItem()).toEqual([optionalField, requiredField].sort());
+    const profileAfter = await profileRow();
+    expect(profileAfter?.updatedAt).toEqual(profileBefore?.updatedAt);
+    expect(profileAfter?.version).toBe((profileBefore?.version ?? 0) + 1);
+  });
+
+  it('a replay of the stored record answers 200 without a write, and a second current row is refused', async () => {
+    const row = await current();
+    if (!row?.signedRecord) throw new Error('no signed row');
+    expect(await attachVerification({ actor: 'account:test', actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: row.signedRecord })).toMatchObject({ ok: true, created: false });
+    expect((await current())?.version).toBe(row.version);
+    await expect(db.insert(item_verification).values({ ...row, id: randomUUID(), recordId: `urn:uuid:${randomUUID()}` })).rejects.toThrow();
+  });
+
+  it('an optional field edit keeps Verified and the record, drops the tick and asks for a check', async () => {
+    const signed = (await current())?.signedRecord;
     await saveProfile({ ...state, [optionalField]: 'Changed optional value' });
-    const active = await expectConsistent('verified');
-    expect(active?.fieldsToCheckAgain).toEqual([optionalField]);
+    await expectConsistent('verified');
+    const row = await current();
+    expect(row).toMatchObject({ needsReview: true, fieldsToCheckAgain: [optionalField], signedRecord: signed });
+    expect(row?.attributes[optionalField]?.valid).toBe(false);
+    expect(await verifiedFieldsOnItem()).toEqual([requiredField]);
   });
 
-  it('re-verifying supersedes the old record and clears the fields to check', async () => {
-    const [previous] = await recordRows();
-    expect(await attach(signedRecord(state))).toMatchObject({ ok: true, created: true, body: { superseded_record_id: previous?.recordId } });
-    const active = await expectConsistent('verified');
-    expect(active?.fieldsToCheckAgain).toEqual([]);
-    expect((await recordRows()).find((r) => r.recordId === previous?.recordId)?.recordStatus).toBe('superseded');
+  it('re-ticking the edited optional field signs again on the same row', async () => {
+    expect(await tick([optionalField], [], signedRecord(state))).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    expect(await current()).toMatchObject({ needsReview: false, fieldsToCheckAgain: [] });
+    expect((await recordRows()).length).toBe(1);
   });
 
-  it('a required field edit sends the profile to pending, and replaying the old record is refused', async () => {
-    const [active] = (await recordRows()).filter((r) => r.recordStatus === 'active');
+  it('a required field edit sends the profile to pending and empties the record; replaying it is refused', async () => {
+    const stale = (await current())?.signedRecord;
     await saveProfile({ ...state, [requiredField]: 'Changed required value' });
     await expectConsistent('pending');
-    const invalid = (await recordRows()).find((r) => r.recordId === active?.recordId);
-    expect(invalid).toMatchObject({ recordStatus: 'invalid', statusReason: 'edited', changedFields: [requiredField], version: (active?.version ?? 0) + 1 });
-    expect(invalid?.updatedBy).toMatch(/^(account|service):/);
-    if (!active) throw new Error('no active record before the edit');
-    expect(await attach(active.signedRecord)).toMatchObject({ ok: false, status: 409, error: 'RECORD_NOT_ACTIVE', changed_fields: [requiredField] });
+    const row = await current();
+    expect(row).toMatchObject({ recordStatus: 'pending', signedRecord: null, needsReview: true });
+    expect(row?.attributes[requiredField]?.valid).toBe(false);
+    expect(row?.attributes[optionalField]?.valid).toBe(true);
+    expect(await verifiedFieldsOnItem()).toEqual([optionalField]);
+    if (!stale) throw new Error('no record before the edit');
+    expect(await attachVerification({ actor: 'account:test', actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: stale })).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+  });
+
+  it('revoking a required field of a Verified profile makes it pending', async () => {
+    expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, body: { status: 'verified' } });
+    expect(await tick([], [requiredField])).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    await expectConsistent('pending');
+    expect(await current()).toMatchObject({ signedRecord: null, needsReview: true });
   });
 
   it('a required field edit still un-verifies after verification is switched off', async () => {
-    expect(await attach(signedRecord(state))).toMatchObject({ ok: true, created: true });
-    await expectConsistent('verified');
+    expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, body: { status: 'verified' } });
     hoisted.settings = null;
     try {
       await saveProfile({ ...state, [requiredField]: 'Changed again while off' });
@@ -330,16 +421,42 @@ describeIf('profile verification (real database)', () => {
     }
   });
 
-  it('retire invalidates the active record', async () => {
-    expect(await attach(signedRecord(state))).toMatchObject({ ok: true, created: true });
-    await expectConsistent('verified');
+  it('retire removes every verification row and empties the item copy', async () => {
+    expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, body: { status: 'verified' } });
     const res = await app.inject({ method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: headersFor(ns), payload: { action: 'retire' } });
     expect(res.statusCode).toBe(200);
     await expectConsistent('pending');
-    const rows = await db
-      .select({ reason: item_verification.statusReason })
-      .from(item_verification)
-      .where(and(eq(item_verification.itemId, itemId), inArray(item_verification.statusReason, ['retired'])));
-    expect(rows).toHaveLength(1);
+    expect(await recordRows()).toHaveLength(0);
+    expect(await verifiedFieldsOnItem()).toEqual([]);
+  });
+
+  it('a row inserted without an id, as v1 code does after a rollback, gets a v7 id from the database', async () => {
+    const recordId = `urn:uuid:${randomUUID()}`;
+    await db.execute(sql`INSERT INTO item_verification (record_id, network, domain, item_type, item_id, level, record_type, credential_service, issuer_org_id, issuer_did, issuer_name, verified_by, source, record_status, attributes, normalisation_version, hash_key_version, signed_record, issued_at, signature_checked_at)
+      VALUES (${recordId}, ${binding.network}, ${binding.domain}, ${binding.item_type}, ${itemId}, 'verification', 'BlueDotsVerification', 'sunbird-rc', ${org.org_id}, 'did:x', 'x', ${org.org_id}, 'individual', 'invalid', '{}'::jsonb, 1, 1, '{}'::jsonb, now(), now())`);
+    const row = (await recordRows()).find((r) => r.recordId === recordId);
+    expect(row?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(Math.abs(parseInt((row?.id ?? '').replace(/-/g, '').slice(0, 12), 16) - Date.now())).toBeLessThan(60_000);
+    await db.delete(item_verification).where(eq(item_verification.recordId, recordId));
+  });
+
+  it('deleting the profile removes its rows through the foreign key', async () => {
+    await db.insert(item_verification).values({
+      recordId: `urn:uuid:${randomUUID()}`,
+      id: randomUUID(),
+      network: binding.network,
+      domain: binding.domain,
+      itemType: binding.item_type,
+      itemId,
+      level: 'verification',
+      recordType: 'BlueDotsVerification',
+      credentialService: 'sunbird-rc',
+      recordStatus: 'invalid',
+      attributes: {},
+      normalisationVersion: 1,
+      hashKeyVersion: 1,
+    });
+    await db.delete(items).where(eq(items.item_id, itemId));
+    expect(await recordRows()).toHaveLength(0);
   });
 });

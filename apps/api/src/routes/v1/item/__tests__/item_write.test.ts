@@ -36,6 +36,7 @@ const row = (over: Partial<ItemReadRow> = {}): ItemReadRow => ({
   updated_at: AT,
   lifecycle_status: 'draft',
   verification_status: 'pending',
+  verified_fields: [],
   source_id: null,
   custodian_org_id: 'org-custodian',
   updated_by: null,
