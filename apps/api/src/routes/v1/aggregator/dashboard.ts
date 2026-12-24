@@ -173,7 +173,8 @@ function verificationTabWhere(verificationOn: boolean, tab: DomainBlockOptions['
 async function build_domain_block(org_id: string, domain: string, options: DomainBlockOptions) {
   const { page, limit, status, lifecycle, verificationTab, log } = options;
   const network = apiConfig.served_domains.find((b) => b.domain === domain)?.network;
-  const verificationOn = network ? (await getVerificationSettings(network, domain)) !== null : false;
+  const settings = network ? await getVerificationSettings(network, domain) : null;
+  const verificationOn = settings !== null;
   const currentRow = (extra: SQL) =>
     sql`EXISTS (SELECT 1 FROM ${item_verification} iv WHERE iv.item_id = ${item_metrics.itemId}::uuid AND iv.record_status IN ('pending', 'active') AND ${extra})`;
   const hasCurrent = currentRow(sql`true`);
@@ -316,6 +317,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
   // display name needs no further authorization — same entitlement rule
   // as GET /admin/participant.
   const private_names = await resolve_private_display_names(list_rows, log);
+  const requiredNow = new Set(settings?.fields.required ?? []);
   const verificationRows = verificationOn ? await loadCurrentRows(list_rows.map((r) => r.itemId)) : new Map<string, VerificationRow>();
 
   const items_out = list_rows.map((r) => ({
@@ -344,7 +346,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
 
     actionable_tags: r.actionableTags ?? [],
 
-    ...(verificationOn ? { verification: rowVerification(r.lifecycleStatus, verificationRows.get(r.itemId)) } : {}),
+    ...(verificationOn ? { verification: rowVerification(r.lifecycleStatus, verificationRows.get(r.itemId), requiredNow) } : {}),
   }));
 
   return {
@@ -358,7 +360,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
 export default aggregator_dashboard;
 
 /** The per-row verification block: read from the profile's current row, never from the timed metrics or its values. */
-function rowVerification(lifecycle: string | null, row: VerificationRow | undefined) {
+function rowVerification(lifecycle: string | null, row: VerificationRow | undefined, requiredNow: ReadonlySet<string>) {
   const entries = Object.entries(row?.attributes ?? {});
   const active = row?.recordStatus === 'active';
   const needsReview = row?.needsReview ?? false;
@@ -370,7 +372,7 @@ function rowVerification(lifecycle: string | null, row: VerificationRow | undefi
     verified_at: active ? (row?.issuedAt?.toISOString() ?? null) : null,
     verified_by: active ? (row?.verifiedBy ?? null) : null,
     verified_fields: row ? verifiedFields(row.attributes) : [],
-    required_verified: entries.filter(([, e]) => e.required && e.valid).length,
+    required_verified: entries.filter(([field, e]) => e.valid && requiredNow.has(field)).length,
     has_check_again: entries.some(([, e]) => !e.valid),
     needs_review: needsReview,
   };

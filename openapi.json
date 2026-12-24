@@ -2018,7 +2018,7 @@
                               },
                               "needs_review": {
                                 "type": "boolean",
-                                "description": "The coordinator has a detail to check: filled but not ticked, or ticked and then edited."
+                                "description": "The coordinator has a detail to check: filled but not ticked, ticked and then edited, or filled and nothing checked yet."
                               },
                               "pending_recheck": {
                                 "type": "array",
@@ -2999,7 +2999,7 @@
                         },
                         "needs_review": {
                           "type": "boolean",
-                          "description": "The coordinator has a detail to check: filled but not ticked, or ticked and then edited."
+                          "description": "The coordinator has a detail to check: filled but not ticked, ticked and then edited, or filled and nothing checked yet."
                         },
                         "pending_recheck": {
                           "type": "array",

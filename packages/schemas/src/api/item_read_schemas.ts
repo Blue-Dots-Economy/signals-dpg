@@ -73,7 +73,7 @@ export const ItemVerificationBlock = ProfileVerificationBlock.extend({
   current: z
     .record(z.string(), z.object({ hash: z.string(), required: z.boolean() }))
     .describe('Keyed hash of every filled, shown verification detail, for a save that ticks it.'),
-  needs_review: z.boolean().describe('The coordinator has a detail to check: filled but not ticked, or ticked and then edited.'),
+  needs_review: z.boolean().describe('The coordinator has a detail to check: filled but not ticked, ticked and then edited, or filled and nothing checked yet.'),
   pending_recheck: z.array(z.string()).describe('Details ticked and then edited by the participant, waiting for the coordinator.'),
 });
 export type ItemVerificationBlock = z.infer<typeof ItemVerificationBlock>;

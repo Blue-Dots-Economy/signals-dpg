@@ -10,7 +10,7 @@ import { getVerificationSettings } from '@/feature_configs';
 import { getNetworkConfigById } from '@/network_configs';
 import { is_populated } from '@/services/metrics/profile_completion.js';
 import { computeVerificationFields, currentFieldHashes } from './hashing.js';
-import { fieldStates, type FieldStates } from './field_state.js';
+import { fieldStates, reviewFields, type FieldStates } from './field_state.js';
 
 export type VerificationRow = typeof item_verification.$inferSelect;
 
@@ -203,7 +203,7 @@ export async function buildItemVerificationBlock(input: {
     to_sign: missingRequired.length > 0 ? null : { attributes: current },
     fields,
     current,
-    needs_review: row?.needsReview ?? false,
+    needs_review: row ? row.needsReview : reviewFields(fields).length > 0,
     pending_recheck: byState(fields, (s) => s.state === 'check_again'),
   };
 }
