@@ -33,7 +33,7 @@ vi.mock('@/theme/theme-provider', async () => {
 });
 vi.mock('@/lib/consent-api', () => ({
   fetchConsentConfigs: vi.fn().mockResolvedValue([]),
-  getConsentStatusByIdentifier: vi.fn().mockResolvedValue({ statuses: { terms: [], privacy: [] } }),
+  listConsent: vi.fn().mockResolvedValue([]),
 }));
 vi.mock('@/lib/network-api', () => ({
   fetchNetworkConfig: (...a: unknown[]) => fetchNetworkConfig(...a),
@@ -253,8 +253,8 @@ describe('LoginPage', () => {
       ));
     });
 
-    it('a signup on a consent-free domain skips the terms/privacy pre-check and goes straight to OTP (#344)', async () => {
-      const { getConsentStatusByIdentifier } = await import('@/lib/consent-api');
+    it('a signup goes straight to OTP with no consent lookup before sign-in (#344, signals-dpg#1061)', async () => {
+      const { listConsent } = await import('@/lib/consent-api');
       fetchAuthConfig.mockResolvedValue({ selfSignupAllowed: true, loginChannels: ['phone', 'email'] });
       checkUser.mockResolvedValue({ userExists: false });
       fetchNetworkConfig.mockResolvedValue({ id: 'blue_dot', domains: CONSENT_FREE_NETWORK_DOMAINS });
@@ -269,10 +269,9 @@ describe('LoginPage', () => {
       await userEvent.click(screen.getByRole('button', { name: /^provider$/i })); // consent-free
       await userEvent.click(screen.getByRole('button', { name: /^continue$/i }));
 
-      // Straight to OTP — and the consent pre-check (only reached via
-      // runConsentThenOtp) is skipped because the domain omits consent_required.
+      // Straight to OTP: terms and privacy are asked after sign-in.
       await waitFor(() => expect(requestOtp).toHaveBeenCalled());
-      expect(vi.mocked(getConsentStatusByIdentifier)).not.toHaveBeenCalled();
+      expect(vi.mocked(listConsent)).not.toHaveBeenCalled();
     });
 
     it('a single-served-domain portal hides the picker and auto-carries that domain', async () => {

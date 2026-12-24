@@ -45,9 +45,9 @@ interface AuthContextType {
   isKeycloakLogin: boolean;
   checkUser: (identifier: AuthIdentifier) => Promise<boolean>;
   requestOtp: (identifier: AuthIdentifier) => Promise<void>;
-  verifyOtp: (identifier: AuthIdentifier, otp: string, name?: string) => Promise<void>;
+  verifyOtp: (identifier: AuthIdentifier, otp: string, name?: string) => Promise<User>;
   /** Redirect to Keycloak. Only meaningful when `isKeycloakLogin`. */
-  startKeycloakLogin: (returnTo?: string, consentAttempt?: string) => Promise<void>;
+  startKeycloakLogin: (returnTo?: string) => Promise<void>;
   /** Adopt the session established by the OIDC callback page, and return its user. */
   completeKeycloakLogin: () => Promise<User>;
   /**
@@ -316,21 +316,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await requestOtpApi(identifier);
   }, []);
 
-  const verifyOtp = useCallback(async (identifier: AuthIdentifier, otp: string, name?: string): Promise<void> => {
+  const verifyOtp = useCallback(async (identifier: AuthIdentifier, otp: string, name?: string): Promise<User> => {
     const { verifyOtp: verifyOtpApi } = await import('@/lib/auth-api');
     const response = await verifyOtpApi(identifier, otp, name);
     // Same precedence claim as the OIDC path (see authEpochRef).
     authEpochRef.current += 1;
     setUser(response.user);
     setIsLoading(false);
+    return response.user;
   }, []);
 
   const startKeycloakLogin = useCallback(
-    (returnTo?: string, consentAttempt?: string): Promise<void> => {
+    (returnTo?: string): Promise<void> => {
       // Full navigation to the API, which runs the OIDC flow server-side and
       // sets the session cookie on the way back; no token passes through the
       // browser.
-      startBffLogin(returnTo ?? '/', consentAttempt);
+      startBffLogin(returnTo ?? '/');
       return Promise.resolve();
     },
     []

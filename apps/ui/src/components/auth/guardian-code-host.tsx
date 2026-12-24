@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { GuardianPurpose } from '@/components/consent/u18/guardian-otp-purpose';
+import type { TFunction } from 'i18next';
 import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
 import { toast } from 'sonner';
 import { setGuardianCodePrompt, type GuardianCodeAsk } from '@/lib/guardian-code-prompt';
@@ -65,27 +67,37 @@ export function GuardianCodeHost() {
 
   if (!open) return null;
   const { ask } = open;
+  // A guardian signing off their child's profile sees the guardian copy (the
+  // dialog's own); a child signed in as themselves is told a parent approves.
+  const childCopy = !ask.signOff;
   return (
     <GuardianOtpDialog
       open
       onOpenChange={(next) => {
         if (!next) open.cancel();
       }}
-      purpose={{ kind: ask.reveal ? 'own_reveal' : 'own_change' }}
+      purpose={purposeOf(ask)}
       sentTo={ask.sentTo}
-      title={t('u18.child_code_title', 'Your parent or guardian needs to approve this')}
-      description={
-        ask.sentTo
-          ? t('u18.child_code_desc_sent_to', {
-              sentTo: ask.sentTo,
-              defaultValue: 'We sent a code to your parent or guardian at {{sentTo}}. Enter it below.',
-            })
-          : t('u18.child_code_desc', 'We sent a code to your parent or guardian. Enter it below.')
-      }
+      title={childCopy ? t('u18.child_code_title', 'Your parent or guardian needs to approve this') : undefined}
+      description={childCopy ? childCodeDescription(ask.sentTo, t) : undefined}
       onSubmitOtp={async (otp) => {
         await ask.send(otp);
         open.done();
       }}
     />
   );
+}
+
+function childCodeDescription(sentTo: string | undefined, t: TFunction): string {
+  return sentTo
+    ? t('u18.child_code_desc_sent_to', {
+        sentTo,
+        defaultValue: 'We sent a code to your parent or guardian at {{sentTo}}. Enter it below.',
+      })
+    : t('u18.child_code_desc', 'We sent a code to your parent or guardian. Enter it below.');
+}
+
+function purposeOf(ask: GuardianCodeAsk): GuardianPurpose {
+  if (ask.signOff) return { kind: 'profile' };
+  return { kind: ask.reveal ? 'own_reveal' : 'own_change' };
 }

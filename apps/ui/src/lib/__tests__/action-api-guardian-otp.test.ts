@@ -1,67 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { guardianOtpErrorOf, type GuardianOtpErrorCode } from '../action-api';
 
-describe('U18 consent-api methods', () => {
-  it('submitU18Dob POSTs to /api/v1/consent/u18/dob and returns the parsed data', async () => {
-    vi.resetModules();
-    const post = vi.fn().mockResolvedValue({ data: { isMinor: true } });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ post }) }));
-    const { submitU18Dob } = await import('../consent-api');
-
-    const body = { network: 'blue_dot', age: 14 };
-    await expect(submitU18Dob(body)).resolves.toEqual({ isMinor: true });
-    expect(post).toHaveBeenCalledWith('/api/v1/consent/u18/dob', body);
-  });
-
-  it('getU18Status reads only hasBirthData and isMinor from /api/v1/consent/u18/status', async () => {
-    vi.resetModules();
-    const get = vi.fn().mockResolvedValue({ data: { hasBirthData: true, isMinor: false } });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ get }) }));
-    const { getU18Status } = await import('../consent-api');
-
-    await expect(getU18Status('blue_dot')).resolves.toEqual({ hasBirthData: true, isMinor: false });
-    expect(get).toHaveBeenCalledWith('/api/v1/consent/u18/status', { params: { network: 'blue_dot' } });
-  });
-
-  it('issueProfileConsentOtp POSTs to /api/v1/consent/u18/profile-consent/issue and returns the parsed data', async () => {
-    vi.resetModules();
-    const post = vi.fn().mockResolvedValue({ data: { otpSent: true } });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ post }) }));
-    const { issueProfileConsentOtp } = await import('../consent-api');
-
-    const body = {
-      network: 'blue_dot',
-      brand: 'standard',
-      item_domain: 'student',
-      item_type: 'profile_1.0',
-      item_id: 'item-1',
-    };
-    await expect(issueProfileConsentOtp(body)).resolves.toEqual({ otpSent: true });
-    expect(post).toHaveBeenCalledWith('/api/v1/consent/u18/profile-consent/issue', body);
-  });
-
-  it('verifyProfileConsentOtp POSTs to /api/v1/consent/u18/profile-consent/verify and returns the parsed data', async () => {
-    vi.resetModules();
-    const post = vi.fn().mockResolvedValue({ data: { verified: true, promoted: true } });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ post }) }));
-    const { verifyProfileConsentOtp } = await import('../consent-api');
-
-    const body = {
-      network: 'blue_dot',
-      brand: 'standard',
-      item_domain: 'student',
-      item_type: 'profile_1.0',
-      item_id: 'item-1',
-      otp: '654321',
-    };
-    await expect(verifyProfileConsentOtp(body)).resolves.toEqual({
-      verified: true,
-      promoted: true,
-    });
-    expect(post).toHaveBeenCalledWith('/api/v1/consent/u18/profile-consent/verify', body);
-  });
-});
-
 describe('action-api guardian_otp threading', () => {
   const performActionPayload = {
     action_type: 'apply',

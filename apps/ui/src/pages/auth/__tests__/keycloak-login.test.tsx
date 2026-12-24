@@ -39,15 +39,16 @@ vi.mock('@/hooks/use-auth-config', () => ({
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('sonner', async (orig) => ({
   ...(await orig<typeof import('sonner')>()),
-  toast: { error: toastError, success: vi.fn(), message: vi.fn() },
+  toast: { error: toastError, success: vi.fn(), message: vi.fn(), info: vi.fn() },
 }));
 
 const startKeycloakLogin = vi.fn(async () => {});
 const completeKeycloakLogin = vi.fn(async (): Promise<unknown> => ({ id: 'user-1' }));
 
+let signedInUser: { id: string; sessionScope: unknown } | null = null;
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    user: null,
+    user: signedInUser,
     isLoading: false,
     isAuthenticated: false,
     isKeycloakLogin: keycloakEnabled,
@@ -59,9 +60,6 @@ vi.mock('@/contexts/auth-context', () => ({
     signOut: vi.fn(),
   }),
 }));
-
-/** Stands in for the id minted per login attempt (see pending-consent.ts). */
-const PARKED_ATTEMPT = 'test-attempt-id';
 
 // The OTP screen fetches instance auth config and the network on mount; stub
 // both so the "toggle off" case doesn't reach for a real API.
@@ -102,17 +100,18 @@ const signupWithKeycloak =
 
 // AuthShell renders the footer, which reads consent config through React Query.
 const fetchConsentConfigs = vi.fn<() => Promise<unknown[]>>();
-const getConsentStatusByIdentifier =
-  vi.fn<() => Promise<{ statuses: { terms: string[]; privacy: string[] } }>>();
-type AcceptBody = { source: string; items: Array<{ category: string; version: string }> };
-const acceptConsent = vi.fn<(body: AcceptBody) => Promise<{ ok: boolean }>>();
-const getConsentStatus =
-  vi.fn<() => Promise<{ statuses: { terms: string[]; privacy: string[] } }>>();
-vi.mock('@/lib/consent-api', () => ({
+type RecordBody = { network: string; category: string; version: number; brand?: string };
+const recordConsent = vi.fn<(body: RecordBody) => Promise<{ ok: boolean }>>();
+const listConsent = vi.fn<() => Promise<Array<{ network: string; category: string; version: number; decision: string }>>>();
+vi.mock('@/lib/consent-api', async (orig) => ({
+  ...(await orig<typeof import('@/lib/consent-api')>()),
   fetchConsentConfigs: () => fetchConsentConfigs(),
-  getConsentStatusByIdentifier: () => getConsentStatusByIdentifier(),
-  getConsentStatus: () => getConsentStatus(),
-  acceptConsent: (body: AcceptBody) => acceptConsent(body),
+  listConsent: () => listConsent(),
+  recordConsent: (body: RecordBody) => recordConsent(body),
+}));
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: async () => ({ ageKnown: true, isMinor: false }),
+  setAccountAge: async () => ({ isMinor: false }),
 }));
 
 // Stub the modal so we assert the panel's gating wiring, not the child's
@@ -152,18 +151,20 @@ vi.mock('@/lib/login-profiles', () => ({
 
 const { LoginPage } = await import('../login-page.js');
 const { OidcCallbackPage } = await import('../oidc-callback-page.js');
+const { AccountGateHost } = await import('@/components/consent/account-gate-host');
 
 /**
- * The callback page reads `returnTo` / `consentAttempt` off `window.location`,
+ * The callback page reads `returnTo` off `window.location`,
  * not off the router: they arrive on the redirect the API sends the browser to
  * after it has done the code exchange (AUTH-VULN-03/04). MemoryRouter never
  * touches the real URL, so keep the two in step here.
  */
-const wrap = (ui: React.ReactElement, path: string) => {
+const wrap = (ui: React.ReactElement, path: string, shell?: React.ReactElement) => {
   window.history.replaceState({}, '', path);
   return (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={[path]}>
+      {shell}
       <Routes>
         <Route path="/" element={<div>home</div>} />
         <Route path="/auth/login" element={ui} />
@@ -177,12 +178,8 @@ const wrap = (ui: React.ReactElement, path: string) => {
 
 const renderAt = (ui: React.ReactElement, path = '/auth/login') => render(wrap(ui, path));
 
-/**
- * Where Keycloak's redirect actually lands. The `consentAttempt` the API hands
- * back identifies the login attempt that parked a consent, so an acceptance is
- * only honoured by the login that parked it.
- */
-const CALLBACK_PATH = `/auth/callback?consentAttempt=${PARKED_ATTEMPT}`;
+/** Where Keycloak's redirect actually lands. */
+const CALLBACK_PATH = '/auth/callback';
 
 /**
  * Pick a domain on the signup form. The mocked network serves two domains, so
@@ -194,6 +191,7 @@ const pickDomain = async (name: RegExp = /^provider$/i) =>
   userEvent.click(await screen.findByRole('button', { name }));
 
 beforeEach(() => {
+  signedInUser = null;
   keycloakEnabled = false;
   configLoading = false;
   signupAllowed = true;
@@ -206,14 +204,10 @@ beforeEach(() => {
   startKeycloakLogin.mockClear().mockResolvedValue(undefined);
   completeKeycloakLogin.mockClear().mockResolvedValue({ id: 'user-1' });
   signupWithKeycloak.mockClear().mockResolvedValue({ ok: true, alreadyRegistered: false });
-  // Default: consent already accepted for the current version, so no gate.
+  // Default: no consent config, so the callback's gate stays shut.
   fetchConsentConfigs.mockReset().mockResolvedValue([]);
-  getConsentStatusByIdentifier
-    .mockReset()
-    .mockResolvedValue({ statuses: { terms: [], privacy: [] } });
-  acceptConsent.mockClear().mockResolvedValue({ ok: true });
-  // Default: nothing outstanding, so the callback's login-time gate stays shut.
-  getConsentStatus.mockReset().mockResolvedValue({ statuses: { terms: [], privacy: [] } });
+  recordConsent.mockReset().mockResolvedValue({ ok: true });
+  listConsent.mockReset().mockResolvedValue([]);
   localStorage.clear();
 });
 
@@ -223,8 +217,8 @@ const CONSENT_CONFIGS = [
     brand: null,
     schema: {
       documents: {
-        terms: { current_version: 'v2', title: 'Terms', body: 'terms body' },
-        privacy: { current_version: 'v2', title: 'Privacy', body: 'privacy body' },
+        terms: { current_version: 2, versions: [] },
+        privacy: { current_version: 2, versions: [] },
       },
     },
   },
@@ -259,7 +253,7 @@ describe('KeycloakLoginPanel', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
-    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/', undefined));
+    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/'));
   });
 
   it('round-trips the ?redirect= target so a deep link survives login', async () => {
@@ -267,7 +261,7 @@ describe('KeycloakLoginPanel', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /continue/i }));
 
-    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/profile/new', undefined));
+    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/profile/new'));
   });
 
   it('surfaces a redirect failure instead of hanging on a spinner', async () => {
@@ -330,15 +324,15 @@ describe('OidcCallbackPage', () => {
   });
 
   it('honours the returnTo the API hands back on the redirect', async () => {
-    renderAt(<OidcCallbackPage />, `${CALLBACK_PATH}&returnTo=%2Fprofile%2Fnew`);
+    renderAt(<OidcCallbackPage />, `${CALLBACK_PATH}?returnTo=%2Fprofile%2Fnew`);
 
     expect(await screen.findByText('profile form')).toBeTruthy();
   });
 
   it('resolves the session exactly once', async () => {
     // StrictMode double-invokes effects. The single-use code is the API's
-    // problem now, but this page still runs a chain of writes (parked consent,
-    // signup domain/age) that must not happen twice.
+    // problem now, but this page still runs a chain of writes (signup
+    // domain/age) that must not happen twice.
     const { rerender } = renderAt(<OidcCallbackPage />, CALLBACK_PATH);
     rerender(wrap(<OidcCallbackPage />, CALLBACK_PATH));
 
@@ -437,7 +431,7 @@ describe('KeycloakLoginPanel — existing vs new user chooser', () => {
 
     await userEvent.click(await screen.findByText(/existing user/i));
 
-    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/', undefined));
+    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/'));
     expect(signupWithKeycloak).not.toHaveBeenCalled();
   });
 
@@ -821,245 +815,26 @@ describe('KeycloakLoginPanel — signup identifier channel', () => {
   });
 });
 
-describe('terms & privacy gate on registration', () => {
+describe('terms & privacy are asked after sign-in, not before (signals-dpg#1061)', () => {
   beforeEach(() => {
     keycloakEnabled = true;
     fetchConsentConfigs.mockResolvedValue(CONSENT_CONFIGS);
-    // Nothing accepted yet → the gate must open.
-    getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
   });
 
-  const fillSignupForm = async () => {
+  it('creates the account and signs in with no consent screen and no pre-login lookup', async () => {
+    renderAt(<LoginPage />);
     await userEvent.click(await screen.findByText(/new here/i));
     await userEvent.type(screen.getByLabelText(/your name/i), 'Asha Rao');
     await userEvent.type(screen.getByLabelText(/mobile number/i), '9876543210');
     await pickDomain();
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
-  };
-
-  it('shows the consent modal BEFORE creating the account', async () => {
-    renderAt(<LoginPage />);
-    await fillSignupForm();
-
-    expect(await screen.findByTestId('consent-modal')).toBeTruthy();
-    // Ordering is the point: nothing is created until terms are accepted.
-    expect(signupWithKeycloak).not.toHaveBeenCalled();
-    expect(startKeycloakLogin).not.toHaveBeenCalled();
-  });
-
-  it('creates the account and signs in once accepted', async () => {
-    renderAt(<LoginPage />);
-    await fillSignupForm();
-    await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
 
     await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
-    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalled());
-  });
-
-  it('parks the acceptance so it survives the Keycloak redirect', async () => {
-    // The accept endpoint is authenticated, so it can't be written yet.
-    renderAt(<LoginPage />);
-    await fillSignupForm();
-    await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
-
-    await waitFor(() => expect(localStorage.getItem('pendingConsent')).not.toBeNull());
-    // Envelope is `{ body, at, attempt }` (see `pending-consent.ts`). `at`
-    // bounds how long an abandoned redirect lingers; `attempt` is what
-    // actually stops it being flushed onto a DIFFERENT login on this device,
-    // and must be handed to Keycloak so only this login's callback matches it.
-    const parked = JSON.parse(localStorage.getItem('pendingConsent') as string);
-    expect(typeof parked.at).toBe('number');
-    expect(typeof parked.attempt).toBe('string');
-    expect(parked.attempt).not.toBe('');
-    await waitFor(() =>
-      expect(startKeycloakLogin).toHaveBeenCalledWith(expect.anything(), parked.attempt)
-    );
-    expect(parked.body.source).toBe('signup');
-    expect(parked.body.items.map((i: { category: string }) => i.category).sort()).toEqual([
-      'privacy',
-      'terms',
-    ]);
-    // Not written pre-login.
-    expect(acceptConsent).not.toHaveBeenCalled();
-  });
-
-  it('skips the gate when the current versions are already accepted', async () => {
-    getConsentStatusByIdentifier.mockResolvedValue({
-      statuses: { terms: ['v2'], privacy: ['v2'] },
-    });
-
-    renderAt(<LoginPage />);
-    await fillSignupForm();
-
-    await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
+    await waitFor(() => expect(startKeycloakLogin).toHaveBeenCalledWith('/'));
     expect(screen.queryByTestId('consent-modal')).toBeNull();
-  });
-
-  it('fails open when the consent pre-check errors', async () => {
-    // Same posture as the OTP flow: a consent-service blip must not block
-    // registration; the user is re-prompted next login.
-    getConsentStatusByIdentifier.mockRejectedValue(new Error('consent service down'));
-
-    renderAt(<LoginPage />);
-    await fillSignupForm();
-
-    await waitFor(() => expect(signupWithKeycloak).toHaveBeenCalled());
-    expect(screen.queryByTestId('consent-modal')).toBeNull();
-  });
-});
-
-describe('OidcCallbackPage — flushing the parked consent', () => {
-  beforeEach(() => {
-    keycloakEnabled = true;
-  });
-
-  it('writes the parked acceptance once the session exists', async () => {
-    const parked = {
-      network: 'blue_dot',
-      brand: null,
-      source: 'signup',
-      items: [{ category: 'terms', version: 'v2' }],
-    };
-    // Envelope is `{ body, at }` (see `pending-consent.ts`); `at` must be
-    // recent enough to survive the staleness check.
-    localStorage.setItem(
-      'pendingConsent',
-      JSON.stringify({ body: parked, at: Date.now(), attempt: PARKED_ATTEMPT })
-    );
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
-    await waitFor(() => expect(acceptConsent).toHaveBeenCalledWith(parked));
-    // Read-once: cleared so it can't be replayed onto a later login.
+    expect(listConsent).not.toHaveBeenCalled();
+    expect(recordConsent).not.toHaveBeenCalled();
     expect(localStorage.getItem('pendingConsent')).toBeNull();
-    expect(await screen.findByText('home')).toBeTruthy();
-  });
-
-  it('does nothing when there is no parked consent', async () => {
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
-    expect(await screen.findByText('home')).toBeTruthy();
-    expect(acceptConsent).not.toHaveBeenCalled();
-  });
-
-  it('still signs the user in when persisting the consent fails', async () => {
-    localStorage.setItem(
-      'pendingConsent',
-      JSON.stringify({
-        body: { network: 'blue_dot', brand: null, source: 'signup', items: [] },
-        at: Date.now(),
-        attempt: PARKED_ATTEMPT,
-      })
-    );
-    acceptConsent.mockRejectedValueOnce(new Error('write failed'));
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
-    // Signed in regardless — the gate re-prompts next login.
-    expect(await screen.findByText('home')).toBeTruthy();
-  });
-
-  /**
-   * Regression guard for a Critical found in the sibling aggregator repo
-   * (apps/web): a "Register another" affordance there reset the form but not
-   * the accepted-consent flag, so participant #2 onward inherited consent as
-   * already given with no documents shown. Signals has no such affordance,
-   * but `pendingConsent` (this describe block) has the equivalent risk: it
-   * survives a full-page redirect to Keycloak's hosted pages via
-   * `localStorage`, which — unlike router state — is shared by every tab and
-   * outlives an abandoned attempt. Without a staleness check, whichever
-   * Keycloak callback completes next on that device would have this consent
-   * flushed onto ITS session, regardless of whether it belongs to the person
-   * who actually accepted it.
-   */
-  it('drops a parked acceptance old enough to belong to an abandoned, unrelated login attempt', async () => {
-    const parked = {
-      network: 'blue_dot',
-      brand: null,
-      source: 'signup',
-      items: [{ category: 'terms', version: 'v2' }],
-    };
-    // Parked minutes ago — far past a normal Keycloak round-trip — as if some
-    // earlier, different signup attempt abandoned the redirect and someone
-    // else's login is completing now.
-    localStorage.setItem(
-      'pendingConsent',
-      JSON.stringify({ body: parked, at: Date.now() - 6 * 60 * 1000, attempt: PARKED_ATTEMPT })
-    );
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
-    expect(await screen.findByText('home')).toBeTruthy();
-    expect(acceptConsent).not.toHaveBeenCalled();
-    // Read-once even for a dropped entry — it must not linger to ambush a
-    // third login either.
-    expect(localStorage.getItem('pendingConsent')).toBeNull();
-  });
-});
-
-describe('OidcCallbackPage — landing is not conditional on the effect surviving', () => {
-  beforeEach(() => {
-    keycloakEnabled = true;
-  });
-
-  it('lands on / even when the page re-renders while consent is being written', async () => {
-    // In the app, completeKeycloakLogin() calls setUser(), which re-renders this
-    // page. Any dep identity change then runs the effect cleanup. If navigation
-    // is gated on that flag, the user is stranded on the spinner despite being
-    // fully signed in — which is exactly what the consent write's extra await
-    // exposed.
-    localStorage.setItem(
-      'pendingConsent',
-      JSON.stringify({
-        body: { network: 'blue_dot', brand: null, source: 'signup', items: [] },
-        at: Date.now(),
-        attempt: PARKED_ATTEMPT,
-      })
-    );
-    let resolveAccept: (v: { ok: boolean }) => void = () => {};
-    acceptConsent.mockImplementationOnce(
-      () => new Promise<{ ok: boolean }>((resolve) => { resolveAccept = resolve; })
-    );
-
-    const { rerender } = renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-    await waitFor(() => expect(acceptConsent).toHaveBeenCalled());
-
-    // Simulate the re-render that the session update causes.
-    rerender(wrap(<OidcCallbackPage />, CALLBACK_PATH));
-    resolveAccept({ ok: true });
-
-    expect(await screen.findByText('home')).toBeTruthy();
-  });
-});
-
-describe('OidcCallbackPage — consent write cannot stall the landing', () => {
-  beforeEach(() => {
-    keycloakEnabled = true;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('lands the user anyway when the consent write hangs', async () => {
-    localStorage.setItem(
-      'pendingConsent',
-      JSON.stringify({
-        body: { network: 'blue_dot', brand: null, source: 'signup', items: [] },
-        at: Date.now(),
-        attempt: PARKED_ATTEMPT,
-      })
-    );
-    // Never resolves.
-    acceptConsent.mockImplementationOnce(() => new Promise(() => {}));
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-    await waitFor(() => expect(acceptConsent).toHaveBeenCalled());
-
-    await vi.advanceTimersByTimeAsync(8500);
-
-    expect(await screen.findByText('home')).toBeTruthy();
   });
 });
 
@@ -1109,7 +884,6 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
 
   it('does NOT show the terms and privacy gate to a minor', async () => {
     fetchConsentConfigs.mockResolvedValue(CONSENT_CONFIGS);
-    getConsentStatusByIdentifier.mockResolvedValue({ statuses: { terms: [], privacy: [] } });
 
     renderAt(<LoginPage />);
     await fillSignup({ domain: 'seeker', birthYear: 2015 });
@@ -1160,65 +934,104 @@ describe('Someone aged 18 or under on the Keycloak signup path (#1095)', () => {
   });
 });
 
-describe('OidcCallbackPage — login-time consent re-prompt', () => {
+/**
+ * Sign-in through the callback with the app shell's account gate mounted, as
+ * in `app.tsx`: the callback lands, and the gate asks for what is owed on the
+ * landing page (and would on any reload).
+ */
+describe('Keycloak sign-in, then the account gate (signals-dpg#1061)', () => {
+  const given = (category: string, version: number) => ({ network: 'blue_dot', category, version, decision: 'given' });
+  const renderSignIn = () =>
+    render(
+      wrap(
+        <>
+          <OidcCallbackPage />
+        </>,
+        CALLBACK_PATH,
+        <AccountGateHost />,
+      ),
+    );
+
   beforeEach(() => {
     keycloakEnabled = true;
+    signedInUser = { id: 'user-1', sessionScope: null };
     fetchConsentConfigs.mockResolvedValue(CONSENT_CONFIGS);
   });
 
-  it('gates a returning user whose accepted version is stale', async () => {
-    // The gap this closes: better-auth gates at every login, the Keycloak
-    // chooser has no identifier to pre-check, so a migrated user or anyone who
-    // signed up before a version bump was never re-prompted.
-    getConsentStatus.mockResolvedValue({ statuses: { terms: ['v1'], privacy: ['v1'] } });
+  it('gates a returning user whose accepted version is stale, on the page they land on', async () => {
+    listConsent.mockResolvedValue([given('platform_terms', 1), given('privacy', 1)]);
+    renderSignIn();
 
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
+    expect(await screen.findByText('home')).toBeTruthy();
     expect(await screen.findByTestId('consent-modal')).toBeTruthy();
-    // Held on the callback — not landed yet.
-    expect(screen.queryByText('home')).toBeNull();
   });
 
-  it('writes the acceptance and lands the user', async () => {
-    getConsentStatus.mockResolvedValue({ statuses: { terms: ['v1'], privacy: ['v1'] } });
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+  it('records each document at the version shown and closes the gate', async () => {
+    listConsent.mockResolvedValueOnce([given('platform_terms', 1), given('privacy', 1)]);
+    listConsent.mockResolvedValue([given('platform_terms', 2), given('privacy', 2)]);
+    renderSignIn();
     await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
 
-    await waitFor(() => expect(acceptConsent).toHaveBeenCalled());
-    const [body] = acceptConsent.mock.calls[0];
-    // A returning user, not a signup.
-    expect(body.source).toBe('login');
-    expect(body.items).toHaveLength(2);
-    expect(await screen.findByText('home')).toBeTruthy();
+    await waitFor(() => expect(recordConsent).toHaveBeenCalledTimes(2));
+    expect(recordConsent.mock.calls.map(([b]) => [b.category, b.version])).toEqual([
+      ['platform_terms', 2],
+      ['privacy', 2],
+    ]);
+    await waitFor(() => expect(screen.queryByTestId('consent-modal')).toBeNull());
+  });
+
+  it('a 409 naming a version this app cannot read yet stops with Retry and Sign out, never a loop', async () => {
+    listConsent.mockResolvedValue([]);
+    recordConsent.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { error: 'CONSENT_VERSION_STALE', current_version: 3 } },
+    });
+    renderSignIn();
+    await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
+
+    // The documents were read again, still at v2, so the gate does not ask again.
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(recordConsent).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 
   it('does not gate when the current versions are already accepted', async () => {
-    getConsentStatus.mockResolvedValue({ statuses: { terms: ['v2'], privacy: ['v2'] } });
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+    listConsent.mockResolvedValue([given('platform_terms', 2), given('privacy', 2)]);
+    renderSignIn();
 
     expect(await screen.findByText('home')).toBeTruthy();
+    await waitFor(() => expect(listConsent).toHaveBeenCalled());
+    expect(screen.queryByTestId('consent-modal')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('fails closed when the read errors: blocking Retry and Sign out, not the app', async () => {
+    listConsent.mockRejectedValue(new Error('consent service down'));
+    renderSignIn();
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 
-  it('fails open when the status check errors — never blocks a completed login', async () => {
-    getConsentStatus.mockRejectedValue(new Error('consent service down'));
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
-
-    expect(await screen.findByText('home')).toBeTruthy();
-    expect(screen.queryByTestId('consent-modal')).toBeNull();
-  });
-
-  it('lands the user even when persisting the acceptance fails', async () => {
-    getConsentStatus.mockResolvedValue({ statuses: { terms: ['v1'], privacy: ['v1'] } });
-    acceptConsent.mockRejectedValueOnce(new Error('write failed'));
-
-    renderAt(<OidcCallbackPage />, CALLBACK_PATH);
+  it('fails closed when recording fails: the gate does not let the person through', async () => {
+    listConsent.mockResolvedValue([]);
+    recordConsent.mockRejectedValueOnce(new Error('write failed'));
+    renderSignIn();
     await userEvent.click(await screen.findByRole('button', { name: /accept consent/i }));
 
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
+  it("asks nothing in a child's own session", async () => {
+    signedInUser = { id: 'user-1', sessionScope: { kind: 'child', identity_id: 'i1' } };
+    listConsent.mockResolvedValue([]);
+    renderSignIn();
+
     expect(await screen.findByText('home')).toBeTruthy();
+    expect(listConsent).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('consent-modal')).toBeNull();
   });
 });
 

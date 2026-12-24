@@ -328,11 +328,8 @@ vi.mock('@/lib/user-api', () => ({
   getUserDomains: () => Promise.resolve([] as string[]),
 }));
 
-vi.mock('@/lib/consent-api', () => ({
-  getU18Status: () => Promise.resolve({ isMinor: false }),
-  issueProfilePrecreateOtp: vi.fn(),
-  verifyProfilePrecreateOtp: vi.fn(),
-  finalizeProfileConsent: vi.fn(),
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: () => Promise.resolve({ ageKnown: true, isMinor: false }),
 }));
 
 vi.mock('react-router-dom', async (orig) => ({
@@ -739,7 +736,7 @@ describe('ProfileFormPage already-consented draft', () => {
     editItemResult = { data: liveItem('draft'), isSuccess: true, isError: false, error: null };
 
     await renderPage('/profile/item-1', (client) => {
-      client.setQueryData<Set<string>>(queryKeys.profileConsent('blue_dot'), new Set(['item-1']));
+      client.setQueryData(queryKeys.profileConsent('blue_dot'), new Map([['item-1', 'given']]));
     });
 
     // Consent already on file ⇒ plain "Update", no acknowledgement row.

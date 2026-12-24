@@ -26,6 +26,10 @@ export interface ConsentModalProps {
   variant?: 'adult' | 'u18';
   onAccept?: () => void;
   onOpenChange?: (open: boolean) => void;
+  /** Gate mode: offers "Sign out" beside accept. */
+  onSignOut?: () => void;
+  /** Gate mode: a write is in flight. */
+  busy?: boolean;
 }
 
 function getCurrentVersion(doc: ConsentConfigDocument['documents']['terms'] | ConsentConfigDocument['documents']['privacy']) {
@@ -40,6 +44,8 @@ export function ConsentModal({
   variant = 'adult',
   onAccept,
   onOpenChange,
+  onSignOut,
+  busy,
 }: ConsentModalProps) {
   const { theme } = useNetworkTheme();
   const { t } = useTranslation();
@@ -99,7 +105,7 @@ export function ConsentModal({
 
         <div className="flex flex-col flex-1 overflow-hidden px-6 pb-4 gap-4">
           {mode === 'gate' ? (
-            <ConsentGateBody docs={gateDocs} onAccept={() => onAccept?.()} />
+            <ConsentGateBody docs={gateDocs} onAccept={() => onAccept?.()} onSignOut={onSignOut} busy={busy} />
           ) : (
             <Tabs defaultValue={initialTab} className="flex flex-col flex-1 overflow-hidden">
               <TabsList className="w-full shrink-0 h-11 p-1">

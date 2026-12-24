@@ -4,24 +4,25 @@ import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { submitU18Dob } from '@/lib/consent-api';
+import { setAccountAge } from '@/lib/account-api';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
 import { isMinorFromAge } from '@/lib/guardian-consent';
 
 export interface DobStepProps {
-  network: string;
+  /** The signed-in account the age is recorded on. */
+  accountId: string;
   /** Called once the year has been recorded, with whether the account holder is a minor. */
   onResolved: (isMinor: boolean) => void;
 }
 
 /**
  * The signed-in account holder's own year of birth, stored once. A year that
- * makes them 18 or under is confirmed first: once stored, the API ends the
- * session and refuses later sign-ins, so a parent who picked their child's year
- * by mistake would lock themselves out.
+ * makes them 18 or under is confirmed first: the API refuses a minor's age on
+ * an account and the person is signed out, so a parent who picked their
+ * child's year by mistake would be turned away.
  */
-export function DobStep({ network, onResolved }: DobStepProps) {
+export function DobStep({ accountId, onResolved }: DobStepProps) {
   const { t } = useTranslation();
   const [age, setAge] = React.useState<number | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -32,7 +33,7 @@ export function DobStep({ network, onResolved }: DobStepProps) {
   const send = async (value: number) => {
     setIsSubmitting(true);
     try {
-      const result = await submitU18Dob({ network, age: value });
+      const result = await setAccountAge(accountId, value);
       onResolved(result.isMinor);
     } catch (err) {
       if (readApiError(err).status === 400) {

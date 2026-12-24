@@ -75,21 +75,6 @@ export function isValidPhoneNumber(phoneNumber: string): boolean {
   return isMobilePhone(phoneNumber.trim());
 }
 
-/**
- * Identifier params for the pre-login consent status check. The phone must be
- * normalized like the stored value (`normalizePhoneNumber`), or the
- * exact-match lookup in `/consent/status-by-identifier` misses a returning user
- * and the gate re-prompts every login.
- */
-export function consentStatusIdentifier(
-  identifier: AuthIdentifier,
-): { phone?: string; email?: string } {
-  const param: { phone?: string; email?: string } = {};
-  if (identifier.email) param.email = identifier.email;
-  if (identifier.phoneNumber) param.phone = normalizePhoneNumber(identifier.phoneNumber);
-  return param;
-}
-
 function normalizeIdentifier(identifier: AuthIdentifier): AuthIdentifier {
   const email = identifier.email?.trim().toLowerCase();
   const phoneNumber = identifier.phoneNumber?.trim();
@@ -102,27 +87,6 @@ function normalizeIdentifier(identifier: AuthIdentifier): AuthIdentifier {
 
 export async function checkUser(identifier: AuthIdentifier): Promise<CheckUserResponse> {
   const response = await apiClient.post<CheckUserResponse>('/api/auth/unified-otp/check-user', {
-    ...normalizeIdentifier(identifier),
-  });
-  return response.data;
-}
-
-export interface U18PrecheckResponse {
-  /** Existing user on a guardian-gated domain with no stored DOB. */
-  requiresDob: boolean;
-}
-
-/**
- * Public pre-OTP check: does this existing user still need to give their age
- * (they hold a gated-domain profile and `user.age` is unset)? Decides whether
- * the login flow shows the birth-year and guardian steps before the user's OTP.
- */
-export async function u18Precheck(
-  network: string,
-  identifier: AuthIdentifier,
-): Promise<U18PrecheckResponse> {
-  const response = await apiClient.post<U18PrecheckResponse>('/api/v1/auth/u18-precheck', {
-    network,
     ...normalizeIdentifier(identifier),
   });
   return response.data;

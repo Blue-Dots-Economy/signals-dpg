@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { setItemLifecycle, type Item } from '@/lib/item-api';
 import { ShareProfileButton } from '@/components/share/share-profile-button';
+import { WithdrawProfileConsent } from '@/components/consent/withdraw-profile-consent';
 
 export interface ProfileRowActionsProps {
   profile: Item;
@@ -24,13 +25,15 @@ export interface ProfileRowActionsProps {
   onEdit: () => void;
   /** Called after a lifecycle change so the owner's list refreshes. */
   onChanged: () => void;
+  /** The domain gates go-live on profile consent, so a live profile's consent can be withdrawn. */
+  consentWithdrawable?: boolean;
 }
 
 /**
  * Icon-only lifecycle actions on each "My Profiles" row: Edit, Pause/Resume,
  * Retire. Pause, resume and retire each confirm first; retire is terminal.
  */
-export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged }: ProfileRowActionsProps) {
+export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged, consentWithdrawable = false }: ProfileRowActionsProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = React.useState(false);
   const [pauseConfirm, setPauseConfirm] = React.useState(false);
@@ -107,6 +110,10 @@ export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged }: 
           </TooltipTrigger>
           <TooltipContent>{t('profile.btn_pause', 'Pause profile')}</TooltipContent>
         </Tooltip>
+      )}
+
+      {status === 'live' && consentWithdrawable && (
+        <WithdrawProfileConsent profile={profile} disabled={busy} onWithdrawn={onChanged} />
       )}
 
       {showResume && (
