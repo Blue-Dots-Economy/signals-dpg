@@ -80,14 +80,18 @@ export function custodyFilter(caller: OrgCaller, log: FastifyBaseLogger): (custo
 
 /**
  * What one request's caller may see of an account: the held-profile scope
- * (the owner every profile, an org those it reaches, never a minor's), and
+ * (the owner every profile, a child session only that child's, an org those
+ * it reaches, never a minor's), and
  * whether the account itself is visible. An org sees an account it onboarded
  * or holds a visible profile of; `unavailable` when the org tree cannot answer.
  */
 export function accountAccess(caller: Caller, log: FastifyBaseLogger) {
   const scope: HeldItemScope =
     caller.kind === 'owner'
-      ? { includeMinorProfiles: true }
+      ? {
+          includeMinorProfiles: true,
+          ...(caller.subject_identity_id === undefined ? {} : { subjectIdentityId: caller.subject_identity_id }),
+        }
       : { custody: custodyFilter(caller, log), includeMinorProfiles: false };
   const canSee = async (account: AccountRow): Promise<boolean | 'unavailable'> => {
     if (account.accountType !== 'participant') return false;

@@ -7,6 +7,7 @@ import z, {
   ChangeActionStatusBodySchema,
   ChangeActionStatusesBodySchema,
   ChangedActionStatusSchema,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -35,6 +36,7 @@ const PROBLEMS = {
   404: ActionProblemResponse,
   409: ActionProblemResponse,
   422: ActionProblemResponse,
+  428: PreconditionRequiredResponse,
   429: ActionProblemResponse,
   500: ProblemOrLegacyResponse,
   503: ProblemOrLegacyResponse,
@@ -49,6 +51,7 @@ function changeOptions(request: FastifyRequest, caller: Caller): StatusChangeOpt
     strictEntries: true,
     actor: requestActor(request),
     log: request.log,
+    guardianApproved: request.guardian_approved === true,
   };
 }
 
@@ -64,7 +67,7 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'POST',
     url: '/:action_id/status',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'changeActionStatus',
       tags: ['actions'],
@@ -87,7 +90,7 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'POST',
     url: '/status-changes',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'changeActionStatuses',
       tags: ['actions'],

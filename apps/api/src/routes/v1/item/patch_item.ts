@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
   CreatedItemResponse,
   GetItemParams,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   ProblemResponse,
   ProblemWithErrors,
@@ -36,7 +37,7 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'PATCH',
     url: '/:item_id',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'updateItem',
       tags: ['items'],
@@ -60,7 +61,8 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
         412: ProblemResponse,
         415: ProblemResponse,
         422: ProblemWithErrors,
-        428: ProblemResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { Caller } from '@/services/authz/caller';
 import type { OrgReach } from '@/services/authz/org_reach';
+import type { HeldCheckItem } from '@/services/actions/action_scope';
 
 const dbState = vi.hoisted(() => ({ custodians: [] as { custodian: string | null }[] }));
 
@@ -23,14 +24,21 @@ vi.mock('@/services/authz/org_reach', async (importOriginal) => ({
   checkOrgReach: vi.fn(),
 }));
 
+vi.mock('@/services/authz/subject_scope', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/authz/subject_scope')>()),
+  subjectProfileIds: vi.fn(),
+}));
+
 const { actionReadScope } = await import('../action_scope');
+const { subjectProfileIds } = await import('@/services/authz/subject_scope');
 const { checkOrgReach, ORG_NOT_IN_TREE } = await import('@/services/authz/org_reach');
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
 const dialect = new PgDialect();
 const ORG = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a15';
 const MINOR_YEAR = new Date().getUTCFullYear() - 15;
-const item = (over: Partial<{ created_by: string; custodian_org_id: string | null; subject_birth_year: number | null }>) => ({
+const item = (over: Partial<HeldCheckItem>): HeldCheckItem => ({
+  item_id: 'i1',
   created_by: 'u1',
   custodian_org_id: null,
   subject_birth_year: null,
@@ -113,5 +121,21 @@ describe('actionReadScope', () => {
     dbState.custodians = [{ custodian: 'c-1' }, { custodian: 'c-2' }];
     vi.mocked(checkOrgReach).mockResolvedValue({ kind: 'unavailable', reason: 'opa timeout' });
     expect(await actionReadScope(org('aggregator', 'service'), log)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('limits a child session to the guardian profiles linked to the child', async () => {
+    vi.mocked(subjectProfileIds).mockResolvedValue(new Set(['i1']));
+    const read = await actionReadScope({ kind: 'owner', account_id: 'u1', subject_identity_id: 'ident-1' }, log);
+    if (read.kind !== 'scope') throw new Error('expected a scope');
+    const source = dialect.sqlToQuery(read.scope.source);
+    const target = dialect.sqlToQuery(read.scope.target);
+    expect(source.sql).toContain('"item_actions"."source_item_owner" = $1');
+    expect(source.sql).toContain('"item_actions"."source_item_id"');
+    expect(source.params).toEqual(['u1', 'subject', 'ident-1']);
+    expect(target.sql).toContain('"item_actions"."target_item_id"');
+    expect(read.holds(item({}))).toBe(true);
+    expect(read.holds(item({ item_id: 'sibling' }))).toBe(false);
+    expect(read.holds(item({ created_by: 'u2' }))).toBe(false);
+    expect(checkOrgReach).not.toHaveBeenCalled();
   });
 });

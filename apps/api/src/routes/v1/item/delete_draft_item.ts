@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import z, { GetItemParams, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
+import z, { GetItemParams, PreconditionRequiredResponse, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
 import { deleteItem } from '@/services/items/delete_item';
 import { requestActor } from '@/utils/audit_actor';
 import { accountsErrorHandler, sendRefusal, type Refusal } from '../accounts/_account_access';
@@ -24,7 +24,7 @@ export const delete_draft_item: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'DELETE',
     url: '/:item_id',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'deleteItem',
       tags: ['items'],
@@ -39,7 +39,8 @@ export const delete_draft_item: FastifyPluginAsyncZod = async (fastify) => {
         404: ProblemResponse,
         409: ProblemResponse,
         412: ProblemResponse,
-        428: ProblemResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

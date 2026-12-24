@@ -6,6 +6,7 @@ import z, {
   CreateActionBodySchema,
   CreateActionsBodySchema,
   CreatedActionSchema,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -41,7 +42,7 @@ export const create_actions: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'POST',
     url: '',
-    config: { rbac: { owner: true, capability: 'profiles.onboard' } },
+    config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
     schema: {
       operationId: 'createActions',
       tags: ['actions'],
@@ -60,6 +61,7 @@ export const create_actions: FastifyPluginAsyncZod = async (fastify) => {
         404: ActionProblemResponse,
         409: ActionProblemResponse,
         422: ActionProblemResponse,
+        428: PreconditionRequiredResponse,
         429: ActionProblemResponse,
         500: ProblemOrLegacyResponse,
         502: ActionProblemResponse,
@@ -92,6 +94,7 @@ async function createHandler(request: CreateRequest, reply: FastifyReply, scope:
     resolveActor: actorFromSource(caller, request.acting_org, request.log),
     channel: caller.kind === 'org' ? 'external' : 'self',
     log: request.log,
+    guardianApproved: request.guardian_approved === true,
   });
   if (outcome.requestError) {
     return sendProblem(request, reply, 400, outcome.requestError.code, outcome.requestError.message);

@@ -52,6 +52,20 @@ export const AccountSummary = z.object({
 });
 export type AccountSummary = z.infer<typeof AccountSummary>;
 
+/**
+ * `GET /accounts/{account_id}`: the summary, without the account flags when the
+ * caller is a child's own session (those flags are the guardian's).
+ */
+export const AccountRead = AccountSummary.extend({
+  terms_accepted: AccountSummary.shape.terms_accepted
+    .optional()
+    .describe("Terms and privacy accepted at account level, at any version. Absent in a child's own session."),
+  contact_verified: AccountSummary.shape.contact_verified
+    .optional()
+    .describe("The phone or the email has been verified by a sign-in. Absent in a child's own session."),
+});
+export type AccountRead = z.infer<typeof AccountRead>;
+
 export const CreateAccountResponse = AccountSummary.extend({
   created: z.boolean().describe('true when this call created the account (201), false when it found it (200).'),
 });

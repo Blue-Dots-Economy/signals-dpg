@@ -5,6 +5,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { consent_record } from '@api/db/postgres/schema';
 import { apiConfig } from '@/config';
 import { notMinorProfile } from '@/services/minor_profile';
+import { subjectScopeCondition } from '@/services/authz/subject_scope';
 import type { CustodyCheck } from '@/services/authz/caller';
 import { isContactVerified } from './account_store';
 
@@ -20,6 +21,8 @@ export interface HeldItemScope {
   custody?: CustodyFilter;
   /** A minor's profile (#1095) is returned to its owner only, never to an org. */
   includeMinorProfiles: boolean;
+  /** A child session: only the profiles whose `subject` row names this identity row. */
+  subjectIdentityId?: string;
   network?: string;
   domain?: string;
 }
@@ -37,6 +40,7 @@ export async function readHeldItems(accountId: string, scope: HeldItemScope): Pr
     const notMinor = notMinorProfile();
     if (notMinor) conditions.push(notMinor);
   }
+  if (scope.subjectIdentityId !== undefined) conditions.push(subjectScopeCondition(scope.subjectIdentityId));
   if (scope.network !== undefined) conditions.push(eq(items.item_network, scope.network));
   if (scope.domain !== undefined) conditions.push(eq(items.item_domain, scope.domain));
   const rows = await db

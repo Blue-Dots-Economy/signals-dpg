@@ -60,6 +60,8 @@ export type StatusChangeOptions = {
   log: FastifyBaseLogger;
   /** Refuse unknown keys in an entry (`acting_as_user_id` on `/actions/status-changes`) as `INVALID_PAYLOAD`. */
   strictEntries?: boolean;
+  /** `request.guardian_approved`: the guardian already approved this request. */
+  guardianApproved?: boolean;
   /** Runs inside the status write's transaction after the change, e.g. to store an idempotent response. */
   inTransaction?: (tx: DbOrTx, changed: ChangedActionStatus) => Promise<void>;
 };
@@ -114,7 +116,13 @@ async function buildBulkGuardianAcceptGate(
     });
   }
   if (gateItems.length === 0) return new Map();
-  return guardianBulkActionGate({ items: gateItems, stage: 'accept', otp, log: options.log });
+  return guardianBulkActionGate({
+    items: gateItems,
+    stage: 'accept',
+    otp,
+    log: options.log,
+    guardianApproved: options.guardianApproved,
+  });
 }
 
 /**
@@ -408,6 +416,7 @@ async function receiverGuardianGate(
       channel: options.channel,
       otp: body.guardian_otp,
       log: options.log,
+      guardianApproved: options.guardianApproved,
     }));
 
   // A per-item BulkItemFailure, never a mid-loop reply.send: runBulk

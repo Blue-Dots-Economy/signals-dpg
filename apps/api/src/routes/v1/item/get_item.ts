@@ -6,6 +6,7 @@ import z, {
   GetItemParams,
   GetItemQuery,
   ItemReadResponse,
+  PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   ProblemResponse,
 } from '@dpg/schemas';
@@ -27,7 +28,7 @@ export const get_item: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/:item_id',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'getItem',
       tags: ['items'],
@@ -41,6 +42,8 @@ export const get_item: FastifyPluginAsyncZod = async (fastify) => {
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
+        428: PreconditionRequiredResponse,
+        429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
       },

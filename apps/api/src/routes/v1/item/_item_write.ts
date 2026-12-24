@@ -97,7 +97,8 @@ export async function writableItem(
     await sendRefusal(request, reply, ITEM_NOT_FOUND);
     return null;
   }
-  if (caller.kind === 'owner' && options.adminBypass && request.user?.role === 'admin') return { caller, row };
+  const adminOwner = caller.kind === 'owner' && caller.subject_identity_id === undefined && request.user?.role === 'admin';
+  if (adminOwner && options.adminBypass) return { caller, row };
 
   const networkService = caller.kind === 'org' && caller.org_type === 'network_service' && caller.via === 'service';
   const custody =

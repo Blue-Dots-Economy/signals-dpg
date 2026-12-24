@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { AccountParams, AccountSummary, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
+import { AccountParams, AccountRead, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
 import { findAccountById } from '@/services/accounts/account_store';
 import { readAccountSummary } from '@/services/accounts/account_summary';
 import { resolveCaller } from '@/services/authz/caller';
@@ -26,7 +26,7 @@ export const get_account: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'GET',
     url: '/:account_id',
-    config: { rbac: { owner: true, capability: 'profiles.view' } },
+    config: { rbac: { owner: true, capability: 'profiles.view' }, subject_scope_allowed: true },
     schema: {
       operationId: 'getAccount',
       tags: ['accounts'],
@@ -34,7 +34,7 @@ export const get_account: FastifyPluginAsyncZod = async (fastify) => {
       security: [{ apiKeyAuth: [] }, { sessionAuth: [] }],
       params: AccountParams,
       response: {
-        200: AccountSummary,
+        200: AccountRead,
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
@@ -64,5 +64,9 @@ async function getAccountHandler(request: GetRequest, reply: FastifyReply) {
 
   const summary = await readAccountSummary(account.id, access.scope);
   if (summary === 'unavailable') return sendRefusal(request, reply, PERMISSIONS_UNAVAILABLE);
-  return reply.code(200).header('etag', etagFor(account.version)).send(summary);
+  const body: AccountRead =
+    caller.kind === 'owner' && caller.subject_identity_id !== undefined
+      ? { account_id: summary.account_id, held_items: summary.held_items }
+      : summary;
+  return reply.code(200).header('etag', etagFor(account.version)).send(body);
 }
