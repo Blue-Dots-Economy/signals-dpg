@@ -9,6 +9,9 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics } from '../../../../db/postgres/schema/metrics.js';
 import { readConfiguredDomains } from '@/utils/org_metadata';
 import { eq, and, inArray, asc, getTableColumns } from 'drizzle-orm';
+import { items } from '@dpg/database';
+import { getVerificationSettings } from '@/feature_configs';
+import { loadCurrentRows } from '@/services/verification/records';
 import { ExportQuery, type ExportQuery as ExportQueryType } from '@dpg/schemas';
 import { check_and_refresh_if_stale } from '@/services/metrics/staleness';
 import {
@@ -46,6 +49,9 @@ const COLUMNS = [
   'last_received_reject_at',
   'last_received_cancel_at',
   'actionable_tags',
+  'verification_status',
+  'verified_fields',
+  'verified_at',
 ] as const;
 
 const PAGE_SIZE = 5000;
@@ -81,7 +87,7 @@ async function* generate_csv(
 
     // Same entitlement as the dashboard list: every row belongs to the
     // acting aggregator, so private display names are revealed.
-    const private_names = await resolve_private_display_names(rows, log);
+    const [private_names, verification] = await Promise.all([resolve_private_display_names(rows, log), loadVerificationCells(rows)]);
 
     for (const r of rows) {
       const initiated = r.initiated ?? {};
@@ -118,6 +124,9 @@ async function* generate_csv(
         last_received_reject_at: lastReceived.reject ?? null,
         last_received_cancel_at: lastReceived.cancel ?? null,
         actionable_tags: r.actionableTags,
+        verification_status: verification.get(r.itemId)?.status ?? null,
+        verified_fields: verification.get(r.itemId)?.fields.join(';') ?? null,
+        verified_at: verification.get(r.itemId)?.signedAt ?? null,
       };
       yield COLUMNS.map((c) => csvCell(projected[c])).join(',') + '\n';
     }
@@ -125,6 +134,38 @@ async function* generate_csv(
     if (rows.length < PAGE_SIZE) break;
     offset += PAGE_SIZE;
   }
+}
+
+type VerificationCells = { status: 'pending' | 'verified'; fields: string[]; signedAt: Date | null };
+
+/** Each exported profile's verification columns, for the domains where verification is on: one `items` read and one verification read per page. */
+async function loadVerificationCells(
+  rows: ReadonlyArray<{ itemId: string; itemNetwork: string; itemDomain: string }>,
+): Promise<Map<string, VerificationCells>> {
+  const bindings = [...new Map(rows.map((r) => [`${r.itemNetwork}/${r.itemDomain}`, r])).values()];
+  const on = await Promise.all(bindings.map((b) => getVerificationSettings(b.itemNetwork, b.itemDomain)));
+  const enabled = new Set(bindings.filter((_b, i) => on[i] !== null).map((b) => `${b.itemNetwork}/${b.itemDomain}`));
+  const wanted = rows.filter((r) => enabled.has(`${r.itemNetwork}/${r.itemDomain}`));
+  if (wanted.length === 0) return new Map();
+  const ids = wanted.map((r) => r.itemId);
+  const [itemRows, current] = await Promise.all([
+    db
+      .select({ itemId: items.item_id, status: items.verification_status, fields: items.verified_fields })
+      .from(items)
+      .where(
+        and(
+          inArray(items.item_network, [...new Set(wanted.map((r) => r.itemNetwork))]),
+          inArray(items.item_domain, [...new Set(wanted.map((r) => r.itemDomain))]),
+          inArray(items.item_id, ids),
+        ),
+      ),
+    loadCurrentRows(ids),
+  ]);
+  const signedAt = (itemId: string) => {
+    const row = current.get(itemId);
+    return row?.recordStatus === 'active' ? row.issuedAt : null;
+  };
+  return new Map(itemRows.map((r) => [r.itemId, { status: r.status, fields: r.fields, signedAt: signedAt(r.itemId) }]));
 }
 
 type ExportRequest = FastifyRequest<{ Querystring: ExportQueryType }>;

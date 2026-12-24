@@ -225,6 +225,7 @@ function mapSignalsSearchItemToDiscoverItem(item: SignalsSearchItem) {
     updated_at: item.updated_at,
     lifecycle_status: item.lifecycle_status,
     verification_status: item.verification_status,
+    verified_fields: item.verified_fields,
     score: item.score,
     distanceMeters: item.distanceMeters,
   };
@@ -249,6 +250,7 @@ function mapNativeItemToDiscoverItem(item: NativeItem) {
     updated_at: item.updated_at,
     lifecycle_status: item.lifecycle_status,
     verification_status: item.verification_status,
+    verified_fields: item.verified_fields,
   };
 }
 

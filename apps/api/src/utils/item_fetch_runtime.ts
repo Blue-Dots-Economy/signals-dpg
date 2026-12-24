@@ -88,6 +88,7 @@ const itemResponseColumns = {
   updated_at: items.updated_at,
   lifecycle_status: items.lifecycle_status,
   verification_status: items.verification_status,
+  verified_fields: items.verified_fields,
   subject_birth_year: items.subject_birth_year,
 };
 

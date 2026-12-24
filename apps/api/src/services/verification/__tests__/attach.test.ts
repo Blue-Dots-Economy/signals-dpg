@@ -241,7 +241,7 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()]];
     state.txSelects = [locked()];
     const result = await attachVerification(input({ signedRecord: null, revoke: ['name'] }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'pending', signed: false } });
     expect(state.writes[0]).toMatchObject({ status: 'pending', signing: { kind: 'clear' } });
   });
 
@@ -250,7 +250,7 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()]];
     state.txSelects = [locked()];
     const result = await attachVerification(input({ signedRecord: null, revoke: ['email'] }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: false, verified_fields: ['name'] } });
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'verified', signed: false, verified_fields: ['name'] } });
     expect(state.writes[0]).toMatchObject({ status: 'active', signing: { kind: 'keep' }, reviewFields: ['email'] });
     expect(state.writes[0]?.attributes).not.toHaveProperty('email');
   });
@@ -260,7 +260,7 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()], []];
     state.txSelects = [locked()];
     const result = await attachVerification(input({ verify: {}, revoke: [] }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'verified', signed: true } });
     expect(state.writes[0]).toMatchObject({ status: 'active', signing: { kind: 'sign', recordId: RECORD_ID } });
     state.writes = [];
     state.selects = [[itemRow()]];

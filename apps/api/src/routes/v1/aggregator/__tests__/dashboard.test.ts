@@ -72,7 +72,7 @@ const verificationMocks = vi.hoisted(() => ({
   rows: new Map<string, unknown>(),
 }));
 vi.mock('@/feature_configs', () => ({ getVerificationSettings: vi.fn(async () => verificationMocks.settings) }));
-vi.mock('@/services/verification/records', () => ({ loadVerificationRows: vi.fn(async () => verificationMocks.rows) }));
+vi.mock('@/services/verification/records', () => ({ loadCurrentRows: vi.fn(async () => verificationMocks.rows) }));
 vi.mock('@/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/config')>();
   return { ...actual, apiConfig: { ...actual.apiConfig, served_domains: [{ network: 'blue_dot', domain: 'seeker' }] } };
@@ -503,15 +503,36 @@ describe('GET /aggregator/dashboard — verification', () => {
     expect(body.by_domain.seeker.items[0].verification).toBeUndefined();
   });
 
-  it('adds the tab counts and a per-row block when verification is on', async () => {
+  it('adds the tab counts and a per-row block from the current row when verification is on', async () => {
     verificationMocks.settings = { enabled: true };
     state.rollup_row = { ...state.rollup_row, v_needs_review: 3, v_verified: 2 };
     verificationMocks.rows = new Map([
       [
         'itm_1',
-        { active: { fieldsToCheckAgain: ['email'], signatureCheckedAt: new Date('2026-12-09T10:00:00Z'), verifiedBy: 'org-1' } },
+        {
+          recordStatus: 'active',
+          needsReview: true,
+          fieldsToCheckAgain: ['email'],
+          issuedAt: new Date('2026-12-09T10:00:00Z'),
+          verifiedBy: 'org-1',
+          attributes: {
+            name: { hash: 'h1', required: true, valid: true },
+            dob: { hash: 'h2', required: true, valid: true },
+            email: { hash: 'h3', required: false, valid: false },
+          },
+        },
       ],
-      ['itm_2', { lastInvalid: { statusReason: 'edited', changedFields: ['name'] } }],
+      [
+        'itm_2',
+        {
+          recordStatus: 'pending',
+          needsReview: false,
+          fieldsToCheckAgain: [],
+          issuedAt: null,
+          verifiedBy: null,
+          attributes: { name: { hash: 'h1', required: true, valid: false }, dob: { hash: 'h2', required: true, valid: true } },
+        },
+      ],
     ]);
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: '/dashboard?verification=needs_review' });
@@ -519,14 +540,49 @@ describe('GET /aggregator/dashboard — verification', () => {
     const seeker = res.json().by_domain.seeker;
     expect(seeker.rollup.verification).toEqual({ needs_review: 3, verified: 2 });
     const [first, second] = seeker.items;
-    expect(first.verification).toMatchObject({
+    expect(first.verification).toEqual({
       status: 'verified',
+      can_verify: true,
+      changed_fields: [],
       fields_to_check_again: ['email'],
       verified_at: '2026-12-09T10:00:00.000Z',
       verified_by: 'org-1',
-      changed_fields: [],
+      verified_fields: ['dob', 'name'],
+      required_verified: 2,
+      has_check_again: true,
+      needs_review: true,
     });
-    expect(second.verification).toMatchObject({ status: 'pending', changed_fields: ['name'], verified_at: null });
+    expect(second.verification).toEqual({
+      status: 'pending',
+      can_verify: false,
+      changed_fields: ['name'],
+      fields_to_check_again: [],
+      verified_at: null,
+      verified_by: null,
+      verified_fields: ['dob'],
+      required_verified: 1,
+      has_check_again: true,
+      needs_review: false,
+    });
+  });
+
+  it('a profile with no verification row reads as nothing checked yet', async () => {
+    verificationMocks.settings = { enabled: true };
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/dashboard' });
+    expect(res.json().by_domain.seeker.items[0].verification).toMatchObject({
+      status: 'pending',
+      verified_fields: [],
+      required_verified: 0,
+      has_check_again: false,
+      needs_review: false,
+    });
+  });
+
+  it('400s on an unknown onboarded_via channel or a malformed date', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: '/dashboard?onboarded_via=bulk,fax' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/dashboard?joined_on_from=2026-13-01' })).statusCode).toBe(400);
   });
 });
 
