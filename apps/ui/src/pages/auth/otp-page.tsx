@@ -12,23 +12,19 @@ import { getServedScope } from '@/lib/served-binding';
 import { evaluateDomainGate, resolveHeldDomains } from '@/lib/domain-gate';
 import { toast } from 'sonner';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
-import { acceptConsent, submitU18Dob } from '@/lib/consent-api';
-import type { ConsentAcceptBody } from '@dpg/schemas';
-import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
+import { setAccountAge } from '@/lib/account-api';
+import { useLeaveAsMinor } from '@/hooks/use-leave-as-minor';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { setStoredSignupDomain, type SignupExtras } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
 import { resolvePostLoginLanding } from '@/lib/post-login-landing';
-import { preLoginConsentApplies } from './pre-login-consent';
 
 interface AuthState extends AuthIdentifier {
   userExists: boolean;
   name?: string;
   redirectTo?: string;
-  pendingConsent?: ConsentAcceptBody | null;
   /** The age (and, for a new signup, the chosen domain) captured before this
-   * OTP: set for a new signup and for an existing minor who picked a birth
-   * year pre-OTP (see login-page.tsx). Null otherwise. */
+   * OTP: set for a new signup (see login-page.tsx). Null otherwise. */
   signupExtras?: SignupExtras | null;
 }
 
@@ -39,19 +35,15 @@ function getAuthIdentifier(state: AuthState): AuthIdentifier {
 export function OtpPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { verifyOtp, signOut, endLocalSession } = useAuth();
+  const { verifyOtp, signOut } = useAuth();
   const { t } = useTranslation();
   const { themeId } = useNetworkTheme();
   const [isLoading, setIsLoading] = useState(false);
   const { countdown, restart: restartCountdown } = useResendCountdown(60);
   const [inlineError, setInlineError] = useState<{ title: string; description: string } | null>(null);
-  // Someone aged 18 or under: the API holds no session for them. Forget it
-  // here too (no sign-out call, no "session expired") and open the page that
-  // says why.
-  const refuseMinor = () => {
-    endLocalSession();
-    void navigate(MINOR_ACCOUNT_PATH, { replace: true });
-  };
+  // Someone aged 18 or under (`MINOR_ACCOUNT`, or their own age refused):
+  // the session ends and the page that says why opens.
+  const refuseMinor = useLeaveAsMinor();
 
   const state = location.state as AuthState | null;
   const identifierLabel = state?.email ?? state?.phoneNumber;
@@ -78,8 +70,9 @@ export function OtpPage() {
     if (!state || !identifierLabel) return;
     setIsLoading(true);
     setInlineError(null);
+    let accountId: string;
     try {
-      await verifyOtp(getAuthIdentifier(state), otp, state.userExists ? undefined : state.name);
+      ({ id: accountId } = await verifyOtp(getAuthIdentifier(state), otp, state.userExists ? undefined : state.name));
     } catch (err) {
       // Only a rejected code is "incorrect"; network, server and rate-limit failures say so.
       const { status, code } = readApiError(err);
@@ -110,20 +103,6 @@ export function OtpPage() {
         }
       }
 
-      // Persist consent accepted pre-OTP. Best-effort: on failure toast but
-      // still navigate; the user is re-prompted next login. A known minor saw
-      // the adult copy and is asked again with the U18 documents after sign-in.
-      if (
-        state.pendingConsent &&
-        (await preLoginConsentApplies(state.pendingConsent.network, state.pendingConsent.brand ?? null))
-      ) {
-        try {
-          await acceptConsent(state.pendingConsent);
-        } catch {
-          toast.error(t('auth.toast_consent_persist_error', 'Could not save your consent. You may be asked again next time.'));
-        }
-      }
-
       // Persist the age/domain collected before this OTP, now that the session
       // exists. Best-effort; never blocks sign-in.
       if (state.signupExtras) {
@@ -138,11 +117,11 @@ export function OtpPage() {
             // Best-effort: profile-form falls back to held items if unset.
           }
         }
-        // Age exists only for guardian-gated flows. A minor's age ends the
-        // session server-side: open the refusal page instead of landing.
+        // Age exists only for guardian-gated flows. The API keeps no minor's
+        // age on an account: open the refusal page instead of landing.
         if (age !== undefined) {
           try {
-            const { isMinor } = await submitU18Dob({ network: themeId, age });
+            const { isMinor } = await setAccountAge(accountId, age);
             if (isMinor) {
               refuseMinor();
               return;
@@ -153,6 +132,8 @@ export function OtpPage() {
         }
       }
 
+      // The year of birth and terms/privacy still owed are asked by the
+      // signed-in app shell (`AccountGateHost`), on landing and on every reload.
       await finishSignIn();
     } catch (err) {
       setInlineError({

@@ -96,7 +96,7 @@ async function classifyUnpause(
  *
  * @returns The refusal code when the item moved on, else null.
  */
-async function writePauseTransition(
+export async function writePauseTransition(
   tx: DbOrTx,
   item_id: string,
   from: 'live' | 'paused',

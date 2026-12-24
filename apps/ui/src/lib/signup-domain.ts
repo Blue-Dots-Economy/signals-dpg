@@ -8,7 +8,7 @@
 /**
  * Signup-time domain + age for a brand-new account. On the Keycloak path it is
  * parked by `pending-signup-extras.ts` and written by the OIDC callback (domain
- * and, when present, age via `submitU18Dob`). Absent for returning users.
+ * and, when present, age via `setAccountAge`). Absent for returning users.
  */
 export interface SignupExtras {
   domain: string;

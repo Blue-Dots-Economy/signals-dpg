@@ -1,11 +1,14 @@
+import axios from 'axios';
 import { createApiClient } from './api-client';
+import { readApiError } from './api-error';
 import type {
-  ConsentAcceptBody,
   ConsentConfigDocument,
-  ConsentStatusByIdentifierResponse,
-  ConsentStatusResponse,
-  ProfileConsentAcceptBody,
-  ProfileConsentStatusResponse,
+  ConsentRecord,
+  ConsentRecordList,
+  CreateConsentRecordBody,
+  CreatedConsentRecord,
+  CreateGuardianSignOffBody,
+  GuardianSignOff,
 } from '@dpg/schemas';
 
 const apiClient = createApiClient();
@@ -15,21 +18,11 @@ interface ConsentConfigEntry {
   schema: ConsentConfigDocument;
 }
 
-interface ConsentAcceptResponse {
-  recorded: number;
-}
-
 interface RawSchemaEntry {
   kind: string;
   network?: string;
   brand?: string;
   schema: unknown;
-}
-
-export interface ConsentStatusByIdentifierParams {
-  network: string;
-  phone?: string;
-  email?: string;
 }
 
 export async function fetchConsentConfigs(networkId: string): Promise<ConsentConfigEntry[]> {
@@ -48,165 +41,87 @@ export function consentConfigsIn(
     .map((e) => ({ brand: e.brand ?? null, schema: e.schema as ConsentConfigDocument }));
 }
 
-export async function getConsentStatus(networkId: string): Promise<ConsentStatusResponse> {
-  const response = await apiClient.get<ConsentStatusResponse>('/api/v1/consent/status', {
-    params: { network: networkId },
+/** The body of one consent record; `decision` defaults to `given` on the API. */
+export type RecordConsentBody = Omit<CreateConsentRecordBody, 'decision'> & {
+  decision?: CreateConsentRecordBody['decision'];
+};
+
+/** One key per write, so a retried request is answered from the first one. */
+function idempotencyKey(): Record<string, string> {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? { 'Idempotency-Key': crypto.randomUUID() }
+    : {};
+}
+
+/** `POST /consent-records`: records one consent given or withdrawn. */
+export async function recordConsent(body: RecordConsentBody): Promise<CreatedConsentRecord> {
+  const response = await apiClient.post<CreatedConsentRecord>('/api/v1/consent-records', body, {
+    headers: idempotencyKey(),
   });
   return response.data;
-}
-
-export async function getConsentStatusByIdentifier(
-  params: ConsentStatusByIdentifierParams,
-): Promise<ConsentStatusByIdentifierResponse> {
-  const response = await apiClient.get<ConsentStatusByIdentifierResponse>(
-    '/api/v1/consent/status-by-identifier',
-    { params },
-  );
-  return response.data;
-}
-
-export async function acceptConsent(body: ConsentAcceptBody): Promise<ConsentAcceptResponse> {
-  const response = await apiClient.post<ConsentAcceptResponse>('/api/v1/consent/accept', body);
-  return response.data;
-}
-
-export async function getProfileConsentStatus(
-  networkId: string,
-): Promise<ProfileConsentStatusResponse> {
-  const response = await apiClient.get<ProfileConsentStatusResponse>(
-    '/api/v1/consent/profile-status',
-    { params: { network: networkId } },
-  );
-  return response.data;
-}
-
-export async function acceptProfileConsent(
-  body: ProfileConsentAcceptBody,
-): Promise<{ recorded: number; message?: string }> {
-  // `message` is set when the live profile limit kept the profile in draft.
-  const response = await apiClient.post<{ recorded: number; message?: string }>(
-    '/api/v1/consent/profile-accept',
-    body,
-  );
-  return response.data;
-}
-
-export interface SubmitU18DobBody {
-  network: string;
-  /** Age in years, derived from the birth year on the client; stored on user.age. */
-  age: number;
-}
-
-export interface SubmitU18DobResponse {
-  isMinor: boolean;
-}
-
-export interface ProfileConsentOtpItemRef {
-  network: string;
-  brand?: string | null;
-  item_domain: string;
-  item_type: string;
-  item_id: string;
-}
-
-export interface IssueProfileConsentOtpResponse {
-  otpSent: boolean;
-  /** Masked guardian contact the code went to. */
-  sent_to?: string;
-}
-
-export interface VerifyProfileConsentOtpBody extends ProfileConsentOtpItemRef {
-  otp: string;
-}
-
-export interface VerifyProfileConsentOtpResponse {
-  verified: boolean;
-  promoted: boolean;
-  /** Set when the live profile limit kept the profile in draft. */
-  message?: string;
-}
-
-export async function submitU18Dob(body: SubmitU18DobBody): Promise<SubmitU18DobResponse> {
-  const response = await apiClient.post<SubmitU18DobResponse>('/api/v1/consent/u18/dob', body);
-  return response.data;
-}
-
-export interface U18StatusResponse {
-  /** An age is already stored, so DOB is never asked again. */
-  hasBirthData: boolean;
-  /** Derived server-side from the stored age. */
-  isMinor: boolean;
 }
 
 /**
- * The signed-in account's own age status from stored data. Decides whether the
- * birth-year step is needed.
+ * Withdraws a consent at the version held. For `profile_creation` the API
+ * pauses the profile (signals-dpg#1061).
  */
-export async function getU18Status(network: string): Promise<U18StatusResponse> {
-  const response = await apiClient.get<U18StatusResponse>('/api/v1/consent/u18/status', {
-    params: { network },
+export async function withdrawConsent(
+  body: Pick<CreateConsentRecordBody, 'network' | 'category' | 'item_id' | 'brand'>,
+): Promise<CreatedConsentRecord> {
+  return recordConsent({ ...body, decision: 'withdrawn' });
+}
+
+export interface ListConsentParams {
+  network?: string;
+  item_id?: string;
+  /** Comma-joined on the wire. */
+  categories?: ConsentRecord['category'][];
+  /** Only the latest row per key: the effective state. */
+  latest?: boolean;
+}
+
+/** Every page of `GET /consent-records` for the signed-in account. */
+export async function listConsent(params: ListConsentParams): Promise<ConsentRecord[]> {
+  const rows: ConsentRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const response = await apiClient.get<ConsentRecordList>('/api/v1/consent-records', {
+      params: {
+        network: params.network,
+        item_id: params.item_id,
+        category: params.categories?.join(','),
+        latest: params.latest === undefined ? undefined : String(params.latest),
+        limit: 100,
+        cursor,
+      },
+    });
+    rows.push(...response.data.data);
+    cursor = response.data.next_cursor;
+  } while (cursor);
+  return rows;
+}
+
+/**
+ * `POST /guardian-sign-offs`: the signed-in guardian signs off a minor's
+ * profile. The API asks for a code first (428); the shared guardian code
+ * dialog collects it and the request is sent again unchanged.
+ */
+export async function guardianSignOff(body: CreateGuardianSignOffBody): Promise<GuardianSignOff> {
+  const response = await apiClient.post<GuardianSignOff>('/api/v1/guardian-sign-offs', body, {
+    headers: idempotencyKey(),
+    guardianSignOff: true,
   });
   return response.data;
 }
 
-export async function issueProfileConsentOtp(
-  body: ProfileConsentOtpItemRef,
-): Promise<IssueProfileConsentOtpResponse> {
-  const response = await apiClient.post<IssueProfileConsentOtpResponse>(
-    '/api/v1/consent/u18/profile-consent/issue',
-    body,
-  );
-  return response.data;
-}
-
-export async function verifyProfileConsentOtp(
-  body: VerifyProfileConsentOtpBody,
-): Promise<VerifyProfileConsentOtpResponse> {
-  const response = await apiClient.post<VerifyProfileConsentOtpResponse>(
-    '/api/v1/consent/u18/profile-consent/verify',
-    body,
-  );
-  return response.data;
-}
-
-// Pre-create guardian consent: verified before the item exists, so a minor's
-// profile row is not written until the guardian approves. The code goes to the
-// signed-in guardian's own verified phone or email. `subject_birth_year` is the
-// child's, the same value later sent on create.
-export interface ProfilePrecreateRef {
-  network: string;
-  brand?: string | null;
-  item_domain: string;
-  subject_birth_year: number;
-}
-
-export async function issueProfilePrecreateOtp(
-  body: ProfilePrecreateRef,
-): Promise<IssueProfileConsentOtpResponse> {
-  const response = await apiClient.post<IssueProfileConsentOtpResponse>(
-    '/api/v1/consent/u18/profile-consent/precreate/issue',
-    body,
-  );
-  return response.data;
-}
-
-export async function verifyProfilePrecreateOtp(
-  body: ProfilePrecreateRef & { otp: string },
-): Promise<{ verified: boolean }> {
-  const response = await apiClient.post<{ verified: boolean }>(
-    '/api/v1/consent/u18/profile-consent/precreate/verify',
-    body,
-  );
-  return response.data;
-}
-
-export async function finalizeProfileConsent(
-  body: ProfileConsentOtpItemRef,
-): Promise<{ promoted: boolean; message?: string }> {
-  // `message` is set when the live profile limit kept the profile in draft.
-  const response = await apiClient.post<{ promoted: boolean; message?: string }>(
-    '/api/v1/consent/u18/profile-consent/finalize',
-    body,
-  );
-  return response.data;
+/**
+ * The current version named by a 409 `CONSENT_VERSION_STALE`: the document
+ * changed while it was on screen. Null for any other failure.
+ */
+export function staleConsentVersion(err: unknown): number | null {
+  const info = readApiError(err);
+  if (info.status !== 409 || info.code !== 'CONSENT_VERSION_STALE') return null;
+  const data: unknown = axios.isAxiosError(err) ? err.response?.data : undefined;
+  const current = data && typeof data === 'object' && 'current_version' in data ? data.current_version : undefined;
+  return typeof current === 'number' ? current : 0;
 }

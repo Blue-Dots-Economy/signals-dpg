@@ -10,7 +10,7 @@
  * callback therefore repeats the writes over the authenticated session; the
  * two paths are idempotent together.
  *
- * Read-once, like `pending-consent.ts`, so a stale signup is never replayed
+ * Read-once, so a stale signup is never replayed
  * onto a later login.
  */
 

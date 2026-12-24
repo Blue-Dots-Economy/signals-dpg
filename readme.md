@@ -40,10 +40,10 @@ Main route groups:
 - `/api/v1/event` (read only: `GET /api/v1/event/fetch`)
 - `/api/v1/network`
 - `/api/v1/match-score`
-- `/api/v1/consent` — user- and item-level consent capture (terms/privacy, profile creation, per-action)
+- `/api/v1/consent-records` — user- and item-level consent records (terms/privacy, profile creation, per-action); `/api/v1/guardian-sign-offs` — a guardian's OTP-confirmed sign-off for a minor's profile
 - `/api/v1/admin` — service-to-service admin surface (requires `x-acting-org-id`)
 - `/api/v1/aggregator`
-- `/api/v1/auth` — public, unauthenticated auth-flow config (`GET /api/v1/auth/config`) and the U18 age precheck (`POST /api/v1/auth/u18-precheck`)
+- `/api/v1/auth` — public, unauthenticated auth-flow config (`GET /api/v1/auth/config`) plus the sign-in, sign-up and minor sign-up flows
 - `/api/v1/support` — authenticated contact-support form (`POST /api/v1/support`, with optional image/video/audio attachments) plus `GET /api/v1/support/config` for the client-visible limits
 - `GET /health/live` and `GET /health/ready` — Kubernetes probes at the **root** path (not `/api/v1`); `live` is pure process-liveness, `ready` actively probes Postgres + Redis
 
@@ -55,15 +55,14 @@ Important behavior:
 - `GET /api/v1/network/schema/:network/:domain/:itemType` returns one concrete item schema
 - `GET /api/v1/network/schemas` returns cached schemas known to the instance (now includes `consent_config` entries)
 - `POST /api/v1/network/refetch_schemas` refreshes schema cache
-- `GET`/`POST /api/v1/consent/*` reads and records consent; the accepted document **version is always derived server-side** from the loaded `consent.json`, never trusted from the client
+- `GET`/`POST /api/v1/consent-records` reads and records consent; the accepted document **version is always derived server-side** from the loaded `consent.json`, never trusted from the client
 - `GET /api/v1/auth/config` returns `{ selfSignupAllowed, loginChannels }` derived from server env — the UI uses it to render the login/signup flow; server env stays the single source of truth
 - `POST /api/v1/support` submits an in-app contact-support message (requires an authenticated user); it emails `SUPPORT_EMAIL` via the notification service, and returns `503 SUPPORT_NOT_CONFIGURED` when the recipient or notification client is unset. It accepts optional `attachments` (base64 image/video/audio, server-side MIME allowlist + filename sanitisation, up to `SUPPORT_ATTACHMENT_MAX_FILES` files totalling `SUPPORT_ATTACHMENT_MAX_TOTAL_BYTES`), and is rate-limited per user (`429 SUPPORT_RATE_LIMITED`). `GET /api/v1/support/config` returns `{enabled, maxTotalBytes, maxFiles, allowedTypes, allowedExtensions}` so the form self-configures
 - `GET /api/v1/network/item/fetch` fans out to peer instances via the `*_local` peer routes (`item/count_local`, `item/fetch_local`), which require an HMAC instance token (see [Inter-instance peer auth](#inter-instance-peer-auth))
 - A profile is only network-discoverable once it is **live**: required fields must be complete **and** `profile_creation` consent accepted. Accepting profile consent runs `promoteItemOnProfileConsent`, which re-classifies a `draft` item to `live` (see [Consent](#consent))
 - `POST /api/v1/admin/participant` onboards/updates a participant from an integrating DPG (always-create profiles; per-user cap via `MAX_PROFILES_PER_USER`); it accepts a `compliance` consent array + `age`, records the ledger, and promotes the profile to `live` when the U18/consent gate passes. Under-18 onboarding is rejected (`400 U18_NOT_ALLOWED`)
 - `GET /api/v1/admin/participant` returns the caller-visible consent/lifecycle status (`user_consent`, per-item `profile_consent_accepted` + `lifecycle_status`); non-owning aggregators get no disclosure
-- `POST /api/v1/auth/u18-precheck` is a **public, unauthenticated** age hint for the signup UI (a hint, not the go-live control)
-- Under-18 guardian-consent routes live under `/api/v1/consent/u18/*` (`dob`, `status`, `guardian`, `guardian/verify`, `signup/guardian`(+`/verify`), `profile-consent`) plus `GET /api/v1/consent/profile-status`; a minor's profile only reaches `live` on a guardian's OTP-verified `source='guardian'` consent
+- A minor's profile only reaches `live` on a guardian's OTP-verified `source='guardian'` consent, recorded through `POST /api/v1/guardian-sign-offs`. The account's age is set on `PATCH /api/v1/accounts/{account_id}`, and `GET /api/v1/accounts/{account_id}` reports `age_known` / `is_minor`
 - `POST /api/v1/actions` performs one action (an object) or several (an array, with per-item results and partial-failure semantics). `POST /api/v1/action/perform` is a deprecated alias for service callers (the voice bot); it answers with `Deprecation` and `Sunset` headers
 - `GET /api/v1/actions/{action_id}?reveal=contact` returns the counterparty's contact details, masked or unmasked depending on the action's status
 - `POST /api/v1/items/{item_id}/lifecycle` transitions an item `pause`/`unpause`/`retire`. **Retire is permanent** — it scrubs the item's PII, de-indexes it from search, cancels every still-open connection, and notifies the affected counterparties

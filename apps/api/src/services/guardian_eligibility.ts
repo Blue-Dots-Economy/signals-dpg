@@ -4,6 +4,7 @@ import { consent_record } from '@api/db/postgres/schema';
 import { findAccountById, type AccountRow } from '@/services/accounts/account_store';
 import { isMinor } from '@/services/minor';
 import { guardianUserConsentRow } from '@/services/guardian_consent_rows';
+import { recordConsent } from '@/services/consent/ledger';
 import type { DbOrTx } from '@/services/db_types';
 
 /** `created_by` of guardian accounts made by the guardian backfill (adhoc-scripts, #1095). */
@@ -53,14 +54,18 @@ export async function recordAdultDeclaration(
   exec: DbOrTx,
   args: { accountId: string; network: string; documentVersion: number },
 ): Promise<void> {
-  await exec.insert(consent_record).values(
-    guardianUserConsentRow({
-      category: ADULT_DECLARATION,
-      userId: args.accountId,
-      network: args.network,
-      documentVersion: args.documentVersion,
-      source: 'guardian',
-    }),
+  await recordConsent(
+    exec,
+    [
+      guardianUserConsentRow({
+        category: ADULT_DECLARATION,
+        userId: args.accountId,
+        network: args.network,
+        documentVersion: args.documentVersion,
+        source: 'guardian',
+      }),
+    ],
+    { actor: `account:${args.accountId}`, channel: 'self' },
   );
 }
 
@@ -74,10 +79,6 @@ export async function readGuardianFacts(
   const needsDeclaration = account.age === null && account.createdBy !== GUARDIAN_BACKFILL_ACTOR;
   const declared = needsDeclaration ? await hasAdultDeclaration(account.id, exec) : false;
   return { age: account.age, createdBy: account.createdBy, hasAdultDeclaration: declared };
-}
-
-export async function isEligibleGuardianAccount(accountId: string, exec: DbOrTx = db): Promise<boolean> {
-  return isEligibleGuardian(await readGuardianFacts(await findAccountById(accountId, exec), exec));
 }
 
 export const GUARDIAN_MUST_BE_ADULT = {

@@ -265,13 +265,13 @@ describe('GET /auth/session/login', () => {
     expect(saveFlowState.mock.calls[1][1]).toMatchObject({ appOrigin: 'https://api.example.org' });
   });
 
-  it('carries a consent the user was part-way through', async () => {
+  it('ignores the retired consentAttempt parameter', async () => {
     await inject({
       method: 'GET',
       url: '/api/v1/auth/session/login?consentAttempt=attempt-1',
     });
 
-    expect(saveFlowState.mock.calls[0][1]).toMatchObject({ consentAttempt: 'attempt-1' });
+    expect(saveFlowState.mock.calls[0][1]).not.toHaveProperty('consentAttempt');
   });
 
   it('sets the flow cookie that the callback requires, scoped and short-lived', async () => {
@@ -395,7 +395,6 @@ describe('GET /auth/session/callback', () => {
       verifier: 'the-verifier',
       nonce: 'nonce',
       returnTo: '/profile/new',
-      consentAttempt: 'attempt-1',
       redirectUri: 'https://api.example.org/api/v1/auth/session/callback',
       appOrigin: 'https://app.example.org',
     });
@@ -406,7 +405,7 @@ describe('GET /auth/session/callback', () => {
     expect(location.origin).toBe('https://app.example.org');
     expect(location.pathname).toBe('/auth/callback');
     expect(location.searchParams.get('returnTo')).toBe('/profile/new');
-    expect(location.searchParams.get('consentAttempt')).toBe('attempt-1');
+    expect(location.searchParams.has('consentAttempt')).toBe(false);
   });
 
   describe('a pending minor sign-up', () => {

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConsentAcceptBody, ProfileConsentAcceptBody } from '@dpg/schemas';
 
 import {
   BrowserLocationError,
@@ -426,8 +425,6 @@ describe('createGooglePlacesProvider', () => {
 
 // ───────────────────────── consent-api ─────────────────────────
 
-type ConsentApi = typeof import('../consent-api');
-
 async function loadConsentApi(response: unknown) {
   vi.resetModules();
   const get = vi.fn((_url: string, _config?: unknown) => Promise.resolve({ data: response }));
@@ -436,32 +433,6 @@ async function loadConsentApi(response: unknown) {
   const api = await import('../consent-api');
   return { api, get, post };
 }
-
-const acceptBody: ConsentAcceptBody = {
-  network: 'blue_dot',
-  brand: 'upsdm',
-  source: 'signup',
-  items: [{ category: 'terms', version: 2 }],
-};
-
-const profileAcceptBody: ProfileConsentAcceptBody = {
-  network: 'blue_dot',
-  brand: null,
-  item_domain: 'student',
-  item_type: 'profile_1.0',
-  item_id: '11111111-2222-3333-4444-555555555555',
-  version: 1,
-};
-
-const itemRef = {
-  network: 'blue_dot',
-  brand: 'upsdm',
-  item_domain: 'student',
-  item_type: 'profile_1.0',
-  item_id: 'item-1',
-};
-
-const precreateRef = { network: 'blue_dot', brand: 'upsdm', item_domain: 'student', subject_birth_year: 2012 };
 
 describe('consent-api config and status reads', () => {
   it('fetchConsentConfigs keeps only consent_config entries and normalizes a missing brand', async () => {
@@ -480,111 +451,5 @@ describe('consent-api config and status reads', () => {
     });
   });
 
-  it('getConsentStatus reads the accepted versions for the network', async () => {
-    const statuses = { statuses: { terms: [2], privacy: [1] } };
-    const { api, get } = await loadConsentApi(statuses);
-
-    await expect(api.getConsentStatus('blue_dot')).resolves.toEqual(statuses);
-    expect(get).toHaveBeenCalledWith('/api/v1/consent/status', {
-      params: { network: 'blue_dot' },
-    });
-  });
-
-  it('getConsentStatusByIdentifier forwards phone/email as query params', async () => {
-    const statuses = { statuses: { terms: [], privacy: [] } };
-    const { api, get } = await loadConsentApi(statuses);
-    const params = { network: 'blue_dot', phone: '+919876543210' };
-
-    await expect(api.getConsentStatusByIdentifier(params)).resolves.toEqual(statuses);
-    expect(get).toHaveBeenCalledWith('/api/v1/consent/status-by-identifier', { params });
-  });
-
-  it('getProfileConsentStatus returns the consented item ids', async () => {
-    const { api, get } = await loadConsentApi({ consented_item_ids: ['item-1'] });
-
-    await expect(api.getProfileConsentStatus('blue_dot')).resolves.toEqual({
-      consented_item_ids: ['item-1'],
-    });
-    expect(get).toHaveBeenCalledWith('/api/v1/consent/profile-status', {
-      params: { network: 'blue_dot' },
-    });
-  });
-
-  it('getU18Status reads the stored minor/guardian flags', async () => {
-    const status = { hasBirthData: true, isMinor: true };
-    const { api, get } = await loadConsentApi(status);
-
-    await expect(api.getU18Status('blue_dot')).resolves.toEqual(status);
-    expect(get).toHaveBeenCalledWith('/api/v1/consent/u18/status', {
-      params: { network: 'blue_dot' },
-    });
-  });
 });
 
-describe('consent-api writes', () => {
-  const cases: Array<{
-    name: string;
-    endpoint: string;
-    body: Record<string, unknown>;
-    data: Record<string, unknown>;
-    call: (api: ConsentApi) => Promise<unknown>;
-  }> = [
-    {
-      name: 'acceptConsent',
-      endpoint: '/api/v1/consent/accept',
-      body: acceptBody,
-      data: { recorded: 1 },
-      call: (api) => api.acceptConsent(acceptBody),
-    },
-    {
-      name: 'acceptProfileConsent',
-      endpoint: '/api/v1/consent/profile-accept',
-      body: profileAcceptBody,
-      data: { recorded: 1 },
-      call: (api) => api.acceptProfileConsent(profileAcceptBody),
-    },
-    {
-      name: 'issueProfilePrecreateOtp',
-      endpoint: '/api/v1/consent/u18/profile-consent/precreate/issue',
-      body: precreateRef,
-      data: { otpSent: true },
-      call: (api) => api.issueProfilePrecreateOtp(precreateRef),
-    },
-    {
-      name: 'verifyProfilePrecreateOtp',
-      endpoint: '/api/v1/consent/u18/profile-consent/precreate/verify',
-      body: { ...precreateRef, otp: '123456' },
-      data: { verified: true },
-      call: (api) => api.verifyProfilePrecreateOtp({ ...precreateRef, otp: '123456' }),
-    },
-    {
-      name: 'finalizeProfileConsent',
-      endpoint: '/api/v1/consent/u18/profile-consent/finalize',
-      body: itemRef,
-      data: { promoted: true },
-      call: (api) => api.finalizeProfileConsent(itemRef),
-    },
-  ];
-
-  it.each(cases)('$name POSTs to $endpoint and returns the parsed body', async (testCase) => {
-    const { api, post } = await loadConsentApi(testCase.data);
-
-    await expect(testCase.call(api)).resolves.toEqual(testCase.data);
-    expect(post).toHaveBeenCalledWith(testCase.endpoint, testCase.body);
-  });
-
-  it('propagates a rejected request to the caller', async () => {
-    vi.resetModules();
-    const post = vi.fn((_url: string, _body?: unknown) =>
-      Promise.reject(new Error('OTP_INVALID'))
-    );
-    vi.doMock('../api-client', () => ({
-      createApiClient: () => ({ get: vi.fn(), post }),
-    }));
-    const api = await import('../consent-api');
-
-    await expect(
-      api.verifyProfilePrecreateOtp({ ...precreateRef, otp: '000000' })
-    ).rejects.toThrow('OTP_INVALID');
-  });
-});

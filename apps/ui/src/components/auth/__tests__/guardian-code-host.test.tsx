@@ -52,6 +52,25 @@ describe('GuardianCodeHost (#1111)', () => {
   });
 });
 
+describe('GuardianCodeHost — a guardian signing off a child profile (signals-dpg#1061)', () => {
+  it('shows the guardian copy, not the "ask your parent" copy, and sends the code', async () => {
+    render(<GuardianCodeHost />);
+    const send = vi.fn().mockResolvedValue(undefined);
+    let asked: Promise<void> | null = null;
+    act(() => {
+      asked = askGuardianCode({ sentTo: 'g***@example.org', reveal: false, signOff: true, send });
+    });
+
+    expect(await screen.findByText(/enter the code to confirm for your child/i)).toBeTruthy();
+    expect(screen.getByText(/we sent a code to g\*\*\*@example\.org/i)).toBeTruthy();
+    expect(screen.queryByText(/your parent or guardian needs to approve this/i)).toBeNull();
+    await typeCode('654321');
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith('654321'));
+    await expect(asked).resolves.toBeUndefined();
+  });
+});
+
 describe('GuardianCodeHost — giving up rejects the caller (#1111)', () => {
   const ask = () => askGuardianCode({ reveal: false, send: vi.fn() });
 
@@ -106,5 +125,31 @@ describe('A route closed to a child session (#1111)', () => {
     unmount();
     emitSessionScopeRefused();
     expect(toastInfo).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('GuardianCodeHost over another blocking dialog', () => {
+  it('moves focus to the code input, not the dialog underneath', async () => {
+    const { ConsentModal } = await import('@/components/consent/consent-modal');
+    const config = {
+      documents: {
+        terms: { current_version: 1, versions: [{ version: 1, title: 'T', content: 't', effective_from: '2024-01-01' }] },
+        privacy: { current_version: 1, versions: [{ version: 1, title: 'P', content: 'p', effective_from: '2024-01-01' }] },
+        profile_creation: { current_version: 1, versions: [{ version: 1, statement: 's', effective_from: '2024-01-01' }] },
+      },
+    };
+    render(
+      <>
+        <ConsentModal open mode="gate" initialTab="privacy" config={config} onAccept={() => undefined} />
+        <GuardianCodeHost />
+      </>,
+    );
+    act(() => {
+      void askGuardianCode({ reveal: false, signOff: true, send: vi.fn() })?.catch(() => undefined);
+    });
+    await screen.findByText(/enter the code to confirm for your child/i);
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+    const codeDialog = screen.getByText(/enter the code to confirm for your child/i).closest('[role="dialog"]');
+    expect(codeDialog?.contains(document.activeElement)).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ import {
   ensureActionPartition,
   item_actions,
 } from '@dpg/database';
-import { consent_record } from '@api/db/postgres/schema';
+import { recordConsent } from '@/services/consent/ledger';
 import {
   computeActionMatchScore,
   type ItemSnapshotLike,
@@ -368,20 +368,33 @@ export const perform_network_action_handler = async (
           );
         }
         try {
-          await tx.insert(consent_record).values({
-            level: 'item',
-            consentCategory: 'action',
-            actionType: body.action_type,
-            actionStage: 'initiate',
-            userId: body.source_item_owner,
-            itemId: body.source_item.item_id,
-            actionId: row.action_id,
-            network: body.source_item.item_network,
-            brand: body.consent.brand ?? null,
-            documentVersion: initiateVersion,
-            source: 'action',
-            acceptedAt: new Date(),
-          });
+          // The actor is the service account when an org performed it, else the
+          // source profile's owner; both are accounts on this database, like user_id.
+          const org = body.performed_by_org_id ?? null;
+          await recordConsent(
+            tx,
+            [
+              {
+                level: 'item',
+                consentCategory: 'action',
+                actionType: body.action_type,
+                actionStage: 'initiate',
+                userId: body.source_item_owner,
+                itemId: body.source_item.item_id,
+                actionId: row.action_id,
+                network: body.source_item.item_network,
+                brand: body.consent.brand ?? null,
+                documentVersion: initiateVersion,
+                source: 'action',
+                acceptedAt: new Date(),
+              },
+            ],
+            {
+              actor: `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
+              onBehalfOrgId: org,
+              channel: org === null ? 'self' : null,
+            },
+          );
         } catch (err) {
           throw new ConsentWriteError(
             err instanceof Error ? err.message : 'consent write failed',

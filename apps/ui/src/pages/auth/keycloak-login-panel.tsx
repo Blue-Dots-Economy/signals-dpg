@@ -17,21 +17,11 @@ import { useAuthConfig } from '@/hooks/use-auth-config';
 import { useNetworkConfig } from '@/hooks/use-network-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import {
-  consentStatusIdentifier,
   isValidPhoneNumber,
   signupWithKeycloak,
   type AuthIdentifier,
   type LoginChannel,
 } from '@/lib/auth-api';
-import { fetchConsentConfigs, getConsentStatusByIdentifier } from '@/lib/consent-api';
-import { buildOutstandingConsent, type OutstandingConsent } from '@/lib/consent-gate';
-import { mergeConsentConfig } from '@/hooks/use-consent-config';
-import { ConsentModal } from '@/components/consent/consent-modal';
-import {
-  clearPendingConsent,
-  newConsentAttemptId,
-  setPendingConsent,
-} from '@/lib/pending-consent';
 import { setPendingSignupExtras } from '@/lib/pending-signup-extras';
 import { birthYearFromAge, isMinorFromAge } from '@/lib/guardian-consent';
 import {
@@ -160,7 +150,7 @@ export function KeycloakLoginPanel() {
   const { t } = useTranslation();
   const { startKeycloakLogin } = useAuth();
   const { config } = useAuthConfig();
-  const { themeId, brand } = useNetworkTheme();
+  const { themeId } = useNetworkTheme();
 
   // Opens on sign-up when someone aged 18 or under was sent here to sign up
   // with a parent or guardian: `?signup=minor`, or the request kept across the
@@ -205,10 +195,6 @@ export function KeycloakLoginPanel() {
    * notice asks a parent or guardian to sign in and create the profile.
    */
   const [minorNotice, setMinorNotice] = useState(false);
-  // Set when terms/privacy need accepting before the account is created.
-  const [consentGate, setConsentGate] = useState<
-    (OutstandingConsent & { identifier: AuthIdentifier }) | null
-  >(null);
 
   // RequireAuth passes the intended path as ?redirect=; it must survive the
   // round trip through Keycloak.
@@ -300,11 +286,11 @@ export function KeycloakLoginPanel() {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
-  const handleSignIn = async (consentAttempt?: string) => {
+  const handleSignIn = async () => {
     setIsRedirecting(true);
     setError(null);
     try {
-      await startKeycloakLogin(redirectTo, consentAttempt);
+      await startKeycloakLogin(redirectTo);
       // On success the browser navigates to Keycloak and never gets here.
     } catch (err) {
       setIsRedirecting(false);
@@ -404,80 +390,9 @@ export function KeycloakLoginPanel() {
       return;
     }
 
+    // Terms and privacy are asked after sign-in (signals-dpg#1061).
     setIsSigningUp(true);
-    // Terms/privacy must be accepted before the account is created. If the
-    // gate opens, `handleConsentAccept` resumes here.
-    const gated = await openConsentGateIfNeeded(identifier);
-    if (gated) {
-      setIsSigningUp(false);
-      return;
-    }
     await createAccountAndSignIn(identifier);
-  };
-
-  /**
-   * Consent pre-check. Returns true when the modal is showing and signup
-   * should pause. Fails open: a consent-service blip must not block
-   * registration; the user is re-prompted on their next login.
-   */
-  const openConsentGateIfNeeded = async (identifier: AuthIdentifier): Promise<boolean> => {
-    try {
-      // Canonical E.164, or the exact-match lookup misses and re-prompts.
-      const identifierParam = consentStatusIdentifier(identifier);
-
-      const [consentStatus, configEntries] = await Promise.all([
-        getConsentStatusByIdentifier({ network: themeId, ...identifierParam }),
-        fetchConsentConfigs(themeId),
-      ]);
-
-      const networkDefault = configEntries.find((e) => e.brand === null);
-      if (!networkDefault) return false;
-
-      const brandEntry =
-        brand && brand !== 'standard' ? configEntries.find((e) => e.brand === brand) : undefined;
-      const mergedConfig = mergeConsentConfig(networkDefault.schema, brandEntry?.schema);
-
-      const outstanding = buildOutstandingConsent({
-        config: mergedConfig,
-        network: themeId,
-        brand,
-        source: 'signup',
-        accepted: consentStatus.statuses,
-        // No variant: `status-by-identifier` is unauthenticated and does not
-        // report one, so this is always the adult set. A minor never reaches
-        // it: they are asked to hand over to a parent or guardian.
-      });
-      if (!outstanding) return false;
-
-      setConsentGate({ ...outstanding, identifier });
-      return true;
-    } catch {
-      // Fail open.
-      return false;
-    }
-  };
-
-  /**
-   * Accepted in the modal. The accept endpoint is authenticated, so park the
-   * acceptance for the callback page to flush once the session exists.
-   */
-  const handleConsentAccept = async () => {
-    if (!consentGate) return;
-    const { pendingConsent, identifier } = consentGate;
-    // Bind the parked acceptance to this login: the id travels in the OIDC
-    // `state`, so only this redirect's callback can consume it and an abandoned
-    // round trip on a shared device is never written against the next user.
-    const consentAttempt = newConsentAttemptId();
-    if (consentAttempt) {
-      setPendingConsent(pendingConsent, consentAttempt);
-    } else {
-      // No CSPRNG, so the acceptance cannot be bound. Park nothing (and drop
-      // anything already parked); the gate re-prompts once signed in.
-      clearPendingConsent();
-    }
-    setConsentGate(null);
-    setIsSigningUp(true);
-    await createAccountAndSignIn(identifier, consentAttempt ?? undefined);
   };
 
   const startMinorSignupFlow = (identifier: AuthIdentifier, minorAge: number) => {
@@ -497,7 +412,7 @@ export function KeycloakLoginPanel() {
     setMode('choose');
   };
 
-  const createAccountAndSignIn = async (identifier: AuthIdentifier, consentAttempt?: string) => {
+  const createAccountAndSignIn = async (identifier: AuthIdentifier) => {
     try {
       const result = await signupWithKeycloak({
         name: name.trim(),
@@ -524,7 +439,7 @@ export function KeycloakLoginPanel() {
             : t('auth.signup_created_desc'),
         }
       );
-      await handleSignIn(consentAttempt);
+      await handleSignIn();
     } catch (err) {
       const bad = signupFieldRejection(err);
       if (readApiError(err).code === 'USE_MINOR_SIGNUP' && age !== undefined) {
@@ -738,18 +653,6 @@ export function KeycloakLoginPanel() {
 
   return (
     <>
-      {consentGate && (
-        <ConsentModal
-          open={true}
-          mode="gate"
-          initialTab="privacy"
-          config={consentGate.config}
-          variant={consentGate.variant}
-          onAccept={() => {
-            void handleConsentAccept();
-          }}
-        />
-      )}
       <AuthShell>
       <button
         type="button"

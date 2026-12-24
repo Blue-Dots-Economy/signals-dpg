@@ -118,7 +118,7 @@ describe('AuthProvider signOut', () => {
    * the accepted-consent flag, so participant #2 onward inherited consent as
    * already given with no documents shown. Signals has no such affordance,
    * but the equivalent risk here is `['consent-status', themeId]`
-   * (`use-consent-gate.ts`, feeding the U18 guardian consent gate on the home
+   * (a network-keyed consent read, feeding a consent gate on the home
    * page): it is keyed ONLY by network, never by user, and its endpoint
    * reflects whichever session's auth token is attached when the request
    * resolves. Left uncleared across sign-out, the query cache — a store that

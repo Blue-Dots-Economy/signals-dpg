@@ -14,7 +14,6 @@ import {
   normalizeInstanceUrl,
 } from '@/utils/action_event_runtime';
 import { db } from '@api/db/postgres/drizzle_config';
-import { consent_record } from '@api/db/postgres/schema';
 import { getNetworkConfigById } from '@/network_configs';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { runBulk, BulkItemFailure, type BulkOutcome } from '@/utils/bulk_runner';
@@ -26,6 +25,8 @@ import {
   type GateResult,
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow } from '@/services/guardian_consent_rows';
+import { recordConsent } from '@/services/consent/ledger';
+import { accountConsentWithdrawn, CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { buildPeerHeaders } from '@/utils/instance_token';
 
@@ -147,7 +148,7 @@ export async function performActions<B extends CreateActionBody>(
       const sourceItem = { ...body.source_item, item_instance_url: sourceInstanceUrl };
       const targetItem = buildNetworkActionTargetItem(body.target_item);
 
-      const sourceItemSnapshot = await liveOwnedSource(sourceItem, actor.effective_user_id);
+      const sourceItemSnapshot = await liveOwnedSource(sourceItem, actor.effective_user_id, body.source_item.item_network);
 
       // U18 guardian gate: `not_required` for adults and ungated domains. For
       // a gated minor it issues/verifies a guardian OTP scoped to this action;
@@ -230,7 +231,11 @@ type ActionItemRef = ReturnType<typeof buildNetworkActionTargetItem>;
 type SourceSnapshot = NonNullable<Awaited<ReturnType<typeof fetchLocalItemSnapshot>>>;
 
 /** The source item's snapshot, refused unless it exists, is the actor's and is live. */
-async function liveOwnedSource(sourceItem: ActionItemRef, effectiveUserId: string): Promise<SourceSnapshot> {
+async function liveOwnedSource(
+  sourceItem: ActionItemRef,
+  effectiveUserId: string,
+  network: string,
+): Promise<SourceSnapshot> {
   const sourceItemSnapshot = await fetchLocalItemSnapshot(db, sourceItem);
   if (!sourceItemSnapshot) {
     throw new BulkItemFailure('SOURCE_ITEM_NOT_FOUND', 'Source item does not exist on this instance');
@@ -240,6 +245,11 @@ async function liveOwnedSource(sourceItem: ActionItemRef, effectiveUserId: strin
       'SOURCE_ITEM_NOT_OWNED_BY_ACTOR',
       'source_item must be owned by the effective actor (request.user or acting_as_user_id)',
     );
+  }
+
+  // Withdrawn terms or privacy stop new actions until given again (#1061 §2g).
+  if (await accountConsentWithdrawn(effectiveUserId, network)) {
+    throw new BulkItemFailure('CONSENT_REQUIRED', CONSENT_WITHDRAWN.message);
   }
 
   // Aggregate response code is set by runBulk (207/422); the per-entry error carries the machine-readable code.
@@ -423,16 +433,23 @@ async function recordGuardianInitiateConsent(
     );
   }
   try {
-    await db.insert(consent_record).values(guardianActionConsentRow({
-      actionType: body.action_type,
-      actionStage: 'initiate',
-      userId: wardUserId,
-      itemId: body.source_item.item_id,
-      actionId,
-      network: body.source_item.item_network,
-      brand: body.consent?.brand ?? null,
-      documentVersion: guardianVersion,
-    }));
+    // Minors act in-app only, so the guardian signed in is the actor.
+    await recordConsent(
+      db,
+      [
+        guardianActionConsentRow({
+          actionType: body.action_type,
+          actionStage: 'initiate',
+          userId: wardUserId,
+          itemId: body.source_item.item_id,
+          actionId,
+          network: body.source_item.item_network,
+          brand: body.consent?.brand ?? null,
+          documentVersion: guardianVersion,
+        }),
+      ],
+      { actor: `account:${wardUserId}`, channel: 'self' },
+    );
   } catch (err) {
     // The action already committed at the target instance; throwing would
     // invite a double-submitting retry. Logged for reconciliation instead.

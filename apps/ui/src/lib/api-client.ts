@@ -15,6 +15,8 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** Already sent once with a guardian code: a second challenge is not asked again. */
     guardianCodeRetry?: boolean;
+    /** The signed-in guardian signs off their child's profile: the code goes to them, not to a parent. */
+    guardianSignOff?: boolean;
   }
 }
 
@@ -61,6 +63,7 @@ async function retryWithGuardianCode(
   const asked = askGuardianCode({
     sentTo,
     reveal: (config.method ?? 'get').toLowerCase() === 'get',
+    signOff: config.guardianSignOff === true,
     send: async (otp) => {
       try {
         const response: unknown = await client.request({
@@ -134,7 +137,7 @@ export function createApiClient() {
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
       let csrf = getCsrfToken();
       // React runs child effects before parent ones, so on a first login the
-      // callback page's writes (e.g. the parked consent) can start before the
+      // callback page's writes (e.g. the signup domain) can start before the
       // AuthProvider's `fetchBffSession()` has populated the token, and the
       // write would get a 403. Awaiting here closes that race. `currentBffSession`
       // uses `fetch`, not this client, so there is no recursion.

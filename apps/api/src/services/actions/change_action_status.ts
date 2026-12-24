@@ -3,7 +3,8 @@ import { getActionInteraction, UpdateActionStatusBodySchema } from '@dpg/schemas
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureActionEventPartition, item_actions } from '@dpg/database';
-import { consent_record } from '@api/db/postgres/schema';
+import { recordConsent, type LedgerContext } from '@/services/consent/ledger';
+import { accountConsentWithdrawn, CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { getCurrentApiBaseUrl, apiConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
@@ -56,6 +57,8 @@ export type StatusChangeOptions = {
   channel: 'self' | 'external';
   /** `updated_by` of the change. */
   actor: string;
+  /** Who records the accept consent in the ledger (`requestLedgerContext`). */
+  consentContext?: LedgerContext;
   log: FastifyBaseLogger;
   /** Refuse unknown keys in an entry (`acting_as_user_id` on `/actions/status-changes`) as `INVALID_PAYLOAD`. */
   strictEntries?: boolean;
@@ -195,7 +198,7 @@ export async function changeActionStatuses(
       }
 
       if (isCancellation) assertCancellable(existingAction);
-      else await assertPartiesLive(existingAction);
+      else await assertMayRespond(existingAction, partyUserId);
 
       const requiresReceiverConsent = revealsReceiverPii(interaction, body.action_status);
 
@@ -368,6 +371,18 @@ function assertCancellable(action: ActionRow): void {
   }
 }
 
+/**
+ * A receiver response needs the party's terms and privacy consent in place and
+ * both items live. Withdrawn terms or privacy stop responses until given again
+ * (#1061 §2g); cancelling a request stays possible.
+ */
+async function assertMayRespond(action: ActionRow, partyUserId: string): Promise<void> {
+  if (await accountConsentWithdrawn(partyUserId, action.target_item_network)) {
+    throw new BulkItemFailure('CONSENT_REQUIRED', CONSENT_WITHDRAWN.message);
+  }
+  await assertPartiesLive(action);
+}
+
 /** A receiver response needs the target item, and a local source item, live. */
 async function assertPartiesLive(action: ActionRow): Promise<void> {
   const targetSnapshot = await fetchLocalItemSnapshot(db, itemRefOf(action, 'target'));
@@ -524,12 +539,14 @@ async function writeStatusChange(
       if (!row) return { kind: 'conflict' as const };
 
       if (ctx.requiresReceiverConsent && body.consent?.acknowledged) {
-        await recordAcceptConsent(tx, row, body, ctx.partyUserId);
+        await recordAcceptConsent(tx, row, body, ctx.partyUserId, ctx.options.consentContext);
       }
 
       // Guardian accept-consent, only after a verified guardian OTP for
       // this accept.
-      if (ctx.guardianVerified) await recordGuardianAcceptConsent(tx, row, body, ctx.partyUserId);
+      if (ctx.guardianVerified) {
+        await recordGuardianAcceptConsent(tx, row, body, ctx.partyUserId, ctx.options.consentContext);
+      }
 
       await ctx.options.inTransaction?.(tx, changedOf(row));
 
@@ -561,6 +578,7 @@ async function recordAcceptConsent(
   row: UpdatedAction,
   body: StatusBody,
   partyUserId: string,
+  consentContext: LedgerContext | undefined,
 ): Promise<void> {
   // Version derived server-side from the loaded consent config, never
   // trusted from the client.
@@ -577,17 +595,23 @@ async function recordAcceptConsent(
     );
   }
   try {
-    await tx.insert(consent_record).values(actionConsentRow({
-      actionType: row.action_type,
-      actionStage: 'accept',
-      userId: partyUserId,
-      itemId: row.target_item_id,
-      actionId: body.action_id,
-      network: row.target_item_network,
-      brand: body.consent?.brand ?? null,
-      documentVersion: acceptVersion,
-      source: 'action',
-    }));
+    await recordConsent(
+      tx,
+      [
+        actionConsentRow({
+          actionType: row.action_type,
+          actionStage: 'accept',
+          userId: partyUserId,
+          itemId: row.target_item_id,
+          actionId: body.action_id,
+          network: row.target_item_network,
+          brand: body.consent?.brand ?? null,
+          documentVersion: acceptVersion,
+          source: 'action',
+        }),
+      ],
+      consentContext,
+    );
   } catch (err) {
     throw new ConsentWriteError(
       err instanceof Error ? err.message : 'consent write failed',
@@ -605,6 +629,7 @@ async function recordGuardianAcceptConsent(
   row: UpdatedAction,
   body: StatusBody,
   partyUserId: string,
+  consentContext: LedgerContext | undefined,
 ): Promise<void> {
   const guardianVersion = await resolveConsentVersion({
     network: row.target_item_network,
@@ -618,16 +643,22 @@ async function recordGuardianAcceptConsent(
     );
   }
   try {
-    await tx.insert(consent_record).values(guardianActionConsentRow({
-      actionType: row.action_type,
-      actionStage: 'accept',
-      userId: partyUserId,
-      itemId: row.target_item_id,
-      actionId: body.action_id,
-      network: row.target_item_network,
-      brand: body.consent?.brand ?? null,
-      documentVersion: guardianVersion,
-    }));
+    await recordConsent(
+      tx,
+      [
+        guardianActionConsentRow({
+          actionType: row.action_type,
+          actionStage: 'accept',
+          userId: partyUserId,
+          itemId: row.target_item_id,
+          actionId: body.action_id,
+          network: row.target_item_network,
+          brand: body.consent?.brand ?? null,
+          documentVersion: guardianVersion,
+        }),
+      ],
+      consentContext,
+    );
   } catch (err) {
     throw new ConsentWriteError(
       err instanceof Error ? err.message : 'guardian consent write failed',

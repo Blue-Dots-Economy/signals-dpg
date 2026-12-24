@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ConsentRecord } from './consent_record_schemas';
 
 /**
  * The accounts resource (`/api/v1/accounts`): find-or-create by contact,
@@ -63,6 +64,12 @@ export const AccountRead = AccountSummary.extend({
   contact_verified: AccountSummary.shape.contact_verified
     .optional()
     .describe("The phone or the email has been verified by a sign-in. Absent in a child's own session."),
+  age_known: z.boolean().optional().describe("An age is recorded for the account. Absent in a child's own session."),
+  is_minor: z.boolean().optional().describe("The recorded age is under 18. Absent in a child's own session."),
+  consent: z
+    .array(ConsentRecord)
+    .optional()
+    .describe("With `include=consent`: the latest account-level consent record per key. Absent in a child's own session."),
 });
 export type AccountRead = z.infer<typeof AccountRead>;
 
@@ -86,6 +93,11 @@ export type SearchAccountsResponse = z.infer<typeof SearchAccountsResponse>;
 
 export const AccountParams = z.object({ account_id: z.string().min(1) });
 export type AccountParams = z.infer<typeof AccountParams>;
+
+export const GetAccountQuery = z.object({
+  include: z.enum(['consent']).optional().describe('`consent` adds the latest account-level consent records.'),
+});
+export type GetAccountQuery = z.infer<typeof GetAccountQuery>;
 
 export const PatchAccountBody = z
   .object({ age: z.number().int().min(0).max(120) })

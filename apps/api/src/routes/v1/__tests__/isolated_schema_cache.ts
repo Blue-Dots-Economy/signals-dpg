@@ -33,7 +33,7 @@ export function isolateSchemaCache(prefix: string): { warm: () => Promise<void>;
  * Caches every served item schema under its self URL, answering the fetch the
  * way the running API would: through `network_routes` on an in-process app.
  */
-async function cacheOwnItemSchemas(): Promise<void> {
+export async function cacheOwnItemSchemas(): Promise<void> {
   const [{ default: Fastify }, zod, { default: network_routes }, cache, { apiConfig, getCurrentApiBaseUrl }, { getNetworkConfigById }, schemas] =
     await Promise.all([
       import('fastify'),

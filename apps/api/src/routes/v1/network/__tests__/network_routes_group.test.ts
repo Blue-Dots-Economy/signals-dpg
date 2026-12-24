@@ -149,6 +149,19 @@ function fakeTx() {
   };
 }
 
+
+// The ledger, passed through to the mocked insert one row at a time.
+vi.mock('@/services/consent/ledger', async () => {
+  const { consent_record } = await import('@api/db/postgres/schema');
+  type Exec = { insert: (t: unknown) => { values: (v: unknown) => Promise<unknown> } };
+  return {
+    recordConsent: async (exec: Exec, rows: unknown[]) => {
+      for (const row of rows) await exec.insert(consent_record).values(row);
+      return rows;
+    },
+  };
+});
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

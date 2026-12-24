@@ -258,21 +258,6 @@ describe('auth-api: identifier normalization on the wire', () => {
     expect(post.mock.calls[0][1]).toEqual({ phoneNumber: '+919876543210' });
   });
 
-  it('u18Precheck sends the network alongside the identifier', async () => {
-    const { mod, post } = await loadAuthApi({
-      post: () => Promise.resolve({ data: { requiresDob: true } }),
-    });
-
-    await expect(
-      mod.u18Precheck('yellow_dot', { phoneNumber: '9876543210' }),
-    ).resolves.toEqual({ requiresDob: true });
-
-    expect(post.mock.calls[0][0]).toBe('/api/v1/auth/u18-precheck');
-    expect(post.mock.calls[0][1]).toEqual({
-      network: 'yellow_dot',
-      phoneNumber: '+919876543210',
-    });
-  });
 });
 
 describe('auth-api: verify / session endpoints', () => {

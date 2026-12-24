@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { pickBirthYear } from '@/test/pick-dob';
 
-const submitU18Dob = vi.fn();
-vi.mock('@/lib/consent-api', () => ({ submitU18Dob: (body: unknown) => submitU18Dob(body) }));
+const setAccountAge = vi.fn();
+vi.mock('@/lib/account-api', () => ({ setAccountAge: (...args: unknown[]) => setAccountAge(...args) }));
 const endLocalSession = vi.fn();
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ endLocalSession }) }));
 const endBffSession = vi.fn<() => Promise<boolean>>();
@@ -28,7 +28,7 @@ function Where() {
 }
 
 beforeEach(() => {
-  submitU18Dob.mockReset();
+  setAccountAge.mockReset();
   endLocalSession.mockReset();
   endBffSession.mockReset().mockResolvedValue(true);
   sessionStorage.clear();
@@ -37,10 +37,10 @@ beforeEach(() => {
 
 describe('Retiring the "guardian signs in" gate (#1111)', () => {
   it('minor answer routes to minor sign-up', async () => {
-    submitU18Dob.mockResolvedValue({ isMinor: true });
+    setAccountAge.mockResolvedValue({ isMinor: true });
     render(
       <MemoryRouter initialEntries={['/']}>
-        <AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} />
+        <AccountAgeGate accountId="acc-1" inline onAdult={() => {}} onSignOut={() => {}} />
         <Where />
       </MemoryRouter>,
     );
@@ -58,10 +58,10 @@ describe('Retiring the "guardian signs in" gate (#1111)', () => {
 
   it('a sign-out that did not finish lands on the notice, which offers a retry', async () => {
     endBffSession.mockResolvedValue(false);
-    submitU18Dob.mockResolvedValue({ isMinor: true });
+    setAccountAge.mockResolvedValue({ isMinor: true });
     render(
       <MemoryRouter initialEntries={['/']}>
-        <AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} />
+        <AccountAgeGate accountId="acc-1" inline onAdult={() => {}} onSignOut={() => {}} />
         <Where />
       </MemoryRouter>,
     );
@@ -90,11 +90,11 @@ describe('Retiring the "guardian signs in" gate (#1111)', () => {
 
   it('minor sessions off: a minor answer keeps the guardian sign-in notice, with no sign-up entry', async () => {
     minorSessions = false;
-    submitU18Dob.mockResolvedValue({ isMinor: true });
+    setAccountAge.mockResolvedValue({ isMinor: true });
     render(
       <MemoryRouter initialEntries={['/']}>
         <Routes>
-          <Route path="/" element={<AccountAgeGate network="blue_dot" inline onAdult={() => {}} onSignOut={() => {}} />} />
+          <Route path="/" element={<AccountAgeGate accountId="acc-1" inline onAdult={() => {}} onSignOut={() => {}} />} />
           <Route path="/auth/minor" element={<MinorAccountPage />} />
           <Route path="/auth/login" element={<Where />} />
         </Routes>

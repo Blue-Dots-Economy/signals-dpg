@@ -10,6 +10,8 @@ vi.mock('@api/db/postgres/schema', () => ({
     network: 'consent_record.network',
     consentCategory: 'consent_record.consentCategory',
     itemId: 'consent_record.itemId',
+    decision: 'consent_record.decision',
+    seq: 'consent_record.seq',
   },
 }));
 
@@ -20,23 +22,24 @@ import {
 
 /**
  * Fake drizzle executor. `hasAcceptedTermsAndPrivacy` ends its chain at
- * `.where()`, `hasAcceptedProfileConsent` ends at `.limit()`, so the object
- * returned by `where()` is both awaitable and `.limit()`-able.
+ * `.orderBy()`, `hasAcceptedProfileConsent` ends at `.limit()`, so the object
+ * returned by `orderBy()` is both awaitable and `.limit()`-able. Rows are
+ * given newest first, as the query orders them.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeExec(rows: unknown[]): any {
-  const whereResult = {
+  const ordered = {
     then: (res: (v: unknown) => unknown) => Promise.resolve(rows).then(res),
     limit: () => Promise.resolve(rows),
   };
   return {
-    select: () => ({ from: () => ({ where: () => whereResult }) }),
+    select: () => ({ from: () => ({ where: () => ({ orderBy: () => ordered }) }) }),
   };
 }
 
 describe('hasAcceptedTermsAndPrivacy', () => {
   it('true when BOTH terms and privacy rows exist', async () => {
-    const exec = makeExec([{ category: 'terms' }, { category: 'privacy' }]);
+    const exec = makeExec([{ category: 'terms', decision: 'given' }, { category: 'privacy', decision: 'given' }]);
 
     await expect(
       hasAcceptedTermsAndPrivacy(exec, 'u1', 'blue_dot'),
@@ -44,7 +47,7 @@ describe('hasAcceptedTermsAndPrivacy', () => {
   });
 
   it('false when only terms is accepted', async () => {
-    const exec = makeExec([{ category: 'terms' }]);
+    const exec = makeExec([{ category: 'terms', decision: 'given' }]);
 
     await expect(
       hasAcceptedTermsAndPrivacy(exec, 'u1', 'blue_dot'),
@@ -52,7 +55,7 @@ describe('hasAcceptedTermsAndPrivacy', () => {
   });
 
   it('false when only privacy is accepted', async () => {
-    const exec = makeExec([{ category: 'privacy' }]);
+    const exec = makeExec([{ category: 'privacy', decision: 'given' }]);
 
     await expect(
       hasAcceptedTermsAndPrivacy(exec, 'u1', 'blue_dot'),
@@ -67,13 +70,22 @@ describe('hasAcceptedTermsAndPrivacy', () => {
     ).resolves.toBe(false);
   });
 
-  it('tolerates duplicate rows for the same category (append-only ledger)', async () => {
-    // The ledger is append-only, so re-acceptance adds rows rather than
-    // replacing them; the set-based check must still resolve true.
+  it('false when the latest terms row is a withdrawal', async () => {
     const exec = makeExec([
-      { category: 'terms' },
-      { category: 'terms' },
-      { category: 'privacy' },
+      { category: 'terms', decision: 'withdrawn' },
+      { category: 'privacy', decision: 'given' },
+      { category: 'terms', decision: 'given' },
+    ]);
+
+    await expect(hasAcceptedTermsAndPrivacy(exec, 'u1', 'blue_dot')).resolves.toBe(false);
+  });
+
+  it('tolerates duplicate rows for the same category (insert-only ledger)', async () => {
+    // Re-acceptance adds rows rather than replacing them.
+    const exec = makeExec([
+      { category: 'terms', decision: 'given' },
+      { category: 'terms', decision: 'given' },
+      { category: 'privacy', decision: 'given' },
     ]);
 
     await expect(
@@ -84,9 +96,13 @@ describe('hasAcceptedTermsAndPrivacy', () => {
 
 describe('hasAcceptedProfileConsent', () => {
   it('true when a profile_creation row exists for the item', async () => {
-    const exec = makeExec([{ id: 'c1' }]);
+    const exec = makeExec([{ decision: 'given' }]);
 
     await expect(hasAcceptedProfileConsent(exec, 'item-1')).resolves.toBe(true);
+  });
+
+  it('false when the latest row for the item is a withdrawal', async () => {
+    await expect(hasAcceptedProfileConsent(makeExec([{ decision: 'withdrawn' }]), 'item-1')).resolves.toBe(false);
   });
 
   it('false when no row exists for the item', async () => {

@@ -70,9 +70,9 @@ export async function readHeldItems(accountId: string, scope: HeldItemScope): Pr
 }
 
 /**
- * Whether account-level terms and privacy are both on the ledger, at any
- * version: in `network` when one is named, else in any network. Current-version
- * consent status is #1061's consent resource.
+ * Whether the latest account-level terms row and privacy row are both `given`,
+ * at any version: in `network` when one is named, else in some network. A
+ * withdrawal is a newer row, so it clears this until consent is given again.
  */
 export async function hasAccountTerms(accountId: string, network?: string): Promise<boolean> {
   const conditions = [
@@ -82,11 +82,18 @@ export async function hasAccountTerms(accountId: string, network?: string): Prom
   ];
   if (network !== undefined) conditions.push(eq(consent_record.network, network));
   const rows = await db
-    .selectDistinct({ category: consent_record.consentCategory })
+    .select({ network: consent_record.network, category: consent_record.consentCategory, decision: consent_record.decision })
     .from(consent_record)
-    .where(and(...conditions));
-  const categories = new Set(rows.map((r) => r.category));
-  return categories.has('terms') && categories.has('privacy');
+    .where(and(...conditions))
+    .orderBy(desc(consent_record.seq));
+  const latest = new Map<string, string>();
+  for (const r of rows) {
+    const key = `${r.network}|${r.category}`;
+    if (!latest.has(key)) latest.set(key, r.decision);
+  }
+  return [...new Set(rows.map((r) => r.network))].some(
+    (n) => latest.get(`${n}|terms`) === 'given' && latest.get(`${n}|privacy`) === 'given',
+  );
 }
 
 /** The account as the accounts resource returns it: ids and status only. */

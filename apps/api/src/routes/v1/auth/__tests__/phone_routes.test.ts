@@ -14,29 +14,24 @@ vi.mock('@/network_configs', () => ({ getNetworkConfigById: vi.fn() }));
 vi.mock('@/services/minor', () => ({ guardianConsentRequired: vi.fn() }));
 
 import { auth_signup } from '@/routes/v1/auth/signup';
-import { u18_precheck } from '@/routes/v1/auth/u18_precheck';
 
 async function buildApp() {
   const app = Fastify();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   await app.register(auth_signup);
-  await app.register(u18_precheck);
   return app;
 }
 
 describe('phone checks on the public auth routes', () => {
   beforeEach(() => selfSignup.mockClear());
 
-  it.each([
-    ['/signup', { name: 'Asha' }],
-    ['/u18-precheck', { network: 'blue_dot' }],
-  ])('%s lets a valid mobile past validation', async (url, payload) => {
+  it('/signup lets a valid mobile past validation', async () => {
     const app = await buildApp();
     const res = await app.inject({
       method: 'POST',
-      url,
-      payload: { ...payload, phoneNumber: '98765 43210' },
+      url: '/signup',
+      payload: { name: 'Asha', phoneNumber: '98765 43210' },
     });
     expect(res.statusCode).not.toBe(400);
     await app.close();
@@ -54,20 +49,6 @@ describe('phone checks on the public auth routes', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(selfSignup).not.toHaveBeenCalled();
-    await app.close();
-  });
-
-  it.each([
-    ['a landline-range number', '+918020123456'],
-    ['a country not listed', '+447400123456'],
-  ])('u18-precheck refuses %s with 400', async (_label, phoneNumber) => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: 'POST',
-      url: '/u18-precheck',
-      payload: { network: 'blue_dot', phoneNumber },
-    });
-    expect(res.statusCode).toBe(400);
     await app.close();
   });
 });

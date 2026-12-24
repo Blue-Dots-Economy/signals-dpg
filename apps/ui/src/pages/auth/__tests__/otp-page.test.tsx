@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const verifyOtp = vi.fn();
 const signOut = vi.fn();
 const endLocalSession = vi.fn();
-const submitU18Dob = vi.fn();
+const setAccountAge = vi.fn();
 const navigateMock = vi.fn();
 const fetchMyProfilesLite = vi.fn();
 
@@ -23,9 +23,16 @@ vi.mock('@/theme/theme-provider', async () => {
     useNetworkTheme: () => ({ themeId: 'blue_dot', theme: resolveTheme('blue_dot'), brand: 'standard' }),
   };
 });
-vi.mock('@/lib/consent-api', () => ({
-  acceptConsent: vi.fn().mockResolvedValue(undefined),
-  submitU18Dob: (...a: unknown[]) => submitU18Dob(...a),
+vi.mock('@/lib/account-api', () => ({
+  setAccountAge: (...a: unknown[]) => setAccountAge(...a),
+}));
+vi.mock('@/components/consent/u18/account-age-gate', () => ({
+  AccountAgeGate: (p: { accountId: string; onAdult: () => void; onSignOut: () => void }) => (
+    <div data-testid="age-gate" data-account={p.accountId}>
+      <button onClick={p.onAdult}>adult</button>
+      <button onClick={p.onSignOut}>sign out</button>
+    </div>
+  ),
 }));
 vi.mock('@/lib/served-binding', () => ({ getServedScope: () => null }));
 vi.mock('@/lib/user-api', () => ({ setUserDomains: vi.fn().mockResolvedValue(undefined) }));
@@ -61,8 +68,8 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  verifyOtp.mockResolvedValue(undefined);
-  submitU18Dob.mockResolvedValue({ isMinor: false });
+  verifyOtp.mockResolvedValue({ id: 'acc-1' });
+  setAccountAge.mockResolvedValue({ isMinor: false });
   // Default: user already has a completed (live) profile → no redirect, land home.
   fetchMyProfilesLite.mockResolvedValue([
     { item_id: 'p1', item_domain: 'seeker', lifecycle_status: 'live' },
@@ -93,12 +100,13 @@ describe('OtpPage — someone aged 18 or under (#1095)', () => {
       name: 'New User',
       signupExtras: { domain: 'seeker', age: 15 },
     };
-    submitU18Dob.mockResolvedValueOnce({ isMinor: true });
+    setAccountAge.mockResolvedValueOnce({ isMinor: true });
 
     renderPage();
     await userEvent.click(screen.getByTestId('otp-submit'));
 
-    // The API ended the session; the client forgets it without a sign-out call.
+    expect(setAccountAge).toHaveBeenCalledWith('acc-1', 15);
+    // The client forgets the session without a sign-out call.
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/auth/minor', { replace: true }));
     expect(endLocalSession).toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalledWith('/', { replace: true });
@@ -175,5 +183,18 @@ describe('OtpPage — first-time profile redirect (#376)', () => {
 
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/profile/new', { replace: true }));
     expect(navigateMock).not.toHaveBeenCalledWith('/some/deep/link', { replace: true });
+  });
+});
+
+describe('OtpPage — account steps are the app shell\'s (signals-dpg#1061)', () => {
+  it('lands straight after the code: the year of birth and terms are asked on the landing page', async () => {
+    currentState = { userExists: true, phoneNumber: '+911234' };
+
+    renderPage();
+    await userEvent.click(screen.getByTestId('otp-submit'));
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/', { replace: true }));
+    expect(screen.queryByTestId('consent-gate')).toBeNull();
+    expect(screen.queryByTestId('age-gate')).toBeNull();
   });
 });

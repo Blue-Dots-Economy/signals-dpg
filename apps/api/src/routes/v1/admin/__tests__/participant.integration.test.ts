@@ -51,7 +51,7 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
-import { apiConfig } from '@/config';
+import { apiConfig, authConfig } from '@/config';
 import { guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
 
@@ -126,6 +126,15 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   // route only inspects acting_org.type and acting_org.org_id). Sharing
   // keeps cleanup trivial: one row to delete.
   const svc_user_id = randomUUID();
+
+  // The voice bot: its own service user, the service member of the network
+  // service org only, so its key resolves to that org's slug (VOICE_CLIENT_IDS).
+  const voice = {
+    user_id: randomUUID(),
+    apikey_id: `key_${randomUUID()}`,
+    member_id: `mem_${randomUUID()}`,
+    raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
+  };
 
   // Track every onboarded participant so we can drop their items + user
   // rows in afterAll. The first push is the canonical user that drives
@@ -256,6 +265,40 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // route picks the acting org from the x-acting-org-id header, not
     // from the apikey row. The hashing matches better-auth's
     // defaultKeyHasher (SHA-256 → base64url, no padding).
+    const voiceSvc = await store.createAccount({
+      id: voice.user_id,
+      accountType: 'service',
+      subject: `svc-c-voice-${ts}`,
+      name: 'plan-c integration voice',
+      email: null,
+      emailVerified: false,
+      phone: null,
+      phoneVerified: false,
+      actor: 'service:integration-test',
+    });
+    if (!voiceSvc.ok) throw new Error(`voice service account seed failed: ${voiceSvc.code}`);
+    await db.insert(member).values({
+      id: voice.member_id,
+      organizationId: ns.org_id,
+      userId: voice.user_id,
+      role: 'service',
+      createdAt: now,
+    });
+    await db.insert(apikey).values({
+      id: voice.apikey_id,
+      name: 'voice',
+      key: hash_key(voice.raw_key),
+      userId: voice.user_id,
+      referenceId: voice.user_id,
+      configId: 'default',
+      start: voice.raw_key.slice(0, 6),
+      prefix: 'sk_signals_',
+      enabled: true,
+      rateLimitEnabled: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+
     for (const v of [agg_a, agg_b, ns]) {
       await db.insert(apikey).values({
         id: v.apikey_id,
@@ -293,10 +336,12 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       }
       await db
         .delete(apikey)
-        .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id]));
+        .where(inArray(apikey.id, [agg_a.apikey_id, agg_b.apikey_id, ns.apikey_id, voice.apikey_id]));
       await db
         .delete(member)
-        .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id]));
+        .where(inArray(member.id, [agg_a.member_id, agg_b.member_id, ns.member_id, voice.member_id]));
+      await db.delete(consentRecordTable).where(eq(consentRecordTable.actorAccountId, voice.user_id));
+      await store.deleteAccount(voice.user_id);
       await store.deleteAccount(svc_user_id);
       await db
         .delete(organization)
@@ -957,6 +1002,179 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       channel: 'voice',
       via: 'admin_participant',
     });
+  });
+
+  // Voice bot contract (ai-diffusion-dpg action_gateway.yaml, #1061): save_profile
+  // posts this body, fetch_profile reads compliance user_terms/user_privacy/has_age
+  // and items[lifecycle_status=live].profile_consent_accepted. The shapes stay;
+  // the rows now carry the ledger's actor columns.
+  it('voice contract: save_profile then fetch_profile keep their shapes; the ledger names the service and org', async () => {
+    const phone = `+9198${String(randomInt(10_000_000, 99_999_999))}`;
+    const headers = { 'x-api-key': ns.raw_key, 'x-acting-org-id': ns.org_id, 'content-type': 'application/json' };
+    const saved = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: {
+        name: 'Voice Caller',
+        phone_number: phone,
+        age: 25,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
+        channel: 'voice',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const body = saved.json();
+    onboarded_user_ids.push(body.user_id);
+    expect(Object.keys(body).sort()).toEqual(
+      expect.arrayContaining(['user_id', 'user_existed', 'consent_recorded', 'items']),
+    );
+    expect(body.consent_recorded).toBe(3);
+    expect(body.items[0]).toMatchObject({ lifecycle_status: 'live' });
+
+    const fetched = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}&network=${primary.network}`,
+      headers,
+    });
+    expect(fetched.statusCode, fetched.body).toBe(200);
+    const read = fetched.json();
+    const compliance = Object.fromEntries(
+      (read.compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
+    );
+    expect(compliance).toMatchObject({ user_terms: true, user_privacy: true, has_age: true });
+    const live = (read.items as Array<{ lifecycle_status: string; profile_consent_accepted: boolean }>).filter(
+      (i) => i.lifecycle_status === 'live',
+    );
+    expect(live).toHaveLength(1);
+    expect(live[0]?.profile_consent_accepted).toBe(true);
+
+    const rows = await db.select().from(consentRecordTable).where(eq(consentRecordTable.userId, body.user_id));
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row).toMatchObject({ decision: 'given', givenBy: 'self', onBehalfOrgId: ns.org_id, channel: 'voice' });
+      // An x-api-key caller is its service account.
+      expect(row.actorAccountId).toBe(svc_user_id);
+    }
+
+    // A withdrawal shows on the next fetch_profile, in the same shape.
+    const { recordConsent } = await import('@/services/consent/ledger');
+    const terms = rows.find((r) => r.consentCategory === 'terms');
+    const profile = rows.find((r) => r.consentCategory === 'profile_creation');
+    if (!terms || !profile) throw new Error('voice consent rows missing');
+    const { id: _t, seq: _ts, createdAt: _tc, ...termsRow } = terms;
+    const { id: _p, seq: _ps, createdAt: _pc, ...profileRow } = profile;
+    await recordConsent(
+      db,
+      [
+        { ...termsRow, decision: 'withdrawn' },
+        { ...profileRow, decision: 'withdrawn' },
+      ],
+      { actor: `account:${body.user_id}`, channel: 'self' },
+    );
+    const after = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}&network=${primary.network}`,
+      headers,
+    });
+    expect(after.statusCode, after.body).toBe(200);
+    const afterRead = after.json();
+    expect(Object.keys(afterRead).sort()).toEqual(Object.keys(read).sort());
+    const afterCompliance = Object.fromEntries(
+      (afterRead.compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
+    );
+    expect(afterCompliance).toMatchObject({ user_terms: false, user_privacy: true, has_age: true });
+    expect(
+      (afterRead.items as Array<{ item_id: string; profile_consent_accepted: boolean }>).find(
+        (i) => i.item_id === profile.itemId,
+      )?.profile_consent_accepted,
+    ).toBe(false);
+
+    // After the holder withdrew, an org's own write is refused until the holder gives it again.
+    const orgWrite = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: { name: 'Voice Caller', phone_number: phone, compliance: [{ key: 'user_terms', value: true }, { key: 'user_privacy', value: true }], channel: 'bulk', network: primary.network },
+    });
+    expect(orgWrite.statusCode, orgWrite.body).toBe(422);
+    expect(orgWrite.json()).toEqual({ error: 'CONSENT_REQUIRED', message: expect.any(String) });
+    const orgItem = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers,
+      payload: {
+        name: 'Voice Caller',
+        phone_number: phone,
+        channel: 'bulk',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(orgItem.statusCode, orgItem.body).toBe(422);
+
+    // A body that says channel 'voice' is not the voice bot: still refused.
+    const voicePayload = {
+      name: 'Voice Caller',
+      phone_number: phone,
+      compliance: [
+        { key: 'user_terms', value: true },
+        { key: 'user_privacy', value: true },
+      ],
+      channel: 'voice',
+      network: primary.network,
+    };
+    const claimed = await app.inject({ method: 'POST', url: '/api/v1/admin/participant', headers, payload: voicePayload });
+    expect(claimed.statusCode, claimed.body).toBe(422);
+
+    // The verified voice bot (VOICE_CLIENT_IDS) is the holder on their own
+    // number: it gives it again, and voice keeps its shapes.
+    authConfig.voice_client_ids.push(ns.slug);
+    const again = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { ...headers, 'x-api-key': voice.raw_key },
+      payload: {
+        name: 'Voice Caller',
+        phone_number: phone,
+        compliance: [
+          { key: 'user_terms', value: true },
+          { key: 'user_privacy', value: true },
+          { key: 'profile_creation', value: true },
+        ],
+        channel: 'voice',
+        network: primary.network,
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_id: profile.itemId,
+        item_state: generateMinimalItemState(primary.schema),
+      },
+    });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(Object.keys(again.json())).toEqual(
+      expect.arrayContaining(['user_id', 'user_existed', 'consent_recorded', 'items']),
+    );
+    expect(again.json()).toMatchObject({ user_id: body.user_id, user_existed: true });
+    const regiven = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}&network=${primary.network}`,
+      headers,
+    });
+    const regivenCompliance = Object.fromEntries(
+      (regiven.json().compliance as Array<{ key: string; value: boolean }>).map((c) => [c.key, c.value]),
+    );
+    expect(regivenCompliance).toMatchObject({ user_terms: true, user_privacy: true });
+    authConfig.voice_client_ids.splice(0);
   });
 
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {

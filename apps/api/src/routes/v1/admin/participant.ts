@@ -13,6 +13,7 @@ import {
   publishItemEvents,
   type ItemEventKey,
 } from '@/utils/publish_item_event';
+import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { requestActor } from '@/utils/audit_actor';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
@@ -28,6 +29,9 @@ import {
   promoteEligibleDraftsForUser,
 } from '@/services/participant_consent';
 import { getNetworkConfigById } from '@/network_configs';
+import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
+import { resolveServicePrincipal } from '@/utils/service_principal';
+import { authConfig } from '@/config';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { isMinorProfile } from '@/services/minor_profile';
 import { updateAccount, type AccountRow } from '@/services/accounts/account_store';
@@ -64,7 +68,7 @@ type UpsertRequest = FastifyRequest<{ Body: UpsertBody }>;
 export const participant: FastifyPluginCallback = (app, _opts, done) => {
   app.route({
     url: '/participant',
-    config: { rbac: { capability: 'profiles.onboard' } },
+    config: { rbac: { capability: 'profiles.onboard' }, voice_allowed: true },
     method: 'POST',
     schema: {
       tags: ['admin'],
@@ -211,6 +215,31 @@ async function checkAgeGates(
 }
 
 /**
+ * A custodian that did not onboard the account holds the named profile only: the
+ * account's age (which also promotes the person's other drafts) and its
+ * user-level consent stay with the onboarding org. Checked before the age gates,
+ * so such a custodian learns nothing about the account's age.
+ */
+function accountLevelWriteFailure(
+  ctx: ParticipantCtx,
+  existing: ExistingUser,
+): ParticipantFailure | null {
+  const custodianOrgId = custodianScopeFor(ctx.request.acting_org);
+  if (
+    custodianOrgId !== undefined &&
+    existing.onboardedByOrgId !== custodianOrgId &&
+    (ctx.body.age != null || acceptsUserLevelConsent(ctx.body.compliance))
+  ) {
+    return {
+      status: 403,
+      error: 'ACCOUNT_NOT_OWNED_BY_ORG',
+      message: 'age and user-level consent can only be set by the organisation that onboarded this person',
+    };
+  }
+  return null;
+}
+
+/**
  * Failure mapping shared by the `update_item` and `insert_item` branches. A typed
  * service error (errorCode) is surfaced with its curated message, logged at warn
  * when it is a 4xx; an untyped error is logged at error and answered generically,
@@ -269,6 +298,13 @@ async function ensurePartitionOrFail(
 }
 
 /** The 200 shape every existing-user branch returns. */
+/** The verified service principal is a voice bot (`VOICE_CLIENT_IDS`). */
+async function isVoiceCaller(request: FastifyRequest): Promise<boolean> {
+  if (authConfig.voice_client_ids.length === 0) return false;
+  const principal = await resolveServicePrincipal(request);
+  return principal !== null && authConfig.voice_client_ids.includes(principal);
+}
+
 async function existingUserOk(
   ctx: ParticipantCtx,
   user_id: string,
@@ -335,6 +371,7 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
         channel: body.channel,
         acceptedAt: now,
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
     },
@@ -384,6 +421,7 @@ async function handleAccountOnlyExistingUser(ctx: ParticipantCtx, existing: Exis
       network: body.network ?? 'blue_dot',
       channel: body.channel,
       actor: requestActor(request),
+      ledger: requestLedgerContext(request),
     });
   } catch (err) {
     // Never surface the raw error message: a DB error's text can include the
@@ -446,19 +484,6 @@ async function handleUpdateItem(
     return reply.code(400).send({
       error: 'U18_NOT_ALLOWED',
       message: "A minor's profile is managed by their parent or guardian in the app",
-    });
-  }
-  // A custodian that did not onboard the account holds this profile only: the
-  // account's age (which also promotes the person's other drafts) and its
-  // user-level consent stay with the onboarding org.
-  if (
-    custodianOrgId !== undefined &&
-    existing.onboardedByOrgId !== custodianOrgId &&
-    (body.age != null || acceptsUserLevelConsent(body.compliance))
-  ) {
-    return reply.code(403).send({
-      error: 'ACCOUNT_NOT_OWNED_BY_ORG',
-      message: 'age and user-level consent can only be set by the organisation that onboarded this person',
     });
   }
   const namedItem: ItemEventKey = {
@@ -525,6 +550,7 @@ async function handleUpdateItem(
         channel: body.channel,
         acceptedAt: new Date(),
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
       // A consent-only activation sends no fields, and recordParticipantConsent
@@ -615,6 +641,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         channel: body.channel,
         acceptedAt: new Date(),
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
       blockedByLiveLimit ||= consent.blockedByLiveLimit;
@@ -713,6 +740,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         channel: body.channel,
         acceptedAt: now,
         actor: requestActor(request),
+        ledger: requestLedgerContext(request),
       });
       consent_recorded = consent.recorded;
     },
@@ -822,11 +850,22 @@ export const participant_handler = async (
     });
   }
 
-  // A new user's phone, then the age gates (age from this call, else what's on file).
+  // A new user's phone, account-level fields from a non-onboarding custodian,
+  // then the age gates (age from this call, else what's on file).
   const gateFailure =
     newUserPhoneFailure(body.phone_number, existing) ??
+    (verdict.kind === 'update_item' ? accountLevelWriteFailure(ctx, existing!) : null) ??
     (await checkAgeGates(ctx, body.age ?? existing?.age ?? null));
   if (gateFailure) return failureReply(reply, gateFailure);
+
+  // Spec §2g: after the holder withdrew platform terms or privacy, an org's own
+  // write is refused until the holder gives it again. A voice bot's call is the
+  // holder speaking on their own number, so it may give it again; that is
+  // decided by the verified caller (`VOICE_CLIENT_IDS`), never by the body.
+  if (existing && !(await isVoiceCaller(request))) {
+    const withdrawn = await withdrawnConsentRefusal(existing.id, body.network ?? 'blue_dot');
+    if (withdrawn) return failureReply(reply, withdrawn);
+  }
 
   if (verdict.kind === 'account_only') {
     return existing

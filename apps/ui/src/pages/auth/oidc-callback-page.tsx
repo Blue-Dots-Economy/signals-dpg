@@ -8,87 +8,34 @@ import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
 import { useAuthConfig } from '@/hooks/use-auth-config';
+import { useLeaveAsMinor } from '@/hooks/use-leave-as-minor';
 import { endBffSession } from '@/lib/bff-session';
-import { takePendingConsent } from '@/lib/pending-consent';
-import { buildOutstandingConsent, type OutstandingConsent } from '@/lib/consent-gate';
 import { takePendingSignupExtras } from '@/lib/pending-signup-extras';
-import {
-  acceptConsent,
-  fetchConsentConfigs,
-  getConsentStatus,
-  getU18Status,
-  submitU18Dob,
-} from '@/lib/consent-api';
-import { mergeConsentConfig } from '@/hooks/use-consent-config';
-import { ConsentModal } from '@/components/consent/consent-modal';
-import { AccountAgeGate } from '@/components/consent/u18/account-age-gate';
+import { setAccountAge } from '@/lib/account-api';
 import { MINOR_ACCOUNT_PATH } from '@/lib/minor-account';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { getServedScope } from '@/lib/served-binding';
 import { setPendingWrongPortal } from '@/lib/pending-wrong-portal';
 import { evaluateDomainGate, resolveHeldDomains } from '@/lib/domain-gate';
-import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
-import { fetchNetworkConfig } from '@/lib/network-api';
 import { setStoredSignupDomain } from '@/lib/signup-domain';
 import { setUserDomains } from '@/lib/user-api';
 import { resolvePostLoginLanding } from '@/lib/post-login-landing';
-import { preLoginConsentApplies } from './pre-login-consent';
 import { markSharedSignIn, whoIsUsingUrl } from '@/lib/who-is-using';
-
-/** How long to wait for the consent write before landing the user anyway. */
-const CONSENT_WRITE_TIMEOUT_MS = 8000;
-
-/** Reject after `ms` so a hanging request can't stall the redirect. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('consent write timed out')), ms);
-    }),
-  ]).finally(() => clearTimeout(timer)) as Promise<T>;
-}
-
-/**
- * Writes any consent accepted on the login screen. The accept endpoint is
- * authenticated, so the acceptance was parked across the Keycloak redirect.
- * Non-fatal: a failed write means the gate re-prompts next login.
- */
-async function flushPendingConsent(
-  persistErrorMessage: string,
-  consentAttempt: string | undefined,
-): Promise<void> {
-  // Honour a parked acceptance only if this same login parked it (the
-  // `consentAttempt` from the OIDC state); otherwise it belongs to another
-  // abandoned round trip on this device. See pending-consent.ts.
-  const pending = takePendingConsent(consentAttempt);
-  if (!pending) return;
-  // The login screen showed the adult copy; a known minor on a network with
-  // U18 documents is asked again by the gates below.
-  if (!(await preLoginConsentApplies(pending.network, pending.brand ?? null))) return;
-  try {
-    // Bounded so a hanging write cannot hold a signed-in user on the spinner.
-    await withTimeout(acceptConsent(pending), CONSENT_WRITE_TIMEOUT_MS);
-  } catch (consentErr) {
-    // eslint-disable-next-line no-console
-    console.error('could not persist accepted consent', consentErr);
-    toast.error(persistErrorMessage);
-  }
-}
 
 /**
  * Durable write of the signup form's domain/age. The server parks these in
  * Redis for 30 minutes and swallows failures, so this authenticated write is
  * the backstop against landing with `domains = null` / `age = null` (a null
  * age is fail-closed server-side in a guardian-gated domain). Idempotent with
- * the server-side stash.
+ * the server-side stash. True when the parked age was refused as 18 or under.
  */
 async function flushPendingSignupExtras(
+  accountId: string,
   network: string,
   persistErrorMessage: string,
-): Promise<void> {
+): Promise<boolean> {
   const signupExtras = takePendingSignupExtras();
-  if (!signupExtras) return;
+  if (!signupExtras) return false;
   // Also hand the domain to profile-form-page (one-shot).
   setStoredSignupDomain(network, signupExtras.domain);
   try {
@@ -98,40 +45,12 @@ async function flushPendingSignupExtras(
   }
   if (signupExtras.age !== undefined) {
     try {
-      await submitU18Dob({ network, age: signupExtras.age });
+      return (await setAccountAge(accountId, signupExtras.age)).isMinor;
     } catch {
       toast.error(persistErrorMessage);
     }
   }
-}
-
-/**
- * Whether to ask the account holder's year of birth before landing: none is
- * stored and they hold a profile on a guardian-gated domain. The Keycloak
- * chooser collects no identifier before login, so the year is asked here.
- * Someone aged 18 or under is refused at sign-in (`MINOR_ACCOUNT`) once an age
- * is stored, so there is nothing else to gate.
- *
- * Best-effort: a failed lookup returns false and the user lands. The home-page
- * gate is a backstop and the server-side gates are the real control.
- *
- * `heldDomains` is the caller's already-resolved held-domain list, if any.
- */
-async function needsAccountAge(network: string, heldDomains: string[] | null): Promise<boolean> {
-  try {
-    const u18 = await getU18Status(network);
-    if (u18.hasBirthData) return false;
-
-    // Judged on domains the user already holds a profile in, as home-page
-    // does; a user with no profile is asked when it matters.
-    const held = heldDomains ?? (await resolveHeldDomains(network));
-    if (held.length === 0) return false;
-
-    const networkCfg = await fetchNetworkConfig(network);
-    return held.some((domainId) => isGuardianConsentRequiredDomain(networkCfg, domainId));
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 /**
@@ -139,31 +58,21 @@ async function needsAccountAge(network: string, heldDomains: string[] | null): P
  *
  * The API has already exchanged the code and set the session cookie. This page
  * asks who the session belongs to (which provisions the local `user` mirror on
- * a first login), then runs consent resume, the wrong-portal check, the U18
- * gate and the landing decision. On failure it surfaces the API's own message.
+ * a first login), then runs the wrong-portal check, the year of birth, the
+ * terms/privacy gate and the landing decision. On failure it surfaces the API's own message.
  */
 export function OidcCallbackPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { completeKeycloakLogin, signOut, endLocalSession } = useAuth();
   const { config: authCfg, isLoading: isConfigLoading } = useAuthConfig();
-  const { themeId, brand } = useNetworkTheme();
+  const leaveAsMinor = useLeaveAsMinor();
+  const { themeId } = useNetworkTheme();
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
-  /**
-   * Terms/privacy still outstanding: the login-time consent gate. The Keycloak
-   * chooser has no identifier to pre-check, so it runs here once the session
-   * exists. Without it a migrated user, or one who signed up before a version
-   * bump, is never re-prompted.
-   */
-  const [consentGate, setConsentGate] = useState<
-    (OutstandingConsent & { returnTo: string }) | null
-  >(null);
-  /** Held on the year-of-birth step after login and before landing. */
-  const [ageGate, setAgeGate] = useState<{ returnTo: string } | null>(null);
 
   // Runs once: StrictMode double-invokes effects in development, and the chain
-  // below writes parked consent and signup domain/age.
+  // below writes the parked signup domain/age.
   const exchangeStarted = useRef(false);
 
   useEffect(() => {
@@ -192,7 +101,6 @@ export function OidcCallbackPage() {
         // hands the flow's parameters back on the redirect.
         const params = new URLSearchParams(window.location.search);
         const returnTo = params.get('returnTo') ?? undefined;
-        const consentAttempt = params.get('consentAttempt') ?? undefined;
         const me = await completeKeycloakLogin();
 
         // Several people share this sign-in (#1111). Every other route refuses
@@ -213,14 +121,10 @@ export function OidcCallbackPage() {
         }
 
         // Per-domain gate: turn away a user who already holds a profile in a
-        // domain this deployment does not serve, before any write. The held
-        // domains are reused by the U18 gate below.
-        let heldDomains: string[] | null = null;
-
+        // domain this deployment does not serve, before any write.
         const scope = getServedScope();
         if (scope) {
           const held = await resolveHeldDomains(scope.network);
-          heldDomains = held;
           const gate = evaluateDomainGate(held, scope.domains);
           if (!gate.allow) {
             // Park the reason before signing out: signOut() hands the browser
@@ -240,31 +144,18 @@ export function OidcCallbackPage() {
           }
         }
 
-        // After the session exists, since the accept endpoint is authenticated.
-        await flushPendingConsent(t('auth.toast_consent_persist_error'), consentAttempt);
-
         // Durable write of the signup form's domain/age.
-        await flushPendingSignupExtras(themeId, t('auth.toast_consent_persist_error'));
+        // A parked age of 18 or under: the API refused it and, unless minor
+        // sessions are on, ended the session, so nothing below may run.
+        if (await flushPendingSignupExtras(me.id, themeId, t('auth.toast_consent_persist_error'))) {
+          leaveAsMinor();
+          return;
+        }
 
-        // First-login profile redirect. Resolved once so all three exits below
-        // share the landing; after the parked writes but before the gates, so
-        // a gated user clears the gate first and then lands on the form.
+        // First-login profile redirect. The year of birth and terms/privacy
+        // still owed are asked by the signed-in app shell (`AccountGateHost`)
+        // on whatever page this lands on, and again after any reload.
         const landing = await resolvePostLoginLanding(themeId, returnTo ?? '/');
-
-        // The year of birth comes before the terms/privacy gate: someone aged
-        // 18 or under is signed out at that step and must not accept terms.
-        if (await needsAccountAge(themeId, heldDomains)) {
-          setAgeGate({ returnTo: landing });
-          return;
-        }
-
-        // Login-time terms/privacy gate. Runs after the parked signup consent
-        // is flushed, so a fresh signup has nothing outstanding.
-        const outstanding = await resolveOutstandingConsent(themeId, brand);
-        if (outstanding) {
-          setConsentGate({ ...outstanding, returnTo: landing });
-          return;
-        }
 
         // Navigate regardless of `cancelled`: `completeKeycloakLogin` re-renders
         // this page and may run the effect cleanup, and gating on the flag
@@ -288,66 +179,9 @@ export function OidcCallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [authCfg, brand, completeKeycloakLogin, endLocalSession, isConfigLoading, navigate, signOut, t, themeId]);
+  }, [authCfg, completeKeycloakLogin, endLocalSession, isConfigLoading, leaveAsMinor, navigate, signOut, t, themeId]);
 
-  /**
-   * Accepted the login-time gate. The session exists, so this writes directly.
-   * Non-fatal: a failed write means the gate re-prompts next login.
-   */
-  const handleConsentAccept = async () => {
-    if (!consentGate) return;
-    const { pendingConsent, returnTo } = consentGate;
-    setConsentGate(null);
-    try {
-      await withTimeout(acceptConsent(pendingConsent), CONSENT_WRITE_TIMEOUT_MS);
-    } catch (consentErr) {
-      // eslint-disable-next-line no-console
-      console.error('could not persist accepted consent', consentErr);
-      toast.error(t('auth.toast_consent_persist_error'));
-    }
-    void navigate(returnTo, { replace: true });
-  };
 
-  // Blocking year-of-birth step. An adult lands; someone aged 18 or under has
-  // been signed out by the API and is asked to hand over to a parent or guardian.
-  if (ageGate) {
-    return (
-      <AuthShell>
-        <AccountAgeGate
-          inline
-          network={themeId}
-          onAdult={() => navigate(ageGate.returnTo, { replace: true })}
-          onSignOut={() => {
-            void signOut();
-            void navigate('/auth/login', { replace: true });
-          }}
-        />
-      </AuthShell>
-    );
-  }
-
-  if (consentGate) {
-    return (
-      <>
-        <ConsentModal
-          open={true}
-          mode="gate"
-          initialTab="privacy"
-          config={consentGate.config}
-          variant={consentGate.variant}
-          onAccept={() => {
-            void handleConsentAccept();
-          }}
-        />
-        <AuthShell>
-          <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">{t('auth.oidc_signing_in')}</p>
-          </div>
-        </AuthShell>
-      </>
-    );
-  }
 
   if (!error) {
     return (
@@ -462,38 +296,3 @@ function extractMessage(err: unknown): string | null {
   return null;
 }
 
-/**
- * Which account consents this signed-in user still owes, or null. Uses the
- * authenticated status endpoint. Fails open: a consent-service blip must not
- * block a login that already succeeded; the user is re-prompted next time.
- */
-async function resolveOutstandingConsent(
-  network: string,
-  brand: string,
-): Promise<OutstandingConsent | null> {
-  try {
-    const [status, configEntries] = await Promise.all([
-      getConsentStatus(network),
-      fetchConsentConfigs(network),
-    ]);
-
-    const networkDefault = configEntries.find((e) => e.brand === null);
-    if (!networkDefault) return null;
-
-    const brandEntry =
-      brand && brand !== 'standard' ? configEntries.find((e) => e.brand === brand) : undefined;
-    const config = mergeConsentConfig(networkDefault.schema, brandEntry?.schema);
-
-    return buildOutstandingConsent({
-      config,
-      network,
-      brand,
-      // A returning user or a version bump, not a signup.
-      source: 'login',
-      accepted: status.statuses,
-      variant: status.variant,
-    });
-  } catch {
-    return null;
-  }
-}

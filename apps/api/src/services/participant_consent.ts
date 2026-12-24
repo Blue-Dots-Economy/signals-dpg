@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { resolveConsentVersion } from '@/services/consent_version';
 import {
@@ -8,7 +8,7 @@ import {
 import { promoteItemOnProfileConsent } from '@/services/item_service';
 import type { ItemEventKey as PromotedItemKey } from '@/utils/publish_item_event';
 import type { DbOrTx } from '@/services/item_service';
-import { consent_record } from '@api/db/postgres/schema';
+import { latestConsent, recordConsent, type LedgerContext } from '@/services/consent/ledger';
 
 /** One entry of the participant API `compliance` array. */
 export interface ComplianceEntry {
@@ -27,6 +27,8 @@ export interface RecordParticipantConsentArgs {
   acceptedAt: Date;
   /** `updated_by` identity for a promotion this consent causes. */
   actor: string;
+  /** Who records the rows in the ledger (`requestLedgerContext`); `channel` comes from above. */
+  ledger: LedgerContext;
 }
 
 /** External compliance keys → user-level ledger categories. */
@@ -61,7 +63,7 @@ export async function recordParticipantConsent(
   tx: DbOrTx,
   args: RecordParticipantConsentArgs,
 ): Promise<{ recorded: number; promoted: boolean; blockedByLiveLimit: boolean }> {
-  const { compliance, userId, itemId, network, channel, acceptedAt, actor } = args;
+  const { compliance, userId, itemId, network, channel, acceptedAt, actor, ledger } = args;
   const brand = args.brand ?? null;
 
   if (!compliance || compliance.length === 0) {
@@ -81,76 +83,63 @@ export async function recordParticipantConsent(
     if (!accepted.has(key)) continue;
     const version = await resolveConsentVersion({ network, brand, category });
     if (version === null) continue; // category not configured: skip, do not fail onboarding
-    // Skip if already recorded at this version, so a user's several profiles
-    // don't duplicate user-level rows. A version bump writes a fresh row.
-    const [existingUserRow] = await tx
-      .select({ id: consent_record.id })
-      .from(consent_record)
-      .where(
-        and(
-          eq(consent_record.userId, userId),
-          eq(consent_record.level, 'user'),
-          eq(consent_record.consentCategory, category),
-          eq(consent_record.network, network),
-          eq(consent_record.documentVersion, version),
-        ),
-      )
-      .limit(1);
-    if (existingUserRow) continue;
-    await tx.insert(consent_record).values({
-      level: 'user',
-      consentCategory: category,
-      userId,
-      network,
-      brand,
-      documentVersion: version,
-      source: 'signup',
-      acceptedAt,
-      metadata: { channel, via: 'admin_participant', key },
-    });
+    // Skip when the latest row is already a `given` one at this version, so a
+    // user's several profiles don't duplicate user-level rows. A version bump
+    // or a withdrawal writes a fresh row.
+    const latest = await latestConsent(tx, { accountId: userId, itemId: null, network, category });
+    if (latest?.decision === 'given' && latest.documentVersion === version) continue;
+    await recordConsent(
+      tx,
+      [{
+        level: 'user',
+        consentCategory: category,
+        userId,
+        network,
+        brand,
+        documentVersion: version,
+        source: 'signup',
+        acceptedAt,
+        metadata: { channel, via: 'admin_participant', key },
+      }],
+      { ...ledger, channel },
+    );
     recorded += 1;
   }
 
   // 2. Item-level profile_creation: needs an item and the terms/privacy
-  //    prerequisite (as accept_profile_consent does). onConflictDoNothing on
-  //    the partial unique index (userId, itemId, source) keeps a concurrent
-  //    duplicate from aborting the outer transaction; `recorded` may then
-  //    over-count by one.
+  //    prerequisite (as accept_profile_consent does). Skipped while the
+  //    latest row is already `given` at the current version and brand; a
+  //    version bump or a withdrawal records a fresh row (the voice bot re-sends
+  //    `profile_creation: true` after a bump).
   if (accepted.has(PROFILE_CREATION_KEY) && itemId) {
     const prereqMet = await hasAcceptedTermsAndPrivacy(tx, userId, network);
     if (prereqMet) {
-      const alreadyRecorded = await hasAcceptedProfileConsent(tx, itemId);
-      // Promote only when a profile_creation row exists or was just inserted;
-      // with an unconfigured version nothing is recorded, so nothing promotes.
-      let profileConsentPresent = alreadyRecorded;
-      if (!alreadyRecorded) {
-        const version = await resolveConsentVersion({
-          network,
-          brand,
-          category: 'profile_creation',
-        });
-        if (version !== null) {
-          await tx
-            .insert(consent_record)
-            .values({
-              level: 'item',
-              consentCategory: 'profile_creation',
-              userId,
-              itemId,
-              network,
-              brand,
-              documentVersion: version,
-              source: 'profile',
-              acceptedAt,
-              metadata: { channel, via: 'admin_participant', key: PROFILE_CREATION_KEY },
-            })
-            .onConflictDoNothing({
-              target: [consent_record.userId, consent_record.itemId, consent_record.source],
-              where: sql`level = 'item' AND consent_category = 'profile_creation'`,
-            });
-          recorded += 1;
-          profileConsentPresent = true;
-        }
+      const version = await resolveConsentVersion({ network, brand, category: 'profile_creation' });
+      const latest = await latestConsent(tx, { accountId: userId, itemId, network, category: 'profile_creation' });
+      const current =
+        latest?.decision === 'given' && latest.documentVersion === version && (latest.brand ?? null) === brand;
+      // Promote only when a current profile_creation row exists or was just
+      // inserted; with an unconfigured version nothing is recorded or promoted.
+      let profileConsentPresent = current;
+      if (!current && version !== null) {
+        await recordConsent(
+          tx,
+          [{
+            level: 'item',
+            consentCategory: 'profile_creation',
+            userId,
+            itemId,
+            network,
+            brand,
+            documentVersion: version,
+            source: 'profile',
+            acceptedAt,
+            metadata: { channel, via: 'admin_participant', key: PROFILE_CREATION_KEY },
+          }],
+          { ...ledger, channel },
+        );
+        recorded += 1;
+        profileConsentPresent = true;
       }
       if (profileConsentPresent) {
         ({ promoted, blockedByLiveLimit } = await promoteItemOnProfileConsent(tx, itemId, actor));

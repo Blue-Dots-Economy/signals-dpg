@@ -294,9 +294,10 @@ async function accountShape(url: string): Promise<{ textColumns: number; uuidCol
           WHERE table_schema = current_schema() AND table_name || '.' || column_name = ANY($1::text[]) AND data_type = 'text') AS "textColumns",
         (SELECT count(*)::int FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name || '.' || column_name = ANY($1::text[]) AND data_type = 'uuid') AS "uuidColumns",
-        (SELECT count(*)::int FROM pg_constraint
-          WHERE contype = 'f' AND confrelid = to_regclass('users') AND conparentid = 0
-            AND conrelid::regclass::text <> 'user_identities') AS fks,
+        (SELECT count(*)::int FROM pg_constraint c
+           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+          WHERE c.contype = 'f' AND c.confrelid = to_regclass('users') AND c.conparentid = 0
+            AND c.conrelid::regclass::text || '.' || a.attname = ANY($1::text[])) AS fks,
         to_regclass('"user"') IS NOT NULL AS "userTable"`,
       [ACCOUNT_COLUMNS],
     );

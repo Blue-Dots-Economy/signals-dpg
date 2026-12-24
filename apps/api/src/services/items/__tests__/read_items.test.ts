@@ -3,7 +3,6 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { ItemReadRow } from '../item_list_query';
 
 const dbState = vi.hoisted(() => ({
-  consented: [] as { itemId: string | null }[],
   inserted: [] as unknown[],
   insertFails: false,
   transactions: 0,
@@ -20,7 +19,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
   };
   return {
     db: {
-      selectDistinct: () => ({ from: () => ({ where: async () => dbState.consented }) }),
       transaction: async (fn: (t: typeof tx) => Promise<void>) => {
         dbState.transactions += 1;
         await fn(tx);
@@ -29,6 +27,12 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
   };
 });
 vi.mock('@/network_configs', () => ({ getNetworkConfigById: vi.fn() }));
+vi.mock('@/services/consent/latest_consent', () => ({
+  latestProfileConsent: vi.fn(async () => new Map()),
+  serialiseRows: vi.fn(async (rows: Array<{ itemId: string; decision: string }>) =>
+    rows.map((r) => ({ item_id: r.itemId, decision: r.decision })),
+  ),
+}));
 vi.mock('@/services/accounts/account_store', () => ({ readContacts: vi.fn() }));
 vi.mock('@/utils/item_decrypt', () => ({ decryptItemPrivate: vi.fn() }));
 vi.mock('@/services/verification/records', () => ({
@@ -44,11 +48,13 @@ const { getNetworkConfigById } = await import('@/network_configs');
 const { readContacts } = await import('@/services/accounts/account_store');
 const { decryptItemPrivate } = await import('@/utils/item_decrypt');
 const { loadVerificationRows, settingsFor, buildVerificationBlock } = await import('@/services/verification/records');
+const { latestProfileConsent } = await import('@/services/consent/latest_consent');
 
 const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
 const OWNER = '0a6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a13';
 const ITEM_A = '5b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a11';
 const ITEM_B = '5b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a12';
+const ITEM_C = '5b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a13';
 const AT = new Date('2026-12-01T10:00:00Z');
 
 const row = (item_id: string, over: Partial<ItemReadRow> = {}): ItemReadRow => ({
@@ -82,7 +88,6 @@ const verifiedRow = { verifiedBy: 'did:web:verifier', signatureCheckedAt: new Da
 
 beforeEach(() => {
   vi.clearAllMocks();
-  dbState.consented = [];
   dbState.inserted = [];
   dbState.insertFails = false;
   dbState.transactions = 0;
@@ -176,10 +181,23 @@ describe('buildItemReads', () => {
     );
   });
 
-  it('says which items have a recorded profile-creation consent', async () => {
-    dbState.consented = [{ itemId: ITEM_B }, { itemId: null }];
-    const out = await buildItemReads([row(ITEM_A), row(ITEM_B)], { fields: undefined, reveal: [], include: ['consent'] }, log);
-    expect(out.data.map((d) => d.consent)).toEqual([{ profile_creation: false }, { profile_creation: true }]);
+  it('gives each item its latest profile consent record and whether it is given', async () => {
+    vi.mocked(latestProfileConsent).mockResolvedValueOnce(
+      new Map([
+        [ITEM_B, { itemId: ITEM_B, decision: 'given' }],
+        [ITEM_C, { itemId: ITEM_C, decision: 'withdrawn' }],
+      ]) as never,
+    );
+    const out = await buildItemReads(
+      [row(ITEM_A), row(ITEM_B), row(ITEM_C)],
+      { fields: undefined, reveal: [], include: ['consent'] },
+      log,
+    );
+    expect(out.data.map((d) => d.consent)).toEqual([
+      { profile_creation: false, record: null },
+      { profile_creation: true, record: { item_id: ITEM_B, decision: 'given' } },
+      { profile_creation: false, record: { item_id: ITEM_C, decision: 'withdrawn' } },
+    ]);
   });
 
   it('reads no consent for an empty page', async () => {

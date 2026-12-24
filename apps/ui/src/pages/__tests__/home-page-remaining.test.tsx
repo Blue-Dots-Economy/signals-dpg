@@ -18,7 +18,7 @@ import type {
 import type { Item } from '@/lib/item-api';
 import type { PerformActionPayload, PerformActionResponse } from '@/lib/action-api';
 import type { DiscoverFacetFilter, Marker as NetworkMarker } from '@/lib/network-api';
-import type { U18StatusResponse } from '@/lib/consent-api';
+import type { AccountAge } from '@/lib/account-api';
 import { ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
 import { apiConfig } from '@/lib/api-config';
 import { HomePage } from '../home-page';
@@ -255,14 +255,8 @@ const consentConfigFixture: ConsentConfigDocument = {
   },
 };
 
-const ADULT_STATUS: U18StatusResponse = {
-  hasBirthData: true,
-  isMinor: false,
-};
-const NO_BIRTH_DATA_STATUS: U18StatusResponse = {
-  hasBirthData: false,
-  isMinor: false,
-};
+const ADULT_STATUS: AccountAge = { ageKnown: true, isMinor: false };
+const NO_BIRTH_DATA_STATUS: AccountAge = { ageKnown: false, isMinor: false };
 
 // ─── mutable mock state (only dereferenced from inside mock function bodies) ──
 
@@ -296,7 +290,7 @@ const state = {
   labelData: {} as Record<string, Record<string, unknown>>,
   consentConfig: null as ConsentConfigDocument | null,
   consentedProfileIds: new Set<string>(),
-  u18Status: ADULT_STATUS as U18StatusResponse | null,
+  u18Status: ADULT_STATUS as AccountAge | null,
   browserSupported: false,
   browserStatus: 'idle' as 'idle' | 'loading' | 'error' | 'success',
   // Settable so a test can resolve a centre — `nearest` and the Location
@@ -320,6 +314,10 @@ const preferredSources: string[] = [];
 
 // ─── module mocks ────────────────────────────────────────────────────────────
 
+// The year of birth and terms are the app shell's gate (`AccountGateHost`, tested
+// on its own); the page only waits for it.
+const accountGate = vi.hoisted(() => ({ pending: false }));
+vi.mock('@/components/consent/account-gate-host', () => ({ useAccountGatePending: () => accountGate.pending }));
 vi.mock('@/hooks/use-network-config', () => ({
   useNetworkConfig: (id: string | null) => ({
     config: id ? (state.resolved[id] ?? null) : null,
@@ -452,12 +450,12 @@ vi.mock('@/contexts/auth-context', () => ({
   }),
 }));
 
-vi.mock('@/lib/consent-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/consent-api')>();
+vi.mock('@/lib/account-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/account-api')>();
   return {
     ...actual,
-    getU18Status: async (network: string): Promise<U18StatusResponse> => {
-      u18StatusFetches.push(network);
+    getAccountAge: async (accountId: string): Promise<AccountAge> => {
+      u18StatusFetches.push(accountId);
       if (!state.u18Status) throw new Error('u18 status unavailable');
       return state.u18Status;
     },
@@ -632,14 +630,14 @@ vi.mock('@/components/actions/action-modal', () => ({
 // AccountAgeGate has its own suite; here we only drive home-page's handling of
 // its exits (adult / sign out).
 interface AgeGateStubProps {
-  network: string;
+  accountId: string;
   onAdult: () => void;
   onSignOut: () => void;
 }
 
-function AgeGateStub({ network, onAdult, onSignOut }: AgeGateStubProps) {
+function AgeGateStub({ accountId, onAdult, onSignOut }: AgeGateStubProps) {
   return (
-    <div data-testid="account-age-gate" data-network={network}>
+    <div data-testid="account-age-gate" data-account={accountId}>
       <button type="button" onClick={onAdult}>
         resolved as adult
       </button>
@@ -995,57 +993,17 @@ describe('HomePage — active profile switching', () => {
   });
 });
 
-describe('HomePage — year-of-birth gate exits', () => {
-  function guardedNoAge(): void {
+describe('HomePage — the year of birth is not asked here', () => {
+  it('shows no year-of-birth step of its own, even with no stored age (the app shell asks)', async () => {
     state.networks = [blueDotGuarded];
     state.resolved = { blue_dot: blueDotGuarded };
     state.u18Status = NO_BIRTH_DATA_STATUS;
     state.myItems = [myProfile];
     state.browse = { provider: { items: [remoteProvider], total: 1 } };
-  }
-
-  it('asks an account with no stored age on a guardian-gated domain, then lets an adult through', async () => {
-    const user = userEvent.setup();
-    guardedNoAge();
-    renderHome('/?view=list&domain=provider');
-
-    const gate = await screen.findByTestId('account-age-gate');
-    await user.click(within(gate).getByRole('button', { name: 'resolved as adult' }));
-
-    await waitFor(() => expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument());
-    expect(await findCard('Acme Welding')).toBeInTheDocument();
-  });
-
-  it('does not ask once an age is stored', async () => {
-    guardedNoAge();
-    state.u18Status = ADULT_STATUS;
     renderHome('/?view=list&domain=provider');
 
     expect(await findCard('Acme Welding')).toBeInTheDocument();
     expect(screen.queryByTestId('account-age-gate')).not.toBeInTheDocument();
-  });
-
-  it('lets someone who cannot finish the step sign out of it', async () => {
-    const user = userEvent.setup();
-    guardedNoAge();
-    renderHome('/?view=list&domain=provider');
-
-    const gate = await screen.findByTestId('account-age-gate');
-    await user.click(within(gate).getByRole('button', { name: 'gate log out' }));
-
-    expect(signOut).toHaveBeenCalledTimes(1);
-  });
-
-  it('still asks when the stored status cannot be read', async () => {
-    // Fail-closed: an unreadable status still asks; the API is the control.
-    state.networks = [blueDotGuarded];
-    state.resolved = { blue_dot: blueDotGuarded };
-    state.u18Status = null;
-    state.myItems = [myProfile];
-    renderHome('/?view=list&domain=provider');
-
-    expect(await screen.findByTestId('account-age-gate')).toBeInTheDocument();
-    expect(u18StatusFetches).toContain('blue_dot');
   });
 });
 

@@ -82,9 +82,22 @@ function thenable() {
       return nextRows();
     },
     orderBy: (...cols: unknown[]) => {
+      // Ledger reads (#1061) sort newest first; fixtures list rows oldest
+      // first and as `given`, so replay them that way.
+      if (JSON.stringify(cols) === JSON.stringify([{ op: 'desc', col: 'cr.seq' }])) return ledgerThenable();
       orderings.push(cols);
       return thenable();
     },
+  };
+}
+
+function ledgerThenable() {
+  const rows = () =>
+    nextRows().then((r) =>
+      [...r].reverse().map((row) => ({ decision: 'given', givenBy: 'self', ...(row as object) })),
+    );
+  return {
+    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => rows().then(res, rej),
   };
 }
 
@@ -180,6 +193,9 @@ vi.mock('@api/db/postgres/schema', () => ({
     // #692: the reads now filter on the accepted version and the network.
     documentVersion: 'cr.documentVersion',
     network: 'cr.network',
+    decision: 'cr.decision',
+    givenBy: 'cr.givenBy',
+    seq: 'cr.seq',
   },
 }));
 
@@ -194,6 +210,17 @@ vi.mock('@dpg/schemas', () => ({
 }));
 
 vi.mock('@/config', () => ({ apiConfig: configState }));
+
+// `@dpg/schemas` is stubbed above, so the phone reader runs the real parser
+// directly, with India as the default country (as `parseKnownPhone` does).
+vi.mock('@/services/phone', async () => {
+  const { parsePhone, ALL_PHONE_COUNTRIES } = await vi.importActual<
+    typeof import('../../../../../../../packages/schemas/src/phone_rules')
+  >('../../../../../../../packages/schemas/src/phone_rules');
+  return {
+    parseKnownPhone: (raw: string) => parsePhone(raw, { countries: ['IN', ...ALL_PHONE_COUNTRIES], kind: 'any' }),
+  };
+});
 
 // #692: the reads resolve the live document version per category. Mocked so
 // these stay unit tests — `consentVersionState` drives what "current" is, which
@@ -377,6 +404,28 @@ describe('participant_read_handler — identifier normalisation', () => {
     });
 
     expect(accountState.lookups).toEqual([{ by: 'phone', value: '+919876543210' }]);
+  });
+
+  it('reads a national number with the default country, as the voice fence does', async () => {
+    rowQueue.push([]);
+
+    await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { phone_number: '9876543210' },
+    });
+
+    expect(accountState.lookups).toEqual([{ by: 'phone', value: '+919876543210' }]);
+  });
+
+  it('looks up a number the parser rejects as typed, with a "+"', async () => {
+    rowQueue.push([]);
+
+    await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { phone_number: '12345' },
+    });
+
+    expect(accountState.lookups).toEqual([{ by: 'phone', value: '+12345' }]);
   });
 
   it('keeps an already-canonical phone untouched', async () => {
@@ -852,7 +901,7 @@ describe('participant_read_handler — item + consent projection', () => {
   /** Queue a disclose-path read: user, age, items, item-consent, user-consent. */
   function queueRead(opts: {
     age?: number | null;
-    userConsentRows?: { category: string; version: number }[];
+    userConsentRows?: { category: string; version: number; decision?: string }[];
   }) {
     rowQueue.push(withAge(onboarded, opts.age ?? 30));
     rowQueue.push([]); // no items — item-consent read is short-circuited
@@ -901,6 +950,26 @@ describe('participant_read_handler — item + consent projection', () => {
 
     expect((reply.body as { compliance: unknown }).compliance).toEqual(
       compliance(true, true, true),
+    );
+  });
+
+  it('reports false after a withdrawal at the current version (#1061)', async () => {
+    queueRead({
+      userConsentRows: [
+        { category: 'terms', version: 2 },
+        { category: 'terms', version: 2, decision: 'withdrawn' },
+        { category: 'privacy', version: 2 },
+      ],
+    });
+    consentVersionState.current = { terms: 2, privacy: 2, profile_creation: 2 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com' },
+    });
+
+    expect((reply.body as { compliance: unknown }).compliance).toEqual(
+      compliance(false, true, true),
     );
   });
 

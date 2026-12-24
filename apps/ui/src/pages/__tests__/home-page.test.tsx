@@ -232,6 +232,10 @@ const preferredSources: string[] = [];
 // Every factory below only dereferences `state` / the spies from INSIDE a
 // function body, so nothing is read before the module finishes initialising.
 
+// The year of birth and terms are the app shell's gate (`AccountGateHost`, tested
+// on its own); the page only waits for it.
+const accountGate = vi.hoisted(() => ({ pending: false }));
+vi.mock('@/components/consent/account-gate-host', () => ({ useAccountGatePending: () => accountGate.pending }));
 vi.mock('@/hooks/use-network-config', () => ({
   useNetworkConfig: (id: string | null) => ({ config: id ? state.network : null, isLoading: false }),
   useNetworkConfigs: () => ({ data: state.networks, isLoading: false }),
@@ -262,9 +266,6 @@ vi.mock('@/hooks/use-consent-config', () => ({
   useConsentConfig: () => ({ config: undefined, isLoading: false }),
 }));
 
-vi.mock('@/hooks/use-consent-gate', () => ({
-  useConsentGate: () => ({ needed: [], isLoading: false, refetch: vi.fn() }),
-}));
 
 vi.mock('@/hooks/use-profile-consent-accept', () => ({
   useProfileConsentAccept: () => ({
@@ -394,15 +395,11 @@ vi.mock('@/contexts/auth-context', () => ({
   }),
 }));
 
-vi.mock('@/lib/consent-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/consent-api')>();
+vi.mock('@/lib/account-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/account-api')>();
   return {
     ...actual,
-    getU18Status: vi.fn().mockResolvedValue({
-      hasBirthData: true,
-      isMinor: false,
-      guardianVerified: false,
-    }),
+    getAccountAge: vi.fn().mockResolvedValue({ ageKnown: true, isMinor: false }),
   };
 });
 

@@ -3,6 +3,7 @@ import { Toaster } from 'sonner';
 import { RequireAuth } from '@/components/auth/require-auth';
 import { WrongPortalToast } from '@/components/auth/wrong-portal-toast';
 import { GuardianCodeHost } from '@/components/auth/guardian-code-host';
+import { AccountGateHost } from '@/components/consent/account-gate-host';
 import { AuthProvider } from '@/contexts/auth-context';
 import { NetworkThemeProvider } from '@/theme/theme-provider';
 import { ThemeModeProvider } from '@/theme/mode-provider';
@@ -39,6 +40,8 @@ export function App() {
           <WrongPortalToast />
           {/* Collects the guardian's code for a child's own session (#1111). */}
           <GuardianCodeHost />
+          {/* Year of birth and terms/privacy for every signed-in page (#1061). */}
+          <AccountGateHost />
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/profile/new" element={<RequireAuth><ProfileFormPage /></RequireAuth>} />

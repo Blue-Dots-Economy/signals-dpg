@@ -689,18 +689,20 @@ function LocationProbe() {
 
 function renderSidebar(props: Partial<React.ComponentProps<typeof AppSidebar>> = {}) {
   return render(
-    <MemoryRouter initialEntries={['/']}>
-      <SidebarProvider>
-        <AppSidebar
-          domains={[]}
-          selectedDomain={null}
-          onDomainSelect={() => {}}
-          selectedNetwork="blue_dot"
-          {...props}
-        />
-      </SidebarProvider>
-      <LocationProbe />
-    </MemoryRouter>,
+    <QueryClientProvider client={makeQueryClient()}>
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarProvider>
+          <AppSidebar
+            domains={[]}
+            selectedDomain={null}
+            onDomainSelect={() => {}}
+            selectedNetwork="blue_dot"
+            {...props}
+          />
+        </SidebarProvider>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

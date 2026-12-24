@@ -31,6 +31,15 @@ const { sendSpy, insertActionEventSpy } = vi.hoisted(() => ({
   })),
 }));
 
+
+// The §2g withdrawal gate (#1061) reads the ledger; these tests cover the action
+// paths, so no account here has withdrawn consent unless a test says so.
+vi.mock('@/services/consent/account_consent_gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/consent/account_consent_gate')>()),
+  accountConsentWithdrawn: async () => consentGate.withdrawn,
+}));
+const consentGate = vi.hoisted(() => ({ withdrawn: false }));
+
 vi.mock('@/config', () => ({
   apiConfig: {
     domain: 'http://source.local',

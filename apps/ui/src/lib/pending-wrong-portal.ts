@@ -7,9 +7,9 @@
  * end-session endpoint, so that `navigate` never runs and Keycloak returns the
  * browser with a fresh document and no router state.
  *
- * The reason is therefore parked in localStorage (read-once, like
- * `pending-consent.ts`) and surfaced by `<WrongPortalToast />`, which is
- * mounted app-wide so it does not depend on the post-logout landing route.
+ * The reason is therefore parked in localStorage (read-once) and surfaced by
+ * `<WrongPortalToast />`, which is mounted app-wide so it does not depend on
+ * the post-logout landing route.
  */
 
 const STORAGE_KEY = 'pendingWrongPortal';

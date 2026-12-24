@@ -87,11 +87,8 @@ vi.mock('@/lib/user-api', () => ({
   getUserDomains: () => Promise.resolve([]),
 }));
 
-vi.mock('@/lib/consent-api', () => ({
-  getU18Status: () => Promise.resolve({ isMinor: false }),
-  issueProfilePrecreateOtp: vi.fn(),
-  verifyProfilePrecreateOtp: vi.fn(),
-  finalizeProfileConsent: vi.fn(),
+vi.mock('@/lib/account-api', () => ({
+  getAccountAge: () => Promise.resolve({ ageKnown: true, isMinor: false }),
 }));
 
 async function renderPage() {

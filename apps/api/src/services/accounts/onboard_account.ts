@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { LedgerContext } from '@/services/consent/ledger';
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { resolveDefaultAggregator } from '@/services/aggregator/default_aggregator';
@@ -359,10 +360,11 @@ export async function writeExistingAccountState(params: {
   network: string;
   channel: OnboardingChannel;
   actor: string;
+  ledger: LedgerContext;
   /** When set, the age write applies only at this row version, else {@link StaleAccountVersionError}. */
   expectedVersion?: number;
 }): Promise<{ consent_recorded: number; promotedDrafts: ItemEventKey[]; blockedByLiveLimit: boolean }> {
-  const { account, age, compliance, network, channel, actor, expectedVersion } = params;
+  const { account, age, compliance, network, channel, actor, ledger, expectedVersion } = params;
   let consent_recorded = 0;
   // Drafts promoted as a side effect of the age write. Age is user-level, so it
   // can unblock several of the user's profiles at once.
@@ -387,6 +389,7 @@ export async function writeExistingAccountState(params: {
         channel,
         acceptedAt: new Date(),
         actor,
+        ledger,
       });
       consent_recorded = consent.recorded;
     }

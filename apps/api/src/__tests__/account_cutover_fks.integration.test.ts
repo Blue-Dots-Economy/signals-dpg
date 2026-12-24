@@ -61,7 +61,7 @@ describe('account-id columns after the cut-over (integration)', () => {
     expect(res.rows).toEqual(ACCOUNT_COLUMNS.map((col) => ({ col, data_type: 'uuid' })));
   });
 
-  it('9 columns reference users: member/apikey cascade, the rest block the delete; owner columns have none', async () => {
+  it('9 account columns reference users (plus the consent ledger\'s actor): member/apikey cascade, the rest block the delete; owner columns have none', async () => {
     const res = await db.execute(sql`
       SELECT c.conrelid::regclass::text || '.' || a.attname AS col, c.confdeltype AS on_delete
         FROM pg_constraint c
@@ -73,6 +73,7 @@ describe('account-id columns after the cut-over (integration)', () => {
        ORDER BY 1`);
     expect(res.rows).toEqual([
       { col: 'apikey.user_id', on_delete: 'c' },
+      { col: 'consent_record.actor_account_id', on_delete: 'a' },
       { col: 'consent_record.user_id', on_delete: 'a' },
       { col: 'item_actions.performed_by_service_user_id', on_delete: 'a' },
       { col: 'item_metrics.owner_user_id', on_delete: 'a' },
