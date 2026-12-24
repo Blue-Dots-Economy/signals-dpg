@@ -16,6 +16,7 @@ import {
   type ItemEventKey,
 } from '@/utils/publish_item_event';
 import { requestActor } from '@/utils/audit_actor';
+import { sendProblem } from '@/utils/problem';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
   UpsertParticipantRequest,
@@ -459,14 +460,20 @@ function validateParticipantPayload(
   return null;
 }
 
-/** Resolve the participant by either identifier, email first. */
+/**
+ * Resolve the participant by either identifier. An email and a phone that
+ * belong to two different accounts are a mismatch, never a match for either.
+ */
 async function findExistingUser(
   email_norm: string | null,
   phone_norm: string | null,
-): Promise<ExistingUser | null> {
-  const byEmail = email_norm ? await findAccountByEmail(email_norm) : null;
-  if (byEmail) return byEmail;
-  return phone_norm ? findAccountByPhone(phone_norm) : null;
+): Promise<{ kind: 'mismatch' } | { kind: 'found'; user: ExistingUser | null }> {
+  const [byEmail, byPhone] = await Promise.all([
+    email_norm ? findAccountByEmail(email_norm) : null,
+    phone_norm ? findAccountByPhone(phone_norm) : null,
+  ]);
+  if (byEmail && byPhone && byEmail.id !== byPhone.id) return { kind: 'mismatch' };
+  return { kind: 'found', user: byEmail ?? byPhone };
 }
 
 /**
@@ -1129,7 +1136,11 @@ export const participant_handler = async (
 
   const ctx: ParticipantCtx = { request, reply, body, email_norm, phone_norm };
 
-  const existing = await findExistingUser(email_norm, phone_norm);
+  const lookup = await findExistingUser(email_norm, phone_norm);
+  if (lookup.kind === 'mismatch') {
+    return sendProblem(request, reply, 409, 'IDENTITY_MISMATCH', 'The email and phone number belong to two different users');
+  }
+  const existing = lookup.user;
 
   // An aggregator reaches an existing person it onboarded, or, to update one
   // profile, the person whose named profile it is the custodian of. A new
