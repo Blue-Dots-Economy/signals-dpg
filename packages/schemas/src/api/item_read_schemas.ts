@@ -1,5 +1,5 @@
 import z from 'zod';
-import { CreatedItemResponse } from './item_schemas';
+import { CreatedItemResponse, VerifiedFieldsSchema } from './item_schemas';
 import { ConsentRecord } from './consent_record_schemas';
 
 export const ContactResolutionSchema = z.object({
@@ -110,6 +110,7 @@ export type ItemVerificationBlock = z.infer<typeof ItemVerificationBlock>;
 export const ItemReadResponse = CreatedItemResponse.partial()
   .extend({
     item_id: z.string(),
+    verified_fields: VerifiedFieldsSchema,
     contact: z
       .object({
         name: ContactResolutionSchema,

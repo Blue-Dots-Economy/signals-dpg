@@ -150,6 +150,15 @@ describe('buildItemReads', () => {
     expect(log.error).toHaveBeenCalledWith(expect.objectContaining({ operation: 'items.read.row_failed', item_id: ITEM_A }), expect.any(String));
   });
 
+  it('carries verified_fields on every row, and honours fields=', async () => {
+    const all = await buildItemReads([row(ITEM_A, { verified_fields: ['name'] })], { fields: undefined, reveal: [], include: [] }, log);
+    expect(all.data[0]?.verified_fields).toEqual(['name']);
+    const named = await buildItemReads([row(ITEM_A, { verified_fields: ['name'] })], { fields: ['verified_fields'], reveal: [], include: [] }, log);
+    expect(named.data[0]).toEqual({ item_id: ITEM_A, verified_fields: ['name'] });
+    const other = await buildItemReads([row(ITEM_A, { verified_fields: ['name'] })], { fields: ['item_state'], reveal: [], include: [] }, log);
+    expect(other.data[0]).not.toHaveProperty('verified_fields');
+  });
+
   it('answers the verification status only, without a reveal', async () => {
     vi.mocked(loadCurrentRows).mockResolvedValue(new Map([[ITEM_A, verifiedRow]]) as never);
     vi.mocked(settingsFor).mockResolvedValue({ enabled: true } as never);

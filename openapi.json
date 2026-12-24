@@ -435,13 +435,6 @@
                         "verified"
                       ]
                     },
-                    "verified_fields": {
-                      "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
                     "version": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -1317,17 +1310,17 @@
                               "verified"
                             ]
                           },
+                          "version": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
                           "verified_fields": {
                             "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
                             "type": "array",
                             "items": {
                               "type": "string"
                             }
-                          },
-                          "version": {
-                            "type": "integer",
-                            "minimum": -9007199254740991,
-                            "maximum": 9007199254740991
                           },
                           "contact": {
                             "type": "object",
@@ -2313,17 +2306,17 @@
                         "verified"
                       ]
                     },
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
                     "verified_fields": {
                       "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
-                    },
-                    "version": {
-                      "type": "integer",
-                      "minimum": -9007199254740991,
-                      "maximum": 9007199254740991
                     },
                     "contact": {
                       "type": "object",
@@ -3411,13 +3404,6 @@
                         "pending",
                         "verified"
                       ]
-                    },
-                    "verified_fields": {
-                      "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     },
                     "version": {
                       "type": "integer",
@@ -4890,13 +4876,6 @@
                         "pending",
                         "verified"
                       ]
-                    },
-                    "verified_fields": {
-                      "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     },
                     "version": {
                       "type": "integer",
@@ -12616,13 +12595,6 @@
                                 "pending",
                                 "verified"
                               ]
-                            },
-                            "verified_fields": {
-                              "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
                             }
                           },
                           "required": [
@@ -14395,13 +14367,6 @@
                           "verified"
                         ]
                       },
-                      "verified_fields": {
-                        "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "item_latitude": {
                         "nullable": true,
                         "type": "number",
@@ -14495,13 +14460,6 @@
                           "pending",
                           "verified"
                         ]
-                      },
-                      "verified_fields": {
-                        "description": "Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.",
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
                       },
                       "item_latitude": {
                         "nullable": true,
