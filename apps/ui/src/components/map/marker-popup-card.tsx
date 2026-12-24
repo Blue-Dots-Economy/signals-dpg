@@ -143,6 +143,7 @@ export function MarkerPopupCard({
         domainLabel={marker.domain ? formatDomainLabel(marker.domain, domains) : undefined}
         precisionLabel={t(precisionInfo.labelKey)}
         verified={networkItem?.verification_status === 'verified'}
+        verifiedFields={networkItem?.verified_fields}
         actions={actionButtons}
         headerAction={
           <ShareProfileButton
