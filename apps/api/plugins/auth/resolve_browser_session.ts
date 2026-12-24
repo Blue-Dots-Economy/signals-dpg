@@ -8,10 +8,15 @@ import {
   safeEqual,
   type BrowserSession,
 } from '@/services/auth/browser_session';
+import { findIdentitiesBySubject, findIdentityForSubject } from '@/services/accounts/account_store';
+import type { IdentityRow } from '@/services/accounts/account_store';
+import { usableIdentityRows } from '@/services/auth/minor_sessions';
 import { refreshTokens, OidcExchangeError } from '@/services/auth/oidc_exchange';
 import {
   resolveHumanSession,
+  resolvePendingChoice,
   TOKEN_FAILURES,
+  type AuthFailure,
   type SessionResolution,
 } from './resolve_session';
 
@@ -105,7 +110,82 @@ export async function resolveBrowserSession(
     return { ok: false, failure: TOKEN_FAILURES[verified.code] };
   }
 
-  return resolveHumanSession(verified.claims, request);
+  request.session_subject = verified.claims.sub;
+  const binding = await bindIdentity(request, reply, sessionId, session, verified.claims.sub);
+  return resolveBinding(request, verified.claims, binding);
+}
+
+/** The request's caller from the session's identity binding. */
+async function resolveBinding(
+  request: FastifyRequest,
+  claims: VerifiedClaims,
+  binding: Binding,
+): Promise<SessionResolution> {
+  if (binding.kind === 'failed') return { ok: false, failure: binding.failure };
+  if (binding.kind === 'choice_pending') {
+    const gated = await resolvePendingChoice(claims, request, binding.accountId);
+    if (!gated.ok) return gated;
+    request.identity_choice_pending = true;
+    return { ok: true };
+  }
+
+  const resolved = await resolveHumanSession(claims, request, binding.row);
+  if (resolved.ok && binding.row?.role === 'child') {
+    request.subject_scope = { identity_id: binding.row.id };
+  }
+  return resolved;
+}
+
+type VerifiedClaims = Extract<Awaited<ReturnType<typeof verifyKeycloakToken>>, { ok: true }>['claims'];
+
+type Binding =
+  | { kind: 'bound'; row: IdentityRow | undefined }
+  | { kind: 'choice_pending'; accountId: string }
+  | { kind: 'failed'; failure: AuthFailure };
+
+/**
+ * Which identity row this session acts as. A stored `identityId` must still
+ * belong to the token's `sub`, else the session ends. Without one: no row
+ * leaves first sign-in to provisioning, a single row is bound and stored, and
+ * several rows wait for the person to choose.
+ */
+async function bindIdentity(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  sessionId: string,
+  session: BrowserSession,
+  sub: string,
+): Promise<Binding> {
+  try {
+    if (session.identityId !== undefined) {
+      const row = await findIdentityForSubject(session.identityId, sub);
+      // Kept, not destroyed: the session works again if the setting is turned back on.
+      if (row && usableIdentityRows([row]).length === 0) return { kind: 'failed', failure: MINOR_SESSIONS_DISABLED };
+      if (row) return { kind: 'bound', row };
+      await destroySession(sessionId);
+      clearSessionCookie(reply);
+      return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
+    }
+    const all = await findIdentitiesBySubject(sub);
+    const rows = usableIdentityRows(all);
+    if (rows.length === 0 && all.length > 0) return { kind: 'failed', failure: MINOR_SESSIONS_DISABLED };
+    if (rows.length > 1) {
+      // Every row of one sign-in belongs to one account; anything else is refused.
+      const accountIds = new Set(rows.map((r) => r.userId));
+      const [accountId] = accountIds;
+      if (accountIds.size !== 1 || accountId === undefined) {
+        request.log.error('browser session: identity rows of one sign-in name different accounts');
+        return { kind: 'failed', failure: IDENTITY_LOOKUP_FAILED };
+      }
+      return { kind: 'choice_pending', accountId };
+    }
+    const [row] = rows;
+    if (row) await updateSession(sessionId, { identityId: row.id });
+    return { kind: 'bound', row };
+  } catch (err) {
+    request.log.error({ err }, 'browser session: identity lookup failed');
+    return { kind: 'failed', failure: IDENTITY_LOOKUP_FAILED };
+  }
 }
 
 /**
@@ -232,6 +312,27 @@ const UNAUTHENTICATED = {
   code: 'UNAUTHORIZED',
   error: 'Unauthorized',
   message: 'Missing or invalid authentication',
+};
+
+const SESSION_IDENTITY_GONE: AuthFailure = {
+  status: 401,
+  code: 'SESSION_IDENTITY_GONE',
+  error: 'Unauthorized',
+  message: 'This sign-in is no longer available; please sign in again',
+};
+
+const MINOR_SESSIONS_DISABLED: AuthFailure = {
+  status: 403,
+  code: 'MINOR_SESSIONS_DISABLED',
+  error: 'Forbidden',
+  message: 'Separate sign-ins for children are not available here',
+};
+
+const IDENTITY_LOOKUP_FAILED: AuthFailure = {
+  status: 500,
+  code: 'PROVISIONING_FAILED',
+  error: 'Internal Server Error',
+  message: 'Could not resolve the local user record',
 };
 
 const CSRF_FAILED = {

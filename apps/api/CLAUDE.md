@@ -35,6 +35,16 @@ Auth plugins (`auth_middleware.ts`, `validate_api_key.ts`, `validate_session.ts`
 - `acting_org.ts` (`acting_org_preHandler`) — required acting-org, used by `admin_routes.ts` / `aggregator_routes.ts`.
 - `acting_org_optional.ts` (`acting_org_preHandler_optional`) — acting-org is optional, used only by `action_routes.ts` (a non-admin actor can perform an action without acting on behalf of an org).
 
+## A child session acts on the guardian's account
+
+With `MINOR_SESSIONS_ENABLED`, a minor signed in as themselves resolves to the **guardian's** `request.user` plus `request.subject_scope = { identity_id }` (a `child` row in `user_identities`). Three things to know before touching a route:
+
+- **Deny by default.** A scoped request is refused 403 `SESSION_SCOPE_NOT_ALLOWED` unless the route sets `config.subject_scope_allowed: true`. `src/__tests__/subject_scope_routes.test.ts` pins the exact list; adding a route there means its reads and writes must go through `resolveCaller` / `assertCustody` or `subjectScopeCondition` (`services/authz/subject_scope.ts`) so they see only the child's profiles.
+- **Guardian code per write.** `registerRouteAccess` attaches `scoped_write_gate` to every allowlisted route except the two chooser routes, which set `identity_choice_allowed` to skip it; never set that flag elsewhere. In a child session an unsafe request, or a read asking to `reveal`, needs `x-guardian-otp` (428 `GUARDIAN_OTP_REQUIRED` first, 403 `GUARDIAN_OTP_INVALID` on a wrong code). The code is bound to the whole request (`canonicalJson` of params, query and body), so no input that changes what is written may come from outside params, query or body. Headers only as preconditions (`If-Match` on `PATCH /items/{id}` is not hashed).
+- **`request.user` is the guardian.** Never treat `request.user.id` as "the person using the app" in a scoped request: the account's name, contact, age and flags are the guardian's. `/auth/me` and `GET /accounts/{id}` leave those out for a child session.
+
+The full model, the chooser and the rollout rule are in `.claude/rules/auth-model.md`.
+
 ## Notifications are events on notification-service `/v1/notify`
 
 Every notification the API sends is one **event** posted to

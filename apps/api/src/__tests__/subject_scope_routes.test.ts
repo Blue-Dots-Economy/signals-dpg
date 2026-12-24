@@ -15,6 +15,8 @@ loadEnv({
  */
 const ALLOWED = [
   'GET /api/v1/auth/me',
+  'GET /api/v1/auth/identities',
+  'POST /api/v1/auth/identities/select',
   // Each item, account and action route below filters on the child's identity
   // row; `item/__tests__/subject_scope.integration.test.ts` and
   // `action/__tests__/subject_scope_actions.integration.test.ts` pin that a

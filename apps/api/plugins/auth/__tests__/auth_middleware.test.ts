@@ -117,7 +117,10 @@ interface FakeReply {
   statusCode: number;
   body: unknown;
   sendCount: number;
+  contentType?: string;
   status(c: number): FakeReply;
+  code(c: number): FakeReply;
+  type(t: string): FakeReply;
   send(b: unknown): FakeReply;
 }
 
@@ -128,6 +131,14 @@ function makeReply(): FakeReply {
     sendCount: 0,
     status(c) {
       this.statusCode = c;
+      return this;
+    },
+    code(c) {
+      this.statusCode = c;
+      return this;
+    },
+    type(t) {
+      this.contentType = t;
       return this;
     },
     send(b) {
@@ -882,5 +893,125 @@ describe('caller and route rule matrix', () => {
         expect(reply.sendCount).toBe(0);
       },
     );
+  });
+});
+
+describe('subject scope and identity choice', () => {
+  const SCOPE = { identity_id: '0190aaaa-0000-7000-8000-00000000000b' };
+
+  function scopedRequest(over: Record<string, unknown> = {}) {
+    return {
+      headers: {},
+      log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+      routeOptions: { config: { rbac: { access: 'signed_in' } } },
+      subject_scope: SCOPE,
+      identity_choice_pending: true,
+      ...over,
+    } as unknown as FakeRequest & { subject_scope?: unknown; identity_choice_pending?: unknown };
+  }
+
+  it('a subject_scope set before auth is cleared', async () => {
+    resolveBrowserSession.mockResolvedValue({ ok: true });
+    const request = scopedRequest();
+
+    await run(auth_middleware, request);
+
+    expect(request.subject_scope).toBeUndefined();
+  });
+
+  it('service, forwarded and api-key callers never carry subject_scope', async () => {
+    verifyApiKey.mockResolvedValueOnce({ valid: true, userId: 'usr_key' });
+    const viaKey = scopedRequest({ headers: { 'x-api-key': 'k' } });
+    await run(auth_middleware, viaKey);
+    expect(viaKey.subject_scope).toBeUndefined();
+
+    vi.mocked(resolveKeycloakSession).mockImplementationOnce(async (req) => {
+      Object.assign(req, { user: { id: 'usr_service_1' }, service_client_id: 'aggregator-dpg' });
+      return { ok: true };
+    });
+    const viaService = scopedRequest();
+    await run(auth_middleware, viaService);
+    expect(viaService.subject_scope).toBeUndefined();
+    expect(viaService.identity_choice_pending).toBeUndefined();
+  });
+
+  it('a session waiting for an identity choice gets 409 on an ordinary route', async () => {
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { identity_choice_pending: true });
+      return { ok: true };
+    });
+
+    const reply = await run(auth_middleware, scopedRequest({ identity_choice_pending: undefined }));
+
+    expect(reply.statusCode).toBe(409);
+    expect(reply.contentType).toBe('application/problem+json');
+    expect(bodyOf(reply).error).toBe('IDENTITY_CHOICE_REQUIRED');
+  });
+
+  const childSession = () =>
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { user: { id: 'guardian-1', role: null }, subject_scope: SCOPE });
+      return { ok: true };
+    });
+
+  it.each([
+    ['GET /items', { rbac: { access: 'signed_in' } }],
+    ['GET /item/fetch', { rbac: { access: 'signed_in' } }],
+    ['an owner route', { rbac: { owner: true, capability: 'profiles.view' } }],
+  ])('a child-scoped session gets 403 on %s', async (_name, config) => {
+    childSession();
+
+    const reply = await run(auth_middleware, scopedRequest({ subject_scope: undefined, routeOptions: { config } }));
+
+    expect(reply.statusCode).toBe(403);
+    expect(reply.contentType).toBe('application/problem+json');
+    expect(bodyOf(reply).error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+  });
+
+  it('scoped session on a legacy route is 403', async () => {
+    childSession();
+
+    const reply = await run(
+      auth_middleware,
+      scopedRequest({
+        subject_scope: undefined,
+        url: '/api/v1/item/update',
+        routeOptions: { url: '/api/v1/item/update', config: { rbac: { access: 'signed_in' } } },
+      }),
+    );
+
+    expect(reply.statusCode).toBe(403);
+    expect(bodyOf(reply).error).toBe('SESSION_SCOPE_NOT_ALLOWED');
+  });
+
+  it('a child-scoped session reaches a route marked subject_scope_allowed', async () => {
+    childSession();
+
+    const reply = await run(
+      auth_middleware,
+      scopedRequest({
+        subject_scope: undefined,
+        routeOptions: { config: { rbac: { access: 'signed_in' }, subject_scope_allowed: true } },
+      }),
+    );
+
+    expect(reply.sendCount).toBe(0);
+  });
+
+  it('a session waiting for an identity choice reaches a route marked identity_choice_allowed', async () => {
+    resolveBrowserSession.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(args[0] as object, { identity_choice_pending: true });
+      return { ok: true };
+    });
+
+    const reply = await run(
+      auth_middleware,
+      scopedRequest({
+        identity_choice_pending: undefined,
+        routeOptions: { config: { rbac: { access: 'signed_in' }, identity_choice_allowed: true } },
+      }),
+    );
+
+    expect(reply.sendCount).toBe(0);
   });
 });
