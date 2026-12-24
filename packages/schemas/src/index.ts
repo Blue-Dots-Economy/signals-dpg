@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 export { FetchSchema, SchemaFetchError, fetchSchema } from './schema_registry';
 export * from './api/action_schemas';
-export * from './api/consent_schemas';
 export * from './api/item_schemas';
 export * from './api/item_read_schemas';
 export * from './api/discover_schemas';
@@ -69,6 +68,5 @@ export {
   type LocationRole,
   type LocationPoint,
 } from './location_fields';
-export * from './u18_consent';
 export * from './geo/resolve';
 export default z;

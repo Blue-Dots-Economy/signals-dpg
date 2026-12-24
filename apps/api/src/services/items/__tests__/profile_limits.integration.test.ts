@@ -169,7 +169,7 @@ describeIf('profile limits (live 1, total 3) — integration', () => {
       }),
     );
 
-  /** Record profile consent, then run the promotion /consent/profile-accept runs. */
+  /** Record profile consent, then run the promotion /consent-records runs. */
   const acceptConsent = async (owner: string, itemId: string) => {
     await db.insert(consentRecordTable).values({
       level: 'item',
