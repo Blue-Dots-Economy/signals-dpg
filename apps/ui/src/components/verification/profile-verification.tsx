@@ -72,7 +72,7 @@ export function VerificationBanner({ verification, requiredFields, labelOf, onGo
     body = t('verification.waiting_desc_missing');
   } else if (recheck.length > 0) {
     heading = t('verification.sent_title');
-    body = t('verification.sent_desc', { fields: recheck.map((field) => labelOf(field)).join(', ') });
+    body = t('verification.sent_desc', { fields: recheck.map((field) => labelOf(field)).join(', '), count: recheck.length });
     if (recheck.some((field) => requiredFields.includes(field))) body = `${body} ${t('verification.sent_desc_required')}`;
   }
 
@@ -102,11 +102,20 @@ export function VerificationBanner({ verification, requiredFields, labelOf, onGo
 
 /** Scrolls a form field into view and puts the cursor in it. */
 export function focusFormField(field: string) {
-  const input = document.getElementById(`root_${field}`);
-  if (!input) return;
-  input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  input.focus({ preventScroll: true });
+  const id = `root_${field}`;
+  const target = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[id^="${id.replaceAll(/["\\]/g, String.raw`\$&`)}"]`);
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const focusable = target.matches(FOCUSABLE) ? target : target.querySelector<HTMLElement>(FOCUSABLE);
+  if (focusable) {
+    focusable.focus({ preventScroll: true });
+    return;
+  }
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
 }
+
+const FOCUSABLE = 'input:not([type="hidden"]), select, textarea, button, [tabindex]:not([tabindex="-1"])';
 
 /** What the form's fields need to label, tick and warn: the required fields and each verified field's saved value. */
 export function buildVerificationFormContext(
