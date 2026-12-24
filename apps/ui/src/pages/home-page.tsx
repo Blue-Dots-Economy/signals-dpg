@@ -524,6 +524,36 @@ function resolveRelevanceApplied(
   return (applied ?? requested) === 'relevance';
 }
 
+/**
+ * Which quantity `relevance` means for this viewer: their profile when an
+ * anchor is sent, else their typed text, else neither.
+ */
+function resolveRelevanceBasis(hasProfileAnchor: boolean, search: string): 'profile' | 'search' | null {
+  if (hasProfileAnchor) return 'profile';
+  return search.trim() ? 'search' : null;
+}
+
+/** Bulk-select toggle over the results list. */
+function BrowseSelectButton({
+  selection,
+  t,
+}: Readonly<{ selection: ReturnType<typeof useCardSelection>; t: TFunction }>) {
+  return (
+    <Button
+      type="button"
+      variant={selection.selectMode ? 'default' : 'outline'}
+      size="sm"
+      // `size="sm"` is below the touch minimum; match the rest of the chrome.
+      className="pointer-coarse:min-h-11"
+      data-tour="bulk-select"
+      onClick={() => (selection.selectMode ? selection.exitSelect() : selection.enterSelect())}
+    >
+      <CheckSquare className="mr-1.5 h-4 w-4" />
+      {selection.selectMode ? t('selection.done') : t('selection.select')}
+    </Button>
+  );
+}
+
 export function HomePage() {
   const { user } = useAuth();
   // A child signed in as themselves (#1111) reaches only `/items` and
@@ -1726,11 +1756,7 @@ function BrowseHomePage() {
     return selectedDomain ? [selectedDomain] : [];
   })();
 
-  // Which quantity `relevance` means for this viewer: their profile when an
-  // anchor is sent, else their typed text, else neither.
-  let relevanceBasis: 'profile' | 'search' | null = null;
-  if (hasProfileAnchor) relevanceBasis = 'profile';
-  else if (search.trim()) relevanceBasis = 'search';
+  const relevanceBasis = resolveRelevanceBasis(hasProfileAnchor, search);
 
   // Relevance needs a query vector (anchor or typed text) and a live
   // signals-search; the native fallback does no ranking and reports
@@ -1751,24 +1777,7 @@ function BrowseHomePage() {
   // Bulk-select toggle, rendered over the results rather than in the filter
   // bar because it acts on the results instead of choosing them.
   const browseSelectButton =
-    myItem && viewMode === 'list' ? (
-      <Button
-        type="button"
-        variant={browseSelection.selectMode ? 'default' : 'outline'}
-        size="sm"
-        // `size="sm"` is below the touch minimum; match the rest of the chrome.
-        className="pointer-coarse:min-h-11"
-        data-tour="bulk-select"
-        onClick={() =>
-          browseSelection.selectMode
-            ? browseSelection.exitSelect()
-            : browseSelection.enterSelect()
-        }
-      >
-        <CheckSquare className="mr-1.5 h-4 w-4" />
-        {browseSelection.selectMode ? t('selection.done') : t('selection.select')}
-      </Button>
-    ) : null;
+    myItem && viewMode === 'list' ? <BrowseSelectButton selection={browseSelection} t={t} /> : null;
 
   // The map's location control, repeated in the maximized map's overlay
   // because fullscreen covers the page header.

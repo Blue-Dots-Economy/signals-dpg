@@ -8,8 +8,10 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 vi.mock('@/services/authz/caller', () => ({ assertCustody: vi.fn() }));
+vi.mock('@/services/authz/subject_scope', () => ({ isSubjectProfile: vi.fn() }));
 
 const { assertCustody } = await import('@/services/authz/caller');
+const { isSubjectProfile } = await import('@/services/authz/subject_scope');
 const { actorFromSource, actionAccess } = await import('../_action_access.js');
 import type { ActionRow } from '@/services/actions/change_action_status';
 
@@ -149,6 +151,17 @@ describe('actionAccess', () => {
     rows.push([{ created_by: 'acct-2', custodian_org_id: 'org-1' }]);
     vi.mocked(assertCustody).mockResolvedValueOnce('ok');
     const refused = await actionAccess(ORG, log).resolveParty(ownerless, 'target');
+    expect(!refused.ok && refused.failure.errorCode).toBe('NOT_TARGET_ITEM_OWNER');
+  });
+
+  it('lets a child session act only on the side of a profile linked to the child', async () => {
+    const child = { kind: 'owner' as const, account_id: 'acct-2', subject_identity_id: 'ident-1' };
+    vi.mocked(isSubjectProfile).mockResolvedValueOnce(true);
+    expect(await actionAccess(child, log).resolveParty(action, 'target')).toEqual({ ok: true, userId: 'acct-2' });
+    expect(isSubjectProfile).toHaveBeenCalledWith('item-2', 'ident-1');
+
+    vi.mocked(isSubjectProfile).mockResolvedValueOnce(false);
+    const refused = await actionAccess(child, log).resolveParty(action, 'target');
     expect(!refused.ok && refused.failure.errorCode).toBe('NOT_TARGET_ITEM_OWNER');
   });
 });

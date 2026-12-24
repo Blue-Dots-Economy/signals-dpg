@@ -82,14 +82,14 @@ docker compose ps            # wait until signals-api is up
 Startup order is automatic:
 
 ```
-postgres (pgvector+postgis), redis ─► signals-bootstrap (schema + db:init, runs once)
+postgres (pgvector+postgis), redis ─► signals-bootstrap (extensions + migrations, runs once)
                                     ─► signals-api ─► signals-ui
 ```
 
 Follow logs if anything looks stuck:
 
 ```bash
-docker compose logs -f signals-bootstrap   # schema push + db:init
+docker compose logs -f signals-bootstrap   # extensions + db:migrate:deploy
 docker compose logs -f signals-api         # API boot
 docker compose logs -f keycloak            # phone login OTPs print here
 ```
@@ -160,7 +160,7 @@ docker compose exec postgres psql -U postgres -d postgresdb   # psql
 ```bash
 docker compose down            # stop + remove containers, keep data
 docker compose down -v         # ALSO wipe data volumes (fresh DB on next up)
-docker compose up -d --build   # rebuild; re-runs schema + db:init
+docker compose up -d --build   # rebuild; re-runs extensions + migrations
 ```
 
 ---
@@ -233,8 +233,8 @@ VITE_NETWORK_ID=blue_dot
 Apply the schema, then run it (two terminals):
 
 ```bash
-pnpm db:push:api      # apply Drizzle schema (confirm the prompt)
-pnpm db:init:api      # extensions + partitioned items/actions/events tables
+# extensions + the deploy migrations, run once from the bootstrap image
+(cd local-setup && docker compose run --rm signals-bootstrap)
 
 pnpm dev:api          # API on :2742   (terminal 1)
 pnpm dev:ui           # UI  on :5173   (terminal 2)
@@ -284,6 +284,7 @@ by default.
 | `signals-bootstrap` fails on `CREATE EXTENSION vector`/`postgis` | The Postgres image lacks the extensions. This compose builds the custom `infra/postgres.Dockerfile` (pgvector + postgis) — make sure you're using **this** stack's `postgres` service, not a stock `postgres:*` container. |
 | `signals-bootstrap` fails on `SIGNALS_PII_KEY` | It must be base64 that decodes to exactly 32 bytes: `openssl rand -base64 32`. |
 | `signals-api` restarts / "relation does not exist" | `signals-bootstrap` didn't finish. Check `docker compose logs signals-bootstrap`; re-run `docker compose up -d --force-recreate signals-bootstrap signals-api`. |
+| `signals-bootstrap` fails with a message about a missing migration ledger | The database volume was built by an older setup (`drizzle-kit push` + `db:init`), so it has no migration history. Run `docker compose down -v` once to drop the volumes, then `up` again. This deletes local data. |
 | UI loads but API calls fail with CORS | The UI must be served on `:5173` — the API allow-list is `3000/5173/2742` only. Don't remap the UI host port. |
 | Login OTP never arrives | Keycloak sends it, not the API. Check the `keycloak` profile is up (`docker compose --profile keycloak ps`), then read email codes in Mailpit (http://localhost:8025) and phone codes in `docker compose logs keycloak \| grep -i otp`. |
 | Track B: API can't connect to Postgres/Redis | The host app's `POSTGRES_*` / `REDIS_*` in the repo-root `.env` must match the passwords + ports in `local-setup/.env` (host `127.0.0.1`, Postgres `5432`, Redis `5555`). |

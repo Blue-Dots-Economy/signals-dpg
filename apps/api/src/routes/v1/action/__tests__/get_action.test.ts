@@ -52,12 +52,14 @@ vi.mock('@/services/actions/action_contact', () => ({
   normalizeDates: (item: unknown) => item,
 }));
 vi.mock('../../item/_item_read', () => ({ revealRefusal: vi.fn() }));
+vi.mock('@/services/authz/subject_scope', () => ({ isSubjectProfile: vi.fn() }));
 
 const { get_action } = await import('../get_action');
 const { assertCustody } = await import('@/services/authz/caller');
 const { buildActionView } = await import('@/services/actions/action_view');
 const { resolveActionContact } = await import('@/services/actions/action_contact');
 const { revealRefusal } = await import('../../item/_item_read');
+const { isSubjectProfile } = await import('@/services/authz/subject_scope');
 
 const ACTION_ID = '7b0f7f43-90c1-4c6c-9d2c-3c0d5d3a8a10';
 const SOURCE_ID = '5b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a11';
@@ -379,5 +381,20 @@ describe('GET /actions/{action_id}', () => {
       expect(res.json()).toMatchObject({ error: 'REVEAL_AUDIT_FAILED' });
       expect(dbState.inserted).toEqual([]);
     });
+  });
+
+  it("shows a child session an action on a profile linked to the child, and hides one on the guardian's other profiles", async () => {
+    callerState.caller = { kind: 'owner', account_id: PROVIDER_OWNER, subject_identity_id: 'ident-1' };
+    dbState.queue = [[ACTION]];
+    vi.mocked(isSubjectProfile).mockResolvedValueOnce(false);
+    const hidden = await get();
+    expect(hidden.statusCode).toBe(404);
+    expect(isSubjectProfile).toHaveBeenCalledWith(TARGET_ID, 'ident-1');
+    expect(buildActionView).not.toHaveBeenCalled();
+
+    dbState.queue = [[ACTION]];
+    vi.mocked(isSubjectProfile).mockResolvedValueOnce(true);
+    const shown = await get();
+    expect(shown.statusCode).toBe(200);
   });
 });
