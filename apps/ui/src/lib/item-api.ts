@@ -71,7 +71,7 @@ export interface Item {
   /** Row version; the write routes take `"<version>"` as an If-Match tag. */
   version?: number;
   /** Owner reads only: the participant's own verification view. */
-  verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
+  verification?: OwnVerificationView;
   /** Owner reads only: the profile is a child's, held by this account. */
   subject_is_minor?: boolean;
   // Set only on discover BFF items: the cosine relevance score, rescaled by
@@ -104,6 +104,14 @@ export interface UpdateItemPayload {
   item_locations?: ItemLocation[];
 }
 
+/** The participant's own verification view: ticks, details sent back for a re-check, and empty required details. */
+export interface OwnVerificationView {
+  status: 'pending' | 'verified' | 'not_applicable';
+  verified_fields: string[];
+  pending_recheck: string[];
+  missing_required: string[];
+}
+
 export interface ApiError {
   error: string;
   message: string;
@@ -112,17 +120,27 @@ export interface ApiError {
 /** The verification block the read routes send; the field detail comes only with `reveal=private_state`. */
 interface WireVerification {
   status: 'pending' | 'verified' | 'not_applicable';
-  /** What the verifier signed that still stands. */
+  /** The details ticked now, on a pending profile too. */
   verified_fields?: string[];
+  /** Ticked, then edited by the participant. */
+  pending_recheck?: string[];
+  missing_required?: string[];
 }
 
 type WireItem = Omit<Item, 'verification'> & { verification?: WireVerification };
 
-/** The owner's view of verification: the status and the ticked fields only, so who verified and when stay off the page. */
+/** The owner's view of verification without who verified and when, which stay off the page. */
 function toItem({ verification, ...rest }: WireItem): Item {
   if (!verification) return rest;
-  const verified_fields = verification.status === 'verified' ? (verification.verified_fields ?? []) : [];
-  return { ...rest, verification: { status: verification.status, verified_fields } };
+  return {
+    ...rest,
+    verification: {
+      status: verification.status,
+      verified_fields: verification.verified_fields ?? rest.verified_fields ?? [],
+      pending_recheck: verification.pending_recheck ?? [],
+      missing_required: verification.missing_required ?? [],
+    },
+  };
 }
 
 export async function createItem(payload: CreateItemPayload): Promise<Item> {

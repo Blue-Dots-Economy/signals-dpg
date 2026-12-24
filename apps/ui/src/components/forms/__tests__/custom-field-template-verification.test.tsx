@@ -66,4 +66,13 @@ describe('CustomFieldTemplate verification', () => {
     const nested = renderField('address_city', 'Mumbai');
     expect(nested.container.querySelector('output')).toBeNull();
   });
+
+  it('says a ticked detail the participant changed is waiting for the coordinator', () => {
+    const ctx = { verification: { requiredFields: ['phone'], verifiedValues: {}, pendingRecheck: ['phone'] } };
+    renderField('root_phone', '+919900122334', ctx);
+    expect(screen.getByText('verification.recheck_note')).toBeTruthy();
+    expect(screen.queryByText('verification.status_verified')).toBeNull();
+    renderField('root_email', 'g@x.in', ctx);
+    expect(screen.getAllByText('verification.recheck_note')).toHaveLength(1);
+  });
 });
