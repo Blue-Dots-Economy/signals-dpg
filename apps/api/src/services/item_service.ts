@@ -1206,6 +1206,7 @@ export async function updateItemInternal(
   let expectedStatus: string | undefined;
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
   let verificationState: Record<string, unknown> | undefined;
+  let verificationDelta: Record<string, unknown> = {};
   let verificationEdit: EditCheckResult = 'none';
   let contactSync: ((tx: DbOrTx) => Promise<void>) | undefined;
 
@@ -1257,6 +1258,7 @@ export async function updateItemInternal(
     if (body.item_state) {
       const state = mergedFullState;
       verificationState = state;
+      verificationDelta = body.item_state;
       reclassify = async (tx) => {
         const lifecycle = await classifyStateUpdate(tx, existingItem, itemSchema, state);
         updateValues.lifecycle_status = lifecycle.lifecycle_status;
@@ -1294,6 +1296,7 @@ export async function updateItemInternal(
         tx,
         { network: savedRow.item_network, domain: savedRow.item_domain, itemType: savedRow.item_type, itemId: savedRow.item_id },
         verificationState,
+        verificationDelta,
         options.actor,
       );
     }

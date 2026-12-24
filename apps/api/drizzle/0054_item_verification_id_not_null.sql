@@ -1,0 +1,1 @@
+ALTER TABLE "item_verification" ALTER COLUMN "id" SET NOT NULL;

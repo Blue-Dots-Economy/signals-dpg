@@ -21,6 +21,7 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   subject_birth_year: true,
   updated_by: true,
   version: true,
+  verified_fields: true,
 }).extend({
   // Optional so a response path that does not project this column cannot
   // cause a serialization 500.
@@ -51,6 +52,7 @@ export const CreateItemBodySchema = ItemInsertSchema.omit({
   updated_at: true,
   lifecycle_status: true,
   verification_status: true,
+  verified_fields: true,
   source_id: true,
   custodian_org_id: true,
   subject_birth_year: true,
@@ -257,6 +259,7 @@ export const UpdateItemBodySchema = ItemInsertSchema.omit({
   updated_at: true,
   lifecycle_status: true,
   verification_status: true,
+  verified_fields: true,
   source_id: true,
   custodian_org_id: true,
   subject_birth_year: true,

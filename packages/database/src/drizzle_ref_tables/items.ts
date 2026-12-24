@@ -41,6 +41,7 @@ export const items = pgTable(
       .notNull(),
     lifecycle_status: text('lifecycle_status').notNull().default('draft'),
     verification_status: text('verification_status').$type<'pending' | 'verified'>().notNull().default('pending'),
+    verified_fields: text('verified_fields').array().notNull().default(sql`'{}'::text[]`),
     source_id: text('source_id'),
     custodian_org_id: text('custodian_org_id'),
     // `account:<uuid>` or `service:<client_id>`; created_by above is the owner account (#1045).

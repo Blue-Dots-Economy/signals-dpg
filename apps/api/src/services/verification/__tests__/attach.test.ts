@@ -14,8 +14,8 @@ const RECORD_ID = 'urn:uuid:5f0c2b1e-8a4d-4c1b-9d7e-2a3b4c5d6e7f';
 const state = vi.hoisted(() => ({
   selects: [] as unknown[][],
   txSelects: [] as unknown[][],
-  updates: [] as Array<Record<string, unknown>>,
-  inserted: [] as Array<Record<string, unknown>>,
+  current: undefined as Record<string, unknown> | undefined,
+  writes: [] as Array<Record<string, unknown>>,
   config: { hash_key: '', did_host: 'rc.example' as string | undefined, did_fetch_base_url: undefined as string | undefined, normalisation_version: 1, hash_key_version: 1 },
 }));
 
@@ -27,22 +27,12 @@ function chain(rows: () => unknown[]) {
   return c;
 }
 
+const TX = { select: () => chain(() => state.txSelects.shift() ?? []) };
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     select: () => chain(() => state.selects.shift() ?? []),
-    transaction: async (fn: (tx: unknown) => unknown) =>
-      fn({
-        select: () => chain(() => state.txSelects.shift() ?? []),
-        update: () => ({ set: (values: Record<string, unknown>) => ({ where: async () => { state.updates.push(values); } }) }),
-        insert: () => ({
-          values: (values: Record<string, unknown>) => ({
-            returning: async () => {
-              state.inserted.push(values);
-              return [{ ...values, signatureCheckedAt: values.signatureCheckedAt }];
-            },
-          }),
-        }),
-      }),
+    transaction: async (fn: (tx: unknown) => unknown) => fn(TX),
   },
 }));
 vi.mock('@/config', () => ({ verificationConfig: state.config }));
@@ -58,18 +48,34 @@ vi.mock('../records.js', () => ({
   itemKeyMatch: vi.fn(() => undefined),
 }));
 vi.mock('../signature.js', () => ({ checkSignedRecord: vi.fn(async () => ({ ok: true })) }));
+vi.mock('../store.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../store.js')>();
+  return {
+    ...real,
+    loadCurrentRow: vi.fn(async () => state.current),
+    writeVerification: vi.fn(async (_tx: unknown, input: Record<string, unknown>) => {
+      state.writes.push(input);
+      return {
+        id: 'row-1',
+        recordId: 'row-1',
+        itemId: ITEM_ID,
+        recordStatus: input.status,
+        attributes: input.attributes,
+        verifiedBy: 'org-1',
+        updatedAt: new Date('2026-12-24T10:00:00.000Z'),
+        version: 2,
+      };
+    }),
+  };
+});
 
 const { attachVerification } = await import('../attach.js');
-const { computeVerificationFields } = await import('../hashing.js');
+const { currentFieldHashes } = await import('../hashing.js');
 const records = await import('../records.js');
 const signature = await import('../signature.js');
 
 const PROFILE = { name: 'Ganga', email: 'ganga@example.com' };
-
-function attributesFor(profile: Record<string, unknown>) {
-  return computeVerificationFields({ state: profile, properties: PROPERTIES, fields: SETTINGS.fields, key: KEY, normalisationVersion: 1 })
-    .attributes;
-}
+const HASHES = currentFieldHashes({ state: PROFILE, properties: PROPERTIES, fields: SETTINGS.fields, key: KEY, normalisationVersion: 1 });
 
 function signedRecord(overrides: Record<string, unknown> = {}) {
   return {
@@ -79,7 +85,7 @@ function signedRecord(overrides: Record<string, unknown> = {}) {
     organisationId: 'org-1',
     profileRef: ITEM_ID,
     profileType: 'seeker',
-    attributes: attributesFor(PROFILE),
+    attributes: HASHES,
     issuedAt: '2026-12-09T10:00:00.000Z',
     proof: { type: 'Ed25519Signature2020', verificationMethod: 'did:web:rc.example:org-1#key-1' },
     ...overrides,
@@ -87,18 +93,10 @@ function signedRecord(overrides: Record<string, unknown> = {}) {
 }
 
 function itemRow(overrides: Record<string, unknown> = {}) {
-  return {
-    network: 'blue_dot',
-    domain: 'seeker',
-    itemType: 'profile_1.0',
-    itemState: PROFILE,
-    itemPrivateState: null,
-    lifecycle: 'live',
-    custodian: 'org-1',
-    sourceId: null,
-    ...overrides,
-  };
+  return { network: 'blue_dot', domain: 'seeker', itemType: 'profile_1.0', lifecycle: 'live', custodian: 'org-1', sourceId: null, ...overrides };
 }
+
+const locked = (lifecycle = 'live') => [{ itemState: PROFILE, itemPrivateState: null, lifecycle }];
 
 const input = (overrides: Record<string, unknown> = {}) => ({
   actor: 'account:test',
@@ -110,146 +108,188 @@ const input = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+function entries(fields: string[], valid = true) {
+  return Object.fromEntries(fields.map((f) => [f, { ...HASHES[f], valid, verified_by: 'org-0', verified_at: '2026-12-01T00:00:00.000Z' }]));
+}
+
+function activeRow(over: Record<string, unknown> = {}) {
+  return {
+    id: 'row-1',
+    recordId: RECORD_ID,
+    itemId: ITEM_ID,
+    network: 'blue_dot',
+    domain: 'seeker',
+    recordStatus: 'active',
+    attributes: entries(['name', 'email']),
+    needsReview: false,
+    fieldsToCheckAgain: [],
+    normalisationVersion: 1,
+    verifiedBy: 'org-1',
+    updatedAt: new Date('2026-12-20T10:00:00.000Z'),
+    version: 3,
+    ...over,
+  };
+}
+
 describe('attachVerification', () => {
   beforeEach(() => {
     state.selects = [];
     state.txSelects = [];
-    state.updates = [];
-    state.inserted = [];
+    state.writes = [];
+    state.current = undefined;
     state.config.hash_key = KEY;
     state.config.did_host = 'rc.example';
-    vi.mocked(records.settingsFor).mockResolvedValue(SETTINGS as never);
-    vi.mocked(signature.checkSignedRecord).mockResolvedValue({ ok: true });
+    vi.clearAllMocks();
   });
 
-  it('404s when the profile is not on this instance', async () => {
+  it('404s when the profile is not on this instance, or another organisation looks after it', async () => {
+    state.selects = [[]];
     expect(await attachVerification(input())).toMatchObject({ ok: false, status: 404, error: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
-  });
-
-  it('409s when verification is off for the profile type', async () => {
-    state.selects = [[itemRow()]];
-    vi.mocked(records.settingsFor).mockResolvedValue(null);
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'VERIFICATION_NOT_ENABLED' });
-  });
-
-  it('409s when the hash key is not set', async () => {
-    state.selects = [[itemRow()]];
-    state.config.hash_key = '';
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'VERIFICATION_NOT_ENABLED' });
-  });
-
-  it('404s when another organisation onboarded the profile', async () => {
     state.selects = [[itemRow({ custodian: 'org-2' })]];
-    expect(await attachVerification(input())).toMatchObject({ status: 404, error: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 404 });
   });
 
-  it('409s for a draft that did not come from this upload', async () => {
-    state.selects = [[itemRow({ lifecycle: 'draft', sourceId: 'upload-1' })]];
-    expect(await attachVerification(input({ source: 'bulk_upload', uploadId: 'upload-2' }))).toMatchObject({
-      status: 409,
-      error: 'NOT_VERIFIABLE',
-    });
-  });
-
-  it('400s when the record names another profile', async () => {
+  it('409s when verification is off for the profile type or the hash key is not set', async () => {
+    vi.mocked(records.settingsFor).mockResolvedValueOnce(null);
     state.selects = [[itemRow()]];
-    const result = await attachVerification(input({ signedRecord: signedRecord({ profileRef: 'someone-else' }) }));
-    expect(result).toMatchObject({ status: 400, error: 'INVALID_RECORD' });
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 409, error: 'VERIFICATION_NOT_ENABLED' });
+    state.config.hash_key = '';
+    state.selects = [[itemRow()]];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 409, error: 'VERIFICATION_NOT_ENABLED' });
   });
 
-  it('returns the stored record again for a repeated attach', async () => {
-    const existing = { recordId: RECORD_ID, itemId: ITEM_ID, recordStatus: 'active', signatureCheckedAt: new Date('2026-12-09T10:01:00Z'), verifiedBy: 'org-1' };
-    state.selects = [[itemRow()], [existing]];
+  it('409s for a draft that did not come from this upload, and when the profile stopped being live before the lock', async () => {
+    state.selects = [[itemRow({ lifecycle: 'draft', sourceId: 'upload-1' })]];
+    expect(await attachVerification(input({ source: 'bulk_upload', uploadId: 'upload-2' }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+    state.selects = [[itemRow()], []];
+    state.txSelects = [locked('paused')];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+  });
+
+  it('400s when the record names another profile, or its id belongs to another profile', async () => {
+    state.selects = [[itemRow()]];
+    expect(await attachVerification(input({ signedRecord: signedRecord({ profileRef: 'other' }) }))).toMatchObject({ ok: false, status: 400, error: 'INVALID_RECORD' });
+    state.selects = [[itemRow()], [activeRow({ itemId: 'other' })]];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 400, error: 'INVALID_RECORD' });
+  });
+
+  it('answers a replay of the record on the row with 200 and no write', async () => {
+    state.selects = [[itemRow()], [activeRow()]];
     const result = await attachVerification(input());
-    expect(result).toMatchObject({ ok: true, created: false, body: { record_id: RECORD_ID, superseded_record_id: null } });
+    expect(result).toMatchObject({ ok: true, created: false, body: { record_id: RECORD_ID, status: 'verified', signed: true, verified_fields: ['email', 'name'], version: 3 } });
+    expect(signature.checkSignedRecord).not.toHaveBeenCalled();
+    expect(state.writes).toHaveLength(0);
   });
 
-  it.each(['invalid', 'superseded'])('409s a repeated attach whose stored record is now %s', async (recordStatus) => {
-    state.selects = [[itemRow()], [{ recordId: RECORD_ID, itemId: ITEM_ID, recordStatus }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'RECORD_NOT_ACTIVE' });
-  });
-
-  it('names the changed fields when the stored record was invalidated by an edit', async () => {
-    state.selects = [[itemRow()], [{ recordId: RECORD_ID, itemId: ITEM_ID, recordStatus: 'invalid', statusReason: 'edited', changedFields: ['name'] }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'RECORD_NOT_ACTIVE', changed_fields: ['name'] });
-  });
-
-  it('400s when the record id is already used by another profile', async () => {
-    state.selects = [[itemRow()], [{ recordId: RECORD_ID, itemId: 'other' }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 400, error: 'INVALID_RECORD' });
+  it('409s a stale record that a later save moved past', async () => {
+    state.selects = [[itemRow()], [activeRow({ recordStatus: 'superseded' })]];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
   });
 
   it('503s when the issuer cannot be reached and 422s on a bad signature', async () => {
-    state.selects = [[itemRow()], [], [itemRow()], []];
-    vi.mocked(signature.checkSignedRecord).mockResolvedValueOnce({ ok: false, error: 'ISSUER_UNREACHABLE', message: 'down' });
-    expect(await attachVerification(input())).toMatchObject({ status: 503, error: 'ISSUER_UNREACHABLE' });
-    vi.mocked(signature.checkSignedRecord).mockResolvedValueOnce({ ok: false, error: 'INVALID_SIGNATURE', message: 'bad' });
-    expect(await attachVerification(input())).toMatchObject({ status: 422, error: 'INVALID_SIGNATURE' });
+    vi.mocked(signature.checkSignedRecord).mockResolvedValueOnce({ ok: false, error: 'ISSUER_UNREACHABLE', message: 'x' });
+    state.selects = [[itemRow()], []];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 503 });
+    vi.mocked(signature.checkSignedRecord).mockResolvedValueOnce({ ok: false, error: 'INVALID_SIGNATURE', message: 'x' });
+    state.selects = [[itemRow()], []];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 422 });
   });
 
-  it('409s when the profile stopped being live before the lock', async () => {
+  it('no lists: a record of every filled field makes a new profile Verified and stores the signing', async () => {
     state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'paused' }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'NOT_VERIFIABLE' });
-  });
-
-  it('409s with the changed fields when the profile changed after signing', async () => {
-    state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: { ...PROFILE, email: 'new@example.com' }, itemPrivateState: null, lifecycle: 'live' }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'DETAILS_CHANGED', changed_fields: ['email'] });
-  });
-
-  it('409s with the missing required fields', async () => {
-    state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: { email: 'ganga@example.com' }, itemPrivateState: null, lifecycle: 'live' }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'DETAILS_CHANGED', changed_fields: ['name'] });
-  });
-
-  it('409s when the profile is already verified with nothing new to check', async () => {
-    state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'live' }], [{ recordId: 'old', fieldsToCheckAgain: [] }]];
-    expect(await attachVerification(input())).toMatchObject({ status: 409, error: 'NOTHING_TO_CHECK' });
-  });
-
-  it('stores the record, supersedes the old one and marks the profile verified', async () => {
-    state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'live' }], [{ recordId: 'old', fieldsToCheckAgain: ['email'] }]];
+    state.txSelects = [locked()];
     const result = await attachVerification(input());
-    expect(result).toMatchObject({ ok: true, created: true, body: { record_id: RECORD_ID, status: 'verified', superseded_record_id: 'old' } });
-    expect(state.updates).toEqual([
-      expect.objectContaining({ recordStatus: 'superseded', updatedBy: 'account:test', version: expect.anything() }),
-      { verification_status: 'verified', updated_by: 'account:test', version: expect.anything() },
-    ]);
-    expect(state.inserted[0]).toMatchObject({
-      recordId: RECORD_ID,
-      source: 'individual',
-      recordStatus: 'active',
-      issuerOrgId: 'org-1',
-      createdBy: 'account:test',
-      updatedBy: 'account:test',
-    });
+    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true, verified_fields: ['email', 'name'] } });
+    expect(state.writes[0]).toMatchObject({ status: 'active', bumpItem: true, signing: { kind: 'sign', recordId: RECORD_ID, issuerOrgId: 'org-1', actingOrgId: 'org-1' } });
   });
 
-  it('stores the Idempotency-Key response in the attach transaction, and only on a new record', async () => {
+  it('no lists: a record that does not match the filled fields is refused with the fields named', async () => {
+    state.selects = [[itemRow()], []];
+    state.txSelects = [locked()];
+    const stale = signedRecord({ attributes: { name: HASHES.name } });
+    expect(await attachVerification(input({ signedRecord: stale }))).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED', changed_fields: ['email'] });
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it('a part-way tick with no record saves Pending and signs nothing', async () => {
+    state.selects = [[itemRow()]];
+    state.txSelects = [locked()];
+    const result = await attachVerification(input({ signedRecord: null, verify: { email: HASHES.email?.hash } }));
+    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false, verified_fields: ['email'] } });
+    expect(state.writes[0]).toMatchObject({ status: 'pending', signing: { kind: 'clear' }, reviewFields: ['name'] });
+  });
+
+  it('refuses a save that makes the profile Verified without a record, and a record nothing asked for', async () => {
+    state.selects = [[itemRow()]];
+    state.txSelects = [locked()];
+    expect(await attachVerification(input({ signedRecord: null, verify: { name: HASHES.name?.hash } }))).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+    state.current = activeRow();
+    state.selects = [[itemRow()], []];
+    state.txSelects = [locked()];
+    expect(await attachVerification(input({ signedRecord: signedRecord({ id: 'urn:uuid:00000000-0000-4000-8000-000000000001' }), verify: { name: HASHES.name?.hash } }))).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+  });
+
+  it('revoking a required field of a Verified profile makes it Pending and empties the record', async () => {
+    state.current = activeRow();
+    state.selects = [[itemRow()]];
+    state.txSelects = [locked()];
+    const result = await attachVerification(input({ signedRecord: null, revoke: ['name'] }));
+    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    expect(state.writes[0]).toMatchObject({ status: 'pending', signing: { kind: 'clear' } });
+  });
+
+  it('a revoke-only of a check-again entry is written and leaves the detail not checked', async () => {
+    state.current = activeRow({ attributes: { ...entries(['name']), ...entries(['email'], false) }, needsReview: true, fieldsToCheckAgain: ['email'] });
+    state.selects = [[itemRow()]];
+    state.txSelects = [locked()];
+    const result = await attachVerification(input({ signedRecord: null, revoke: ['email'] }));
+    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: false, verified_fields: ['name'] } });
+    expect(state.writes[0]).toMatchObject({ status: 'active', signing: { kind: 'keep' }, reviewFields: ['email'] });
+    expect(state.writes[0]?.attributes).not.toHaveProperty('email');
+  });
+
+  it('a pending row whose required fields all stand is signed by an empty save with a record, and refused without one', async () => {
+    state.current = activeRow({ recordStatus: 'pending', recordId: 'row-1', needsReview: false });
+    state.selects = [[itemRow()], []];
+    state.txSelects = [locked()];
+    const result = await attachVerification(input({ verify: {}, revoke: [] }));
+    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    expect(state.writes[0]).toMatchObject({ status: 'active', signing: { kind: 'sign', recordId: RECORD_ID } });
+    state.writes = [];
+    state.selects = [[itemRow()]];
+    state.txSelects = [locked()];
+    expect(await attachVerification(input({ signedRecord: null, verify: {}, revoke: [] }))).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it('a save that changes nothing answers 200 and stores that response for the key', async () => {
+    const scope = { callerId: 'svc|org-1', route: 'aggregator.verification.attach', key: 'k1', requestHash: 'h' };
+    state.current = activeRow();
+    state.selects = [[itemRow()]];
+    state.txSelects = [locked()];
+    const result = await attachVerification(input({ signedRecord: null, verify: { name: HASHES.name?.hash }, idempotency: scope }));
+    expect(result).toMatchObject({ ok: true, created: false, body: { status: 'verified', signed: false } });
+    expect(state.writes).toHaveLength(0);
+    expect(saveResponse).toHaveBeenCalledWith(TX, scope, 200, result.ok ? result.body : null);
+  });
+
+  it('stores the Idempotency-Key response in the save transaction on a write, and not on a refusal', async () => {
     const scope = { callerId: 'svc|org-1', route: 'aggregator.verification.attach', key: 'k1', requestHash: 'h' };
     state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'live' }], []];
+    state.txSelects = [locked()];
     const result = await attachVerification({ ...input(), idempotency: scope });
-    expect(result).toMatchObject({ ok: true, created: true });
-    expect(saveResponse).toHaveBeenCalledWith(expect.objectContaining({ insert: expect.any(Function) }), scope, 201, result.ok ? result.body : null);
-
+    expect(saveResponse).toHaveBeenCalledWith(TX, scope, 201, result.ok ? result.body : null);
     saveResponse.mockClear();
     state.selects = [[itemRow()], []];
-    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'paused' }]];
+    state.txSelects = [locked('paused')];
     expect(await attachVerification({ ...input(), idempotency: scope })).toMatchObject({ ok: false, status: 409 });
     expect(saveResponse).not.toHaveBeenCalled();
   });
 
   it('verifies a draft that came from the same bulk upload', async () => {
     state.selects = [[itemRow({ lifecycle: 'draft', sourceId: 'upload-1' })], []];
-    state.txSelects = [[{ itemState: PROFILE, itemPrivateState: null, lifecycle: 'draft' }], []];
-    const result = await attachVerification(input({ source: 'bulk_upload', uploadId: 'upload-1' }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { superseded_record_id: null } });
-    expect(state.inserted[0]).toMatchObject({ source: 'bulk_upload', uploadId: 'upload-1' });
+    state.txSelects = [locked('draft')];
+    expect(await attachVerification(input({ source: 'bulk_upload', uploadId: 'upload-1' }))).toMatchObject({ ok: true, created: true });
+    expect(state.writes[0]).toMatchObject({ signing: { source: 'bulk_upload', uploadId: 'upload-1' } });
   });
 });

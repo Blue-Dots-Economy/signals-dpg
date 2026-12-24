@@ -18,7 +18,7 @@ import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { buildRetiredItemState } from '@/services/items/retire_pii';
 import { cancelItemConnections } from '@/services/items/retire_connections';
 import { removeProfileContacts } from '@/services/items/profile_contacts';
-import { invalidateActiveVerification } from '@/services/verification/edit_check';
+import { removeVerification } from '@/services/verification/store';
 import type { RetireCancelledCounterparty } from '@/services/items/retire_connections';
 import { dispatchRetireCancelNotifications } from '@/notifications/notify_retire';
 import { publishItemEvent } from '@/utils/publish_item_event';
@@ -263,11 +263,12 @@ export async function changeItemLifecycle(input: {
           // Retired is terminal, so `updated_at` records the retire moment.
           updated_at: sql`now()`,
           verification_status: 'pending',
+          verified_fields: [],
           updated_by: actor,
           version: sql`${items.version} + 1`,
         })
         .where(eq(items.item_id, item_id));
-      await invalidateActiveVerification(tx, item_id, 'retired', actor);
+      await removeVerification(tx, item_id);
       await removeProfileContacts(tx, item_id);
 
       const retired: LifecycleChange = {

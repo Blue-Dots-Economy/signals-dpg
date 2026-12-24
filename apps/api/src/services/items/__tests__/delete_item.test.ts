@@ -3,7 +3,6 @@ import type { FastifyBaseLogger } from 'fastify';
 
 const publishItemEvent = vi.fn();
 const invalidateItemFetchCache = vi.fn();
-const invalidateActiveVerification = vi.fn();
 const removeProfileContacts = vi.fn();
 let lockedRow: { lifecycle_status: string; version: number } | undefined;
 let deletedRows: Array<Record<string, string>>;
@@ -20,9 +19,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
 vi.mock('@/utils/publish_item_event', () => ({ publishItemEvent: (...a: unknown[]) => publishItemEvent(...a) }));
 vi.mock('@/utils/item_fetch_cache_invalidate', () => ({
   invalidateItemFetchCache: (...a: unknown[]) => invalidateItemFetchCache(...a),
-}));
-vi.mock('@/services/verification/edit_check', () => ({
-  invalidateActiveVerification: (...a: unknown[]) => invalidateActiveVerification(...a),
 }));
 vi.mock('@/services/items/profile_contacts', () => ({
   removeProfileContacts: (...a: unknown[]) => removeProfileContacts(...a),
@@ -45,7 +41,6 @@ describe('deleteItem', () => {
     await expect(deleteItem({ itemId: 'i1', ownerId: 'o', actor: 'account:o', log })).resolves.toBe('deleted');
     expect(forUpdate).toHaveBeenCalledWith('update');
     expect(removeProfileContacts).toHaveBeenCalledWith(tx, 'i1');
-    expect(invalidateActiveVerification).toHaveBeenCalledWith(tx, 'i1', 'deleted', 'account:o');
     expect(publishItemEvent).toHaveBeenCalledWith({ ...gone, op: 'delete' }, log);
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('n', 'd');
   });
@@ -67,7 +62,6 @@ describe('deleteItem', () => {
     lockedRow = undefined;
     deletedRows = [];
     await expect(deleteItem({ itemId: 'i1', ownerId: 'someone', actor: 'a', log })).resolves.toBe('not_found');
-    expect(invalidateActiveVerification).not.toHaveBeenCalled();
     expect(publishItemEvent).not.toHaveBeenCalled();
   });
 
