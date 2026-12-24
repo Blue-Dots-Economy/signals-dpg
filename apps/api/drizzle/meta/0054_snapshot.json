@@ -1,5 +1,5 @@
 {
-  "id": "fa15ebc4-9888-44b2-acb9-7177605e1c0c",
+  "id": "78f43690-9db9-4cb3-bf27-d1d548e154fa",
   "prevId": "ed0b28a0-1653-4f90-ae6b-49f351ce4942",
   "version": "7",
   "dialect": "postgresql",
@@ -1978,8 +1978,7 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true,
-          "default": "signals_uuidv7()"
+          "notNull": true
         },
         "network": {
           "name": "network",
