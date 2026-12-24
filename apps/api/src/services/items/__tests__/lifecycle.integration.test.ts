@@ -14,7 +14,7 @@
  *     backed by one shared service user, each with its own apikey row;
  *   - drives requests through the route layer via app.inject, asserting both
  *     response bodies and resulting DB state;
- *   - registers only the route plugins required: admin_routes, item_routes,
+ *   - registers only the route plugins required: admin_routes, items_routes,
  *     network_routes, and action_routes (mounted with their canonical prefixes);
  *   - cleans up all seeded rows in afterAll.
  *
@@ -30,9 +30,8 @@
  *   6. clear required on live → 409, stays live, action untouched
  *   6b. Allowed edit: change required field value on live item → 200, stays live
  *   7. pause → paused; pending action survives (not cancelled)
- *   8. POST /item/lifecycle {action:'unpause'} on paused-but-complete item → live
+ *   8. POST /items/{item_id}/lifecycle {action:'unpause'} on paused-but-complete item → live
  *   9. POST /network/action/perform against a non-live target → 409 + PROFILE_NOT_LIVE
- *  10. GET /action/:id/contact-details after source pauses → 200 masked (revealed:false)
  *  11. GET /network/item/fetch lists only live items (draft item excluded)
  *  12. action gated while target paused RESUMES after unpause (accept succeeds)
  */
@@ -59,8 +58,7 @@ import {
   type ResolvedBinding,
 } from '../../../routes/v1/__tests__/integration_helpers';
 
-// Keycloak is outside this suite: the realm identity is stubbed so onboarding
-// reaches the database.
+// No Keycloak here: the participant's realm identity is reported as created.
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
   resetParticipantIdentityState: vi.fn(),
@@ -183,14 +181,17 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     const { admin_routes } = await import(
       '../../../routes/v1/admin/admin_routes.js'
     );
-    const item_routes_mod = await import(
-      '../../../routes/v1/item/item_routes.js'
+    const items_routes_mod = await import(
+      '../../../routes/v1/item/items_routes.js'
     );
     const network_routes_mod = await import(
       '../../../routes/v1/network/network_routes.js'
     );
     const action_routes_mod = await import(
       '../../../routes/v1/action/action_routes.js'
+    );
+    const actions_routes_mod = await import(
+      '../../../routes/v1/action/actions_routes.js'
     );
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
@@ -199,9 +200,10 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     app.setSerializerCompiler(serializerCompiler);
 
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
-    await app.register(item_routes_mod.default, { prefix: '/api/v1/item' });
+    await app.register(items_routes_mod.default, { prefix: '/api/v1/items' });
     await app.register(network_routes_mod.default, { prefix: '/api/v1/network' });
     await app.register(action_routes_mod.default, { prefix: '/api/v1/action' });
+    await app.register(actions_routes_mod.default, { prefix: '/api/v1/actions' });
 
     try {
       await app.listen({ port: listen_port, host: '127.0.0.1' });
@@ -821,9 +823,9 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${live_item_id}/lifecycle`,
       headers: adminHeaders(ns),
-      payload: { item_id: live_item_id, action: 'pause' },
+      payload: { action: 'pause' },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().lifecycle_status).toBe('paused');
@@ -867,8 +869,8 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     await makeLive(bdUserId, itemId, primary.network);
 
     const pauseRes = await app.inject({
-      method: 'POST', url: '/api/v1/item/lifecycle', headers: adminHeaders(ns),
-      payload: { item_id: itemId, action: 'pause' },
+      method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: adminHeaders(ns),
+      payload: { action: 'pause' },
     });
     expect(pauseRes.statusCode).toBe(200);
 
@@ -884,8 +886,8 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     expect(clear.statusCode).toBe(200); // allowed: item is paused, not live
 
     const unpause = await app.inject({
-      method: 'POST', url: '/api/v1/item/lifecycle', headers: adminHeaders(ns),
-      payload: { item_id: itemId, action: 'unpause' },
+      method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: adminHeaders(ns),
+      payload: { action: 'unpause' },
     });
     expect(unpause.statusCode).toBe(200);
     expect(unpause.json().lifecycle_status).toBe('draft');
@@ -895,7 +897,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   // Pause guard (#346 / R7.5): only a LIVE profile can be voluntarily hidden.
   // ---------------------------------------------------------------------------
 
-  it('pause on a draft profile → 409 INVALID_LIFECYCLE_ACTION (pause requires live)', async () => {
+  it('pause on a draft profile → 409 INVALID_TRANSITION (pause requires live)', async () => {
     const email = `lc_pd_${randomUUID().slice(0, 6)}@a.test`;
     const full = generateMinimalItemState(primary.schema);
     const create = await app.inject({
@@ -912,11 +914,11 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
 
     // Bulk create → draft (consent pending). Pausing a draft is rejected.
     const res = await app.inject({
-      method: 'POST', url: '/api/v1/item/lifecycle', headers: adminHeaders(ns),
-      payload: { item_id: itemId, action: 'pause' },
+      method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: adminHeaders(ns),
+      payload: { action: 'pause' },
     });
     expect(res.statusCode).toBe(409);
-    expect(res.json().error).toBe('INVALID_LIFECYCLE_ACTION');
+    expect(res.json().error).toBe('INVALID_TRANSITION');
   });
 
   // ---------------------------------------------------------------------------
@@ -925,16 +927,13 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   // Auth: same reasoning as scenario 7 — adminHeaders(ns) → isNetworkService = true.
   // ---------------------------------------------------------------------------
 
-  it('scenario 8: POST /item/lifecycle unpause on paused-but-complete item → live', async () => {
+  it('scenario 8: POST /items/{item_id}/lifecycle unpause on paused-but-complete item → live', async () => {
     // Item is paused from scenario 7. Unpause it.
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${live_item_id}/lifecycle`,
       headers: adminHeaders(ns),
-      payload: {
-        item_id: live_item_id,
-        action: 'unpause',
-      },
+      payload: { action: 'unpause' },
     });
 
     expect(res.statusCode).toBe(200);
@@ -961,9 +960,9 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     // Pause the target item to make it non-live.
     const pauseRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${live_item_id}/lifecycle`,
       headers: adminHeaders(ns),
-      payload: { item_id: live_item_id, action: 'pause' },
+      payload: { action: 'pause' },
     });
     // If pause itself fails (e.g. item already paused from a prior run), bail.
     if (pauseRes.statusCode !== 200) {
@@ -1025,9 +1024,9 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
       // Still restore the item before skipping.
       await app.inject({
         method: 'POST',
-        url: '/api/v1/item/lifecycle',
+        url: `/api/v1/items/${live_item_id}/lifecycle`,
         headers: adminHeaders(ns),
-        payload: { item_id: live_item_id, action: 'unpause' },
+        payload: { action: 'unpause' },
       });
       return;
     }
@@ -1039,151 +1038,10 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     // Restore for subsequent scenarios
     await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${live_item_id}/lifecycle`,
       headers: adminHeaders(ns),
-      payload: { item_id: live_item_id, action: 'unpause' },
+      payload: { action: 'unpause' },
     });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Scenario 10: GET /action/:id/contact-details after source pauses → 403
-  //
-  // Auth reasoning:
-  //   - contact-details checks action.source_item_owner === request.user.id.
-  //   - We seed the source item using svc_user_email so created_by = svc_user_id.
-  //   - perform_network_action stores source_item_owner = body.source_item_owner
-  //     which we pass as svc_user_id.
-  //   - Calling with userHeaders(ns.raw_key) → request.user.id = svc_user_id
-  //     = source_item_owner → callerIsSource = true → passes NOT_ACTION_PARTICIPANT.
-  //   - After the source item is paused, fetchLocalItemSnapshot returns
-  //     lifecycle_status = 'paused' → PROFILE_NOT_LIVE (403) is the tested gate.
-  //   - We pause with adminHeaders(ns) (isNetworkService = true) because even
-  //     though the source item's created_by = svc_user_id (same user as ns apikey),
-  //     the ns apikey path without acting-org also works (isOwner = true), but
-  //     adminHeaders is more explicit and consistent with scenarios 7/8/9.
-  //   - We add a skip guard: if perform returns 400 (action_type not configured),
-  //     or if revealStatuses doesn't include 'accepted' (PII_NOT_REVEALED before
-  //     the lifecycle gate), skip so the suite stays green on minimal networks.
-  // ---------------------------------------------------------------------------
-
-  it('scenario 10: GET /action/:id/contact-details after source pauses → 200 masked (revealed:false)', async (ctx) => {
-    // Ensure both source and target items are live first.
-    // The live_item_id belongs to live_user_id and should be live after scenario 9 restore.
-    const [targetRow] = await db
-      .select({ lifecycle_status: itemsTable.lifecycle_status })
-      .from(itemsTable)
-      .where(eq(itemsTable.item_id, live_item_id))
-      .limit(1);
-
-    if (targetRow?.lifecycle_status !== 'live') {
-      ctx.skip();
-      return;
-    }
-
-    // Seed a source item whose owner IS svc_user_id.  We use svc_user_email so
-    // the participant route finds the existing svc_user row and creates an item
-    // with created_by = svc_user_id.  This lets us authenticate subsequent calls
-    // with ns.raw_key (which resolves to svc_user_id) and satisfy the
-    // NOT_ACTION_PARTICIPANT check in contact-details.
-    const seedRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/admin/participant',
-      headers: adminHeaders(ns),
-      payload: {
-        email: svc_user_email,
-        name: 'LC S10 src',
-        terms_accepted: true,
-        privacy_accepted: true,
-        channel: 'bulk',
-        network: primary.network,
-        domain: primary.domain,
-        item_type: primary.item_type,
-        item_state: generateMinimalItemState(primary.schema),
-      },
-    });
-    expect(seedRes.statusCode).toBe(200);
-    const seedBody = seedRes.json() as { user_id: string; items: Array<{ item_id: string }> };
-    const src_item_id = seedBody.items[seedBody.items.length - 1].item_id;
-    // svc_user_id is already in the DB; do not push to onboarded_user_ids again
-    // to avoid double-delete in afterAll (items cleanup handles it separately).
-
-    // Source is draft-until-consent (aggregator-dpg#464); make it live so the
-    // action can be performed (both source and target must be live).
-    await makeLive(svc_user_id, src_item_id, primary.network);
-
-    // Perform an action (both source and target must be live).
-    const performRes = await peerPerform({
-      action_type: 'connect',
-      source_item: {
-        item_network: primary.network,
-        item_domain: primary.domain,
-        item_type: primary.item_type,
-        item_id: src_item_id,
-        item_instance_url: `http://localhost:${listen_port}`,
-      },
-      target_item: {
-        item_network: primary.network,
-        item_domain: primary.domain,
-        item_type: primary.item_type,
-        item_id: live_item_id,
-        item_instance_url: `http://localhost:${listen_port}`,
-      },
-      source_item_owner: svc_user_id,
-      requirements_snapshot: {},
-    });
-
-    if (performRes.statusCode !== 201) {
-      // Action type may not be configured in the current network — skip.
-      ctx.skip();
-      return;
-    }
-
-    const { action_id } = performRes.json() as { action_id: string };
-    seeded_action_ids.push(action_id);
-
-    // Update action status to 'accepted' — the gate checks reveals_pii_on_status.
-    // If 'accepted' is not in the network's reveal list, the endpoint will return
-    // PII_NOT_REVEALED before reaching the lifecycle gate; we detect that and skip.
-    await db
-      .update(itemActionsTable)
-      .set({ action_status: 'accepted' })
-      .where(eq(itemActionsTable.action_id, action_id));
-
-    // Pause the source item (src_item_id.created_by = svc_user_id; ns apikey
-    // authenticates as svc_user_id → isOwner = true, but we use adminHeaders(ns)
-    // for consistency).
-    await app.inject({
-      method: 'POST',
-      url: '/api/v1/item/lifecycle',
-      headers: adminHeaders(ns),
-      payload: { item_id: src_item_id, action: 'pause' },
-    });
-
-    // The source user (authenticated via ns.raw_key → svc_user_id) requests
-    // contact details.  source_item_owner = svc_user_id → callerIsSource = true.
-    // The source item is now paused → PROFILE_NOT_LIVE should be returned.
-    const detailsRes = await app.inject({
-      method: 'GET',
-      url: `/api/v1/action/${action_id}/contact-details`,
-      headers: userHeaders(ns.raw_key),
-    });
-
-    // Skip gracefully if the network doesn't expose 'accepted' as a PII-reveal
-    // status — the lifecycle gate is unreachable in that case and this is a
-    // network-config constraint, not a code defect.
-    if (
-      detailsRes.statusCode === 403 &&
-      (detailsRes.json() as { error: string }).error === 'PII_NOT_REVEALED'
-    ) {
-      ctx.skip();
-      return;
-    }
-
-    // Paused caller → PII withheld, but the endpoint returns the MASKED
-    // pre-reveal view (#273), not an error.
-    expect(detailsRes.statusCode).toBe(200);
-    const detailsBody = detailsRes.json() as { revealed: boolean };
-    expect(detailsBody.revealed).toBe(false);
   });
 
   // ---------------------------------------------------------------------------
@@ -1256,11 +1114,10 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   // recoverable-enforcement promise that replaced destructive cancellation.
   //
   // Auth reasoning:
-  //   - /action/update-status requires caller === target_item_owner.
-  //   - We seed the TARGET item with svc_user_email so created_by = svc_user_id
-  //     (the same trick scenario 10 uses for its source item); perform stores
-  //     target_item_owner = created_by, and userHeaders(ns.raw_key)
-  //     authenticates as svc_user_id → owner check passes.
+  //   - POST /actions/{id}/status lets an org act for the target owner when
+  //     the target profile is in its custody.
+  //   - We seed the TARGET item through /admin/participant as the ns org, so
+  //     the ns org holds it.
   //   - The source item belongs to a fresh participant and stays live
   //     throughout, so the source-side §10 gate never fires.
   // ---------------------------------------------------------------------------
@@ -1398,21 +1255,20 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     // Pause the target → accept is gated (recoverable), action row untouched.
     const pauseRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${target_item_id}/lifecycle`,
       headers: adminHeaders(ns),
-      payload: { item_id: target_item_id, action: 'pause' },
+      payload: { action: 'pause' },
     });
     expect(pauseRes.statusCode).toBe(200);
 
     const gatedRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
-      headers: userHeaders(ns.raw_key),
-      payload: [{ action_id, action_status: 'accepted' }],
+      url: `/api/v1/actions/${action_id}/status`,
+      headers: adminHeaders(ns),
+      payload: { action_status: 'accepted' },
     });
-    expect(gatedRes.statusCode).toBe(422);
-    const gated = (gatedRes.json() as { results: Array<Record<string, unknown>> }).results[0];
-    expect(gated).toMatchObject({ status: 'error', error: 'PROFILE_NOT_LIVE' });
+    expect(gatedRes.statusCode, gatedRes.body).toBe(409);
+    expect(gatedRes.json()).toMatchObject({ code: 'profile_not_live' });
 
     const [gatedRow] = await db
       .select({ action_status: itemActionsTable.action_status })
@@ -1424,9 +1280,9 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     // Unpause → live again.
     const unpauseRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/lifecycle',
+      url: `/api/v1/items/${target_item_id}/lifecycle`,
       headers: adminHeaders(ns),
-      payload: { item_id: target_item_id, action: 'unpause' },
+      payload: { action: 'unpause' },
     });
     expect(unpauseRes.statusCode).toBe(200);
     expect(unpauseRes.json().lifecycle_status).toBe('live');
@@ -1438,20 +1294,16 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
       : undefined;
     const acceptRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/update-status',
-      headers: userHeaders(ns.raw_key),
-      payload: [
-        {
-          action_id,
-          action_status: 'accepted',
-          ...(receiverConsent ? { consent: receiverConsent } : {}),
-        },
-      ],
+      url: `/api/v1/actions/${action_id}/status`,
+      headers: adminHeaders(ns),
+      payload: {
+        action_status: 'accepted',
+        ...(receiverConsent ? { consent: receiverConsent } : {}),
+      },
     });
-    const acceptResult = (acceptRes.json() as { results: Array<Record<string, unknown>> }).results[0];
 
-    expect(acceptRes.statusCode).toBe(200);
-    expect(acceptResult.action_status).toBe('accepted');
+    expect(acceptRes.statusCode, acceptRes.body).toBe(200);
+    expect(acceptRes.json().action_status).toBe('accepted');
 
     const [resumedRow] = await db
       .select({ action_status: itemActionsTable.action_status })
@@ -1539,8 +1391,8 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
 
     // Retire (network_service authorised).
     const res = await app.inject({
-      method: 'POST', url: '/api/v1/item/lifecycle', headers: adminHeaders(ns),
-      payload: { item_id: itemId, action: 'retire' },
+      method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: adminHeaders(ns),
+      payload: { action: 'retire' },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().lifecycle_status).toBe('retired');
@@ -1577,11 +1429,11 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
 
     // Terminal: a second lifecycle call is rejected.
     const again = await app.inject({
-      method: 'POST', url: '/api/v1/item/lifecycle', headers: adminHeaders(ns),
-      payload: { item_id: itemId, action: 'retire' },
+      method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: adminHeaders(ns),
+      payload: { action: 'retire' },
     });
     expect(again.statusCode).toBe(409);
-    expect(again.json().error).toBe('INVALID_LIFECYCLE_ACTION');
+    expect(again.json().error).toBe('ITEM_RETIRED');
 
     // A retired item cannot be edited — a state PATCH must not re-introduce the
     // wiped PII (#347). The update path rejects with 409 ITEM_RETIRED.
@@ -1597,32 +1449,14 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     expect(editRes.statusCode).toBe(409);
     expect(editRes.json().error).toBe('ITEM_RETIRED');
 
-    // Excluded from the OWNER's instance-local fetch ("My Profiles"). Mint an
-    // apikey for the owning user (not the svc user) so the fetch is scoped to
-    // their own items — otherwise the assertion is vacuous.
-    const ownerRawKey = `sk_signals_${randomBytes(24).toString('hex')}`;
-    await db.insert(authSchema.apikey).values({
-      id: `key_${randomUUID()}`,
-      name: 'lc-s13-owner',
-      key: hash_key(ownerRawKey),
-      userId,
-      referenceId: userId,
-      configId: 'default',
-      start: ownerRawKey.slice(0, 6),
-      prefix: 'sk_signals_',
-      enabled: true,
-      rateLimitEnabled: false,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+    // Excluded from the default item list: the org lists this owner's items.
     const fetchRes = await app.inject({
       method: 'GET',
-      url: `/api/v1/item/fetch?item_network=${encodeURIComponent(primary.network)}&item_domain=${encodeURIComponent(primary.domain)}&limit=100&offset=0`,
-      headers: userHeaders(ownerRawKey),
+      url: `/api/v1/items?account_id=${userId}&item_network=${encodeURIComponent(primary.network)}&item_domain=${encodeURIComponent(primary.domain)}&limit=100`,
+      headers: adminHeaders(ns),
     });
-    expect(fetchRes.statusCode).toBe(200);
-    const items = (fetchRes.json() as { items: Array<{ item_id: string }> }).items;
-    // The retired item is the owner's only profile → the list excludes it (empty).
+    expect(fetchRes.statusCode, fetchRes.body).toBe(200);
+    const items = (fetchRes.json() as { data: Array<{ item_id: string }> }).data;
     expect(items.some((i) => i.item_id === itemId)).toBe(false);
   });
 });

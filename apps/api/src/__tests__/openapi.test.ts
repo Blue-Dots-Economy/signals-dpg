@@ -68,7 +68,39 @@ describe('OpenAPI spec generation', () => {
     expect(spec.info.version).not.toBe(''); // sourced from package.json
     expect(spec.servers?.[0]?.url).toBeTruthy();
     expect(Object.keys(spec.paths).length).toBeGreaterThan(40);
-    expect(spec.paths['/api/v1/item/fetch']).toBeTruthy();
+    await app.close();
+  }, 30_000);
+
+  // signals-dpg#1105: the old item and action routes are gone; `/action/perform`
+  // stays as a deprecated alias for the voice bot, and custodian move and
+  // export are not part of #1060.
+  it('serves the new item and action routes, not the old ones', async () => {
+    process.env.API_REFERENCE_ENABLED = 'true';
+    vi.resetModules();
+    const { buildApp } = await import('@/app');
+    const app = await buildApp();
+    await app.ready();
+    const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
+    const legacy = paths.filter((p) => p.startsWith('/api/v1/item/') || p.startsWith('/api/v1/action/'));
+    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/perform', '/api/v1/item/custodian']);
+    expect(paths).toEqual(expect.arrayContaining(['/api/v1/items', '/api/v1/items/{item_id}', '/api/v1/actions']));
+    const alias = (app.swagger() as { paths: Record<string, { post: Record<string, unknown> }> }).paths['/api/v1/action/perform']?.post;
+    expect(alias).toMatchObject({ deprecated: true, operationId: 'performActionDeprecated', security: [{ apiKeyAuth: [] }] });
+
+    for (const [method, url] of [
+      ['POST', '/api/v1/item/create'],
+      ['GET', '/api/v1/item/fetch'],
+      ['PATCH', '/api/v1/item/00000000-0000-0000-0000-000000000000'],
+      ['DELETE', '/api/v1/item/00000000-0000-0000-0000-000000000000'],
+      ['POST', '/api/v1/item/lifecycle'],
+      ['POST', '/api/v1/action/perform/bulk'],
+      ['POST', '/api/v1/action/update-status'],
+      ['GET', '/api/v1/action/fetch'],
+      ['GET', '/api/v1/action/00000000-0000-0000-0000-000000000000/contact-details'],
+    ] as const) {
+      const res = await app.inject({ method, url, payload: method === 'GET' || method === 'DELETE' ? undefined : {} });
+      expect(res.statusCode, `${method} ${url}`).toBe(404);
+    }
     await app.close();
   }, 30_000);
 

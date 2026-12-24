@@ -1,6 +1,6 @@
 /**
  * Phase 3 Task 1 — integration test for profile_creation consent recording
- * on POST /api/v1/item/create.
+ * on POST /api/v1/items (signals-dpg#1105 moved it off /item/create).
  *
  * Scenarios:
  *   1. Create item WITH consent: { category: 'profile_creation', version: 1 }
@@ -20,16 +20,27 @@
 
 import { deleteAccount, findAccountById } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
   serializerCompiler,
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { eq, inArray } from 'drizzle-orm';
-import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { generateMinimalItemState, resolveBindings } from '../../__tests__/integration_helpers';
+
+// Auth is stubbed: a header names the signed-in owner, so POST /items sees an
+// owner session without Keycloak. Consent recording is what this suite checks.
+vi.mock('@api/plugins/auth/auth_middleware', () => {
+  const stub = async (request: FastifyRequest) => {
+    const id = request.headers['x-test-user'];
+    if (typeof id === 'string') Object.assign(request, { user: { id, email: `${id}@example.test`, name: 'T', role: 'user' } });
+  };
+  return { auth_middleware: stub, auth_middleware_if_enabled: stub };
+});
+vi.mock('@/middleware/acting_org_optional', () => ({ acting_org_preHandler_optional: async () => undefined }));
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -51,8 +62,6 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   const listen_port = Number(process.env.API_PORT ?? 2742);
 
   const test_user_id = randomUUID();
-  const apikey_id = `key_${randomUUID()}`;
-  const raw_key = `sk_signals_${randomBytes(24).toString('hex')}`;
   const user_email = `create-item-consent-int-${Date.now()}@signals.local`;
 
   let served_network: string;
@@ -80,12 +89,12 @@ describeIf(`profile_creation consent recorded on item create (integration)${
     served_item_type = bindings.primary.item_type;
     item_state = generateMinimalItemState(bindings.primary.schema);
 
-    const item_routes_mod = await import('../../item/item_routes.js');
+    const items_routes_mod = await import('../../item/items_routes.js');
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
-    await app.register(item_routes_mod.default, { prefix: '/api/v1/item' });
+    await app.register(items_routes_mod.default, { prefix: '/api/v1/items' });
 
     try {
       await app.listen({ port: listen_port, host: '127.0.0.1' });
@@ -100,37 +109,15 @@ describeIf(`profile_creation consent recorded on item create (integration)${
       throw err;
     }
 
-    const { apikey } = authSchema;
-    const now = new Date();
+    await seedAccount(test_user_id, { accountType: 'participant', email: user_email, name: `create-item-consent-int-${Date.now()}`, account: { age: 30 } });
+  });
 
-    await seedAccount(test_user_id, {
-      accountType: 'participant',
-      email: user_email,
-      name: `create-item-consent-int-${Date.now()}`,
-      // Guardian-gated domains never treat an owner without a recorded age
-      // as adult, so the profile would stay draft.
-      account: { age: 30 },
-    });
-
-    const hashed_key = createHash('sha256').update(raw_key).digest('base64url');
-    await db.insert(apikey).values({
-      id: apikey_id,
-      name: `create-item-consent-int-${Date.now()}`,
-      key: hashed_key,
-      userId: test_user_id,
-      referenceId: test_user_id,
-      configId: 'default',
-      start: raw_key.slice(0, 6),
-      prefix: 'sk_signals_',
-      enabled: true,
-      rateLimitEnabled: false,
-      createdAt: now,
-      updatedAt: now,
-    });
+  // Each test starts with no profile, so the live limit never holds one in draft.
+  beforeEach(async () => {
+    if (db) await db.delete(itemsTable).where(eq(itemsTable.created_by, test_user_id));
   });
 
   afterAll(async () => {
-    const { apikey } = authSchema;
     try {
       if (created_item_ids.length > 0) {
         await db
@@ -140,7 +127,6 @@ describeIf(`profile_creation consent recorded on item create (integration)${
           .delete(itemsTable)
           .where(inArray(itemsTable.item_id, created_item_ids));
       }
-      await db.delete(apikey).where(eq(apikey.id, apikey_id));
       await deleteAccount(test_user_id);
       if (seeded_org_ids.length > 0) {
         await db.delete(authSchema.organization).where(inArray(authSchema.organization.id, seeded_org_ids));
@@ -180,8 +166,8 @@ describeIf(`profile_creation consent recorded on item create (integration)${
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/create',
-      headers: { 'x-api-key': raw_key, 'content-type': 'application/json' },
+      url: '/api/v1/items',
+      headers: { 'x-test-user': test_user_id, 'content-type': 'application/json' },
       payload: {
         item_network: served_network,
         item_domain: served_domain,
@@ -206,9 +192,9 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   it('create with consent → 201 and consent_record row exists', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/create',
+      url: '/api/v1/items',
       headers: {
-        'x-api-key': raw_key,
+        'x-test-user': test_user_id,
         'content-type': 'application/json',
       },
       payload: {
@@ -247,9 +233,9 @@ describeIf(`profile_creation consent recorded on item create (integration)${
     // AND satisfies all required fields must land `live`, not stuck `draft`.
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/create',
+      url: '/api/v1/items',
       headers: {
-        'x-api-key': raw_key,
+        'x-test-user': test_user_id,
         'content-type': 'application/json',
       },
       payload: {
@@ -284,9 +270,9 @@ describeIf(`profile_creation consent recorded on item create (integration)${
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/create',
+      url: '/api/v1/items',
       headers: {
-        'x-api-key': raw_key,
+        'x-test-user': test_user_id,
         'content-type': 'application/json',
       },
       payload: {
@@ -310,7 +296,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
     expect(item?.lifecycle_status).toBe('draft');
   });
 
-  it('self-create without consent → 400 CONSENT_REQUIRED (consent is configured)', async () => {
+  it('self-create without consent → 422 consent_required (consent is configured)', async () => {
     // This api-key resolves to a non-admin user with no created_by, i.e. a
     // direct/self create. Since blue_dot configures a profile_creation
     // statement, consent is mandatory server-side (the admin on-behalf/bulk
@@ -318,9 +304,9 @@ describeIf(`profile_creation consent recorded on item create (integration)${
     // exempt and is gated at first login).
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/item/create',
+      url: '/api/v1/items',
       headers: {
-        'x-api-key': raw_key,
+        'x-test-user': test_user_id,
         'content-type': 'application/json',
       },
       payload: {
@@ -331,7 +317,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
       },
     });
 
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: 'CONSENT_REQUIRED' });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'consent_required' });
   });
 });

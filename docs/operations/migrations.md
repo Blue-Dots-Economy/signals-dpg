@@ -87,7 +87,7 @@ Script wiring:
   applied by the single Drizzle ledger via `migrate.mjs` (see "Deployed" below),
   not by this local script. The script is idempotent and safe to re-run.
 
-Without `pnpm db:init:api`, the first `POST /api/v1/item/create` against a
+Without `pnpm db:init:api`, the first `POST /api/v1/items` against a
 fresh database fails with `PARTITION_SETUP_FAILED` — the parent `items`
 table is missing. That mode is what the helper exists to prevent.
 

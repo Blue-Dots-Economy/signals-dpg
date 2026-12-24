@@ -1,13 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
-import {
-  serializerCompiler,
-  validatorCompiler,
-  type ZodTypeProvider,
-} from 'fastify-type-provider-zod';
 
 /**
- * §11 integration test — UPDATE seam (POST /api/v1/action/update-status).
+ * §11 integration test — UPDATE seam (POST changeActionStatuses (was POST /api/v1/action/update-status)).
  *
  * Proves the notification dispatch can't break the status response:
  *   (a) the action returns 200 even when `nc.send` fails, and
@@ -183,22 +177,19 @@ vi.mock('@dpg/schemas', async () => {
 });
 
 // Imported after mocks.
-import { update_action_status } from '../update_action_status.js';
+import { changeAsSelf } from './self_status_change';
 
 const VALID_BODY = { action_id: KNOWN_ACTION_ID, action_status: 'shortlisted' };
 
-const buildApp = (): FastifyInstance => {
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
-  app.addHook('preHandler', async (req) => {
-    (req as unknown as { user: { id: string } }).user = { id: 'usr_provider' };
-  });
-  app.register(update_action_status);
-  return app;
-};
+// Ported from the removed /action/update-status route suite (signals-dpg#1105):
+// `buildApp(...).inject({ payload })` now drives the service as the signed-in
+// party, through `changeAsSelf`.
+const buildApp = (_acting_org?: unknown, request_user: { id: string } = { id: 'usr_provider' }) => ({
+  inject: ({ payload }: { method?: string; url?: string; payload: unknown[] }) =>
+    changeAsSelf(payload, request_user.id),
+});
 
-describe('POST /api/v1/action/update-status — notification fire-and-forget', () => {
+describe('changeActionStatuses — notification fire-and-forget', () => {
   beforeEach(() => {
     sendSpy.mockClear();
     insertActionEventSpy.mockClear();

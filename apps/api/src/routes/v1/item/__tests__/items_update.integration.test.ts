@@ -299,7 +299,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     aggA = await seedOrg(`itu-a-${run}`, 'aggregator');
     aggB = await seedOrg(`itu-b-${run}`, 'aggregator');
 
-    app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app = Fastify({ logger: { level: 'error' } }).withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
@@ -658,44 +658,21 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     });
   });
 
-  // The old routes share the services above and keep their contracts.
-  describe('/item regression', () => {
-    it('PATCH /item/:itemId still takes JSON with no If-Match and answers { item }', async () => {
+  // signals-dpg#1105: the old item routes are gone; only the custodian move stays under /item.
+  describe('/item routes removed', () => {
+    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle answer 404', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);
-      const res = await app.inject({
-        method: 'PATCH',
-        url: `/api/v1/item/${itemId}`,
-        headers: await ownerSession(ownerId),
-        payload: { item_state: itemState },
-      });
-      expect(res.statusCode, res.body).toBe(200);
-      expect(res.json().item).toMatchObject({ item_id: itemId });
-    });
-
-    it('POST /item/lifecycle still pauses the owner’s item and answers the old body', async () => {
-      const ownerId = await seededParticipant();
-      const itemId = await createAsOwner(ownerId);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/item/lifecycle',
-        headers: await ownerSession(ownerId),
-        payload: { item_id: itemId, action: 'pause' },
-      });
-      expect(res.statusCode, res.body).toBe(200);
-      expect(res.json()).toEqual({ item_id: itemId, lifecycle_status: 'paused' });
-    });
-
-    it('DELETE /item/:itemId still deletes a live item of the owner', async () => {
-      const ownerId = await seededParticipant();
-      const itemId = await createAsOwner(ownerId);
-      const res = await app.inject({
-        method: 'DELETE',
-        url: `/api/v1/item/${itemId}`,
-        headers: await ownerSession(ownerId),
-      });
-      expect(res.statusCode, res.body).toBe(204);
-      expect(await readRow(itemId)).toBeUndefined();
+      const headers = await ownerSession(ownerId);
+      for (const [method, url] of [
+        ['PATCH', `/api/v1/item/${itemId}`],
+        ['DELETE', `/api/v1/item/${itemId}`],
+        ['POST', '/api/v1/item/lifecycle'],
+      ] as const) {
+        const res = await app.inject({ method, url, headers, payload: method === 'DELETE' ? undefined : { item_id: itemId } });
+        expect(res.statusCode, `${method} ${url}`).toBe(404);
+      }
+      expect(await readRow(itemId)).toBeDefined();
     });
   });
 });

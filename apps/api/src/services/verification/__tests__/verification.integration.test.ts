@@ -37,6 +37,12 @@ vi.mock('../signature.js', async (importOriginal) => {
   return { ...actual, checkSignedRecord: vi.fn(async () => ({ ok: true })) };
 });
 
+// No Keycloak here: the participant's realm identity is reported as created.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
+
 const can_run = Boolean(process.env.POSTGRES_URL ?? process.env.POSTGRES_USER);
 const describeIf = can_run ? describe : describe.skip;
 
@@ -182,13 +188,13 @@ describeIf('profile verification (real database)', () => {
     hoisted.settings = settingsOn();
 
     const { admin_routes } = await import('../../../routes/v1/admin/admin_routes.js');
-    const item_routes = (await import('../../../routes/v1/item/item_routes.js')).default;
+    const items_routes = (await import('../../../routes/v1/item/items_routes.js')).default;
     const network_routes = (await import('../../../routes/v1/network/network_routes.js')).default;
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
-    await app.register(item_routes, { prefix: '/api/v1/item' });
+    await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.register(network_routes, { prefix: '/api/v1/network' });
     await app.listen({ port: listen_port, host: '127.0.0.1' });
 
@@ -326,7 +332,7 @@ describeIf('profile verification (real database)', () => {
   it('retire invalidates the active record', async () => {
     expect(await attach(signedRecord(state))).toMatchObject({ ok: true, created: true });
     await expectConsistent('verified');
-    const res = await app.inject({ method: 'POST', url: '/api/v1/item/lifecycle', headers: headersFor(ns), payload: { item_id: itemId, action: 'retire' } });
+    const res = await app.inject({ method: 'POST', url: `/api/v1/items/${itemId}/lifecycle`, headers: headersFor(ns), payload: { action: 'retire' } });
     expect(res.statusCode).toBe(200);
     await expectConsistent('pending');
     const rows = await db

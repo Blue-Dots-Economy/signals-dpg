@@ -353,6 +353,12 @@ services:
       # by default: service auth stays on x-api-key until named here. Each id
       # must match the organization.slug seeded by db:seed:services.
       KEYCLOAK_SERVICE_CLIENT_IDS: ${KEYCLOAK_SERVICE_CLIENT_IDS:-}
+      # Service clients that may call only the narrowed routes (the QR form's
+      # token, signals-dpg#1060). Each must also be in KEYCLOAK_SERVICE_CLIENT_IDS.
+      # Empty by default: no client is narrowed.
+      SERVICE_NARROWED_CLIENT_IDS: ${SERVICE_NARROWED_CLIENT_IDS:-}
+      # Requests a minute a narrowed client may make for each acting org.
+      QR_RATE_LIMIT_PER_MINUTE: ${QR_RATE_LIMIT_PER_MINUTE:-60}
     depends_on:
       postgres:
         condition: service_healthy

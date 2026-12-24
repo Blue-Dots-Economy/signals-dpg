@@ -74,7 +74,7 @@ export type WritableItem = { caller: Caller; row: ItemReadRow };
  * `network_service` org on its own service token reaches every item, minors
  * included, only where `networkServiceBypass` is set (today's lifecycle
  * bypass); elsewhere it is held to custody or the items its service account
- * created, as `/item/update` and `DELETE /item/:id` hold it today. A miss is
+ * created. A miss is
  * 404, so the item's existence is not disclosed.
  */
 export async function writableItem(

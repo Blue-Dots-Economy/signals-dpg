@@ -204,7 +204,7 @@ type InteractionRules =
  * reported and exports to nobody.
  */
 function interactionRules(input: BuildExportInput, row: ExportActionRow): InteractionRules {
-  // Same config lookup as fetch_actions / contact-details (target network).
+  // Same config lookup as the action view and contact reveal (target network).
   const cfg = input.getNetworkConfig(row.target_item_network);
   if (!cfg) return { ok: false };
   try {

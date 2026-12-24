@@ -10,7 +10,7 @@ import { removeProfileContacts } from '@/services/items/profile_contacts';
 export type DeleteItemOutcome = 'deleted' | 'not_found' | 'not_draft' | 'version_mismatch';
 
 /**
- * Hard-delete one item (`DELETE /item/:itemId` and `DELETE /items/{item_id}`).
+ * Hard-delete one item (`DELETE /items/{item_id}`).
  * `ownerId` limits it to that owner's row; leave it out only for a caller whose
  * access was checked before. `draftOnly` and `expectedVersion` are checked on
  * the locked row, so a concurrent go-live or edit is never deleted. After

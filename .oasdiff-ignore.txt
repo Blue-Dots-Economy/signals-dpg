@@ -8,7 +8,6 @@ POST /api/v1/consent/u18/signup/guardian API path removed without deprecation
 POST /api/v1/consent/u18/signup/guardian/verify API path removed without deprecation
 GET /api/v1/consent/u18/status removed the required property `guardianContactType` from the response with the `200` status
 GET /api/v1/consent/u18/status removed the required property `guardianVerified` from the response with the `200` status
-GET /api/v1/item/fetch added the required property `items/items/subject_is_minor` to the response with the `200` status
 # Intended changes for the minor's own session on the guardian's account (signals-dpg#1111).
 # A child's own session does not see the guardian's account flags, so they are absent for that caller only.
 GET /api/v1/accounts/{account_id} the response property `contact_verified` became optional for the status `200`
@@ -28,3 +27,23 @@ GET /api/v1/auth/config added the required property `minor_sessions_enabled` to 
 POST /api/v1/admin/participant/decrypt added the required property `profiles/items/verification/verified_fields` to the response with the `200` status
 GET /api/v1/items added the optional property `data/items/verification/verified_fields` to the response with the `200` status
 GET /api/v1/items/{item_id} added the optional property `verification/verified_fields` to the response with the `200` status
+# The old item and action routes are removed (signals-dpg#1105, decision 11 of #1060). Callers in this repo moved in #1128/#1129; aggregator-dpg and e2e move in the same release. POST /api/v1/action/perform stays as a deprecated alias for the voice bot.
+# Replaced by POST /api/v1/items.
+POST /api/v1/item/create API path removed without deprecation
+# Replaced by GET /api/v1/items and GET /api/v1/items/{item_id}.
+GET /api/v1/item/fetch API path removed without deprecation
+# Replaced by PATCH /api/v1/items/{item_id}.
+PATCH /api/v1/item/{itemId} API path removed without deprecation
+# Replaced by DELETE /api/v1/items/{item_id}.
+DELETE /api/v1/item/{itemId} API path removed without deprecation
+# Replaced by POST /api/v1/items/{item_id}/lifecycle.
+POST /api/v1/item/lifecycle API path removed without deprecation
+# Replaced by GET /api/v1/actions.
+GET /api/v1/action/fetch API path removed without deprecation
+# Replaced by GET /api/v1/actions/{action_id}?reveal=contact.
+GET /api/v1/action/{action_id}/contact-details API path removed without deprecation
+# POST /api/v1/action/perform/bulk is replaced by POST /api/v1/actions with an array; POST /api/v1/action/update-status by POST /api/v1/actions/{action_id}/status and POST /api/v1/actions/status-changes. They are marked deprecated earlier in this stack, but not on feature, so the check against feature reports them.
+POST /api/v1/action/perform/bulk API path removed without deprecation
+POST /api/v1/action/update-status API path removed without deprecation
+# The alias is for service callers only (decision 11): a browser session is refused 403 service_caller_required and uses POST /api/v1/actions.
+POST /api/v1/action/perform the endpoint scheme security `csrfToken & sessionAuth` was removed from the API

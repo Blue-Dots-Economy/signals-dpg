@@ -330,8 +330,8 @@ Done. After ?refresh=true on the dashboard you should see:
 ```
 
 The script uses Plan A on-behalf-of (`acting_as_user_id`) only for `/action/perform`.
-For action_status transitions (accept/reject/cancel), Signals' `/action/update-status`
-is self-acted only — no on-behalf-of by design (see spec
+For action_status transitions (accept/reject/cancel), Signals' status route
+was self-acted only — no on-behalf-of by design (see spec
 `2026-05-23-action-on-behalf-of-network-service-tier-design.md`). The
 script bypasses the API and updates `item_actions.action_status` directly via PG.
 This is test-fixture privilege, same as the `items.created_at` backdating.

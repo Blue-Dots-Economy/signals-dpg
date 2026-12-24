@@ -63,8 +63,7 @@ import {
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
 
-// Keycloak is outside this suite: the realm identity is stubbed so onboarding
-// reaches the database.
+// No Keycloak here: the participant's realm identity is reported as created.
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
   resetParticipantIdentityState: vi.fn(),

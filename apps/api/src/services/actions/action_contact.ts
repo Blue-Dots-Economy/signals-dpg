@@ -14,8 +14,7 @@ export type RevealAuditRow = typeof pii_reveal_audit.$inferInsert;
 
 /**
  * What the viewer of one side of an action may see of the other side's
- * profile (shared by `GET /action/{id}/contact-details` and
- * `GET /actions/{id}?reveal=contact`):
+ * profile (`GET /actions/{id}?reveal=contact`):
  *
  * - `retired`: the counterparty retired; its masked view, never revealed.
  * - `not_revealable`: the status is not one the interaction reveals at.

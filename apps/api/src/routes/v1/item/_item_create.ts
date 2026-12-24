@@ -1,34 +1,24 @@
-import { type FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import z, {
   CreateItemBodySchema,
 } from '@dpg/schemas';
-import { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError, ensureItemPartition } from '@dpg/database';
 import { consent_record } from '@api/db/postgres/schema';
 import { resolveConsentVersion } from '@/services/consent_version';
-import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
-import {
-  isServedDomainBinding,
-  replyForUnservedDomain,
-} from '@/utils/served_domain_guard';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import {
   assertSuppliedLocationsInCountry,
   createItemInternal,
-  liveLimitMessage,
   ItemServiceError,
   resolveGoLiveGates,
   type DbOrTx,
 } from '@/services/item_service';
 import { isIdempotencyConflict, saveResponse, type IdempotencyScope } from '@/services/idempotency';
-import { withIdempotencyKey } from '@/services/idempotency_route';
-import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { requestActor } from '@/utils/audit_actor';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
-import { isAccountId } from '@/utils/account_id';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 import { getAccountAge } from '@/services/account_age';
 import { isMinorBirthYear } from '@/services/minor_profile';
@@ -36,11 +26,7 @@ import { isMinor, guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
 import { recordParticipantConsent, type RecordParticipantConsentArgs } from '@/services/participant_consent';
 
-type CreateItemRequest = FastifyRequest<{
-  Body: z.infer<typeof CreateItemBodySchema>;
-}>;
-
-/** The body fields a profile create reads, shared by `/item/create` and `POST /items`. */
+/** The body fields a profile create reads, read by `POST /items` and `/admin/participant`. */
 export type ProfileCreateBody = Omit<z.infer<typeof CreateItemBodySchema>, 'created_by'>;
 
 /**
@@ -49,32 +35,6 @@ export type ProfileCreateBody = Omit<z.infer<typeof CreateItemBodySchema>, 'crea
  * consent record).
  */
 export class ConsentWriteError extends Error {}
-
-// Callback-style: registering a route is synchronous, so there is nothing to
-// await (an async plugin with no await is Sonar S7503).
-export const create_item: FastifyPluginCallbackZod = function (fastify, _opts, done) {
-  fastify.route({
-    url: '/create',
-    config: { rbac: { access: 'signed_in' } },
-    method: 'POST',
-    preHandler: auth_middleware_if_enabled,
-    schema: {
-      tags: ['item'],
-      headers: IdempotencyHeaders,
-      body: CreateItemBodySchema,
-      response: {
-        201: z.object({
-          item_type: z.string(),
-          item_id: z.string(),
-          // Present only when the live profile limit kept the profile in draft.
-          message: z.string().optional(),
-        }),
-      },
-    },
-    handler: create_item_handler,
-  });
-  done();
-};
 
 /**
  * Owner-facing create email. Fire-and-forget after commit, lazy-imported to
@@ -109,10 +69,6 @@ function notifyCreated(
       )
       .catch((err) => request.log.warn({ err }, 'item-lifecycle notify (create) failed'));
   }
-}
-
-function createdBody(c: { itemType: string; itemId: string; blockedByLiveLimit: boolean }) {
-  return { item_type: c.itemType, item_id: c.itemId, ...liveLimitMessage(c) };
 }
 
 /** Maps a create-item failure to its HTTP status + error body, logging where appropriate. */
@@ -270,128 +226,6 @@ export async function subjectValuesError(body: ProfileCreateBody): Promise<Subje
   return null;
 }
 
-// Who owns the new item: the caller, or `created_by` for an admin api-key caller.
-type CreateOwner =
-  | { userId: string; isAdminApiCaller: boolean }
-  | { status: 400 | 403; body: { error: string; message: string } };
-
-function resolveCreateOwner(
-  request: CreateItemRequest,
-  callerId: string,
-  callerRole: string | null | undefined
-): CreateOwner {
-  const body = request.body;
-
-  // Creating on behalf of another user (`created_by`) is reserved for admin
-  // api-key callers. A UI session owns what it creates even when the user has
-  // an admin role, so a signed-in admin creating their own profile does not
-  // hit CREATED_BY_REQUIRED.
-  const isApiKeyCaller = Boolean(request.headers['x-api-key']);
-  const isAdminApiCaller = isApiKeyCaller && callerRole === 'admin';
-
-  if (!isAdminApiCaller && body.created_by) {
-    return {
-      status: 403,
-      body: {
-        error: 'FORBIDDEN_CREATED_BY',
-        message: 'created_by may only be set by an admin api-key caller',
-      },
-    };
-  }
-
-  if (isAdminApiCaller && !body.created_by) {
-    return {
-      status: 400,
-      body: {
-        error: 'CREATED_BY_REQUIRED',
-        message: 'created_by is required when an admin api-key creates an item',
-      },
-    };
-  }
-
-  // The same answer as a well-formed id with no account (the 23503 mapping above).
-  if (isAdminApiCaller && body.created_by && !isAccountId(body.created_by)) {
-    return {
-      status: 400,
-      body: {
-        error: 'INVALID_REFERENCE',
-        message: 'One or more referenced entities do not exist, including the authenticated user',
-      },
-    };
-  }
-
-  return {
-    userId: isAdminApiCaller ? (body.created_by as string) : callerId,
-    isAdminApiCaller,
-  };
-}
-
-export const create_item_handler = withIdempotencyKey('item.create', createItem);
-
-async function createItem(
-  request: CreateItemRequest,
-  reply: FastifyReply,
-  idemScope: IdempotencyScope | null
-) {
-  const callerId = request.user?.id;
-  const callerRole = request.user?.role;
-  const body = request.body;
-
-  if (!callerId) {
-    return reply.code(401).send({
-      error: 'UNAUTHORIZED',
-      message: 'Authenticated user is required to create an item',
-    });
-  }
-
-  const owner = resolveCreateOwner(request, callerId, callerRole);
-  if ('status' in owner) {
-    return reply.code(owner.status).send(owner.body);
-  }
-  const { userId, isAdminApiCaller } = owner;
-
-  const subjectError = await subjectFieldsError(request, body, isAdminApiCaller);
-  if (subjectError) return reply.code(subjectError.status).send(subjectError.body);
-
-  // A self create must carry consent when the domain gates go-live on
-  // `consent_required` and a profile_creation statement is configured: the
-  // UI's consent gate is client-side only, so this is the server-side
-  // guarantee. The admin on-behalf (bulk) path is exempt; those participants
-  // are gated at first login.
-  if (!isAdminApiCaller && !body.consent && (await selfCreateNeedsConsent(body))) {
-    return reply.code(400).send({
-      error: 'CONSENT_REQUIRED',
-      message: 'profile_creation consent is required to create this item',
-    });
-  }
-
-  if (!isServedDomainBinding(body.item_network, body.item_domain)) {
-    return await replyForUnservedDomain(
-      reply,
-      body.item_network,
-      body.item_domain
-    );
-  }
-
-  const outcome = await createProfile(request, {
-    body,
-    ownerId: userId,
-    consentUserId: callerId,
-    consent: { kind: 'self' },
-    idemScope,
-    response: (_tx, c) => Promise.resolve(createdBody(c)),
-  });
-  if (outcome.ok) return reply.code(201).send(outcome.body);
-  if (outcome.reason === 'partition_failed') {
-    return reply.code(500).send({
-      error: 'PARTITION_SETUP_FAILED',
-      message: 'Failed to prepare storage for item type',
-    });
-  }
-  const mapped = mapCreateItemError(outcome.err, request.log, body);
-  return reply.code(mapped.status).send(mapped.body);
-}
-
 /** What `createItemInternal` reports about the row it inserted. */
 export type CreatedItem = Awaited<ReturnType<typeof createItemInternal>>;
 
@@ -433,7 +267,7 @@ export type ProfileCreateOutcome<B> =
   | { ok: false; reason: 'error'; err: unknown };
 
 /**
- * The profile create shared by `/item/create` and `POST /items`: storage,
+ * The profile create read by `POST /items` and `/admin/participant`: storage,
  * locations, then item + consent in one transaction, then event, cache and
  * owner notice after commit. The caller has already decided who owns it and
  * maps a failure to its own error shape.

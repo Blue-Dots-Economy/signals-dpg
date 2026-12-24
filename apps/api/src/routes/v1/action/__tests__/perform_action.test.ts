@@ -219,22 +219,26 @@ const VALID_BODY = {
   requirements_snapshot: {},
 };
 
+// The alias is for service callers only (signals-dpg#1105); the auth
+// middleware is replaced here, so the service marker is set directly.
 const buildApp = (
   acting_org?: any,
   request_user: { id: string } = { id: 'usr_agg_owned' },
+  service = true,
 ): FastifyInstance => {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
     (req as any).user = request_user;
+    if (service) (req as any).service_client_id = 'svc-voice';
     if (acting_org) (req as any).acting_org = acting_org;
   });
   app.register(perform_action);
   return app;
 };
 
-describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
+describe('POST /api/v1/action/perform — on-behalf-of', () => {
   beforeEach(() => {
     dbState.userRows = [];
     fetchCalls.length = 0;
@@ -258,14 +262,23 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     };
   });
 
+  it('a browser session is refused 403 service_caller_required; nothing is sent', async () => {
+    const app = buildApp(undefined, { id: 'usr_agg_owned' }, false);
+    const res = await app.inject({ method: 'POST', url: '/perform', payload: VALID_BODY });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'service_caller_required', error: 'SERVICE_CALLER_REQUIRED' });
+    expect(res.headers.deprecation).toMatch(/^@\d+$/);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
   it('self-acted: no acting_org, no body field → 201, summary.succeeded=1, forwards effective_user_id as source_item_owner, audit null', async () => {
     // The snapshot's created_by is "usr_agg_owned" — match request.user
     // so the SOURCE_ITEM_NOT_OWNED_BY_ACTOR guard does not trip.
     const app = buildApp(undefined, { id: 'usr_agg_owned' });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [VALID_BODY],
+      url: '/perform',
+      payload: VALID_BODY,
     });
     expect(res.statusCode).toBe(201);
     const body = res.json();
@@ -292,8 +305,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     const app = buildApp(undefined, { id: 'usr_self' });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_target' }],
+      url: '/perform',
+      payload: { ...VALID_BODY, acting_as_user_id: 'usr_target' },
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'CANNOT_OVERRIDE_SELF' });
@@ -308,8 +321,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [VALID_BODY],
+      url: '/perform',
+      payload: VALID_BODY,
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'MISSING_ACTING_AS_USER_ID' });
@@ -324,8 +337,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_target' }],
+      url: '/perform',
+      payload: { ...VALID_BODY, acting_as_user_id: 'usr_target' },
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'ACTING_ORG_TYPE_NOT_ALLOWED' });
@@ -341,8 +354,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_target' }],
+      url: '/perform',
+      payload: { ...VALID_BODY, acting_as_user_id: 'usr_target' },
     });
     // Not rejected on org type — the service tier reaches the action itself.
     // The target is onboarded by a different org on purpose: network_service
@@ -367,8 +380,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_other' }],
+      url: '/perform',
+      payload: { ...VALID_BODY, acting_as_user_id: 'usr_other' },
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'NOT_AUTHORIZED_FOR_TARGET' });
@@ -383,8 +396,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     const app = buildApp(undefined, { id: 'usr_agg_owned' });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [VALID_BODY],
+      url: '/perform',
+      payload: VALID_BODY,
     });
 
     expect(res.statusCode).toBe(201);
@@ -409,8 +422,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' }],
+      url: '/perform',
+      payload: { ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' },
     });
     expect(res.statusCode).toBe(201);
     const body = res.json();
@@ -443,8 +456,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' }],
+      url: '/perform',
+      payload: { ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' },
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'SOURCE_ITEM_NOT_OWNED_BY_ACTOR' });
@@ -457,8 +470,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     const app = buildApp(undefined, { id: 'usr_agg_owned' });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [VALID_BODY],
+      url: '/perform',
+      payload: VALID_BODY,
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'SOURCE_ITEM_NOT_FOUND' });
@@ -476,8 +489,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     const app = buildApp(undefined, { id: 'usr_agg_owned' });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [VALID_BODY],
+      url: '/perform',
+      payload: VALID_BODY,
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'PROFILE_NOT_LIVE' });
@@ -488,8 +501,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
     const app = buildApp(undefined, { id: 'usr_agg_owned' });
     const res = await app.inject({
       method: 'POST',
-      url: '/perform/bulk',
-      payload: [{ ...VALID_BODY, target_item: { ...VALID_BODY.target_item, item_instance_url: 'http://not-allowed.local' } }],
+      url: '/perform',
+      payload: { ...VALID_BODY, target_item: { ...VALID_BODY.target_item, item_instance_url: 'http://not-allowed.local' } },
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'INVALID_TARGET_INSTANCE' });
@@ -510,8 +523,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [VALID_BODY], // no consent field
+        url: '/perform',
+        payload: VALID_BODY, // no consent field
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'CONSENT_REQUIRED' });
@@ -531,13 +544,11 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [
-          {
-            ...VALID_BODY,
-            consent: { acknowledged: true, version: 1 },
-          },
-        ],
+        url: '/perform',
+        payload: {
+          ...VALID_BODY,
+          consent: { acknowledged: true, version: 1 },
+        },
       });
       expect(res.statusCode).toBe(201);
       const body = res.json();
@@ -562,8 +573,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [VALID_BODY], // no consent field
+        url: '/perform',
+        payload: VALID_BODY, // no consent field
       });
       expect(res.statusCode).toBe(201);
       expect(fetchCalls).toHaveLength(1);
@@ -589,8 +600,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_voice_owned' }],
+        url: '/perform',
+        payload: { ...VALID_BODY, acting_as_user_id: 'usr_voice_owned' },
       });
       expect(res.statusCode).toBe(201);
       const body = res.json();
@@ -621,8 +632,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_self_reg' }],
+        url: '/perform',
+        payload: { ...VALID_BODY, acting_as_user_id: 'usr_self_reg' },
       });
       expect(res.statusCode).toBe(201);
       const body = res.json();
@@ -642,8 +653,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_missing' }],
+        url: '/perform',
+        payload: { ...VALID_BODY, acting_as_user_id: 'usr_missing' },
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'USER_NOT_FOUND' });
@@ -675,8 +686,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' }],
+        url: '/perform',
+        payload: { ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' },
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().results[0]).toMatchObject({
@@ -698,8 +709,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [{ ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' }],
+        url: '/perform',
+        payload: { ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' },
       });
       expect(res.statusCode).toBe(201);
       expect(res.json().results[0]).toMatchObject({ status: 'success' });
@@ -720,8 +731,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [VALID_BODY],
+        url: '/perform',
+        payload: VALID_BODY,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().results[0]).toMatchObject({
@@ -734,90 +745,6 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       );
     });
 
-    it('external channel + minor ≥2-item bulk → each item MINOR_ACTION_CHANNEL_BLOCKED, batch gate skipped, no OTP (#450/#393)', async () => {
-      dbState.userRows = [{ id: 'usr_agg_owned', custodianOrgId: 'org_agg_1' }];
-      // Two items → the per-action gate runs twice (batch pre-pass is skipped on
-      // the external channel), each returning external_minor_blocked.
-      const blocked = new BulkItemFailure(
-        'MINOR_ACTION_CHANNEL_BLOCKED',
-        "This participant is a minor; actions for minors must be completed in the app and can't be performed via this channel.",
-      );
-      vi.mocked(guardianActionGate)
-        .mockResolvedValueOnce({ status: 'external_minor_blocked', reason: 'minor' })
-        .mockResolvedValueOnce({ status: 'external_minor_blocked', reason: 'minor' });
-      vi.mocked(guardianGateFailure).mockReturnValueOnce(blocked).mockReturnValueOnce(blocked);
-      const app = buildApp({
-        org_id: 'org_agg_1',
-        org_type: 'aggregator',
-        service_user_id: 'svc_agg_1',
-      });
-      const res = await app.inject({
-        method: 'POST',
-        url: '/perform/bulk',
-        payload: [
-          { ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' },
-          { ...VALID_BODY, acting_as_user_id: 'usr_agg_owned' },
-        ],
-      });
-      expect(res.statusCode).toBe(422);
-      const results = res.json().results;
-      expect(results).toHaveLength(2);
-      for (const r of results) {
-        expect(r).toMatchObject({ status: 'error', error: 'MINOR_ACTION_CHANNEL_BLOCKED' });
-      }
-      // #450: the one-OTP batch path must NOT run on an external channel — the
-      // per-action gate does the blocking, with channel 'external'.
-      expect(vi.mocked(guardianBulkActionGate)).not.toHaveBeenCalled();
-      expect(vi.mocked(guardianActionGate)).toHaveBeenCalledWith(
-        expect.objectContaining({ channel: 'external', ownerUserId: 'usr_agg_owned' }),
-      );
-      expect(fetchCalls).toHaveLength(0);
-    });
-  });
-
-  describe('mixed batch', () => {
-    it('207 when one connect succeeds and one has an unknown target instance', async () => {
-      const app = buildApp(undefined, { id: 'usr_agg_owned' });
-      const res = await app.inject({
-        method: 'POST',
-        url: '/perform/bulk',
-        payload: [
-          VALID_BODY,
-          { ...VALID_BODY, target_item: { ...VALID_BODY.target_item, item_instance_url: 'http://not-allowed.local' } },
-        ],
-      });
-      expect(res.statusCode).toBe(207);
-      const body = res.json();
-      expect(body.summary).toEqual({ total: 2, succeeded: 1, failed: 1 });
-      expect(body.results[0]).toMatchObject({ index: 0, status: 'success' });
-      expect(body.results[1]).toMatchObject({ index: 1, status: 'error', error: 'INVALID_TARGET_INSTANCE' });
-    });
-  });
-
-  describe('request-level bulk guards', () => {
-    it('400 BULK_EMPTY_ARRAY for an empty array', async () => {
-      const app = buildApp(undefined, { id: 'usr_agg_owned' });
-      const res = await app.inject({
-        method: 'POST',
-        url: '/perform/bulk',
-        payload: [],
-      });
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ error: 'BULK_EMPTY_ARRAY' });
-    });
-
-    it('400 BULK_LIMIT_EXCEEDED when over the configured max', async () => {
-      const app = buildApp(undefined, { id: 'usr_agg_owned' });
-      // Generate 101 items (bulk_max_items is mocked to 100)
-      const items = Array.from({ length: 101 }, () => VALID_BODY);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/perform/bulk',
-        payload: items,
-      });
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ error: 'BULK_LIMIT_EXCEEDED' });
-    });
   });
 
   describe('remote error handling', () => {
@@ -827,23 +754,11 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [VALID_BODY],
+        url: '/perform',
+        payload: VALID_BODY,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'DUPLICATE_ACTION' });
-    });
-
-    it('422 INVALID_PAYLOAD when item is missing required source_item/target_item', async () => {
-      const app = buildApp(undefined, { id: 'usr_agg_owned' });
-      const res = await app.inject({
-        method: 'POST',
-        url: '/perform/bulk',
-        payload: [{ action_type: 'connect' }],
-      });
-      expect(res.statusCode).toBe(422);
-      expect(res.json().results[0]).toMatchObject({ status: 'error', error: 'INVALID_PAYLOAD' });
-      expect(fetchCalls).toHaveLength(0);
     });
 
     it('201 when requirements_snapshot is omitted → defaults to {} and forwards it', async () => {
@@ -854,8 +769,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [bodyWithoutSnapshot],
+        url: '/perform',
+        payload: bodyWithoutSnapshot,
       });
       expect(res.statusCode).toBe(201);
       expect(res.json().results[0]).toMatchObject({ status: 'success' });
@@ -882,8 +797,8 @@ describe('POST /api/v1/action/perform — on-behalf-of (bulk)', () => {
       const app = buildApp(undefined, { id: 'usr_agg_owned' });
       const res = await app.inject({
         method: 'POST',
-        url: '/perform/bulk',
-        payload: [VALID_BODY],
+        url: '/perform',
+        payload: VALID_BODY,
       });
       // Restore normal fetch mock
       vi.stubGlobal('fetch', originalFetch);
@@ -929,13 +844,9 @@ describe('POST /api/v1/action/perform — single object', () => {
   });
 
   it('400 FST_ERR_VALIDATION when the single object body is missing required fields', async () => {
-    // NOTE: /perform validates the body against PerformActionBodySchema at
-    // the Fastify route-schema level (unlike /perform/bulk, whose body is
-    // z.array(z.unknown()) and defers per-item shape validation into
-    // runPerformActions, which reports INVALID_PAYLOAD as a 422 inside the
-    // {results, summary} envelope). A route-schema failure short-circuits
-    // before the handler runs, so Fastify's default validation error
-    // applies here — a plain 400, not the bulk envelope's 422.
+    // /perform validates the body against PerformActionBodySchema at the
+    // route-schema level, so a bad body is Fastify's plain 400, not a 422
+    // inside the {results, summary} envelope.
     const app = buildApp(undefined, { id: 'usr_agg_owned' });
     const res = await app.inject({
       method: 'POST',

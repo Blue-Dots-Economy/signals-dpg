@@ -1,8 +1,4 @@
-import z, {
-  PerformActionBodySchema,
-  BulkPerformActionResponseSchema,
-  BulkRequestErrorSchema,
-} from '@dpg/schemas';
+import { PerformActionBodySchema, BulkPerformActionResponseSchema, ProblemResponse } from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
@@ -14,58 +10,50 @@ import {
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { performActions } from '@/services/actions/perform_actions';
 import { ACTION_WRITES_DEPRECATED_AT, ACTION_WRITES_SUNSET_AT, deprecatedRoute } from '@/utils/deprecation';
+import { sendProblem } from '@/utils/problem';
+import { isServiceCaller } from '@/utils/service_caller';
 
-// Replaced by POST /api/v1/actions; kept for the voice bot, which sends
-// `acting_as_user_id`.
+// Replaced by POST /api/v1/actions; kept for service callers only (the voice
+// bot), which send `acting_as_user_id` (signals-dpg#1060 decision 11, #1105).
 const deprecated = deprecatedRoute({
   deprecatedAt: ACTION_WRITES_DEPRECATED_AT,
   sunsetAt: ACTION_WRITES_SUNSET_AT,
   successor: '/api/v1/actions',
 });
 
-const BulkPerformActionBodySchema = z.array(z.unknown());
-
 export const perform_action: FastifyPluginAsyncZod = async function (fastify) {
   // Single-object body: voice tools (Raya/Litwiz) can only send a JSON object.
   fastify.route({
     url: '/perform',
-    config: { rbac: { access: 'signed_in' } },
+    config: { rbac: { access: 'service' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
     onRequest: deprecated,
     schema: {
+      operationId: 'performActionDeprecated',
       tags: ['action'],
       deprecated: true,
+      security: [{ apiKeyAuth: [] }],
       body: PerformActionBodySchema,
       response: {
         201: BulkPerformActionResponseSchema,
+        403: ProblemResponse,
         422: BulkPerformActionResponseSchema,
       },
     },
-    handler: (request, reply) =>
-      runPerformActions([request.body], request, reply),
-  });
-
-  // Array body: a genuine batch.
-  fastify.route({
-    url: '/perform/bulk',
-    config: { rbac: { access: 'signed_in' } },
-    method: 'POST',
-    preHandler: auth_middleware_if_enabled,
-    onRequest: deprecated,
-    schema: {
-      tags: ['action'],
-      deprecated: true,
-      body: BulkPerformActionBodySchema,
-      response: {
-        201: BulkPerformActionResponseSchema,
-        207: BulkPerformActionResponseSchema,
-        422: BulkPerformActionResponseSchema,
-        400: BulkRequestErrorSchema,
-      },
+    handler: async (request, reply) => {
+      if (!isServiceCaller(request)) {
+        sendProblem(
+          request,
+          reply,
+          403,
+          'SERVICE_CALLER_REQUIRED',
+          'This deprecated route is for service callers; use POST /api/v1/actions.',
+        );
+        return;
+      }
+      await runPerformActions([request.body], request, reply);
     },
-    handler: (request, reply) =>
-      runPerformActions(request.body as unknown[], request, reply),
   });
 };
 

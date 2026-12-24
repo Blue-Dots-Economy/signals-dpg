@@ -111,6 +111,7 @@ const accountIds: string[] = [];
 let app: FastifyInstance;
 let aggA = '';
 let aggB = '';
+let serviceOrg = '';
 let instanceUrl = '';
 
 const seedOrg = async (slug: string, type: string) => {
@@ -132,6 +133,11 @@ const mint = (claims: Record<string, unknown>, aud: string[], sub = `kc-${run}`)
     .sign(privateKey);
 
 type Caller = Record<string, string>;
+
+const asService = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+  'x-acting-org-id': org,
+});
 
 const ownerSession = async (accountId: string): Promise<Caller> => {
   const sid = randomBytes(16).toString('hex');
@@ -254,7 +260,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     const serviceAccountId = randomUUID();
     await seedAccount(serviceAccountId, { accountType: 'service' });
     accountIds.push(serviceAccountId);
-    const serviceOrg = await seedOrg(SERVICE_CLIENT, 'network_service');
+    serviceOrg = await seedOrg(SERVICE_CLIENT, 'network_service');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
       organizationId: serviceOrg,
@@ -737,7 +743,24 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
   });
 
   describe('old routes', () => {
-    it('POST /action/perform still answers the bulk envelope, now with Deprecation and Sunset', async () => {
+    it('POST /action/perform still answers the bulk envelope for a service caller acting for a user, with Deprecation and Sunset', async () => {
+      const seeker = await participant();
+      const sourceId = await liveItem(SEEKER, seeker);
+      const targetId = await liveItem(PROVIDER, await participant());
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/action/perform',
+        headers: { ...(await asService(serviceOrg)), 'content-type': 'application/json' },
+        payload: JSON.stringify({ ...createBody(sourceId, targetId), requirements_snapshot: {}, acting_as_user_id: seeker }),
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
+      expect(res.headers.deprecation).toMatch(/^@\d+$/);
+      expect(res.headers.sunset).toEqual(expect.any(String));
+      expect(String(res.headers.link)).toContain('</api/v1/actions>; rel="successor-version"');
+    });
+
+    it('POST /action/perform refuses a browser session: 403 service_caller_required, nothing created', async () => {
       const seeker = await participant();
       const sourceId = await liveItem(SEEKER, seeker);
       const targetId = await liveItem(PROVIDER, await participant());
@@ -747,11 +770,9 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
         headers: { ...(await ownerSession(seeker)), 'content-type': 'application/json' },
         payload: JSON.stringify({ ...createBody(sourceId, targetId), requirements_snapshot: {} }),
       });
-      expect(res.statusCode, res.body).toBe(201);
-      expect(res.json().summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
-      expect(res.headers.deprecation).toMatch(/^@\d+$/);
-      expect(res.headers.sunset).toEqual(expect.any(String));
-      expect(String(res.headers.link)).toContain('</api/v1/actions>; rel="successor-version"');
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'service_caller_required' });
+      expect(await actionsFrom(sourceId)).toHaveLength(0);
     });
   });
 });

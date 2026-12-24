@@ -43,7 +43,7 @@ const CONTACT_NOT_REVEALABLE: Refusal = {
  * caller who acts from either side (the owner of the profile, or an org
  * holding it in custody; never an org through a minor's profile).
  * `reveal=contact` returns the counterparty's profile with its private fields
- * under the rules of `GET /action/{id}/contact-details`, audited fail-closed.
+ * under the rules of `action_contact.ts`, audited fail-closed.
  */
 export const get_action: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({

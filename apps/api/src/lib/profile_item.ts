@@ -1,7 +1,7 @@
 /**
  * Onboarding wrapper around `createItemInternal` for
  * POST /api/v1/admin/participant, so participant profiles get the same
- * validation, profile limits and URL generation as /item/create. The participant
+ * validation, profile limits and URL generation as POST /items. The participant
  * (`user_id`) owns the created item.
  */
 import {

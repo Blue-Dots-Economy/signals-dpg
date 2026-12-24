@@ -1,13 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
-import {
-  serializerCompiler,
-  validatorCompiler,
-  type ZodTypeProvider,
-} from 'fastify-type-provider-zod';
 
 /**
- * Task 5 — bulk POST /api/v1/action/update-status.
+ * Task 5 — bulk POST changeActionStatuses (was POST /api/v1/action/update-status).
  * Each payload is an array; the route returns a { results, summary } envelope.
  */
 
@@ -208,7 +202,7 @@ vi.mock('@dpg/schemas', async () => {
 });
 
 // Imported after mocks.
-import { update_action_status } from '../update_action_status.js';
+import { changeAsSelf } from './self_status_change';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { guardianActionGate, guardianGateFailure } from '@/services/guardian_action_gate';
 
@@ -240,23 +234,15 @@ const VALID_BODY = {
   action_status: 'shortlisted',
 };
 
-const buildApp = (
-  acting_org?: unknown,
-  request_user: { id: string } = { id: 'usr_agg_owned' },
-): FastifyInstance => {
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
-  app.addHook('preHandler', async (req) => {
-    (req as unknown as { user: typeof request_user }).user = request_user;
-    if (acting_org)
-      (req as unknown as { acting_org: unknown }).acting_org = acting_org;
-  });
-  app.register(update_action_status);
-  return app;
-};
+// Ported from the removed /action/update-status route suite (signals-dpg#1105):
+// `buildApp(...).inject({ payload })` now drives the service as the signed-in
+// party, through `changeAsSelf`.
+const buildApp = (_acting_org?: unknown, request_user: { id: string } = { id: 'usr_agg_owned' }) => ({
+  inject: ({ payload }: { method?: string; url?: string; payload: unknown[] }) =>
+    changeAsSelf(payload, request_user.id),
+});
 
-describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
+describe('changeActionStatuses (self party)', () => {
   beforeEach(() => {
     dbState.userRows = [];
     dbState.existingAction = { ...EXISTING_ACTION };

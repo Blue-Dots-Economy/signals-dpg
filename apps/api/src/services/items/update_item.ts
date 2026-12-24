@@ -5,7 +5,7 @@ import { publishItemEvent } from '@/utils/publish_item_event';
 import { updateItemInternal, type UpdateItemServiceBody } from '@/services/item_service';
 
 /**
- * Edit one item (`/item/:itemId` and `PATCH /items/{item_id}`): the write, then
+ * Edit one item (`PATCH /items/{item_id}`): the write, then
  * after commit the item event, the fetch-cache sweep and the owner's update
  * email. `ownerId` with `isAdmin: false` limits the write to that owner's row;
  * `isAdmin: true` is for a caller whose access was checked before.

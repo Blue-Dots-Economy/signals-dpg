@@ -1,13 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
-import {
-  serializerCompiler,
-  validatorCompiler,
-  type ZodTypeProvider,
-} from 'fastify-type-provider-zod';
 
 /**
- * Gap coverage for POST /api/v1/action/update-status (bulk).
+ * Gap coverage for POST changeActionStatuses (was POST /api/v1/action/update-status) (bulk).
  *
  * `update_action_status.test.ts` already covers the happy paths, ownership
  * guards, the cancellation rules and the plain consent gate. This file targets
@@ -192,7 +186,7 @@ vi.mock('@dpg/schemas', async () => {
 });
 
 // Imported after the mocks.
-import { update_action_status } from '../update_action_status.js';
+import { changeAsSelf } from './self_status_change';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import {
   guardianActionGate,
@@ -256,25 +250,18 @@ const ACCEPT_BODY = {
 const interactionMock = getActionInteraction as unknown as ReturnType<typeof vi.fn>;
 const snapshotMock = fetchLocalItemSnapshot as unknown as ReturnType<typeof vi.fn>;
 
-const buildApp = (
-  request_user: { id: string } = { id: TARGET_OWNER },
-  acting_org?: unknown,
-): FastifyInstance => {
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
-  app.addHook('preHandler', async (req) => {
-    (req as unknown as { user: typeof request_user }).user = request_user;
-    if (acting_org) (req as unknown as { acting_org: unknown }).acting_org = acting_org;
-  });
-  app.register(update_action_status);
-  return app;
-};
+// Ported from the removed /action/update-status route suite (signals-dpg#1105):
+// `buildApp(...).inject({ payload })` now drives the service as the signed-in
+// party, through `changeAsSelf`.
+const buildApp = (request_user: { id: string } = { id: TARGET_OWNER }, _acting_org?: unknown) => ({
+  inject: ({ payload }: { method?: string; url?: string; payload: unknown[] }) =>
+    changeAsSelf(payload, request_user.id),
+});
 
 const post = (payload: unknown[], user?: { id: string }, acting_org?: unknown) =>
   buildApp(user, acting_org).inject({ method: 'POST', url: '/update-status', payload });
 
-describe('POST /api/v1/action/update-status — uncovered branches', () => {
+describe('changeActionStatuses — uncovered branches', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     dbState.baseRow = { ...EXISTING_ACTION };

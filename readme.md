@@ -34,8 +34,9 @@ This repository contains the current DPG API runtime, schema-driven UI app, exam
 
 Main route groups:
 
-- `/api/v1/item`
-- `/api/v1/action`
+- `/api/v1/accounts`
+- `/api/v1/items` (plus `POST /api/v1/item/custodian`)
+- `/api/v1/actions` (plus `POST /api/v1/action/export` and the deprecated `POST /api/v1/action/perform`)
 - `/api/v1/event`
 - `/api/v1/network`
 - `/api/v1/match-score`
@@ -48,8 +49,8 @@ Main route groups:
 
 Important behavior:
 
-- `POST /api/v1/item/create` creates an item on the current instance (accepts an optional `consent` block for profile-creation acceptance)
-- `GET /api/v1/item/fetch` fetches items from the current instance only
+- `POST /api/v1/items` creates an item on the current instance (accepts an optional `consent` block for profile-creation acceptance)
+- `GET /api/v1/items` and `GET /api/v1/items/{item_id}` read items from the current instance only
 - `GET /api/v1/network/item/fetch` performs inter-instance fetch for a network/domain
 - `GET /api/v1/network/schema/:network/:domain/:itemType` returns one concrete item schema
 - `GET /api/v1/network/schemas` returns cached schemas known to the instance (now includes `consent_config` entries)
@@ -64,9 +65,9 @@ Important behavior:
 - `GET /api/v1/admin/participant` returns the caller-visible consent/lifecycle status (`user_consent`, per-item `profile_consent_accepted` + `lifecycle_status`); non-owning aggregators get no disclosure
 - `POST /api/v1/auth/u18-precheck` is a **public, unauthenticated** age hint for the signup UI (a hint, not the go-live control)
 - Under-18 guardian-consent routes live under `/api/v1/consent/u18/*` (`dob`, `status`, `guardian`, `guardian/verify`, `signup/guardian`(+`/verify`), `profile-consent`) plus `GET /api/v1/consent/profile-status`; a minor's profile only reaches `live` on a guardian's OTP-verified `source='guardian'` consent
-- `POST /api/v1/action/perform` performs a single action; `POST /api/v1/action/perform/bulk` submits an array and returns per-item results with partial-failure semantics
-- `GET /api/v1/action/:action_id/contact-details` returns the counterparty's contact/profile details, masked or unmasked depending on the action's status
-- `POST /api/v1/item/lifecycle` transitions an item `pause`/`unpause`/`retire`. **Retire is permanent** — it scrubs the item's PII, de-indexes it from search, cancels every still-open connection, and notifies the affected counterparties
+- `POST /api/v1/actions` performs one action (an object) or several (an array, with per-item results and partial-failure semantics). `POST /api/v1/action/perform` is a deprecated alias for service callers (the voice bot); it answers with `Deprecation` and `Sunset` headers
+- `GET /api/v1/actions/{action_id}?reveal=contact` returns the counterparty's contact details, masked or unmasked depending on the action's status
+- `POST /api/v1/items/{item_id}/lifecycle` transitions an item `pause`/`unpause`/`retire`. **Retire is permanent** — it scrubs the item's PII, de-indexes it from search, cancels every still-open connection, and notifies the affected counterparties
 - `POST /api/v1/network/item/discover` is the ranked/searchable/filterable list feed (backed by signals-search, with a native filter + radius fallback when signals-search is unavailable — only relevance ranking is lost); `POST /api/v1/network/item/markers` serves the map viewport. Free-text `q` and facet filters are restricted server-side to declared, non-private fields
 - Under-18 (minor) actions are blocked on external/aggregator channels (in-app only, **API-enforced fail-closed**); a minor's bulk action is gated by a single batch guardian OTP covering the whole selection
 
@@ -317,7 +318,7 @@ DPG treats notification delivery and match scoring as replaceable service integr
 
 DPG uses two fetch paths:
 
-- `GET /api/v1/item/fetch`: instance-local fetch, intended for local reads such as a user's own items; cached briefly in Redis
+- `GET /api/v1/items`: instance-local fetch, intended for local reads such as a user's own items; not cached on the server
 - `GET /api/v1/network/item/fetch`: inter-instance fetch, which performs count-first discovery, selects only relevant peer instances, then fetches the required slices and caches the result in Redis
 
 ## Inter-instance peer auth

@@ -1,17 +1,15 @@
 import { redis } from '@api/db/secondary/redis';
 
 /**
- * Sweeps the item read caches for one (network, domain) after a mutation:
- * `local-item-fetch:*` (1 s TTL, item_fetch_cache.ts) and `item-count:*` /
- * `item-page:*` / `marker-page:*` (network-config TTL, inter_instance_fetch.ts).
- * The inter-instance entries are the long-lived ones a user would notice.
+ * Sweeps the inter-instance item read caches for one (network, domain) after a
+ * mutation: `item-count:*` / `item-page:*` / `marker-page:*` (network-config
+ * TTL, inter_instance_fetch.ts).
  */
 export async function invalidateItemFetchCache(
   network: string,
   domain: string,
 ): Promise<void> {
   const patterns = [
-    `local-item-fetch:*${network}*${domain}*`,
     `item-count:${network}:${domain}:*`,
     `item-page:${network}:${domain}:*`,
     `marker-page:${network}:${domain}:*`,

@@ -10,7 +10,8 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
   },
 }));
 
-const { countOwnedActionsForViews } = await import('../owned_action_counts');
+const { countScopedActionsForViews } = await import('../owned_action_counts');
+const { ownerScope } = await import('../owned_actions');
 
 const rules = [{ status: 'new', when: 'default' }];
 const CFG = parseNetworkConfigDocument({
@@ -48,28 +49,28 @@ const group = (status: string, side: 'received' | 'initiated', n: number) => ({
   target_item_network: 'n',
   target_item_domain: 'provider',
   target_item_type: 'p',
-  source_item_owner: side === 'initiated' ? 'me' : 'them',
-  target_item_owner: side === 'received' ? 'me' : 'them',
+  initiated: side === 'initiated',
+  received: side === 'received',
   n,
 });
 
-describe('countOwnedActionsForViews', () => {
+describe('countScopedActionsForViews', () => {
   it('derives the saved-view totals from each interaction', async () => {
     groups.splice(0, groups.length, group('created', 'received', 3), group('accepted', 'received', 2), group('rejected', 'received', 1));
-    const counts = await countOwnedActionsForViews('me', { getNetworkConfig: async () => CFG });
+    const counts = await countScopedActionsForViews(ownerScope('me'), { getNetworkConfig: async () => CFG });
     expect(counts).toEqual({ all: 6, needs_response: 3, ready_to_export: 2, sent: 0 });
   });
 
   it('a seeker (not an export requester here) gets no ready_to_export; its sends count as sent', async () => {
     groups.splice(0, groups.length, group('accepted', 'initiated', 4));
-    const counts = await countOwnedActionsForViews('me', { getNetworkConfig: async () => CFG });
+    const counts = await countScopedActionsForViews(ownerScope('me'), { getNetworkConfig: async () => CFG });
     expect(counts).toEqual({ all: 4, needs_response: 0, ready_to_export: 0, sent: 4 });
   });
 
   it('an unresolvable interaction counts only toward all/sent (fail closed)', async () => {
     groups.splice(0, groups.length, group('created', 'received', 2));
     const onError = vi.fn();
-    const counts = await countOwnedActionsForViews('me', { getNetworkConfig: async () => null, onError });
+    const counts = await countScopedActionsForViews(ownerScope('me'), { getNetworkConfig: async () => null, onError });
     expect(counts).toEqual({ all: 2, needs_response: 0, ready_to_export: 0, sent: 0 });
   });
 });

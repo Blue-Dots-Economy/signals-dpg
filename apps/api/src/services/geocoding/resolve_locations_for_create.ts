@@ -79,7 +79,7 @@ export async function geocodeLocationsFromState(
 
 /**
  * Resolves the coordinates to store for a new item from its location field.
- * Shared by `/item/create` and `create_profile_item` so both store
+ * Shared by `POST /items` and `create_profile_item` so both store
  * `item_locations` identically.
  *
  *  - A non-empty `provided` is used as-is, never geocoded over.

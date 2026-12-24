@@ -21,7 +21,7 @@ vi.mock('@/services/idempotency_route', () => ({
     },
 }));
 vi.mock('@/utils/served_domain_guard', () => ({ isServedDomainBinding: () => true }));
-vi.mock('../create_item', () => ({
+vi.mock('../_item_create', () => ({
   createProfile: vi.fn(),
   mapCreateItemError: vi.fn(),
   selfCreateNeedsConsent: vi.fn(async () => true),
@@ -31,7 +31,7 @@ vi.mock('../create_item', () => ({
 
 const { post_items } = await import('../post_items');
 const { findChildIdentityOfAccount } = await import('@/services/accounts/account_store');
-const { createProfile, selfCreateNeedsConsent } = await import('../create_item');
+const { createProfile, selfCreateNeedsConsent } = await import('../_item_create');
 
 const GUARDIAN = '018f0000-0000-7000-8000-000000000010';
 const MINOR_YEAR = new Date().getUTCFullYear() - 12;

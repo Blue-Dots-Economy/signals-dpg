@@ -57,8 +57,8 @@ describeIf('standard columns on real writes (integration)', () => {
     dbmod = await import('@dpg/database');
     const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
     const { getCurrentApiBaseUrl } = await import('@/config');
-    const { item_lifecycle } = await import('@/routes/v1/item/lifecycle');
-    const { update_action_status } = await import('@/routes/v1/action/update_action_status');
+    const { default: items_routes } = await import('@/routes/v1/item/items_routes');
+    const { default: actions_routes } = await import('@/routes/v1/action/actions_routes');
 
     for (const id of accountIds) await seedAccount(id, { accountType: 'participant' });
     await dbmod.ensureItemPartition(db, NETWORK, SEEKER.domain);
@@ -85,8 +85,8 @@ describeIf('standard columns on real writes (integration)', () => {
     app = Fastify();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
-    await app.register(item_lifecycle, { prefix: '/item' });
-    await app.register(update_action_status, { prefix: '/action' });
+    await app.register(items_routes, { prefix: '/items' });
+    await app.register(actions_routes, { prefix: '/actions' });
     await app.ready();
   });
 
@@ -103,9 +103,9 @@ describeIf('standard columns on real writes (integration)', () => {
     const [before] = await db.select({ version: dbmod.items.version }).from(dbmod.items).where(eq(dbmod.items.item_id, itemId));
     const res = await app.inject({
       method: 'POST',
-      url: '/item/lifecycle',
+      url: `/items/${itemId}/lifecycle`,
       headers: { 'x-test-user': providerOwner },
-      payload: { item_id: itemId, action: 'pause' },
+      payload: { action: 'pause' },
     });
     expect(res.statusCode, res.body).toBe(200);
     const [after] = await db
@@ -118,9 +118,9 @@ describeIf('standard columns on real writes (integration)', () => {
   it('a status update stamps the caller as updated_by and bumps the action version by one', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/action/update-status',
+      url: `/actions/${actionId}/status`,
       headers: { 'x-test-user': seekerOwner },
-      payload: [{ action_id: actionId, action_status: 'cancelled', remarks: 'no longer looking' }],
+      payload: { action_status: 'cancelled', remarks: 'no longer looking' },
     });
     expect(res.statusCode, res.body).toBe(200);
     const [row] = await db

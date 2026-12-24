@@ -143,8 +143,7 @@ export interface LifecycleChange {
 }
 
 /**
- * Pause, unpause or retire one item, for `/item/lifecycle` and
- * `POST /items/{item_id}/lifecycle`. `mayChange` decides on the owner id read
+ * Pause, unpause or retire one item, for `POST /items/{item_id}/lifecycle`. `mayChange` decides on the owner id read
  * inside the transaction. After commit it invalidates the fetch caches,
  * publishes the item event and sends the notices, so a route only maps the
  * outcome to a response. `onChanged` runs inside the transaction after a
