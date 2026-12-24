@@ -21,6 +21,7 @@ import {
 import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { resolveConsentVersion } from '@/services/consent_version';
 import { isMinor } from '@/services/minor';
+import { parseKnownPhone } from '@/services/phone';
 
 /**
  * GET /api/v1/admin/participant
@@ -59,7 +60,7 @@ type GetParticipantRequestType = FastifyRequest<{ Querystring: GetParticipantQue
 export const participant_read: FastifyPluginAsync = async (app) => {
   app.route({
     url: '/participant',
-    config: { rbac: { capability: 'profiles.view' } },
+    config: { rbac: { capability: 'profiles.view' }, voice_allowed: true },
     method: 'GET',
     schema: {
       tags: ['admin'],
@@ -177,8 +178,10 @@ export const participant_read_handler = async (
 
 /**
  * Canonicalises the lookup identifier. Stored phone numbers are E.164
- * ("+91..."); callers may omit the "+", so it is prepended before the
- * exact-match lookup.
+ * ("+91..."). The phone is read with `parseKnownPhone`, the same parser the
+ * voice fence uses, so both check the same number (`9876543210` is
+ * `+919876543210` when India is the default country). A number the parser
+ * rejects falls back to a "+" prefix and is looked up as typed.
  */
 function normalizeLookupIdentifier(query: GetParticipantQueryType): {
   email: string | null;
@@ -187,7 +190,9 @@ function normalizeLookupIdentifier(query: GetParticipantQueryType): {
   const trimmedPhone = query.phone_number?.trim();
   let phone: string | null = null;
   if (trimmedPhone) {
-    phone = trimmedPhone.startsWith('+') ? trimmedPhone : `+${trimmedPhone}`;
+    const parsed = parseKnownPhone(trimmedPhone);
+    if (parsed.ok) phone = parsed.value;
+    else phone = trimmedPhone.startsWith('+') ? trimmedPhone : `+${trimmedPhone}`;
   }
   return { email: query.email?.trim().toLowerCase() ?? null, phone };
 }

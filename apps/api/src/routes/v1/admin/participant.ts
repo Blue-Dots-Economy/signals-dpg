@@ -64,7 +64,7 @@ type UpsertRequest = FastifyRequest<{ Body: UpsertBody }>;
 export const participant: FastifyPluginCallback = (app, _opts, done) => {
   app.route({
     url: '/participant',
-    config: { rbac: { capability: 'profiles.onboard' } },
+    config: { rbac: { capability: 'profiles.onboard' }, voice_allowed: true },
     method: 'POST',
     schema: {
       tags: ['admin'],
