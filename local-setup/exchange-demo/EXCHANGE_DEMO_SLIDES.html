@@ -5,200 +5,67 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blue Dots Exchange — demo</title>
 <style>
-  :root {
-    --ink: #1c2430; --muted: #5b6675; --line: #dfe4ea; --soft: #f5f7fa;
-    --a: #1f6feb; --a-soft: #e8f0fe; --b: #b35900; --b-soft: #fdf0e3;
-    --ok: #1a7f37; --no: #c0392b; --demo: #0f766e; --demo-soft: #e6f4f2;
-  }
+  :root { --ink: #1c2430; --muted: #5b6675; --a: #1f6feb; --b: #b35900;
+    --ok: #1a7f37; --no: #c0392b; --demo: #0f766e; --demo-soft: #e6f4f2; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #eef1f5; color: var(--ink);
-    font: 18px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-  .deck { height: 100%; display: grid; place-items: center; }
-  .slide { display: none; width: min(1200px, 96vw); height: min(760px, 94vh); background: #fff;
-    border-radius: 14px; box-shadow: 0 6px 30px rgba(20,30,50,.10); padding: 40px 56px 60px;
-    position: relative; overflow: auto; }
-  .slide.on { display: block; }
-  .kicker { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
-  .kicker.demo { color: var(--demo); font-weight: 600; }
-  h1 { font-size: 44px; line-height: 1.15; margin: 0 0 14px; }
-  h2 { font-size: 30px; margin: 0 0 18px; }
-  h3 { font-size: 18px; margin: 18px 0 8px; }
-  p { margin: 0 0 12px; }
-  .lead { font-size: 21px; color: var(--muted); max-width: 900px; }
-  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .86em; }
-  code { background: var(--soft); padding: 1px 5px; border-radius: 4px; }
-  a { color: var(--a); text-decoration: none; word-break: break-all; }
-  a:hover { text-decoration: underline; }
-  table { border-collapse: collapse; width: 100%; font-size: 16px; }
-  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
-  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
-  .cols-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-  .card { border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
-  .card.a { border-top: 4px solid var(--a); }
-  .card.b { border-top: 4px solid var(--b); }
-  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; margin-right: 6px; }
-  .tag.a { background: var(--a-soft); color: var(--a); }
-  .tag.b { background: var(--b-soft); color: var(--b); }
-  .ok { color: var(--ok); font-weight: 600; }
-  .no { color: var(--no); font-weight: 600; }
-  ul { margin: 0 0 12px; padding-left: 22px; }
-  li { margin: 4px 0; }
-  .flow { display: flex; gap: 10px; align-items: stretch; margin: 26px 0 8px; }
-  .flow .step { flex: 1; background: var(--soft); border-radius: 10px; padding: 14px; text-align: center; font-weight: 600; }
-  .flow .step small { display: block; font-weight: 400; color: var(--muted); font-size: 14px; margin-top: 4px; }
-  .flow .arrow { align-self: center; color: var(--muted); font-size: 22px; }
-  .demo-box { background: var(--demo-soft); border-radius: 10px; padding: 18px 22px; }
-  ol.steps { margin: 0; padding-left: 24px; }
-  ol.steps li { margin: 8px 0; }
-  pre { background: #10151c; color: #e6edf3; border-radius: 8px; padding: 12px 14px; font-size: 14px;
-    line-height: 1.45; overflow-x: auto; margin: 8px 0 12px; }
-  pre .c { color: #8b98a8; }
-  .expect { border-left: 3px solid var(--ok); padding: 2px 0 2px 12px; margin: 8px 0; font-size: 16px; }
-  .note { font-size: 15px; color: var(--muted); }
-  .center { height: 100%; display: flex; flex-direction: column; justify-content: center; }
-  .demo-slide { background: var(--demo-soft); }
-  .demo-slide h1 { color: var(--demo); }
-  ul.points { font-size: 22px; margin-top: 18px; }
-  ul.points li { margin: 10px 0; }
-  /* terminal tabs */
-  .terms { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 6px 0 10px; }
-  .term { border-radius: 8px; overflow: hidden; background: #10151c; }
-  .term .tab { font: 600 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 8px 12px; color: #fff; }
-  .term.a .tab { background: var(--a); }
-  .term.b .tab { background: var(--b); }
-  .term pre { margin: 0; border-radius: 0; font-size: 13px; }
-  .term .o { color: #7ee2a8; }
-  /* handshake diagram */
-  .lanes { display: grid; grid-template-columns: 1fr 160px 1fr; gap: 0; margin-top: 8px; }
-  .lane-h { font-weight: 700; text-align: center; padding: 8px; border-radius: 8px 8px 0 0; }
-  .lane-h.a { background: var(--a-soft); color: var(--a); }
-  .lane-h.b { background: var(--b-soft); color: var(--b); }
-  .cell { padding: 8px 12px; font-size: 15px; border-bottom: 1px dashed var(--line); min-height: 52px; }
-  .mid { text-align: center; color: var(--muted); font-size: 13px; display: flex; flex-direction: column;
-    justify-content: center; border-bottom: 1px dashed var(--line); }
-  .mid b { color: var(--ink); font-size: 20px; }
-  /* sync sequence */
-  .seq { display: grid; grid-template-columns: 170px 1fr 170px; row-gap: 10px; align-items: center; margin-top: 6px; }
-  .actor { text-align: center; font-weight: 700; padding: 8px; border-radius: 8px; }
-  .actor.a { background: var(--a-soft); color: var(--a); }
-  .actor.b { background: var(--b-soft); color: var(--b); }
-  .msg { position: relative; text-align: center; font-size: 15px; padding: 4px 10px; }
-  .msg::after { content: ""; display: block; height: 2px; background: var(--muted); margin-top: 4px; }
-  .msg.r::before { content: "→"; position: absolute; right: -4px; bottom: -9px; color: var(--muted); }
-  .msg.l::before { content: "←"; position: absolute; left: -4px; bottom: -9px; color: var(--muted); }
-  .self { grid-column: 1; font-size: 15px; background: var(--soft); border-radius: 8px; padding: 6px 10px; }
-  /* chrome */
-  .bar { position: fixed; left: 0; bottom: 0; height: 4px; background: var(--a); transition: width .2s; }
-  .nav { position: absolute; right: 20px; bottom: 16px; display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
-  .nav button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 4px 12px; cursor: pointer; font-size: 16px; }
-  .footer { position: absolute; left: 56px; bottom: 18px; font-size: 13px; color: var(--muted); }
+  html, body { margin: 0; min-height: 100%; background: #eef1f5; color: var(--ink);
+    font: 18px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .deck { min-height: 100vh; display: grid; place-items: center; }
+  .slide { width: min(1200px, 96vw); height: min(720px, 92vh); background: var(--demo-soft);
+    border-radius: 14px; box-shadow: 0 6px 30px rgba(20,30,50,.10); padding: 56px 64px;
+    display: flex; flex-direction: column; justify-content: center; }
+  .kicker { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--demo); font-weight: 600; }
+  h1 { font-size: 46px; line-height: 1.15; margin: 6px 0 14px; color: var(--demo); }
+  .story { font-size: 23px; margin: 0 0 44px; max-width: 980px; }
+  .a { color: var(--a); font-weight: 700; } .b { color: var(--b); font-weight: 700; }
+  .flow { display: grid; grid-template-columns: 1fr 24px 1fr 24px 1fr 24px 1fr; align-items: stretch; }
+  .arrow { align-self: center; text-align: center; color: var(--muted); font-size: 28px; }
+  .step { background: #fff; border-radius: 12px; padding: 20px 18px; border-top: 5px solid var(--demo); }
+  .step.fix { border-top-color: var(--no); }
+  .step h2 { font-size: 24px; margin: 0 0 8px; }
+  .step p { margin: 0 0 12px; font-size: 18px; }
+  .result { font-size: 16px; font-weight: 600; color: var(--ok); }
+  .result .no { color: var(--no); }
   @media print {
-    body { background: #fff; } .deck { display: block; } .bar, .nav { display: none; }
-    .slide { display: block !important; box-shadow: none; page-break-after: always; height: auto; width: 100%; }
+    body { background: #fff; } .deck { display: block; }
+    .slide { box-shadow: none; width: 1200px; height: 720px; border-radius: 0; zoom: .86; }
+    @page { size: A4 landscape; margin: 8mm; }
   }
 </style>
 </head>
 <body>
 <div class="deck">
-
 <section class="slide">
-  <div class="center">
-    <div class="kicker">Blue Dots Exchange · demo</div>
-    <h1>Job postings from one instance, shown on another</h1>
-    <div class="cols" style="margin-top:22px">
-      <div class="card b">
-        <span class="tag b">B</span><b>exchange-b.local</b>
-        <ul><li>Employers publish job postings</li><li>Schema: <code>job_posting_2.0</code></li></ul>
-      </div>
-      <div class="card a">
-        <span class="tag a">A</span><b>exchange-a.local</b>
-        <ul><li>Job seekers and employers; its own job postings in <code>job_posting_1.0</code></li><li>Also shows B's postings, converted to <code>job_posting_1.0</code></li></ul>
-      </div>
+  <div class="kicker">Blue Dots Exchange · live demo</div>
+  <h1>A job posted on B, found on A</h1>
+  <p class="story">Two independent instances. <span class="b">B</span> publishes job postings in its own schema; <span class="a">A</span> shows them to its job seekers in a different schema.</p>
+
+  <div class="flow">
+    <div class="step">
+      <h2>1. Handshake</h2>
+      <p>B and A trust each other and agree what to share, with a mapping from B's schema to A's</p>
+      <div class="result">Agreement active</div>
+    </div>
+    <div class="arrow">›</div>
+    <div class="step">
+      <h2>2. Sync</h2>
+      <p>A copies B's job postings and converts each one</p>
+      <div class="result">3 copied, <span class="no">1 rejected</span></div>
+    </div>
+    <div class="arrow">›</div>
+    <div class="step">
+      <h2>3. Discover</h2>
+      <p>B's jobs appear on A's portal, next to A's own, marked "from B"</p>
+      <div class="result">Read-only on A</div>
+    </div>
+    <div class="arrow">›</div>
+    <div class="step fix">
+      <h2>4. Fix</h2>
+      <p>The rejected job's type was missing from the mapping. Fix it and apply it again</p>
+      <div class="result">Rejected job now copied</div>
     </div>
   </div>
 </section>
-
-<section class="slide">
-  <div class="kicker">Schemas</div>
-  <h2>B's <code>job_posting_2.0</code> and A's <code>job_posting_1.0</code></h2>
-  <table>
-    <tr><th>B · 2.0</th><th>A · 1.0</th><th>Difference</th></tr>
-    <tr><td><code>employmentType</code>: FULL_TIME, CONTRACT, …</td><td><code>natureOfJob</code>: Full-time, Contract, …</td><td>Name and values</td></tr>
-    <tr><td><code>salary</code>: { min, max, currency }</td><td><code>salaryMin</code>, <code>salaryMax</code></td><td>One object, two fields</td></tr>
-    <tr><td><code>sector</code>: GOVERNMENT / PRIVATE</td><td><code>isGovernmentJob</code>: true / false</td><td>Value list, yes/no</td></tr>
-    <tr><td><code>employerName</code></td><td><code>jobProviderName</code></td><td>Name</td></tr>
-    <tr><td><code>jobRole</code></td><td><code>role</code></td><td>Name</td></tr>
-    <tr><td><code>numberOfOpenings</code></td><td><code>positions</code></td><td>Name</td></tr>
-    <tr><td><code>externalJobId</code></td><td><code>ncsJobId</code></td><td>Name</td></tr>
-    <tr><td><code>workLocation</code>, <code>contactPersonName</code> (private)</td><td><code>jobProviderLocation</code>, <code>hiringManagerName</code></td><td>Name; shared as masks</td></tr>
-    <tr><td><code>contactPhone</code>, <code>contactEmail</code> (private)</td><td><code>hiringManagerPhoneNumber</code>, <code>hiringManagerEmail</code></td><td>Not shared in this version</td></tr>
-    <tr><td>Other fields</td><td>Same names</td><td>None</td></tr>
-  </table>
-</section>
-
-<section class="slide">
-  <div class="kicker">Transformation</div>
-  <h2>The mapping file: B's 2.0 → A's 1.0</h2>
-  <div class="cols">
-    <ul class="points" style="margin-top:4px">
-      <li>Written and hosted by A, the receiving instance</li>
-      <li>YAML: <code>required</code> checks and a JSONata <code>response</code></li>
-      <li>Named in A's agreement with B; runs at every sync</li>
-      <li>Result checked against A's schema; a posting that doesn't fit is rejected</li>
-    </ul>
-<pre>$types := {"FULL_TIME": "Full-time",
-           "CONTRACT": "Contract", …};
-
-"jobProviderName": $s.employerName,
-"role":            $s.jobRole,
-"natureOfJob":     $lookup($types,
-                     $s.employmentType),
-"salaryMin":       $s.salary.min,
-"salaryMax":       $s.salary.max,
-"isGovernmentJob": $s.sector = "GOVERNMENT"</pre>
-  </div>
-  <p class="note" style="margin-top:10px">B's <code>SHIFT_BASED</code> has no entry in <code>$types</code>, so that posting gets no <code>natureOfJob</code>, which A requires: A rejects it.</p>
-</section>
-
-<section class="slide demo-slide">
-  <div class="center">
-    <div class="kicker demo">Live demo</div>
-    <h1>Handshake › Sync › Discover</h1>
-    <div class="flow">
-      <div class="step">Handshake<small>register, publish, verify, admit</small></div><div class="arrow">›</div>
-      <div class="step">Sync<small>A copies B's postings</small></div><div class="arrow">›</div>
-      <div class="step">Discover<small>B's postings on A's portal</small></div>
-    </div>
-  </div>
-</section>
-
 </div>
-<div class="bar" id="bar"></div>
-<script>
-  const slides = [...document.querySelectorAll('.slide')];
-  let i = 0;
-  slides.forEach((s, n) => {
-    const nav = document.createElement('div');
-    nav.className = 'nav';
-    nav.innerHTML = `<button aria-label="Previous">‹</button><span>${n + 1} / ${slides.length}</span><button aria-label="Next">›</button>`;
-    nav.children[0].onclick = () => go(i - 1);
-    nav.children[2].onclick = () => go(i + 1);
-    s.appendChild(nav);
-  });
-  function go(n) {
-    i = Math.max(0, Math.min(slides.length - 1, n));
-    slides.forEach((s, k) => s.classList.toggle('on', k === i));
-    document.getElementById('bar').style.width = ((i + 1) / slides.length * 100) + '%';
-    history.replaceState(null, '', '#' + (i + 1));
-  }
-  document.addEventListener('keydown', (e) => {
-    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(i + 1); }
-    if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); go(i - 1); }
-    if (e.key === 'Home') go(0);
-    if (e.key === 'End') go(slides.length - 1);
-  });
-  go((parseInt(location.hash.slice(1), 10) || 1) - 1);
-</script>
 </body>
 </html>

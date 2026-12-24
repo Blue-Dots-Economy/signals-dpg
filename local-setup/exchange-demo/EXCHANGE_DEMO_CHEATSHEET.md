@@ -51,6 +51,7 @@ RA()   { docker restart exchange-a-adapter >/dev/null && until curl -sf localhos
 P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
 A1=https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
 M=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml
+M2=https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml
 ```
 
 **Tab B** (instance B, `exchange-b.local`):
@@ -110,12 +111,12 @@ P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes
 
 | Mapping part | Lines | What it does |
 |---|---|---|
-| `required` | 10–14 | Skip a posting with no `item_state` or no `jobRole` |
-| `$renamed` | 18–19 | B's fields that change; every other field is copied as it is |
-| `$types` | 20–22 | Employment type values, B → A |
-| Field list | 27–38 | Renames, salary split, `isGovernmentJob` from `sector` |
+| `required` | 11–15 | Skip a posting with no `item_state` or no `jobRole` |
+| `$renamed` | 19–20 | B's fields that change; every other field is copied as it is |
+| `$types` | 21–23 | Employment type values, B → A |
+| Field list | 28–39 | Renames, salary split, `isGovernmentJob` from `sector` |
 
-A value missing from `$types` (B's `SHIFT_BASED`) gives no `natureOfJob`, which A requires, so A rejects that posting.
+A value missing from `$types` gives no `natureOfJob`, which A requires, so A rejects that posting. The mapping leaves out B's `APPRENTICESHIP` on purpose: stage 6 fixes it.
 
 ## Stage 3: Handshake
 
@@ -127,7 +128,7 @@ each step in the tab shown, in this order.
 |---|---|---|---|
 | 1 | A | `H register` | `exchange-a.local is already registered` and its signing key id (first time: `registered exchange-a.local`) |
 | 2 | B | `H register` | `exchange-b.local is already registered` (first time: `registered exchange-b.local`) |
-| 3 | A | `H publish --projection-ttl 7200` | `exchange-a.local: descriptor written at revision <n>`, `packs … (1)` |
+| 3 | A | `H publish --projection-ttl 7200` | `exchange-a.local: descriptor written at revision <n>`, `packs … (2)` |
 | 4 | B | `H publish --projection-ttl 7200` | `exchange-b.local: descriptor written at revision <n>`, `packs … (1)` |
 | 5 | A | `H verify --network-id exchange-b.local` | `verified exchange-b.local at revision <n>, status Active`, one pack: `…/job_posting_2.0/attributes.yaml` |
 | 6 | B | `H verify --network-id exchange-a.local` | `verified exchange-a.local at revision <n>, status Active`, `packs 2`: `…/job_posting_1.0/attributes.yaml` and `…/profile_1.0/attributes.yaml` |
@@ -172,7 +173,7 @@ Expected: `this exchange's network has no item schema blue_dot/provider/job_post
 | Job Location | Type `Mysuru`, pick **Mysuru, Karnataka, 570001, India** | Required |
 | Role | Electrician | Required |
 | Open Positions | 5 | Required |
-| Employment Type | FULL_TIME | Required. The form has no `SHIFT_BASED`, so a posting made here always converts |
+| Employment Type | FULL_TIME | Required. Not APPRENTICESHIP: A rejects it until stage 6 |
 | Hiring Manager Name | Kavya Rao | Required; stored and shared as `K***` |
 | Hiring Manager Mobile Number | 9876501234 | Required; never shared |
 | Hiring Manager Email | kavya@example.in | Never shared |
@@ -208,7 +209,7 @@ A change on B shows on A within about 10 seconds: sync every 5 seconds, then A's
 | Sync from B | Every 5 s | `exchange-adapter/deploy/exchange/config/exchange-a.yaml`: `federationRefreshSeconds`, `catalogIntervalSeconds` |
 | Adapter's registry cache (agreements, keys) | 5 s | Same file: `cacheTTL` |
 | List and map cache on A and B | 5 s | `local-setup/schemas/network.a.json`, `network.b.json`: `minimum_cache_ttl_seconds` |
-| Mapping file cache | 1 hour (not configurable) | After changing a mapping: `RA` in tab A |
+| Mapping file cache | 1 hour (not configurable) | A new file name is used immediately (stage 6); after changing a file in place: `RA` in tab A |
 
 ### What A stored
 
@@ -243,6 +244,28 @@ curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: ap
 
 **Check:** `"source": "native_fallback"`; `"total"` 6 after the first sync (B's 3 and A's 3), 7 after the new posting; B's have `"item_network": "exchange-b.local"`, A's `"blue_dot"`.
 
+## Stage 6: Fix the mapping and apply it again
+
+Nurse, Mysuru Hospital was rejected: its employment type `APPRENTICESHIP` is valid on B, but the mapping leaves it out. `job_posting_2.0_v2.yaml` is the same mapping with `APPRENTICESHIP` added. A uses a new file name immediately, so no restart is needed.
+
+| What | Link |
+|---|---|
+| The fixed mapping, as A serves it (the browser downloads it) | https://localhost:8443/mappings/exchange-b.local/job_posting_2.0_v2.yaml |
+| The difference (the `$types` line and the header comment) | In the exchange-adapter folder: `diff deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0{,_v2}.yaml` |
+
+In tab A:
+
+```bash
+H admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M2
+SYNC; sleep 10; LOG 1
+```
+
+| Check | Expected |
+|---|---|
+| Admit | `admitted exchange-b.local as source …` and `…job_posting_2.0… -> …job_posting_1.0… via …/job_posting_2.0_v2.yaml` |
+| `LOG` | `accepted=1 … rejected=0` |
+| A's list | Nurse, Mysuru Hospital with Nature of Job: Apprenticeship and the globe icon |
+
 ## After the demo
 
 Remove the posting created in stage 4 (change the company name if you used another):
@@ -252,6 +275,13 @@ Remove the posting created in stage 4 (change the company name if you used anoth
 SQL "DELETE FROM items WHERE item_state->>'employerName'='Mandya Electricals'"
 # tab A
 SYNC; sleep 10; LOG 1          # deleted=1: A removes its copy too
+```
+
+Put the original mapping back, so the next demo starts with the rejection again. In tab A:
+
+```bash
+H admit --network-id exchange-b.local --direction source --schema-packs $P2 --map $P2 $A1 $M
+SYNC; sleep 10; LOG 2          # record rejected … natureOfJob: required, then deleted=1 rejected=1
 ```
 
 ## If something goes wrong

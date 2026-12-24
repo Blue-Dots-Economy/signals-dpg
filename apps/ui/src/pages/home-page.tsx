@@ -1113,6 +1113,8 @@ export function HomePage() {
     viewMode === 'map' && browseReady,
     // The list's anchor too, or a typed query does not narrow this count.
     anchorFor,
+    // The Source filter, as the map's pins get it.
+    sourceAvailable ? sourceParam : undefined,
   );
 
 
