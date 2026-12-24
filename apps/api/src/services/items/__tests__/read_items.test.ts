@@ -35,10 +35,11 @@ vi.mock('@/services/consent/latest_consent', () => ({
 }));
 vi.mock('@/services/accounts/account_store', () => ({ readContacts: vi.fn() }));
 vi.mock('@/utils/item_decrypt', () => ({ decryptItemPrivate: vi.fn() }));
-vi.mock('@/services/verification/records', () => ({
-  loadVerificationRows: vi.fn(),
+vi.mock('@/services/verification/records', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/verification/records')>()),
+  loadCurrentRows: vi.fn(),
   settingsFor: vi.fn(),
-  buildVerificationBlock: vi.fn(),
+  buildItemVerificationBlock: vi.fn(),
 }));
 const configState = vi.hoisted(() => ({ verificationConfig: { hash_key: 'k' as string | undefined } }));
 vi.mock('@/config', () => configState);
@@ -47,7 +48,7 @@ const { buildItemReads, writeItemRevealAudit, resolveDomainContext, serialiseIte
 const { getNetworkConfigById } = await import('@/network_configs');
 const { readContacts } = await import('@/services/accounts/account_store');
 const { decryptItemPrivate } = await import('@/utils/item_decrypt');
-const { loadVerificationRows, settingsFor, buildVerificationBlock } = await import('@/services/verification/records');
+const { loadCurrentRows, settingsFor, buildItemVerificationBlock } = await import('@/services/verification/records');
 const { latestProfileConsent } = await import('@/services/consent/latest_consent');
 
 const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
@@ -85,7 +86,7 @@ const row = (item_id: string, over: Partial<ItemReadRow> = {}): ItemReadRow => (
 const networkConfig = {
   domains: [{ id: 'seeker', contact_fields: { phone: 'mobile' }, card: { title_field: 'name' } }],
 };
-const verifiedRow = { verifiedBy: 'did:web:verifier', signatureCheckedAt: new Date('2026-11-30T00:00:00Z') };
+const verifiedRow = { recordStatus: 'active', verifiedBy: 'did:web:verifier', issuedAt: new Date('2026-11-30T00:00:00Z') };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -150,16 +151,16 @@ describe('buildItemReads', () => {
   });
 
   it('answers the verification status only, without a reveal', async () => {
-    vi.mocked(loadVerificationRows).mockResolvedValue(new Map([[ITEM_A, { active: verifiedRow }]]) as never);
+    vi.mocked(loadCurrentRows).mockResolvedValue(new Map([[ITEM_A, verifiedRow]]) as never);
     vi.mocked(settingsFor).mockResolvedValue({ enabled: true } as never);
     const out = await buildItemReads([row(ITEM_A), row(ITEM_B)], { fields: undefined, reveal: [], include: ['verification'] }, log);
     expect(out.data[0]?.verification).toEqual({ status: 'verified', verified_by: 'did:web:verifier', verified_at: '2026-11-30T00:00:00.000Z' });
     expect(out.data[1]?.verification).toEqual({ status: 'pending', verified_by: null, verified_at: null });
-    expect(buildVerificationBlock).not.toHaveBeenCalled();
+    expect(buildItemVerificationBlock).not.toHaveBeenCalled();
   });
 
   it('answers not_applicable where verification is off or has no hash key', async () => {
-    vi.mocked(loadVerificationRows).mockResolvedValue(new Map());
+    vi.mocked(loadCurrentRows).mockResolvedValue(new Map());
     vi.mocked(settingsFor).mockResolvedValue(null);
     const off = await buildItemReads([row(ITEM_A)], { fields: undefined, reveal: [], include: ['verification'] }, log);
     expect(off.data[0]?.verification).toEqual({ status: 'not_applicable', verified_by: null, verified_at: null });
@@ -172,12 +173,12 @@ describe('buildItemReads', () => {
 
   it('answers the full verification block with a private_state reveal', async () => {
     const block = { status: 'verified', verified_by: 'v', verified_at: '2026-11-30T00:00:00.000Z', required_fields: ['name'] };
-    vi.mocked(loadVerificationRows).mockResolvedValue(new Map());
+    vi.mocked(loadCurrentRows).mockResolvedValue(new Map());
     vi.mocked(settingsFor).mockResolvedValue({ enabled: true } as never);
-    vi.mocked(buildVerificationBlock).mockResolvedValue(block as never);
+    vi.mocked(buildItemVerificationBlock).mockResolvedValue(block as never);
     const out = await buildItemReads([row(ITEM_A)], { fields: undefined, reveal: ['private_state'], include: ['verification'] }, log);
     expect(out.data[0]?.verification).toEqual(block);
-    expect(buildVerificationBlock).toHaveBeenCalledWith(
+    expect(buildItemVerificationBlock).toHaveBeenCalledWith(
       expect.objectContaining({ state: expect.objectContaining({ name: 'Asha' }), key: expect.objectContaining({ itemId: ITEM_A }) }),
     );
   });

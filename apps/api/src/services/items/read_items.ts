@@ -6,8 +6,7 @@ import { CreatedItemResponse, type ConsentRecord, type ItemReadResponse, type It
 import { latestProfileConsent, serialiseRows } from '@/services/consent/latest_consent';
 import { getNetworkConfigById } from '@/network_configs';
 import { readContacts, type ContactDetails } from '@/services/accounts/account_store';
-import { buildVerificationBlock, loadVerificationRows, settingsFor, type VerificationBlock, type VerificationRow } from '@/services/verification/records';
-import { verificationConfig } from '@/config';
+import { buildItemVerificationBlock, loadCurrentRows, settingsFor, verificationSummary, type VerificationRow } from '@/services/verification/records';
 import {
   CANONICAL,
   resolveContact,
@@ -138,17 +137,6 @@ export function serialiseItem(row: typeof items.$inferSelect) {
   });
 }
 
-/** The verification status with no field detail: read from the stored records, no decrypt. */
-function verificationStatus(
-  settings: Awaited<ReturnType<typeof settingsFor>>,
-  active: VerificationRow | undefined,
-): Pick<VerificationBlock, 'status' | 'verified_by' | 'verified_at'> {
-  if (!settings || !verificationConfig.hash_key) return { status: 'not_applicable', verified_by: null, verified_at: null };
-  return active
-    ? { status: 'verified', verified_by: active.verifiedBy, verified_at: active.signatureCheckedAt?.toISOString() ?? null }
-    : { status: 'pending', verified_by: null, verified_at: null };
-}
-
 /** The latest profile consent record per item, serialised, for `include=consent`. */
 async function profileConsentBlocks(itemIds: string[]): Promise<Map<string, ConsentRecord>> {
   const latest = await latestProfileConsent(itemIds);
@@ -162,7 +150,7 @@ export interface ReadOptions {
   include: ReadonlyArray<'verification' | 'consent' | 'total'>;
 }
 
-type VerificationRows = Map<string, { active?: VerificationRow; lastInvalid?: VerificationRow }>;
+type VerificationRows = Map<string, VerificationRow>;
 
 const LOG_PREFIX = 'items.read';
 
@@ -206,10 +194,10 @@ async function verificationFor(
 ): Promise<ItemReadResponse['verification']> {
   const key = { network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id };
   const settings = await settingsFor(key); // NOSONAR typescript:S9382 at most 100 rows; settings are memoised
-  const stored = verificationRows.get(r.item_id);
+  const row = verificationRows.get(r.item_id);
   return revealedState
-    ? await buildVerificationBlock({ key, state: revealedState, settings, rows: stored })
-    : verificationStatus(settings, stored?.active);
+    ? await buildItemVerificationBlock({ key, state: revealedState, settings, row })
+    : verificationSummary(settings, row);
 }
 
 /** Loads, in parallel, only the per-row extras the read asked for. */
@@ -217,9 +205,8 @@ async function loadRowExtras(
   rows: ItemReadRow[],
   want: { withVerification: boolean; revealContact: boolean; withConsent: boolean },
 ): Promise<{ verificationRows: VerificationRows; contacts: Map<string, ContactDetails>; consented: Map<string, ConsentRecord> }> {
-  const keys = rows.map((r) => ({ network: r.item_network, domain: r.item_domain, itemType: r.item_type, itemId: r.item_id }));
   const [verificationRows, contacts, consented] = await Promise.all([
-    want.withVerification ? loadVerificationRows(keys) : Promise.resolve<VerificationRows>(new Map()),
+    want.withVerification ? loadCurrentRows(rows.map((r) => r.item_id)) : Promise.resolve<VerificationRows>(new Map()),
     want.revealContact ? readContacts(rows.map((r) => r.created_by)) : Promise.resolve(new Map<string, ContactDetails>()),
     want.withConsent ? profileConsentBlocks(rows.map((r) => r.item_id)) : Promise.resolve(new Map<string, ConsentRecord>()),
   ]);

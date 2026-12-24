@@ -21,12 +21,15 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   subject_birth_year: true,
   updated_by: true,
   version: true,
-  verified_fields: true,
 }).extend({
   // Optional so a response path that does not project this column cannot
   // cause a serialization 500.
   lifecycle_status: z.enum(['draft', 'live', 'paused', 'retired']).optional(),
   verification_status: z.enum(['pending', 'verified']).optional(),
+  verified_fields: z
+    .array(z.string())
+    .optional()
+    .describe('Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.'),
   item_locations: ItemLocationsArray,
 });
 export const ItemInsertSchema = createInsertSchema(items, itemAccountColumns);
