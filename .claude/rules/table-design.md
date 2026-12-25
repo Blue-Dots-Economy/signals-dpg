@@ -96,7 +96,6 @@ Check here before adding a table. The planned direction comes from the rebuild d
 | `item_search` | Search index (owned by signals-search) | Definition moves to signals-search |
 | `item_metrics` | Dashboard counts per org | Cache, or computed live; analytics later; `timestamptz` (signals-dpg#1094, done) |
 | `consent_record` | Consent ledger (append-only) | Keep; record who captured it and for whom; `timestamptz` (signals-dpg#1094, done) |
-| `minor_guardian` | Guardian of an under-18 account (encrypted) | Retire: the guardian's account owns the minor's profile; a guardian contact is a `profile_contact` row |
 | `pii_reveal_audit` | Reveals of personal data | Stays a ledger until telemetry runs everywhere, then moves to telemetry; `created_at`, `timestamptz` (signals-dpg#1094, done) |
 | `aggregator_default_audit` | Changes to the default aggregator (database trigger) | Stays a ledger until telemetry runs everywhere, then moves to telemetry; `created_at`, `timestamptz` (signals-dpg#1094, done) |
 | `item_verification` | Signed verification record per profile (#929) | Keep, changed: one row per profile, uuid v7, foreign key to `items` (signals-dpg#1014) |

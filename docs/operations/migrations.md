@@ -333,7 +333,7 @@ The U18 feature (PR #311) adds, in the **Drizzle-owned** layer (schema under
 `apps/api/db/postgres/schema/`, applied via the `apps/api/drizzle/` ledger):
 
 - `"user"."domains" text[]` (`auth.ts`) — the signup domain(s) / role.
-- the `minor_guardian` table (`minor_guardian.ts`).
+- the `minor_guardian` table (dropped by `0052_drop_minor_guardian`, #1109).
 - a **reshaped** `consent_record_profile_creation_unique` index — dropped and
   recreated on `(user_id, item_id, source)` instead of `(user_id, item_id)` so a
   ward's self-consent and their guardian's consent co-exist as distinct
@@ -404,8 +404,8 @@ manual DDL needed.**
 > **Superseded by #1095.** The application no longer reads or writes
 > `minor_guardian`: the guardian's own account owns a minor's profile, and the
 > ward cap counts that account's minors' profiles (`items.subject_birth_year`).
-> The table stays until its drop (#1109); this backfill is not needed for
-> deployments that already run #1095.
+> The table is dropped by `0052_drop_minor_guardian` (#1109); this backfill is
+> not needed for deployments that already run #1095.
 
 Guardian phones are canonicalised to E.164 before they are hashed into
 `minor_guardian.guardian_ref`, which the per-guardian ward cap counts by. Rows

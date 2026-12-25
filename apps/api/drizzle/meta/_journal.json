@@ -365,6 +365,13 @@
       "when": 1797962388812,
       "tag": "0051_consent_record_insert_only",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797969653242,
+      "tag": "0052_drop_minor_guardian",
+      "breakpoints": true
     }
   ]
 }

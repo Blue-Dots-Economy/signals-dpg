@@ -307,6 +307,7 @@ async function accountShape(url: string): Promise<{ textColumns: number; uuidCol
   });
 }
 
+// minor_guardian is dropped by 0052; an old instance still has it until then.
 const ACCOUNT_COLUMNS = [
   'items.created_by',
   'item_actions.performed_by_service_user_id',
@@ -324,10 +325,10 @@ const ACCOUNT_COLUMNS = [
 ];
 
 describe('after the copy, phase 2 converts the columns (integration)', () => {
-  it('fresh install: "user" gone, 13 account columns are uuid, 9 foreign keys to users exist', async () => {
+  it('fresh install: "user" gone, 12 account columns are uuid, 8 foreign keys to users exist', async () => {
     const url = await newDatabase();
     await runMigrations({ url });
-    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 12, fks: 8, userTable: false });
   });
 
   it('old instance: phase 1 stops while the columns are text; after the run they are uuid and "user" is gone', async () => {
@@ -348,7 +349,7 @@ describe('after the copy, phase 2 converts the columns (integration)', () => {
 
     await runMigrations({ url, piiKey });
 
-    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 12, fks: 8, userTable: false });
     expect(await scalar(url, `SELECT count(*)::int AS v FROM items WHERE created_by = '${person}'`)).toBe(1);
   });
 
@@ -358,7 +359,7 @@ describe('after the copy, phase 2 converts the columns (integration)', () => {
     const log: string[] = [];
     await runMigrations({ url, log: (m) => log.push(m) });
     expect(log).toContain('  no "user" table: nothing to copy');
-    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 12, fks: 8, userTable: false });
   });
 });
 
@@ -399,7 +400,7 @@ describe('"user" written after the copy (integration)', () => {
 
     await runMigrations({ url, piiKey });
 
-    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 13, fks: 9, userTable: false });
+    expect(await accountShape(url)).toEqual({ textColumns: 0, uuidColumns: 12, fks: 8, userTable: false });
     expect(await scalar(url, `SELECT count(*)::int AS v FROM users WHERE id IN ('${person}', '${late}')`)).toBe(2);
     expect(
       await scalar(url, `SELECT count(*)::int AS v FROM (SELECT subject FROM user_identities GROUP BY subject HAVING count(*) > 1) d`),
