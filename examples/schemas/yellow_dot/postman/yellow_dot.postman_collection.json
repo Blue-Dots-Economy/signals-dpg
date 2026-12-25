@@ -1098,35 +1098,6 @@
             },
             "description": "Direct server-to-server target-instance action API for a tutor-originated connect request. It writes the action on the student instance and mirrors the event back to the tutor instance when configured."
           }
-        },
-        {
-          "name": "Store Mirrored Event On Source Instance",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"origin_instance_domain\": \"{{origin_instance_domain}}\",\n  \"action_type\": \"{{action_type}}\",\n  \"action_id\": \"{{action_id}}\",\n  \"action_status\": \"{{action_status}}\",\n  \"update_count\": {{update_count}},\n  \"source_item\": {\n    \"item_network\": \"{{source_item_network}}\",\n    \"item_domain\": \"{{source_item_domain}}\",\n    \"item_type\": \"{{source_item_type}}\",\n    \"item_id\": \"{{source_item_id}}\",\n    \"item_instance_url\": \"{{source_instance_url}}\"\n  },\n  \"target_item\": {\n    \"item_network\": \"{{target_item_network}}\",\n    \"item_domain\": \"{{target_item_domain}}\",\n    \"item_type\": \"{{target_item_type}}\",\n    \"item_id\": \"{{target_item_id}}\",\n    \"item_instance_url\": \"{{target_instance_url}}\"\n  },\n  \"source_item_owner\": \"{{source_item_owner}}\",\n  \"target_item_owner\": \"{{target_item_owner}}\",\n  \"source_item_latitude\": null,\n  \"source_item_longitude\": null,\n  \"target_item_latitude\": null,\n  \"target_item_longitude\": null,\n  \"event_payload\": {\n    \"status\": \"accepted\",\n    \"remark\": \"Connect request accepted\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{source_instance_url}}/api/v1/event/store",
-              "host": [
-                "{{source_instance_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "event",
-                "store"
-              ]
-            },
-            "description": "Stores or mirrors an action event on the source-side instance. This is included with the instance-to-instance calls because target instances use it to mirror action lifecycle events back to the source instance."
-          }
         }
       ]
     }

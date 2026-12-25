@@ -410,13 +410,6 @@ export async function isContactVerified(accountId: string, exec: DbOrTx = db): P
   return row !== undefined && (row.phone !== null || row.email !== null);
 }
 
-/** Accounts by primary key in one query; ids that are not UUIDs or name no account are left out. */
-export async function findAccountsByIds(accountIds: string[], exec: DbOrTx = db): Promise<AccountRow[]> {
-  const ids = [...new Set(accountIds.filter((id) => isAccountId(id)))];
-  if (ids.length === 0) return [];
-  return exec.select().from(users).where(inArray(users.id, ids));
-}
-
 /** {@link readContact} for many accounts in one query, keyed by account id. */
 export async function readContacts(accountIds: string[], exec: DbOrTx = db): Promise<Map<string, ContactDetails>> {
   const ids = [...new Set(accountIds.filter((id) => isAccountId(id)))];

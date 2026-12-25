@@ -15,7 +15,6 @@ import {
   findAccountById,
   findAccountByPhone,
   findAccountBySubject,
-  findAccountsByIds,
   readContact,
   readContacts,
   updateContact,
@@ -211,17 +210,14 @@ describe('account store (integration)', () => {
     await expect(deleteAccount('usr_not-a-uuid')).resolves.toBeUndefined();
   });
 
-  it('findAccountsByIds and readContacts read many accounts in one call, skipping unknown ids', async () => {
+  it('readContacts reads many accounts in one call, skipping unknown ids', async () => {
     const a = await make({ email: `${tag}many-a@b.org`, name: 'A One' });
     const b = await make({ name: 'B Two' });
     const ids = [a.id, b.id, uuidv7(), 'usr_not-a-uuid'];
-    const rows = await findAccountsByIds(ids);
-    expect(rows.map((r) => r.id).sort()).toEqual([a.id, b.id].sort());
     const contacts = await readContacts(ids);
     expect(contacts.size).toBe(2);
     expect(contacts.get(a.id)).toMatchObject({ name: 'A One', email: `${tag}many-a@b.org`, phone: a.phone });
     expect(contacts.get(b.id)).toMatchObject({ name: 'B Two', email: null, phone: b.phone });
-    expect(await findAccountsByIds([])).toEqual([]);
     expect((await readContacts([])).size).toBe(0);
   });
 

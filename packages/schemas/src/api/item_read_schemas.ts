@@ -1,7 +1,30 @@
 import z from 'zod';
-import { ContactResolutionSchema, ProfileVerificationBlock } from '../admin/participant_decrypt';
 import { CreatedItemResponse } from './item_schemas';
 import { ConsentRecord } from './consent_record_schemas';
+
+export const ContactResolutionSchema = z.object({
+  value: z.string().nullable(),
+  source: z.enum(['item', 'user']).nullable(),
+});
+
+const VerifiedAttributeSchema = z.object({ hash: z.string(), required: z.boolean() });
+
+/** A profile's verification state, returned when the request sets `verification: true`. */
+export const ProfileVerificationBlock = z.object({
+  status: z.enum(['pending', 'verified', 'not_applicable']),
+  required: z.array(z.string()),
+  optional: z.array(z.string()),
+  missing_required: z.array(z.string()),
+  changed_fields: z.array(z.string()),
+  fields_to_check_again: z.array(z.string()),
+  verified_fields: z
+    .array(z.string())
+    .describe('Fields the verifier signed that still stand: not due a re-check, shown and filled in.'),
+  verified_by: z.string().nullable(),
+  verified_at: z.iso.datetime().nullable(),
+  to_sign: z.object({ attributes: z.record(z.string(), VerifiedAttributeSchema) }).nullable(),
+});
+export type ProfileVerificationBlock = z.infer<typeof ProfileVerificationBlock>;
 
 /** A comma-separated query value as a trimmed list without empty entries. */
 const commaList = (value: string): string[] =>

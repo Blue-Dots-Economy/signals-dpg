@@ -194,7 +194,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
     buildActionEventPayload: vi.fn(() => ({})),
     validateActionEventPayload: vi.fn(),
     insertActionEvent: vi.fn(async () => undefined),
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
     fetchLocalItemSnapshot: vi.fn(async () => ({
       created_by: 'usr_agg_owned',
       item_id: 'target_item_1',

@@ -38,7 +38,6 @@ import {
   fetchLocalItemSnapshot,
   insertActionEvent,
   isCurrentInstanceItem,
-  mirrorActionEventToSourceInstance,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
 import { dispatchActionNotifications } from '@/notifications/notify_actions';
@@ -448,7 +447,6 @@ export const perform_network_action_handler = async (
   };
 
   const createdEvent = await insertActionEvent(db, storedEvent);
-  void mirrorActionEventToSourceInstance(storedEvent, request.log);
 
   // Fire-and-forget action emails for every owner side hosted locally. Guarded
   // on the non-null event insert so retries/duplicates don't re-notify.

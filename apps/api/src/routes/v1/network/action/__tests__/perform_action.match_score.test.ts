@@ -111,7 +111,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
       action_status: 'created',
       update_count: 0,
     })),
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
   };
 });
 

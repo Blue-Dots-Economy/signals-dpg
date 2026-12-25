@@ -1,10 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  projectItemState,
   resolveContact,
-  normalizeContact,
   resolveNameFallbackField,
-  CANONICAL,
   type DomainContactContext,
 } from '../contact_fields.js';
 
@@ -14,50 +11,6 @@ const ctxBlueSeeker: DomainContactContext = {
   contactFields: { name: 'name', phone: 'phone' }, // no email mapping (account-only)
   nameFallbackField: 'name',
 };
-
-describe('projectItemState — pure item_state projection (#521)', () => {
-  it('returns only the requested raw keys', () => {
-    const out = projectItemState({ name: 'Asha', phone: '+9190', gender: 'F' }, ['gender']);
-    expect(out).toEqual({ gender: 'F' });
-  });
-
-  it('omits absent/empty keys and never emits null', () => {
-    const out = projectItemState({ name: 'Asha', phone: '' }, ['phone', 'missingField']);
-    expect(out).toEqual({});
-  });
-
-  it('does NOT special-case canonical name/email/phone — reads them raw, no mapping/fallback', () => {
-    // The domain's canonical "name" concept lives under `full_name`, but
-    // `fields` is a pure projection: requesting the literal key "name" reads
-    // item_state.name as-is (undefined here), never resolving via
-    // contact_fields or falling back to the account.
-    const out = projectItemState({ full_name: 'Asha' }, ['name']);
-    expect(out).toEqual({});
-  });
-
-  it('projects multiple present keys together', () => {
-    const out = projectItemState({ age: '23', gender: 'F', bio: 'hi' }, ['age', 'gender']);
-    expect(out).toEqual({ age: '23', gender: 'F' });
-  });
-
-  it('returns {} for an empty fields array (enables contact-only requests)', () => {
-    expect(projectItemState({ name: 'Asha', age: '23' }, [])).toEqual({});
-  });
-});
-
-describe('normalizeContact', () => {
-  it('true expands to all three canonical fields', () => {
-    expect(normalizeContact(true)).toEqual([...CANONICAL]);
-  });
-
-  it('undefined normalizes to undefined (no contact block)', () => {
-    expect(normalizeContact(undefined)).toBeUndefined();
-  });
-
-  it('an array passes through as the requested subset', () => {
-    expect(normalizeContact(['phone'])).toEqual(['phone']);
-  });
-});
 
 describe('resolveContact — canonical contact block (#521)', () => {
   it('resolves from item_state (profile) when present — source "item"', () => {
@@ -149,23 +102,6 @@ describe('resolveContact — canonical contact block (#521)', () => {
     const ctx: DomainContactContext = { network: 'blue_dot', domain: 'seeker', itemType: 'profile_1.0' };
     resolveContact({}, { name: null, email: null, phone: null }, ['name'], ctx, log);
     expect(log.warn).not.toHaveBeenCalled();
-  });
-});
-
-describe('projectItemState — own-property / prototype safety (#521 review)', () => {
-  it('ignores inherited keys (only own enumerable keys count as present)', () => {
-    const out = projectItemState({ age: '23' }, ['toString', 'hasOwnProperty', 'age']);
-    expect(out).toEqual({ age: '23' });
-    expect(Object.prototype.hasOwnProperty.call(out, 'toString')).toBe(false);
-  });
-
-  it('does not pollute the output prototype via a literal __proto__ key', () => {
-    const malicious = JSON.parse('{"__proto__": "danger", "age": "23"}') as Record<string, unknown>;
-    const out = projectItemState(malicious, ['__proto__', 'age']);
-    // __proto__ becomes a real own data property, not a prototype mutation
-    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
-    expect(Object.getOwnPropertyDescriptor(out, '__proto__')?.value).toBe('danger');
-    expect(({} as Record<string, unknown>).danger).toBeUndefined();
   });
 });
 

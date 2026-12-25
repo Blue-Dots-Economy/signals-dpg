@@ -19,8 +19,7 @@ import { decryptItemPrivate } from '@/utils/item_decrypt';
 import type { ItemReadRow } from './item_list_query';
 
 /**
- * Item reads with explicit reveal (signals-dpg#1060, I2/I3), and the decrypt
- * and reveal-audit helpers `/admin/participant/decrypt` shares with them.
+ * Item reads with explicit reveal (signals-dpg#1060, I2/I3).
  * Private fields leave the API only through `reveal`, and every reveal writes a
  * `pii_reveal_audit` row before the response is sent.
  */

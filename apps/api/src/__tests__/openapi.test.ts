@@ -104,6 +104,32 @@ describe('OpenAPI spec generation', () => {
     await app.close();
   }, 30_000);
 
+  // signals-dpg#1062: endpoints the rebuild review marked "retire" are gone.
+  it('serves none of the retired endpoints', async () => {
+    process.env.API_REFERENCE_ENABLED = 'true';
+    vi.resetModules();
+    const { buildApp } = await import('@/app');
+    const app = await buildApp();
+    await app.ready();
+    const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
+    expect(paths).not.toContain('/api/v1/event/store');
+    expect(paths).not.toContain('/api/v1/admin/participant/decrypt');
+    expect(paths.filter((p) => p.startsWith('/api/auth/'))).toEqual([]);
+    // The event read and the voice bot's participant route stay.
+    expect(paths).toContain('/api/v1/event/fetch');
+    expect(paths).toContain('/api/v1/admin/participant');
+
+    for (const [method, url] of [
+      ['POST', '/api/v1/event/store'],
+      ['POST', '/api/v1/admin/participant/decrypt'],
+      ['POST', '/api/auth/sign-in/email'],
+    ] as const) {
+      const res = await app.inject({ method, url, payload: {} });
+      expect(res.statusCode, `${method} ${url}`).toBe(404);
+    }
+    await app.close();
+  }, 30_000);
+
   // signals-dpg#1061: consent moved to /consent-records and /guardian-sign-offs;
   // the old /consent/* routes and the pre-login lookups are gone.
   const REMOVED_CONSENT_ROUTES = [

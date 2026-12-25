@@ -13,7 +13,6 @@ import {
   fetchLocalItemSnapshot,
   insertActionEvent,
   isCurrentInstanceItem,
-  mirrorActionEventToSourceInstance,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
 import { runBulk, BulkItemFailure, type BulkOutcome } from '@/utils/bulk_runner';
@@ -717,7 +716,6 @@ async function emitStatusChanged(
   // Accept-consent is recorded inside the status-update transaction
   // (fail-closed), so the event below is emitted only after it committed.
   const createdEvent = await insertActionEvent(db, storedEvent);
-  void mirrorActionEventToSourceInstance(storedEvent, log);
 
   // No email for a cancellation: it must not reuse the receiver-response
   // copy, and no cancellation copy exists yet.

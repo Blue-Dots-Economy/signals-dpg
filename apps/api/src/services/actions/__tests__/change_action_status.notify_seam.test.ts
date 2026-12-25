@@ -156,7 +156,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
     buildActionEventPayload: vi.fn(() => ({})),
     validateActionEventPayload: vi.fn(),
     insertActionEvent: insertActionEventSpy,
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
     fetchLocalItemSnapshot: vi.fn(async () => ({
       created_by: 'usr_provider',
       item_id: '22222222-2222-4222-8222-222222222222',

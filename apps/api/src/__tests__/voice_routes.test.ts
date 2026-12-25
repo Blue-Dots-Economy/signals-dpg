@@ -18,7 +18,6 @@ const ALLOWED = ['GET /api/v1/admin/participant', 'POST /api/v1/admin/participan
 
 // Refused on voice by the deny-by-default allowlist (#1050 plan §6).
 const BLOCKED = [
-  'POST /api/v1/admin/participant/decrypt',
   'GET /api/v1/actions',
   'GET /api/v1/actions/:action_id',
   'POST /api/v1/item/custodian',
