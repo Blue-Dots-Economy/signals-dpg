@@ -6270,18 +6270,18 @@
               "enum": [
                 "Academics (School Subjects)",
                 "Competitive Exams",
-                "Music",
-                "Health, Sports & Fitness",
-                "Arts & Creativity",
+                "Sports & Fitness",
+                "Creative & Performing Arts",
                 "Skills & Technology",
-                "AI Fluency",
                 "Languages",
                 "School Admission",
                 "Higher Education",
                 "Internships",
                 "Entrepreneurship",
                 "Jobs",
-                "Assessment Services"
+                "Assessment Services",
+                "Healthcare & Wellness",
+                "BFSI"
               ]
             },
             "Subjects": {
@@ -6404,9 +6404,14 @@
               "items": {
                 "type": "string",
                 "enum": [
-                  "Instrument",
-                  "Vocal",
-                  "Music Theory & Composition"
+                  "Visual Arts & Crafts",
+                  "Photography & Digital Arts",
+                  "Dance",
+                  "Music – Vocal",
+                  "Music – Instruments",
+                  "Music – Theory & Composition",
+                  "Theatre & Performing Arts",
+                  "Other Creative Arts"
                 ]
               }
             },
@@ -6738,6 +6743,7 @@
                   "Manufacturing & Core Engineering",
                   "Construction, Infrastructure & Real Estate",
                   "E-Commerce & Retail",
+                  "Retail, F&B & Local Commerce",
                   "Logistics & Supply Chain",
                   "Energy & Power",
                   "Education & EdTech",
@@ -6822,7 +6828,72 @@
                   "A team or network",
                   "Resources or capital",
                   "An existing business",
-                  "Mentorship"
+                  "Mentorship",
+                  "Workspace or infrastructure",
+                  "Operational or admin support",
+                  "Industry connections"
+                ]
+              }
+            },
+            "Consultation Mode": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "In-clinic",
+                  "Home Visit",
+                  "Online Consultation"
+                ]
+              }
+            },
+            "Exam Type": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "School Boards (CBSE/ICSE/State)",
+                  "University / Higher Education",
+                  "Competitive Exams",
+                  "Professional Certifications",
+                  "Other"
+                ]
+              }
+            },
+            "Compensation Band": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Under ₹500 / day",
+                  "₹500–₹1500 / day",
+                  "₹1500–₹3000 / day",
+                  "₹3000+ / day",
+                  "Flexible"
+                ]
+              }
+            },
+            "Service Mode": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "In-person",
+                  "Online / Virtual",
+                  "Doorstep / Field Visit"
+                ]
+              }
+            },
+            "Service Category": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Banking & Financial Inclusion Services",
+                  "Insurance Services",
+                  "Investment & Wealth Management",
+                  "Lending Services",
+                  "Tax & Accounting Services",
+                  "Other"
                 ]
               }
             }
