@@ -35,6 +35,7 @@ import {
   type GateResult,
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow, actionConsentRow } from '@/services/guardian_consent_rows';
+import { resolve_caller_id } from './_resolve_acting_actor.js';
 
 const BulkUpdateActionStatusBodySchema = z.array(z.unknown());
 
@@ -131,18 +132,29 @@ async function buildBulkGuardianAcceptGate(
 }
 
 /**
- * Self-acted only: there is no on-behalf-of here, and the `item_actions` audit
- * columns are populated only at create time (by `/action/perform`). For
- * receiver responses (accept/reject/…) the caller must own the target item.
- * The exception is a cancellation (a status bucketed under
- * metric_categories.cancel): the source item owner withdrawing their own
- * request, allowed only while the receiver has not yet acted.
+ * Self-acted only. For receiver responses (accept/reject/…) the caller
+ * (session cookie or apikey-as-self) must be the target item's owner. The one
+ * exception is a cancellation (a status bucketed under metric_categories.cancel):
+ * that is initiated by the source item owner to withdraw their own request, and
+ * is only allowed while the receiver has not yet acted. On-behalf-of via
+ * `acting_as_user_id` was removed by spec
+ * 2026-05-23-action-on-behalf-of-network-service-tier-design.md — audit columns
+ * on `item_actions` are populated only at create-time (by `/action/perform`).
+ *
+ * YellowDot patch: an acting org (x-acting-org-id) may send `x-acting-as-user-id`
+ * to run the whole request as one of its users (see `resolve_caller_id`). Every
+ * ownership check below then applies to that user exactly as if they had called
+ * it themselves; without the header nothing changes.
  */
 export const update_action_status_handler = async (
   request: FastifyRequest<{ Body: unknown[] }>,
   reply: FastifyReply,
 ) => {
-  const callerId = request.user.id;
+  const caller = await resolve_caller_id(request);
+  if (!caller.ok) {
+    return reply.code(caller.status).send({ error: caller.error, message: caller.message });
+  }
+  const callerId = caller.caller_id;
 
   // Only a genuine batch (>1 row) within the bulk limit uses the one-OTP-per-
   // batch gate; an over-limit batch is left for runBulk to reject. If the
