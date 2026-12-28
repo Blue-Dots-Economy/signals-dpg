@@ -14167,6 +14167,10 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "created_by": {
+                    "type": "string",
+                    "pattern": "^(account|service):[^\\s]{1,200}$"
+                  },
                   "consent": {
                     "type": "object",
                     "properties": {

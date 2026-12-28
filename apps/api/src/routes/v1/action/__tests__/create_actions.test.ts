@@ -42,7 +42,7 @@ const CREATED = {
   target_item_id: TARGET_ID,
 };
 
-type Who = 'owner' | 'org' | 'service-without-org';
+type Who = 'owner' | 'org' | 'forwarded' | 'service-without-org';
 
 async function buildApp(who: Who = 'owner') {
   const app = Fastify();
@@ -51,8 +51,11 @@ async function buildApp(who: Who = 'owner') {
   app.addHook('preHandler', async (req) => {
     if (who === 'owner') Object.assign(req, { user: { id: 'acct-1' } });
     else Object.assign(req, { service_client_id: 'aggregator-dpg' });
-    if (who === 'org') {
+    if (who === 'org' || who === 'forwarded') {
       Object.assign(req, { acting_org: { org_id: 'org-1', org_type: 'aggregator', service_user_id: 'svc-1' } });
+    }
+    if (who === 'forwarded') {
+      Object.assign(req, { forwarded_user: { sub: 'kc-sub', user_id: 'coord-1', azp: 'aggregator-portal', roles: [] } });
     }
   });
   await app.register(create_actions, { prefix: '/actions' });
@@ -94,6 +97,21 @@ describe('POST /actions', () => {
     const res = await app.inject({ method: 'POST', url: '/actions', payload: entry() });
     expect(res.statusCode).toBe(201);
     expect(vi.mocked(performActions).mock.calls[0]![1].channel).toBe('external');
+  });
+
+  it('records the forwarded coordinator as the creator, not the paired service', async () => {
+    vi.mocked(performActions).mockResolvedValue(ok([{ index: 0, status: 'success' as const, ...CREATED }]));
+    const app = await buildApp('forwarded');
+    const res = await app.inject({ method: 'POST', url: '/actions', payload: entry() });
+    expect(res.statusCode).toBe(201);
+    expect(vi.mocked(performActions).mock.calls[0]![1].actor).toBe('account:coord-1');
+  });
+
+  it('records the calling service as the creator of an org action on its own token', async () => {
+    vi.mocked(performActions).mockResolvedValue(ok([{ index: 0, status: 'success' as const, ...CREATED }]));
+    const app = await buildApp('org');
+    await app.inject({ method: 'POST', url: '/actions', payload: entry() });
+    expect(vi.mocked(performActions).mock.calls[0]![1].actor).toBe('service:aggregator-dpg');
   });
 
   it('refuses acting_as_user_id rather than ignoring it', async () => {
