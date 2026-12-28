@@ -47,7 +47,9 @@ async function readConsentJson(
 async function listSubdirectories(dir: string): Promise<string[]> {
   try {
     const entries = await readdir(dir, { withFileTypes: true });
-    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+    // Hidden folders are not brands: a Kubernetes ConfigMap mount keeps its real
+    // files in a `..<timestamp>` folder, which holds a consent.json of its own.
+    return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return [];

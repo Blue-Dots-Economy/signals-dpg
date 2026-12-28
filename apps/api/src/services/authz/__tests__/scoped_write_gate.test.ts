@@ -471,6 +471,30 @@ describe('scoped_write_gate', () => {
     expect(issued.at(-1)?.scenario).toEqual({ kind: 'scoped_write' });
   });
 
+  it('names the action for a PATCH status change, one or a batch', async () => {
+    actionRow.mockResolvedValue([
+      {
+        action_id: 'act-1',
+        action_type: 'connect',
+        source: { item_id: ITEM_Y, network: 'blue_dot', owner: 'usr_other' },
+        target: { item_id: ITEM_X, network: 'blue_dot', owner: 'usr_guardian' },
+      },
+    ]);
+    await scoped_write_gate(
+      request({ method: 'PATCH', url: '/api/v1/actions/:action_id', params: { action_id: 'act-1' }, body: { status: 'accepted' } }),
+      makeReply(),
+    );
+    await scoped_write_gate(
+      request({ method: 'PATCH', url: '/api/v1/actions', body: [{ action_id: 'act-1', status: 'accepted' }], sid: 'sid-2' }),
+      makeReply(),
+    );
+
+    expect(issued).toHaveLength(2);
+    for (const sent of issued) {
+      expect(sent).toMatchObject({ scenario: { kind: 'action', actionType: 'connect', stage: 'accept' } });
+    }
+  });
+
   it("never names another profile's action in the guardian's message", async () => {
     actionRow.mockResolvedValue([
       {

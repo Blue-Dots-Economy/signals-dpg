@@ -1,11 +1,11 @@
-import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z from '@dpg/schemas';
-import { attachVerification } from '@/services/verification/attach';
-import { requestActor } from '@/utils/audit_actor';
-import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
+import { storeVerification, VerificationBody, VerificationStored } from '../item/put_item_verification.js';
 
 const AttachBody = z
   .object({
@@ -18,15 +18,6 @@ const AttachBody = z
     message: 'upload_id is required for bulk_upload and not allowed otherwise',
   });
 
-const AttachSuccess = z.object({
-  record_id: z.string(),
-  item_id: z.uuid(),
-  status: z.literal('verified'),
-  verified_at: z.iso.datetime(),
-  verified_by: z.string(),
-  superseded_record_id: z.string().nullable(),
-});
-
 const AttachError = z.object({
   error: z.string(),
   message: z.string(),
@@ -35,59 +26,46 @@ const AttachError = z.object({
 
 type AttachRequest = FastifyRequest<{ Body: z.infer<typeof AttachBody> }>;
 
+// Replaced by PUT /api/v1/items/{item_id}/verification; kept until the
+// aggregator portal calls the new route (signals-dpg#1180, aggregator-dpg#1309).
+const deprecated = deprecatedRoute({
+  deprecatedAt: STANDARD_ROUTES_DEPRECATED_AT,
+  sunsetAt: STANDARD_ROUTES_SUNSET_AT,
+  successor: '/api/v1/items/{item_id}/verification',
+});
+
 /**
- * POST /api/v1/aggregator/item/verification/attach: stores a record Sunbird RC
- * signed as the profile's active verification. The coordinator is always the
- * acting organisation, never the body.
+ * POST /api/v1/aggregator/item/verification/attach: the older form of
+ * `PUT /api/v1/items/{item_id}/verification`, with the item id in the body and
+ * the `{ error, message, changed_fields }` refusal body.
  */
-export const aggregator_verification_attach: FastifyPluginAsync = async (app) => {
+export const aggregator_verification_attach: FastifyPluginAsyncZod = async (app) => {
   app.route({
     url: '/item/verification/attach',
     config: { rbac: { capability: 'profiles.verify' } },
     method: 'POST',
+    onRequest: deprecated,
     schema: {
       tags: ['aggregator'],
+      deprecated: true,
       headers: IdempotencyHeaders,
       body: AttachBody,
-      response: { 200: AttachSuccess, 201: AttachSuccess, 400: AttachError, 403: AttachError, 404: AttachError, 409: AttachError, 422: AttachError, 503: AttachError },
+      response: { 200: VerificationStored, 201: VerificationStored, 400: AttachError, 403: AttachError, 404: AttachError, 409: AttachError, 422: AttachError, 503: AttachError },
     },
     handler: withIdempotencyKey('aggregator.verification.attach', attachHandler),
   });
 };
 
 async function attachHandler(request: AttachRequest, reply: FastifyReply, idemScope: IdempotencyScope | null) {
-  const acting = request.acting_org;
-  if (acting?.org_type !== 'aggregator') {
+  const { item_id, ...rest } = request.body;
+  const body: VerificationBody = rest;
+  const result = await storeVerification(request, item_id, body, idemScope);
+  if (result.ok) return reply.code(result.created ? 201 : 200).send(result.body);
+  if (!result.refusal) {
     return reply.code(403).send({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED', message: 'an aggregator acting organisation is required' });
   }
-  const body = request.body;
-  const outcome = await attachVerification({
-    actor: requestActor(request),
-    actingOrgId: acting.org_id,
-    itemId: body.item_id,
-    source: body.source,
-    uploadId: body.upload_id ?? null,
-    signedRecord: body.signed_record,
-    idempotency: idemScope,
-  });
-  if (!outcome.ok) {
-    request.log.info({ operation: 'aggregator.verification.attach', item_id: body.item_id, outcome: outcome.error });
-    const { status, ...error } = outcome;
-    return reply.code(status).send(error);
-  }
-  request.log.info({
-    operation: 'aggregator.verification.attach',
-    item_id: body.item_id,
-    record_id: outcome.body.record_id,
-    created: outcome.created,
-    source: body.source,
-  });
-  if (outcome.created) {
-    await invalidateItemFetchCache(outcome.network, outcome.domain).catch((err: unknown) =>
-      request.log.error({ err, item_id: body.item_id }, 'item fetch cache sweep failed after verification attach')
-    );
-  }
-  return reply.code(outcome.created ? 201 : 200).send(outcome.body);
+  const { status, ...error } = result.refusal;
+  return reply.code(status).send(error);
 }
 
 export default aggregator_verification_attach;

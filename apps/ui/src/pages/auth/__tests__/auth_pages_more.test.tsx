@@ -787,7 +787,7 @@ describe('OtpPage — post-verify persistence', () => {
 
     submitOtpCode();
 
-    await waitFor(() => expect(mocks.setUserDomains).toHaveBeenCalledWith(['seeker']));
+    await waitFor(() => expect(mocks.setUserDomains).toHaveBeenCalledWith('acc-1', ['seeker']));
     expect(mocks.submitU18Dob).toHaveBeenCalledWith('acc-1', 25);
     expect(getStoredSignupDomain('blue_dot')).toBe('seeker');
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/profile/new', { replace: true }));
@@ -804,7 +804,7 @@ describe('OtpPage — post-verify persistence', () => {
 
     submitOtpCode();
 
-    await waitFor(() => expect(mocks.setUserDomains).toHaveBeenCalledWith(['provider']));
+    await waitFor(() => expect(mocks.setUserDomains).toHaveBeenCalledWith('acc-1', ['provider']));
     expect(mocks.submitU18Dob).not.toHaveBeenCalled();
   });
 

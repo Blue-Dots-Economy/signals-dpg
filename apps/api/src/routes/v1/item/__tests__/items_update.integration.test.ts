@@ -97,7 +97,6 @@ const { keycloakConfig } = await import('@/config');
 const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../items_routes');
-const { default: item_routes } = await import('../item_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 const orgIds: string[] = [];
@@ -182,7 +181,7 @@ const seededParticipant = async () => {
 const accountVia = async (caller: Caller) => {
   const res = await app.inject({
     method: 'POST',
-    url: '/api/v1/accounts',
+    url: '/api/v1/users',
     headers: caller,
     payload: {
       phone_number: `+9198${String(randomInt(10_000_000, 99_999_999))}`,
@@ -305,9 +304,8 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
-    await app.register(item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -659,9 +657,9 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     });
   });
 
-  // signals-dpg#1105: the old item routes are gone; only the custodian move stays under /item.
+  // signals-dpg#1105, #1177: the old /item routes are gone.
   describe('/item routes removed', () => {
-    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle answer 404', async () => {
+    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle and /item/custodian answer 404', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);
       const headers = await ownerSession(ownerId);
@@ -669,6 +667,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
         ['PATCH', `/api/v1/item/${itemId}`],
         ['DELETE', `/api/v1/item/${itemId}`],
         ['POST', '/api/v1/item/lifecycle'],
+        ['POST', '/api/v1/item/custodian'],
       ] as const) {
         const res = await app.inject({ method, url, headers, payload: method === 'DELETE' ? undefined : { item_id: itemId } });
         expect(res.statusCode, `${method} ${url}`).toBe(404);

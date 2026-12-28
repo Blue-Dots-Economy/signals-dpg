@@ -83,3 +83,7 @@ GET /api/v1/items added the optional property `data/items/access` to the respons
 GET /api/v1/items added the optional property `data/items/named_contact_roles` to the response with the `200` status
 GET /api/v1/items/{item_id} added the optional property `access` to the response with the `200` status
 GET /api/v1/items/{item_id} added the optional property `named_contact_roles` to the response with the `200` status
+# Nothing calls it; GET /api/v1/actions/{action_id} returns an action's events (signals-dpg#1176).
+GET /api/v1/event/fetch api path removed without deprecation
+# Replaced by POST /api/v1/items/{item_id}/custodian; nothing calls the old path (signals-dpg#1177).
+POST /api/v1/item/custodian api path removed without deprecation
