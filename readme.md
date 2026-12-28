@@ -239,8 +239,7 @@ http://localhost:8025, and phone codes are logged by the Keycloak container
 ### 4. Set up the database (first time only)
 
 ```bash
-pnpm db:push:api           # apply the Drizzle schema (may prompt to confirm)
-pnpm db:init:api           # create partitioned items / actions / events tables
+pnpm db:init:api           # create the extensions, then run the deploy migrations
 pnpm db:seed:services:api  # service users: aggregator-dpg org, signals-search org + apikey (idempotent)
 ```
 
@@ -281,7 +280,7 @@ VITE_MAP_PROVIDER="leaflet"
 - `pnpm db:generate:api`
 - `pnpm db:migrate:api`
 - `pnpm db:push:api`
-- `pnpm db:init:api` — create partitioned items / actions / events tables
+- `pnpm db:init:api` — build the local database: extensions, then the deploy migrations
 - `pnpm db:seed:services:api` — seed the service users (aggregator-dpg org, signals-search org + apikey)
 - `pnpm db:seed:purple_dot:api` — seed purple_dot sample data
 - `pnpm db:backfill:consent:api` — one-off deploy backfill for the consent-gated discoverability change (#275); re-classifies existing profiles against the consent gate
