@@ -359,6 +359,7 @@ function rowVerification(lifecycle: string | null, row: VerificationRow | undefi
   return {
     status: active ? ('verified' as const) : ('pending' as const),
     can_verify: lifecycle === 'live' && (!row || needsReview || row.recordStatus === 'pending'),
+    can_revoke: (lifecycle === 'live' || lifecycle === 'draft') && entries.length > 0,
     changed_fields: entries.filter(([, e]) => e.required && !e.valid).map(([field]) => field).sort(compareCodeUnits),
     fields_to_check_again: active ? (row?.fieldsToCheckAgain ?? []) : [],
     verified_at: active ? (row?.issuedAt?.toISOString() ?? null) : null,

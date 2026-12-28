@@ -545,6 +545,7 @@ describe('GET /aggregator/dashboard — verification', () => {
     expect(first.verification).toEqual({
       status: 'verified',
       can_verify: true,
+      can_revoke: true,
       changed_fields: [],
       fields_to_check_again: ['email'],
       verified_at: '2026-12-09T10:00:00.000Z',
@@ -557,6 +558,7 @@ describe('GET /aggregator/dashboard — verification', () => {
     expect(second.verification).toEqual({
       status: 'pending',
       can_verify: true,
+      can_revoke: true,
       changed_fields: ['name'],
       fields_to_check_again: [],
       verified_at: null,
@@ -603,6 +605,27 @@ describe('GET /aggregator/dashboard — verification', () => {
     const [first, second] = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items;
     expect(first.verification.can_verify).toBe(true);
     expect(second.verification.can_verify).toBe(false);
+  });
+
+  it('offers revoke on a ticked live or draft profile, never on a paused one or one without ticks', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const ticked = { recordStatus: 'active', needsReview: false, fieldsToCheckAgain: [], verifiedBy: 'org-1', issuedAt: null, attributes: { name: { hash: 'h', required: true, valid: true } } };
+    state.list_rows = [
+      sample_list_row({ itemId: 'itm_1', lifecycleStatus: 'draft' }),
+      sample_list_row({ itemId: 'itm_2', lifecycleStatus: 'paused' }),
+      sample_list_row({ itemId: 'itm_3', lifecycleStatus: 'live' }),
+    ];
+    verificationMocks.rows = new Map([
+      ['itm_1', ticked],
+      ['itm_2', ticked],
+    ]);
+    const app = await buildApp();
+    const rows = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items;
+    expect(rows.map((r: { verification: { can_verify: boolean; can_revoke: boolean } }) => [r.verification.can_verify, r.verification.can_revoke])).toEqual([
+      [false, true],
+      [false, false],
+      [true, false],
+    ]);
   });
 
   it('a profile with no verification row reads as nothing checked yet', async () => {

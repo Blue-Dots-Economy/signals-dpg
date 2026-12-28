@@ -17701,6 +17701,10 @@
                                     "can_verify": {
                                       "type": "boolean"
                                     },
+                                    "can_revoke": {
+                                      "type": "boolean",
+                                      "description": "Ticks on this profile can be removed now, including on a draft."
+                                    },
                                     "changed_fields": {
                                       "type": "array",
                                       "items": {
@@ -17748,6 +17752,7 @@
                                   "required": [
                                     "status",
                                     "can_verify",
+                                    "can_revoke",
                                     "changed_fields",
                                     "fields_to_check_again",
                                     "verified_at",

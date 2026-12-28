@@ -293,6 +293,21 @@ describe('attachVerification', () => {
     expect(saveResponse).not.toHaveBeenCalled();
   });
 
+  it('takes ticks off any draft, but refuses to tick on one outside its upload', async () => {
+    state.current = activeRow();
+    state.selects = [[itemRow({ lifecycle: 'draft', sourceId: 'upload-1' })]];
+    state.txSelects = [locked('draft')];
+    const result = await attachVerification(input({ signedRecord: null, verify: {}, revoke: ['name'] }));
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'pending', signed: false } });
+    expect(state.writes[0]).toMatchObject({ status: 'pending', signing: { kind: 'clear' } });
+    state.selects = [[itemRow({ lifecycle: 'draft' })]];
+    expect(await attachVerification(input({ signedRecord: null, verify: { email: HASHES.email?.hash }, revoke: ['name'] }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+    state.selects = [[itemRow({ lifecycle: 'draft' })]];
+    expect(await attachVerification(input({ signedRecord: null }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+    state.selects = [[itemRow({ lifecycle: 'paused' })]];
+    expect(await attachVerification(input({ signedRecord: null, revoke: ['name'] }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+  });
+
   it('verifies a draft that came from the same bulk upload', async () => {
     state.selects = [[itemRow({ lifecycle: 'draft', sourceId: 'upload-1' })], []];
     state.txSelects = [locked('draft')];
