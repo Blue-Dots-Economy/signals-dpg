@@ -181,14 +181,19 @@ function asProblemContent(response: unknown): unknown {
   if (typeof response !== 'object' || response === null) return response;
   return Object.fromEntries(
     Object.entries(response).map(([status, s]) => {
-      if (!/^[45]/.test(status) || !isProblemSchema(s)) return [status, s];
-      if (typeof s !== 'object' || s === null || !(ALSO_LEGACY_JSON in s)) {
-        return [status, { content: { 'application/problem+json': { schema: s } } }];
+      if (!/^[45]/.test(status) || !isProblemSchema(s) || typeof s !== 'object' || s === null) return [status, s];
+      // A schema's `.describe()` text is the response's description, not the body's.
+      const description: unknown = Reflect.get(s, 'description');
+      const body = Object.fromEntries(Object.entries(s).filter(([key]) => key !== 'description'));
+      const described = typeof description === 'string' ? { description } : {};
+      if (!(ALSO_LEGACY_JSON in body)) {
+        return [status, { ...described, content: { 'application/problem+json': { schema: body } } }];
       }
-      const { [ALSO_LEGACY_JSON]: _marker, ...problem } = s;
+      const { [ALSO_LEGACY_JSON]: _marker, ...problem } = body;
       return [
         status,
         {
+          ...described,
           content: {
             'application/problem+json': { schema: { ...problem, required: PROBLEM_REQUIRED } },
             'application/json': { schema: LEGACY_ERROR_SCHEMA },

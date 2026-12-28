@@ -460,6 +460,22 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect(res.json()).toMatchObject({ error: 'ITEM_RETIRED' });
     });
 
+    it('a non-editable or unknown field is 400 and writes nothing (#1149)', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const owner = await ownerSession(ownerId);
+      const version = (await readRow(itemId))?.version ?? 0;
+      for (const body of [
+        { item_schema_url: 'https://cfg.test/schema/profile_1.0' },
+        { item_state: itemState, lifecycle_status: 'live' },
+        { not_a_column: 1 },
+      ]) {
+        const res = await patchItem(owner, itemId, body, { 'if-match': await etagOf(itemId) });
+        expect(res.statusCode, `${JSON.stringify(body)}: ${res.body}`).toBe(400);
+      }
+      expect((await readRow(itemId))?.version).toBe(version);
+    });
+
     it('an invalid item_state is 422 INVALID_ITEM_STATE', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);

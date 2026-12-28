@@ -32,6 +32,22 @@ for (const name of ['localStorage', 'sessionStorage'] as const) {
   });
 }
 
+// Unit tests never reach the network. An unmocked API call (a hook a test did
+// not mock) used to go to happy-dom's real network stack; the connection error
+// was logged a moment later, sometimes after the file had finished, and vitest
+// then failed a green run with "Closing rpc while onUserConsoleLog was
+// pending". Refuse such a request at once and without a log; the caller sees
+// a rejected request, as it did before. Tests that stub fetch replace this.
+const NO_NETWORK = 'no network in unit tests: mock this request';
+Object.defineProperty(globalThis, 'fetch', {
+  value: (input: RequestInfo | URL) => Promise.reject(new TypeError(`${NO_NETWORK} (${String(input)})`)),
+  configurable: true,
+  writable: true,
+});
+XMLHttpRequest.prototype.send = function send() {
+  throw new TypeError(NO_NETWORK);
+};
+
 // Tests run file-parallel across workers; on a loaded box (CI running api + ui
 // + typecheck at once) a `findBy*`/`waitFor` can take longer than RTL's 1000ms
 // default and spuriously time out. Give async utils headroom so contention
