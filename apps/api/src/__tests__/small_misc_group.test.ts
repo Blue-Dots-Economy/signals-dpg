@@ -441,6 +441,7 @@ describe('network markers handlers', () => {
         requestedCacheTtlSeconds: unknown;
       };
       expect(args.filters.lifecycle_filter).toBe('live_only');
+      expect(args.filters.verified).toBeUndefined();
       expect(args.filters.text_search).toEqual({
         q: 'physics',
         fields: ['title', 'about'],
@@ -452,6 +453,15 @@ describe('network markers handlers', () => {
       );
       expect(res.headers['x-network-partial']).toBe('true');
       expect(res.statusCode).toBe(200);
+    });
+
+    it('forwards verified=true to the fan-out', async () => {
+      const { aggregate } = await handlers();
+      const { reply } = makeReply();
+      await aggregate({ query: { ...query, verified: true }, log: makeLog() }, reply);
+
+      const args = fetchMarkersAcrossInstances.mock.calls[0][0] as { filters: Record<string, unknown> };
+      expect(args.filters.verified).toBe(true);
     });
 
     it('returns a clean 500 when the fan-out rejects', async () => {
@@ -531,6 +541,14 @@ describe('network markers handlers', () => {
       const filters = fetchLocalMarkers.mock.calls[0][0] as Record<string, unknown>;
       expect(filters.text_search).toBeUndefined();
       expect(res.statusCode).toBe(200);
+    });
+
+    it('passes a peer verified=true to the local read', async () => {
+      const { local } = await handlers();
+      const { reply } = makeReply();
+      await local({ body: { ...body, verified: true }, log: makeLog() }, reply);
+
+      expect((fetchLocalMarkers.mock.calls[0][0] as Record<string, unknown>).verified).toBe(true);
     });
 
     it('returns a clean 500 when the local read rejects', async () => {

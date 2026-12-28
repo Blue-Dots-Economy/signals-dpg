@@ -112,6 +112,8 @@ POST /api/v1/items added the optional property `contacts_to_check` to the respon
 PATCH /api/v1/items/{item_id} added the optional property `contacts_to_check` to the response with the `200` status
 # Profile verification v2 (signals-dpg#1182): additive response fields and the pending status; aggregator-dpg and apps/ui ship with the change, problem details keep error/message.
 GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/can_revoke` to the response with the `200` status
+GET /api/v1/network/item/markers added the required property `markers/items/verification_status` to the response with the `200` status
+POST /api/v1/network/item/markers_local added the required property `markers/items/verification_status` to the response with the `200` status
 GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/has_check_again` to the response with the `200` status
 GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/needs_review` to the response with the `200` status
 GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/required_verified` to the response with the `200` status

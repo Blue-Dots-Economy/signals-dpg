@@ -173,7 +173,7 @@ describeIf(
       // slim projection only — no item_state / item_type / created_by / etc.
       for (const marker of res.markers) {
         expect(Object.keys(marker).sort()).toEqual(
-          ['item_domain', 'item_id', 'item_instance_url', 'item_locations'].sort(),
+          ['item_domain', 'item_id', 'item_instance_url', 'item_locations', 'verification_status'].sort(),
         );
       }
 

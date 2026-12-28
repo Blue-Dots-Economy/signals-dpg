@@ -63,6 +63,7 @@ vi.mock('@dpg/database', () => ({
       'created_at',
       'updated_at',
       'lifecycle_status',
+      'verification_status',
       'subject_birth_year',
     ].map((name) => [name, { __col: `items.${name}` }])
   ),
@@ -731,7 +732,14 @@ describe('fetchLocalMarkers', () => {
       'item_domain',
       'item_instance_url',
       'item_locations',
+      'verification_status',
     ]);
+  });
+
+  it('filters to Verified profiles when asked', async () => {
+    await fetchLocalMarkers({ ...base, ...page, verified: true });
+
+    expect(whereText(1)).toContain("items.verification_status eq 'verified'");
   });
 
   it('orders by distance/created_at without the live-first key', async () => {

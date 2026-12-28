@@ -606,7 +606,8 @@ async function fetchRemoteMarkers(instanceUrl: string, filters: ItemFetchFilters
     );
   }
 
-  return (await response.json()) as FetchMarkersResponse;
+  const page = (await response.json()) as FetchMarkersResponse;
+  return { ...page, markers: page.markers.map((marker) => ({ ...marker, verification_status: marker.verification_status ?? null })) };
 }
 
 function buildCountCacheKey(

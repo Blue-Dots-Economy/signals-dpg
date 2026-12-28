@@ -523,6 +523,43 @@ describe('fetchRemoteMarkers — forwards q to the peer body (#394 review fix)',
   });
 });
 
+describe('fetchRemoteMarkers — verified', () => {
+  const oneInstance = { ...networkConfig, instances: [{ domain_id: 'student', instance_url: A }] };
+
+  it('forwards verified to the peer and reads a marker without a status as null', async () => {
+    const requestBodies: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, opts?: RequestInit) => {
+        const u = new URL(String(url));
+        if (opts?.body && u.pathname.endsWith('/markers_local')) requestBodies.push(JSON.parse(String(opts.body)));
+        return u.pathname.endsWith('/count_local') ? countBody(1) : geoMarkersPageBody([geoMarker('m1', 1, A)]);
+      })
+    );
+
+    const result = await fetchMarkersAcrossInstances({ networkConfig: oneInstance, filters: { ...filters, verified: true }, log });
+
+    expect(requestBodies[0]).toMatchObject({ verified: true });
+    expect(result.markers[0]?.verification_status).toBeNull();
+  });
+
+  it('keys the marker cache on verified', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) =>
+        new URL(String(url)).pathname.endsWith('/count_local') ? countBody(1) : geoMarkersPageBody([])
+      )
+    );
+
+    await fetchMarkersAcrossInstances({ networkConfig: oneInstance, filters, log });
+    await fetchMarkersAcrossInstances({ networkConfig: oneInstance, filters: { ...filters, verified: true }, log });
+
+    const keys = markerPageSetCalls().map((c) => String(c[0]));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+});
+
 describe('fetchMarkersAcrossInstances — scatter-gather ordering (>1 active instance)', () => {
   const geoFilters = {
     ...filters,

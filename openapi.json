@@ -15749,6 +15749,25 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "verified",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string",
               "minLength": 1
             },
@@ -15839,13 +15858,23 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "verification_status": {
+                            "nullable": true,
+                            "description": "The profile's verification status; null from an instance that does not send it.",
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "verified"
+                            ]
                           }
                         },
                         "required": [
                           "item_id",
                           "item_domain",
                           "item_instance_url",
-                          "item_locations"
+                          "item_locations",
+                          "verification_status"
                         ],
                         "additionalProperties": false
                       }
@@ -15960,6 +15989,20 @@
                       "false"
                     ]
                   },
+                  "verified": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "true",
+                          "false"
+                        ]
+                      }
+                    ]
+                  },
                   "q": {
                     "type": "string",
                     "minLength": 1
@@ -16051,13 +16094,23 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "verification_status": {
+                            "nullable": true,
+                            "description": "The profile's verification status; null from an instance that does not send it.",
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "verified"
+                            ]
                           }
                         },
                         "required": [
                           "item_id",
                           "item_domain",
                           "item_instance_url",
-                          "item_locations"
+                          "item_locations",
+                          "verification_status"
                         ],
                         "additionalProperties": false
                       }

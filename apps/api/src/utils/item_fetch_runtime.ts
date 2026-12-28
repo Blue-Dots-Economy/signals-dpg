@@ -408,6 +408,7 @@ const markerColumns = {
   item_domain: items.item_domain,
   item_instance_url: items.item_instance_url,
   item_locations: items.item_locations,
+  verification_status: items.verification_status,
 };
 
 export async function fetchLocalItems(filters: ItemFetchFilters, log?: ItemFetchLog) {
