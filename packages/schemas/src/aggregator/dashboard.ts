@@ -26,11 +26,6 @@ export const DashboardRequestQuery = z.object({
   verification: z.enum(['all', 'needs_review', 'verified']).optional().default('all'),
   joined_on_from: z.iso.date().optional().describe('Profiles created on or after this date (YYYY-MM-DD, India time).'),
   joined_on_to: z.iso.date().optional().describe('Profiles created on or before this date (YYYY-MM-DD, India time).'),
-  onboarded_via: z
-    .string()
-    .regex(/^(bulk|link|self)(,(bulk|link|self))*$/)
-    .optional()
-    .describe("Comma-separated channels the participant joined through: 'bulk', 'link', 'self'."),
 });
 
 export const ItemRollup = z.object({

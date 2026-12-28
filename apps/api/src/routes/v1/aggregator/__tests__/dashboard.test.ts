@@ -1,3 +1,5 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import Fastify from 'fastify';
 import {
@@ -616,10 +618,23 @@ describe('GET /aggregator/dashboard — verification', () => {
     });
   });
 
-  it('400s on an unknown onboarded_via channel or a malformed date', async () => {
+  it('400s on a malformed date', async () => {
     const app = await buildApp();
-    expect((await app.inject({ method: 'GET', url: '/dashboard?onboarded_via=bulk,fax' })).statusCode).toBe(400);
     expect((await app.inject({ method: 'GET', url: '/dashboard?joined_on_from=2026-13-01' })).statusCode).toBe(400);
+  });
+
+  it('counts the verification tabs under the same status and joined dates as the list', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const { db } = await import('@api/db/postgres/drizzle_config');
+    const execute = vi.mocked(db.execute);
+    execute.mockClear();
+    const app = await buildApp();
+    await app.inject({ method: 'GET', url: '/dashboard?status=new&joined_on_from=2026-12-01&joined_on_to=2026-12-31' });
+    const rollup = new PgDialect().sqlToQuery(execute.mock.calls[0]![0] as SQL);
+    const tabCounts = rollup.sql.slice(rollup.sql.indexOf('AS engaged_users'));
+    expect(tabCounts.match(/profile_status/g)).toHaveLength(2);
+    expect(tabCounts.match(/profile_created_at/g)).toHaveLength(4);
+    expect(rollup.params).toEqual(expect.arrayContaining(['new', '2026-12-01', '2026-12-31']));
   });
 });
 

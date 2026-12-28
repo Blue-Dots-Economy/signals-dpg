@@ -102,7 +102,7 @@ export const aggregator_dashboard_handler = async (
     });
   }
 
-  const { page, limit, domain: requested_domain, status, refresh, lifecycle, verification, joined_on_from, joined_on_to, onboarded_via } =
+  const { page, limit, domain: requested_domain, status, refresh, lifecycle, verification, joined_on_from, joined_on_to } =
     request.query;
   let scope: string[] = configured_domains;
   if (requested_domain) {
@@ -136,7 +136,6 @@ export const aggregator_dashboard_handler = async (
     verificationTab: verification,
     joinedOnFrom: joined_on_from,
     joinedOnTo: joined_on_to,
-    onboardedVia: onboarded_via?.split(','),
     log: request.log,
   };
   for (const d of scope) {
@@ -161,7 +160,6 @@ interface DomainBlockOptions {
   verificationTab: 'all' | 'needs_review' | 'verified';
   joinedOnFrom: string | undefined;
   joinedOnTo: string | undefined;
-  onboardedVia: string[] | undefined;
   log?: NameResolutionLog;
 }
 
@@ -193,12 +191,8 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
     eq(item_metrics.itemDomain, domain),
     inArray(item_metrics.lifecycleStatus, lifecycleFilter),
   );
-  const filter_where = and(
-    base_where,
-    status ? eq(item_metrics.profileStatus, status) : undefined,
-    tabWhere,
-    ...joinedOnWhere(options),
-  );
+  const listScope = and(status ? eq(item_metrics.profileStatus, status) : undefined, ...joinedOnWhere(options)) ?? sql`true`;
+  const filter_where = and(base_where, listScope, tabWhere);
 
   // Per-(direction,bucket) integer extraction from the jsonb action maps.
   const jint = (col: AnyPgColumn, bucket: string) =>
@@ -209,8 +203,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
   const rowTotal = sql`(${dirSum(item_metrics.initiated)} + ${dirSum(item_metrics.received)})`;
 
   // Single aggregate query for the rollup tiles + derived metrics.
-  // ?status= filters the items list but NOT the rollup counts — those
-  // reflect the full domain population regardless of the status filter.
+  // ?status= and the joined dates scope the list and the two tab counts, not the other rollup counts.
   const rollupRes: unknown = await db.execute(sql`
     SELECT
       COUNT(*)::int AS total_items,
@@ -237,8 +230,8 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
       COUNT(DISTINCT ${item_metrics.ownerUserId}) FILTER (
         WHERE ${rowTotal} > 0
       )::int AS engaged_users,
-      COUNT(*) FILTER (WHERE ${needsReview})::int AS v_needs_review,
-      COUNT(*) FILTER (WHERE ${verified})::int AS v_verified
+      COUNT(*) FILTER (WHERE ${needsReview} AND ${listScope})::int AS v_needs_review,
+      COUNT(*) FILTER (WHERE ${verified} AND ${listScope})::int AS v_verified
     FROM ${item_metrics}
     WHERE ${item_metrics.onboardedByOrgId} = ${org_id}
       AND ${item_metrics.itemDomain} = ${domain}
@@ -378,7 +371,7 @@ function rowVerification(lifecycle: string | null, row: VerificationRow | undefi
   };
 }
 
-/** Profiles created inside the requested dates (inclusive, India time) and through the requested channels. */
+/** Profiles created inside the requested dates (inclusive, India time). */
 function joinedOnWhere(options: DomainBlockOptions): SQL[] {
   const out: SQL[] = [];
   if (options.joinedOnFrom) {
@@ -387,6 +380,5 @@ function joinedOnWhere(options: DomainBlockOptions): SQL[] {
   if (options.joinedOnTo) {
     out.push(sql`${item_metrics.profileCreatedAt} < ((${options.joinedOnTo}::date + 1)::timestamp AT TIME ZONE ${JOINED_ON_TIMEZONE})`);
   }
-  if (options.onboardedVia) out.push(inArray(item_metrics.onboardedVia, options.onboardedVia));
   return out;
 }

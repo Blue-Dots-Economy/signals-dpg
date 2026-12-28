@@ -17467,16 +17467,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "pattern": "^(bulk|link|self)(,(bulk|link|self))*$"
-            },
-            "in": "query",
-            "name": "onboarded_via",
-            "required": false,
-            "description": "Comma-separated channels the participant joined through: 'bulk', 'link', 'self'."
-          },
-          {
-            "schema": {
               "type": "string"
             },
             "in": "header",
