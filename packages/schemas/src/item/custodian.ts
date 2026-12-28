@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** `POST /api/v1/item/custodian`: hand one profile to another custodian org. */
+/** The profile to move, by its full key, and the org that takes it (`moveCustodian`). */
 export const MoveCustodianBody = z.object({
   item_network: z.string().min(1),
   item_domain: z.string().min(1),
@@ -8,6 +8,9 @@ export const MoveCustodianBody = z.object({
   item_id: z.uuid(),
   to_org_id: z.string().min(1),
 });
+
+/** `POST /items/{item_id}/custodian`: the org that takes custody. */
+export const ItemCustodianBody = z.object({ org_id: z.string().min(1) });
 
 export const MoveCustodianResponse = z.object({
   item_id: z.uuid(),
@@ -19,3 +22,4 @@ export const MoveCustodianResponse = z.object({
 
 export type MoveCustodianBody = z.infer<typeof MoveCustodianBody>;
 export type MoveCustodianResponse = z.infer<typeof MoveCustodianResponse>;
+export type ItemCustodianBody = z.infer<typeof ItemCustodianBody>;

@@ -1,19 +1,21 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { MoveCustodianBody, MoveCustodianResponse, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
+import z, { GetItemParams, ItemCustodianBody, MoveCustodianResponse, ProblemOrLegacyResponse, ProblemResponse } from '@dpg/schemas';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { authConfig } from '@/config';
 import { acting_org_preHandler } from '@/middleware/acting_org';
 import { moveCustodian } from '@/services/items/move_custodian';
+import { readItemById } from '@/services/items/item_list_query';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { resolveServicePrincipal } from '@/utils/service_principal';
 import { sendProblem } from '@/utils/problem';
 
-type MoveCustodianRequest = FastifyRequest<{ Body: MoveCustodianBody }>;
+const CustodianParams = GetItemParams.extend({ item_id: z.uuid() });
+type MoveCustodianRequest = FastifyRequest<{ Params: z.infer<typeof CustodianParams>; Body: ItemCustodianBody }>;
 
 /**
- * POST /api/v1/item/custodian: hands one profile to another custodian org.
+ * POST /api/v1/items/{item_id}/custodian: hands one profile to another custodian org.
  *
  * Only the service principals in `CUSTODIAN_MOVE_CLIENT_IDS` (aggregator-dpg)
  * may call it, acting for an aggregator org. aggregator-dpg decides which org
@@ -24,15 +26,16 @@ type MoveCustodianRequest = FastifyRequest<{ Body: MoveCustodianBody }>;
 export const move_custodian: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
     method: 'POST',
-    url: '/custodian',
+    url: '/:item_id/custodian',
     preHandler: [auth_middleware_if_enabled, acting_org_preHandler],
     config: { rbac: { capability: 'profiles.move' } },
     schema: {
       operationId: 'moveItemCustodian',
-      tags: ['item'],
+      tags: ['items'],
       summary: 'Move one profile to another custodian org',
       security: [{ apiKeyAuth: [] }],
-      body: MoveCustodianBody,
+      params: CustodianParams,
+      body: ItemCustodianBody,
       // 401 and 503 come only from the auth middleware, as application/json
       // { code, error, message }; they are described by the security schemes.
       response: {
@@ -76,15 +79,22 @@ async function moveCustodianHandler(request: MoveCustodianRequest, reply: Fastif
     );
   }
 
-  const body = request.body;
-  if (!isServedDomainBinding(body.item_network, body.item_domain)) {
-    return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this key exists on this instance.');
+  const item = await readItemById(request.params.item_id);
+  if (!item || !isServedDomainBinding(item.item_network, item.item_domain)) {
+    return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this id exists on this instance.');
   }
+  const body = {
+    item_network: item.item_network,
+    item_domain: item.item_domain,
+    item_type: item.item_type,
+    item_id: item.item_id,
+    to_org_id: request.body.org_id,
+  };
 
   const outcome = await moveCustodian(body, `service:${principal}`);
   switch (outcome.kind) {
     case 'not_found':
-      return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this key exists on this instance.');
+      return sendProblem(request, reply, 404, 'ITEM_NOT_FOUND', 'No profile with this id exists on this instance.');
     case 'retired':
       return sendProblem(request, reply, 409, 'ITEM_RETIRED', 'A retired profile cannot change custodian.');
     case 'unknown_org':
@@ -93,7 +103,7 @@ async function moveCustodianHandler(request: MoveCustodianRequest, reply: Fastif
         reply,
         422,
         'TARGET_ORG_NOT_FOUND',
-        'to_org_id is not an aggregator org known to this instance.',
+        'org_id is not an aggregator org known to this instance.',
       );
     case 'unchanged':
       return reply.code(200).send({
