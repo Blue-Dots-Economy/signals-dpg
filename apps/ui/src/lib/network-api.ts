@@ -104,6 +104,8 @@ export interface Marker {
   item_domain: string;
   item_instance_url: string | null;
   item_locations: ItemLocation[];
+  /** Null or missing from an instance that does not send it: read it as not verified. */
+  verification_status?: 'pending' | 'verified' | null;
 }
 
 export interface MarkersResponse {
@@ -140,6 +142,8 @@ export interface FetchNetworkMarkersQuery {
   item_state?: Record<string, unknown>;
   /** Free-text search over public `item_state` fields, scoped to the viewport. */
   q?: string;
+  /** Only Verified profiles. */
+  verified?: boolean;
   limit?: number;
   offset?: number;
   cache_ttl_seconds?: number;
@@ -187,6 +191,7 @@ export async function fetchNetworkMarkers(
     }
   }
   if (query.q) params.set('q', query.q);
+  if (query.verified) params.set('verified', 'true');
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.offset !== undefined) params.set('offset', String(query.offset));
   if (query.cache_ttl_seconds !== undefined) {

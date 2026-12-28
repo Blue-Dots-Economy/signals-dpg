@@ -32,6 +32,7 @@ import {
   CLUSTER_ZOOM_ANIM_MS,
   ClusterBubble,
   PinContent,
+  useVerifiedLabels,
   resolvePopupZIndex,
 } from './marker-shared';
 import { isMarkerClick, loadMapplsSdk, type MapplsMap, type MapplsMarker } from '@/lib/mappls-sdk';
@@ -136,6 +137,7 @@ const ClusterMarker = React.memo(function ClusterMarker({
   isSpotOpen,
   onSpotClose,
 }: Readonly<ClusterMarkerProps>) {
+  const verifiedLabels = useVerifiedLabels();
   const { group, hovered, handlers } = useClusterBubble({ item, primary, onZoomTo, onSpotClick, isSpotOpen, onSpotClose });
   const zIndex = hovered || isSpotOpen ? resolvePopupZIndex() - 1 : 1000 + item.count;
   const host = useMarkerHost(item.lat, item.lng, zIndex);
@@ -149,7 +151,13 @@ const ClusterMarker = React.memo(function ClusterMarker({
         style={anchored('translate(-50%, -50%)')}
         {...handlers}
       >
-        <ClusterBubble count={item.count} breakdown={item.breakdown} primary={primary} />
+        <ClusterBubble
+          count={item.count}
+          verified={item.verified}
+          verifiedLabel={verifiedLabels.cluster(item.verified)}
+          breakdown={item.breakdown}
+          primary={primary}
+        />
       </button>
       {group && isSpotOpen && (
         <PinPopup>
@@ -174,6 +182,7 @@ const PointMarker = React.memo(function PointMarker({
   const host = useMarkerHost(marker.lat, marker.lng, isActive ? resolvePopupZIndex() : ITEM_MARKER_Z_INDEX);
   const DomainIcon = resolveIcon ? resolveIcon(marker) : getIconForDomain(marker.domain);
   const markerImage = resolveMarkerImage?.(marker) ?? null;
+  const verifiedLabels = useVerifiedLabels();
   if (!host) return null;
   return (
     <>
@@ -190,7 +199,7 @@ const PointMarker = React.memo(function PointMarker({
               onMarkerClick?.(marker.id);
             }}
           >
-            <PinContent icon={DomainIcon} image={markerImage} />
+            <PinContent icon={DomainIcon} image={markerImage} verifiedLabel={marker.verified ? verifiedLabels.pin : undefined} />
           </button>
           {isActive && !isMobile && (
             <PinPopup>

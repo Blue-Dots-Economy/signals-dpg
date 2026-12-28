@@ -767,6 +767,8 @@
   "u18.dob_error_generic": "आपका जन्म वर्ष सहेजा नहीं जा सका। कृपया फिर से प्रयास करें।",
   "u18.dob_error_invalid": "यह जन्म वर्ष मान्य नहीं लगता।",
   "verification.status_verified": "सत्यापित",
+  "verification.map_verified_count_one": "{{count}} सत्यापित",
+  "verification.map_verified_count_other": "{{count}} सत्यापित",
   "verification.status_pending": "सत्यापन लंबित",
   "verification.required_label": "सत्यापन के लिए आवश्यक",
   "verification.edit_warning_required": "यह विवरण सत्यापित है। इसे बदलने पर, जब तक आपके समन्वयक इसे फिर से नहीं जाँच लेते, आपकी प्रोफ़ाइल पर \"सत्यापन लंबित\" दिखेगा।",

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SetURLSearchParams } from 'react-router-dom';
-import { useVerificationSettings } from '@/hooks/use-verification-settings';
+import { useVerifyingDomains } from '@/hooks/use-verification-settings';
 
 export interface VerifiedOnlyControl {
   selected: boolean;
@@ -10,17 +10,17 @@ export interface VerifiedOnlyControl {
 
 interface Options {
   networkId: string | undefined;
-  domain: string | null;
-  isListView: boolean;
+  /** The domains on screen: the list's one domain, or the map's selected domains. */
+  domains: readonly string[];
   searchParams: URLSearchParams;
   setSearchParams: SetURLSearchParams;
 }
 
-/** The list view's "Verified only" filter, kept in `?verified=1`; offered only when the domain uses verification. */
-export function useVerifiedOnlyFilter({ networkId, domain, isListView, searchParams, setSearchParams }: Options) {
+/** The "Verified only" filter, kept in `?verified=1`; offered when a domain on screen uses verification. */
+export function useVerifiedOnlyFilter({ networkId, domains, searchParams, setSearchParams }: Options) {
   const { t } = useTranslation();
-  const settings = useVerificationSettings(networkId ?? '', domain ?? undefined);
-  const available = isListView && settings !== null;
+  const verifyingDomains = useVerifyingDomains(networkId ?? '', domains);
+  const available = verifyingDomains.length > 0;
   const selected = available && searchParams.get('verified') === '1';
   const onChange = React.useCallback(
     (next: boolean) =>
@@ -39,5 +39,5 @@ export function useVerifiedOnlyFilter({ networkId, domain, isListView, searchPar
     () => (control ? { ...control, label: t('verification.status_verified') } : undefined),
     [control, t],
   );
-  return { selected, control, chip };
+  return { selected, control, chip, verifyingDomains };
 }

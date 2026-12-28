@@ -25,6 +25,7 @@ import { useStableCallback } from '../use-stable-callback';
 import { PopupBody, PopupRendererProvider, SpotGroupBody, SpotGroupRendererProvider } from '../popup-renderer';
 import { createSelfMarkerDivIcon } from '../self-marker';
 import { useViewportReportEmitter } from './use-viewport-report';
+import { VerifiedClusterBadge, VerifiedPinBadge, useVerifiedLabels } from './marker-shared';
 
 import 'leaflet/dist/leaflet.css';
 
@@ -172,7 +173,7 @@ function readThemeColours(): ThemeColours {
  * Builds a 32 px teardrop divIcon in the theme `--primary` colour with the
  * marker's lucide icon in `--primary-foreground`.
  */
-function createMarkerDivIcon(IconComponent: LucideIcon, bg: string, iconColor: string): L.DivIcon {
+function createMarkerDivIcon(IconComponent: LucideIcon, bg: string, iconColor: string, verifiedLabel: string | null): L.DivIcon {
   const svgString = renderToStaticMarkup(
     React.createElement(IconComponent, {
       size: 16,
@@ -201,9 +202,10 @@ function createMarkerDivIcon(IconComponent: LucideIcon, bg: string, iconColor: s
       </div>
     </div>
   `.trim();
+  const badge = verifiedLabel ? renderToStaticMarkup(React.createElement(VerifiedPinBadge, { label: verifiedLabel })) : '';
 
   return L.divIcon({
-    html,
+    html: badge ? `<div style="position: relative; width: 32px; height: 32px;">${html}${badge}</div>` : html,
     // Anchored at the teardrop's tip.
     iconSize: [32, 32],
     iconAnchor: [16, 32],
@@ -214,9 +216,9 @@ function createMarkerDivIcon(IconComponent: LucideIcon, bg: string, iconColor: s
 
 const markerIconCache = new WeakMap<LucideIcon, Map<string, L.DivIcon>>();
 
-/** One teardrop icon per glyph and theme colour pair, shared by every pin that uses it. */
-function getMarkerDivIcon(IconComponent: LucideIcon, { bg, fg }: ThemeColours): L.DivIcon {
-  const colourKey = `${bg}|${fg}`;
+/** One teardrop icon per glyph, theme colour pair and tick, shared by every pin that uses it. */
+function getMarkerDivIcon(IconComponent: LucideIcon, { bg, fg }: ThemeColours, verifiedLabel: string | null): L.DivIcon {
+  const colourKey = `${bg}|${fg}|${verifiedLabel ?? ''}`;
   let byColour = markerIconCache.get(IconComponent);
   if (!byColour) {
     byColour = new Map();
@@ -224,7 +226,7 @@ function getMarkerDivIcon(IconComponent: LucideIcon, { bg, fg }: ThemeColours): 
   }
   let icon = byColour.get(colourKey);
   if (!icon) {
-    icon = createMarkerDivIcon(IconComponent, bg, fg);
+    icon = createMarkerDivIcon(IconComponent, bg, fg, verifiedLabel);
     byColour.set(colourKey, icon);
   }
   return icon;
@@ -235,7 +237,12 @@ function getMarkerDivIcon(IconComponent: LucideIcon, { bg, fg }: ThemeColours): 
  * spans several domains, a row of per-domain icon+count chips (largest first)
  * renders below the circle.
  */
-export function createClusterDivIcon(count: number, breakdown: DomainCount[], { bg, fg }: ThemeColours): L.DivIcon {
+export function createClusterDivIcon(
+  count: number,
+  breakdown: DomainCount[],
+  { bg, fg }: ThemeColours,
+  verified?: { count: number; label: string },
+): L.DivIcon {
   const size = count < 10 ? 34 : count < 100 ? 40 : 46;
 
   const multiDomain = breakdown.length > 1;
@@ -289,6 +296,7 @@ export function createClusterDivIcon(count: number, breakdown: DomainCount[], { 
       /* no width constraint — let badge row set the width */
     ">
       <div class="dpg-cluster-count" style="
+        position: relative;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -302,7 +310,7 @@ export function createClusterDivIcon(count: number, breakdown: DomainCount[], { 
         font-size: 13px;
         font-weight: 600;
         flex-shrink: 0;
-      ">${count}</div>
+      ">${count}${renderToStaticMarkup(React.createElement(VerifiedClusterBadge, { count, verified: verified?.count ?? 0, label: verified?.label ?? '' }))}</div>
       ${badgesHtml}
     </div>
   `.trim();
@@ -371,9 +379,10 @@ const ClusterMarker = React.memo(function ClusterMarker({
   onSpotGroupSelect?: (group: OpenSpotGroup) => void;
 }) {
   const map = useMap();
+  const verifiedLabel = useVerifiedLabels().cluster(item.verified);
   const icon = React.useMemo(
-    () => createClusterDivIcon(item.count, item.breakdown, colours),
-    [item.count, item.breakdown, colours],
+    () => createClusterDivIcon(item.count, item.breakdown, colours, { count: item.verified, label: verifiedLabel }),
+    [item.count, item.breakdown, colours, item.verified, verifiedLabel],
   );
   const group = React.useMemo(() => openSpotGroupOf(item), [item]);
   const [hovered, setHovered] = React.useState(false);
@@ -420,7 +429,12 @@ const PointMarker = React.memo(function PointMarker({
   onMarkerClick,
   resolveIcon,
 }: PointMarkerProps) {
-  const icon = getMarkerDivIcon(resolveIcon ? resolveIcon(marker) : getIconForDomain(marker.domain), colours);
+  const verifiedLabel = useVerifiedLabels().pin;
+  const icon = getMarkerDivIcon(
+    resolveIcon ? resolveIcon(marker) : getIconForDomain(marker.domain),
+    colours,
+    marker.verified ? verifiedLabel : null,
+  );
   const eventHandlers = React.useMemo(() => ({ click: () => onMarkerClick?.(marker.id) }), [onMarkerClick, marker.id]);
   return (
     <Marker position={[marker.lat, marker.lng]} icon={icon} eventHandlers={eventHandlers} zIndexOffset={ITEM_Z_INDEX_OFFSET}>

@@ -767,6 +767,8 @@
   "u18.dob_error_generic": "ನಿಮ್ಮ ಜನ್ಮ ವರ್ಷವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
   "u18.dob_error_invalid": "ಈ ಜನ್ಮ ವರ್ಷ ಮಾನ್ಯವಾಗಿಲ್ಲ ಎನಿಸುತ್ತದೆ.",
   "verification.status_verified": "ಪರಿಶೀಲಿಸಲಾಗಿದೆ",
+  "verification.map_verified_count_one": "{{count}} ಪರಿಶೀಲಿಸಲಾಗಿದೆ",
+  "verification.map_verified_count_other": "{{count}} ಪರಿಶೀಲಿಸಲಾಗಿದೆ",
   "verification.status_pending": "ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ",
   "verification.required_label": "ಪರಿಶೀಲನೆಗೆ ಅಗತ್ಯ",
   "verification.edit_warning_required": "ಈ ವಿವರವನ್ನು ಪರಿಶೀಲಿಸಲಾಗಿದೆ. ಇದನ್ನು ಬದಲಿಸಿದರೆ, ನಿಮ್ಮ ಸಂಯೋಜಕರು ಮತ್ತೆ ಪರಿಶೀಲಿಸುವವರೆಗೆ ನಿಮ್ಮ ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ \"ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ\" ಎಂದು ತೋರಿಸುತ್ತದೆ.",

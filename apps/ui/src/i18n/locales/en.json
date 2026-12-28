@@ -821,6 +821,8 @@
   "auth.post_verify_failed_title": "Couldn't finish signing in",
   "consent.agree_required_error": "Tick the box to agree before you continue.",
   "verification.status_verified": "Verified",
+  "verification.map_verified_count_one": "{{count}} verified",
+  "verification.map_verified_count_other": "{{count}} verified",
   "verification.status_pending": "Pending verification",
   "verification.required_label": "Required for verification",
   "verification.edit_warning_required": "This detail is verified. If you change it, your profile will show \"Pending verification\" until your coordinator checks it again.",
