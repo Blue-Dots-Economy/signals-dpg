@@ -45,6 +45,8 @@ import {
   type OnboardingFields,
 } from '@/services/accounts/onboard_account';
 import { parseKnownPhone, parseMobilePhone } from '@/services/phone';
+import type { AddedContactLink } from '@/services/items/profile_contacts';
+import { notifyAddedContacts } from '@/notifications/notify_added_contacts';
 
 export { DOMAIN_REQUIRED_FOR_DEFAULT };
 
@@ -503,6 +505,7 @@ async function handleUpdateItem(
   let itemWritten = false;
   let itemPromoted = false;
   let blockedByLiveLimit = false;
+  let contactsAdded: AddedContactLink[] = [];
   try {
     await db.transaction(async (tx) => {
       // Age first, as insert_item does: the user row, then the owner lock the
@@ -527,6 +530,7 @@ async function handleUpdateItem(
         );
         itemWritten = true;
         blockedByLiveLimit = updated.blockedByLiveLimit;
+        contactsAdded = updated.contactsAdded;
       }
       if (body.source_id) {
         await tx
@@ -587,6 +591,10 @@ async function handleUpdateItem(
       (err) => request.log.warn({ err }, 'cache invalidation after participant update failed'),
     );
   }
+  notifyAddedContacts(
+    { itemId: item_id, network: namedItem.item_network, domain: namedItem.item_domain, contacts: contactsAdded },
+    request.log,
+  );
 
   return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit);
 }
@@ -605,6 +613,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
 
   let insertedItemId: string | undefined;
   let blockedByLiveLimit = false;
+  let insertedContacts: AddedContactLink[] = [];
   try {
     // Must run inside a transaction: the profile-cap guard takes a
     // transaction-scoped advisory lock, which would release immediately under
@@ -632,6 +641,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
       const { item_id } = created;
       insertedItemId = item_id;
       blockedByLiveLimit = created.blockedByLiveLimit;
+      insertedContacts = created.contactsAdded;
       const consent = await recordParticipantConsent(tx, {
         compliance: body.compliance,
         userId: existing.id,
@@ -671,6 +681,9 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
     'upsert',
     request.log,
   );
+  if (insertedItemId) {
+    notifyAddedContacts({ itemId: insertedItemId, network, domain, contacts: insertedContacts }, request.log);
+  }
 
   return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit);
 }
@@ -709,6 +722,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
   };
 
   let onboarded_item_id: string | undefined;
+  let onboardedContacts: AddedContactLink[] = [];
   const result = await signUpAndOnboardUser({
     email_norm,
     name: body.name,
@@ -716,7 +730,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
     log: request.log,
     actor: requestActor(request),
     withinTx: async (tx, user_id) => {
-      const { item_id } = await create_profile_item({
+      const { item_id, contactsAdded } = await create_profile_item({
         tx,
         user_id,
         network,
@@ -730,6 +744,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         log: request.log,
       });
       onboarded_item_id = item_id;
+      onboardedContacts = contactsAdded;
 
       const consent = await recordParticipantConsent(tx, {
         compliance: body.compliance,
@@ -760,6 +775,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
       { item_network: network, item_domain: domain, item_type, item_id: onboarded_item_id, op: 'upsert' },
       request.log,
     );
+    notifyAddedContacts({ itemId: onboarded_item_id, network, domain, contacts: onboardedContacts }, request.log);
   }
 
   notifyAggregatorInit({

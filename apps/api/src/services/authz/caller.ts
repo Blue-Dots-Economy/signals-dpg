@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import { callerChannel, type CallerChannel } from './caller_channel';
+import { namedContactReach } from './named_contact';
 import { checkOrgReach } from './org_reach';
 import { isSubjectProfile } from './subject_scope';
 
@@ -43,7 +44,8 @@ export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' 
 
 /**
  * Whether the caller may reach the item. An owner reaches the items their
- * account created; an aggregator reaches items whose custodian is its org or
+ * account created and the profiles they are a named contact on
+ * (`named_contact.ts`); an aggregator reaches items whose custodian is its org or
  * below it in the org tree; a `network_service` org acting through its own
  * service token reaches every item. A child session's owner reaches only the
  * guardian's profiles whose `subject` row names its identity row; a record
@@ -57,10 +59,13 @@ export async function assertCustody(
   log: FastifyBaseLogger,
 ): Promise<CustodyCheck> {
   if (caller.kind === 'owner') {
-    if (item.created_by !== caller.account_id) return 'not_found';
-    if (caller.subject_identity_id === undefined) return 'ok';
+    if (caller.subject_identity_id !== undefined) {
+      if (item.created_by !== caller.account_id || item.item_id === undefined) return 'not_found';
+      return (await isSubjectProfile(item.item_id, caller.subject_identity_id)) ? 'ok' : 'not_found';
+    }
+    if (item.created_by === caller.account_id) return 'ok';
     if (item.item_id === undefined) return 'not_found';
-    return (await isSubjectProfile(item.item_id, caller.subject_identity_id)) ? 'ok' : 'not_found';
+    return namedContactReach(caller.account_id, item.item_id, log);
   }
   // The network-wide scope belongs to a network_service org's own service
   // token; any other route to that org is held to custody like an aggregator.

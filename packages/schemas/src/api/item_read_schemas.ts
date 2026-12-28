@@ -114,6 +114,16 @@ export const ItemReadResponse = CreatedItemResponse.partial()
       })
       .optional(),
     reveal_failed: z.literal(true).optional(),
+    access: z
+      .enum(['owner', 'named_contact'])
+      .optional()
+      .describe(
+        'Signed-in caller only: `owner` for a profile their account created, `named_contact` for one that names their contact. With `fields=`, only when it names `access`.',
+      ),
+    named_contact_roles: z
+      .array(z.string())
+      .optional()
+      .describe('With `access: named_contact`: the roles the caller is named under, from the domain `named_contacts`.'),
   });
 export type ItemReadResponse = z.infer<typeof ItemReadResponse>;
 

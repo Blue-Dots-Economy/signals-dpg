@@ -31,11 +31,20 @@ export interface ActionScope {
   target: SQL;
 }
 
-/** The owner's scope: the sides whose profile their account owns. */
-export function ownerScope(userId: string): ActionScope {
-  return {
+/**
+ * The owner's scope: the sides whose profile their account owns, plus the
+ * profiles they are a named contact on (`namedItemIds`).
+ */
+export function ownerScope(userId: string, namedItemIds: readonly string[] = []): ActionScope {
+  const owned = {
     source: eq(item_actions.source_item_owner, userId),
     target: eq(item_actions.target_item_owner, userId),
+  };
+  if (namedItemIds.length === 0) return owned;
+  const ids = [...namedItemIds];
+  return {
+    source: or(owned.source, inArray(item_actions.source_item_id, ids)) ?? owned.source,
+    target: or(owned.target, inArray(item_actions.target_item_id, ids)) ?? owned.target,
   };
 }
 
@@ -122,9 +131,10 @@ function scopeCondition(scope: ActionScope, role: OwnedActionsFilters['ownership
  */
 export function buildOwnedActionsWhere(
   userId: string,
-  filters: OwnedActionsFilters
+  filters: OwnedActionsFilters,
+  namedItemIds: readonly string[] = []
 ): SQL | undefined {
-  return buildScopedActionsWhere(ownerScope(userId), filters);
+  return buildScopedActionsWhere(ownerScope(userId, namedItemIds), filters);
 }
 
 /** As `buildOwnedActionsWhere`, for any viewer scope. */
@@ -136,21 +146,6 @@ export function buildScopedActionsWhere(scope: ActionScope, filters: OwnedAction
     scopeCondition(scope, filters.ownership_role)
   );
 }
-
-/** The subset of an `item_actions` row the side resolvers need. */
-export interface OwnedRowSides {
-  source_item_id: string;
-  target_item_id: string;
-  target_item_owner: string | null;
-}
-
-/** The item on the side of the action the caller does not own (the counterparty). */
-export const counterpartyItemId = (row: OwnedRowSides, userId: string): string =>
-  row.target_item_owner === userId ? row.source_item_id : row.target_item_id;
-
-/** The caller's own item on the action — the side `counterpartyItemId` is not. */
-export const ownItemId = (row: OwnedRowSides, userId: string): string =>
-  row.target_item_owner === userId ? row.target_item_id : row.source_item_id;
 
 /**
  * True when `state` matches every facet selection: `state[field]` (scalar or

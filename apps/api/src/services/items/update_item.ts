@@ -3,6 +3,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import { updateItemInternal, type UpdateItemServiceBody } from '@/services/item_service';
+import { notifyAddedContacts } from '@/notifications/notify_added_contacts';
 
 /**
  * Edit one item (`PATCH /items/{item_id}`): the write, then
@@ -41,6 +42,11 @@ export async function updateItem(input: {
 
   await invalidateItemFetchCache(updated.item_network, updated.item_domain).catch(
     (err) => log.warn({ err }, 'cache invalidation after update failed'),
+  );
+
+  notifyAddedContacts(
+    { itemId: updated.item_id, network: updated.item_network, domain: updated.item_domain, contacts: result.contactsAdded },
+    log,
   );
 
   // Owner-facing update email. Fire-and-forget after commit.

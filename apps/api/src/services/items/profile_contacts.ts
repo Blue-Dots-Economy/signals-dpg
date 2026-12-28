@@ -27,6 +27,9 @@ export interface PlannedContactLink {
   email?: string;
 }
 
+/** A link a sync created: the row id, and the normalised value it was named by. */
+export type AddedContactLink = PlannedContactLink & { linkId: string };
+
 const emailSchema = z.email();
 
 const isBlank = (value: unknown): boolean =>
@@ -106,6 +109,15 @@ async function deleteOrphans(tx: Tx, contactIds: Iterable<string>): Promise<numb
   return deleted;
 }
 
+export interface SyncProfileContactsResult {
+  added: number;
+  removed: number;
+  orphansDeleted: number;
+  skipped: number;
+  /** The links this sync created, with the normalised value each was named by. */
+  addedLinks: AddedContactLink[];
+}
+
 /**
  * Makes the profile's `profile_contact` rows match its named-contact fields,
  * then deletes contacts the removed links left with no account and no link.
@@ -115,7 +127,7 @@ async function deleteOrphans(tx: Tx, contactIds: Iterable<string>): Promise<numb
 export async function syncProfileContacts(
   tx: Tx,
   input: SyncProfileContactsInput,
-): Promise<{ added: number; removed: number; orphansDeleted: number; skipped: number }> {
+): Promise<SyncProfileContactsResult> {
   const config = await getNetworkConfigById(input.itemNetwork);
   const entries = getDomainNamedContacts(config, input.itemNetwork, input.itemDomain);
 
@@ -126,7 +138,9 @@ export async function syncProfileContacts(
       .from(profile_contact)
       .where(eq(profile_contact.itemId, input.itemId))
   ).filter((row) => !RESERVED_CONTACT_ROLES.includes(row.role));
-  if (entries.length === 0 && existing.length === 0) return { added: 0, removed: 0, orphansDeleted: 0, skipped: 0 };
+  if (entries.length === 0 && existing.length === 0) {
+    return { added: 0, removed: 0, orphansDeleted: 0, skipped: 0, addedLinks: [] };
+  }
 
   // Compared by hash: the owner's contact is never decrypted here.
   const owner = await readContactKeys(input.ownerAccountId, tx);
@@ -139,20 +153,20 @@ export async function syncProfileContacts(
   };
   const { links, skipped } = planContactLinks(entries, input.state);
 
-  const wanted = new Map<string, { contactId: string; role: string }>();
+  const wanted = new Map<string, { contactId: string; role: string; link: PlannedContactLink }>();
   // An entry naming the owner's own phone or email is dropped whole: the owner
   // is not a named contact, and its other value would give the owner a second
   // contact row.
   for (const link of links.filter((l) => !isOwner(l))) {
     const contactId = await findOrCreateContact(tx, link, input.actor);
-    wanted.set(linkKey(contactId, link.role), { contactId, role: link.role });
+    wanted.set(linkKey(contactId, link.role), { contactId, role: link.role, link });
   }
 
   const stale = existing.filter((row) => !wanted.has(linkKey(row.contactId, row.role)));
   const have = new Set(existing.map((row) => linkKey(row.contactId, row.role)));
   const missing = [...wanted.entries()].filter(([key]) => !have.has(key)).map(([, link]) => link);
 
-  let added = 0;
+  const addedLinks: AddedContactLink[] = [];
   if (missing.length > 0) {
     // The items key is partitioned and needs item_type, which the caller does not pass.
     const [item] = await tx
@@ -181,8 +195,11 @@ export async function syncProfileContacts(
         })),
       )
       .onConflictDoNothing()
-      .returning({ id: profile_contact.id });
-    added = inserted.length;
+      .returning({ id: profile_contact.id, contactId: profile_contact.contactId, role: profile_contact.role });
+    for (const row of inserted) {
+      const planned = wanted.get(linkKey(row.contactId, row.role));
+      if (planned) addedLinks.push({ ...planned.link, linkId: row.id });
+    }
   }
 
   let removed = 0;
@@ -203,7 +220,7 @@ export async function syncProfileContacts(
     tx,
     stale.map((row) => row.contactId),
   );
-  return { added, removed, orphansDeleted, skipped };
+  return { added: addedLinks.length, removed, orphansDeleted, skipped, addedLinks };
 }
 
 export interface AddSubjectContactInput {

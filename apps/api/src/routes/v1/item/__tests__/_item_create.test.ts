@@ -266,7 +266,7 @@ beforeEach(() => {
   getNetworkConfigById.mockResolvedValue({ id: 'blue_dot' });
   getWardAge.mockResolvedValue(30);
   saveResponse.mockResolvedValue(undefined);
-  createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'live', blockedByLiveLimit: false });
+  createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'live', blockedByLiveLimit: false, contactsAdded: [] });
   publishItemEvent.mockResolvedValue(undefined);
   invalidateItemFetchCache.mockResolvedValue(undefined);
   dispatchItemLifecycleNotification.mockResolvedValue(undefined);
@@ -438,14 +438,14 @@ describe('createProfile — after commit', () => {
   });
 
   it('a complete profile the live limit kept in draft sends no email', async () => {
-    createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'draft', blockedByLiveLimit: true });
+    createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'draft', blockedByLiveLimit: true, contactsAdded: [] });
     await create();
     await new Promise((r) => setTimeout(r, 0));
     expect(dispatchItemLifecycleNotification).not.toHaveBeenCalled();
   });
 
   it('an aggregator create blocked by the live limit still sends the onboarding email', async () => {
-    createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'draft', blockedByLiveLimit: true });
+    createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'draft', blockedByLiveLimit: true, contactsAdded: [] });
     await create(baseBody(), {}, { acting_org: { org_id: 'o', org_type: 'aggregator' } });
     await vi.waitFor(() =>
       expect(dispatchItemLifecycleNotification).toHaveBeenCalledWith(
@@ -537,7 +537,7 @@ describe('createProfile — consent capture and U18 gating', () => {
   });
 
   it('participant consent goes through the ledger path and may promote to live', async () => {
-    createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'draft', blockedByLiveLimit: false });
+    createItemInternal.mockResolvedValue({ itemId: 'item-1', itemType: 'profile_1.0', lifecycleStatus: 'draft', blockedByLiveLimit: false, contactsAdded: [] });
     recordParticipantConsent.mockResolvedValue({ promoted: true, blockedByLiveLimit: false });
     const out = await create(baseBody(consent), { consent: { kind: 'participant', channel: 'voice' } as never });
     expect(recordParticipantConsent).toHaveBeenCalledWith(

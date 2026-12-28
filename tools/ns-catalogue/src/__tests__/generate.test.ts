@@ -12,6 +12,7 @@ import {
   USER_WELCOME,
   actionEvent,
   GUARDIAN_HANDOVER,
+  PROFILE_CONTACT_ADDED,
   guardianEvent,
 } from '@dpg/notification';
 
@@ -60,13 +61,13 @@ function minimalInput(overrides: Partial<Parameters<typeof buildCatalogue>[0]> =
 
 describe('policies', () => {
   // Per domain: 4 shapes x action types, cancelled_by_retire, 5 item events,
-  // onboarded, welcome. Domain-less: welcome, 5 guardian kinds, generic, handover, support.
+  // onboarded, welcome. Domain-less: welcome, 5 guardian kinds, generic, handover, contact added, support.
   const expected: Record<string, number> = {
-    blue_dot: 2 * (4 * 2 + 8) + 9,
-    purple_dot: 2 * (4 * 1 + 8) + 9,
-    'purple_dot/alimco': 2 * (4 * 1 + 8) + 9,
-    yellow_dot: 2 * (4 * 1 + 8) + 9,
-    orange_dot: 1 * (4 * 0 + 8) + 9,
+    blue_dot: 2 * (4 * 2 + 8) + 10,
+    purple_dot: 2 * (4 * 1 + 8) + 10,
+    'purple_dot/alimco': 2 * (4 * 1 + 8) + 10,
+    yellow_dot: 2 * (4 * 1 + 8) + 10,
+    orange_dot: 1 * (4 * 0 + 8) + 10,
   };
 
   for (const [dir, count] of Object.entries(expected)) {
@@ -134,6 +135,12 @@ describe('policies', () => {
       event_type: 'guardian.profiles_handed_over',
       mode: 'all',
       channels: [{ channel: 'email', template_key: 'guardian.handover' }],
+    });
+    expect(policy(c, null, PROFILE_CONTACT_ADDED)).toEqual({
+      domain: null,
+      event_type: 'profile.contact_added',
+      mode: 'all',
+      channels: [{ channel: 'email', template_key: 'profile.contact_added' }],
     });
     // Guardian and support are domain-less only.
     expect(policy(c, 'seeker', guardianEvent('account'))).toBeUndefined();
@@ -284,7 +291,7 @@ describe('copy layering (F2-3)', () => {
 
   it('a brand directory with no network.json of its own uses its network root', () => {
     const { catalogue, warnings } = catalogueFor('blue_dot/upsdm');
-    expect(catalogue.policies).toHaveLength(2 * (4 * 2 + 8) + 9);
+    expect(catalogue.policies).toHaveLength(2 * (4 * 2 + 8) + 10);
     expect(warnings.some((w) => w.includes('blue_dot/upsdm') && w.includes('network.json'))).toBe(true);
   });
 });
@@ -315,8 +322,8 @@ describe('templates', () => {
     const email = c.templates.filter((t) => t.channel === 'email').map((t) => t.template_key);
     expect(email.sort()).toEqual([...generatedCaseIds(), 'login_otp'].sort());
     expect(email).not.toContain('login.otp');
-    expect(email).toHaveLength(40);
-    expect(c.templates).toHaveLength(41);
+    expect(email).toHaveLength(41);
+    expect(c.templates).toHaveLength(42);
     expect(c.templates.filter((t) => t.channel === 'email').every((t) => t.provider === undefined)).toBe(true);
   });
 

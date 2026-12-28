@@ -11,6 +11,7 @@ import {
   type ContactSyncLog,
   type ItemLocation,
 } from '@/services/item_service';
+import type { AddedContactLink } from '@/services/items/profile_contacts';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
 
 export interface CreateProfileItemInput {
@@ -46,6 +47,8 @@ export interface CreateProfileItemResult {
   item_id: string;
   /** The live limit kept a profile that would have gone live in `draft`. */
   blockedByLiveLimit: boolean;
+  /** Named contacts linked to the new profile, to be told after the caller's transaction commits. */
+  contactsAdded: AddedContactLink[];
 }
 
 export const create_profile_item = async (
@@ -75,5 +78,5 @@ export const create_profile_item = async (
     log: input.log,
   });
 
-  return { item_id: result.itemId, blockedByLiveLimit: result.blockedByLiveLimit };
+  return { item_id: result.itemId, blockedByLiveLimit: result.blockedByLiveLimit, contactsAdded: result.contactsAdded };
 };

@@ -90,7 +90,7 @@ process.env.OPA_URL = `http://127.0.0.1:${opaAddress.port}`;
 
 const { db } = await import('@api/db/postgres/drizzle_config');
 const { member, organization } = await import('@api/db/postgres/schema/auth');
-const { consent_record, pii_reveal_audit } = await import('@api/db/postgres/schema');
+const { consent_record, pii_reveal_audit, profile_contact, users } = await import('@api/db/postgres/schema');
 const { encryptPiiBlob, getPiiKey } = await import('@dpg/auth');
 const database = await import('@dpg/database');
 const { items, item_actions } = database;
@@ -256,6 +256,23 @@ const application = async (
   return { seeker, employer, sourceId, targetId, actionId };
 };
 
+/** A participant named on the job posting (#1208), on their sign-in contact. */
+const namedOnPosting = async (targetId: string) => {
+  const person = await participant();
+  const [user] = await db.select({ contactId: users.contactId }).from(users).where(eq(users.id, person));
+  if (!user?.contactId) throw new Error('seeded participant has no contact');
+  await db.insert(profile_contact).values({
+    itemId: targetId,
+    itemNetwork: NETWORK,
+    itemDomain: PROVIDER.domain,
+    itemType: PROVIDER.type,
+    contactId: user.contactId,
+    role: 'hiring_manager',
+    createdBy: 'service:integration-test',
+  });
+  return person;
+};
+
 const get = (headers: Caller, url: string, extra: Caller = {}) =>
   app.inject({ method: 'GET', url, headers: { ...headers, ...extra } });
 
@@ -333,6 +350,24 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
 
       const received = await get(await ownerSession(mine.employer), '/api/v1/actions');
       expect(received.json().data).toMatchObject([{ action_id: mine.actionId, ownership_roles: ['received'] }]);
+    });
+
+    it('a person named on the job posting lists and opens its applications; a stranger sees none', async () => {
+      const posted = await application({ status: 'accepted' });
+      const other = await application();
+      const hm = await namedOnPosting(posted.targetId);
+      const res = await get(await ownerSession(hm), '/api/v1/actions');
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().data).toMatchObject([
+        { action_id: posted.actionId, ownership_roles: ['received'], source_item_name: 'Sita Devi' },
+      ]);
+      expect(res.json().data.some((a: { action_id: string }) => a.action_id === other.actionId)).toBe(false);
+      const one = await get(await ownerSession(hm), `/api/v1/actions/${posted.actionId}`);
+      expect(one.statusCode, one.body).toBe(200);
+
+      const stranger = await participant();
+      expect((await get(await ownerSession(stranger), '/api/v1/actions')).json().data).toEqual([]);
+      expect((await get(await ownerSession(stranger), `/api/v1/actions/${posted.actionId}`)).statusCode).toBe(404);
     });
 
     it('an owner sees the counterparty private name only at a revealing status', async () => {

@@ -419,7 +419,7 @@ vi.mock('@/lib/profile_item', () => {
       domain: input.domain,
       item_type: input.item_type,
     });
-    return { item_id };
+    return { item_id, contactsAdded: [] };
   }),
   };
 });
@@ -465,7 +465,7 @@ vi.mock('@/services/item_service', () => {
             updated_at: new Date(),
           };
         }
-        return { row: list[idx] };
+        return { row: list[idx], contactsAdded: [] };
       },
     ),
   };

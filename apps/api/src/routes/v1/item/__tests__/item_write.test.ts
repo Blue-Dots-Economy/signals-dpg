@@ -8,6 +8,7 @@ vi.mock('@/services/authz/caller', async (importOriginal) => ({
   resolveCaller: vi.fn(),
 }));
 vi.mock('@/services/authz/org_reach', () => ({ checkOrgReach: vi.fn() }));
+vi.mock('@/services/authz/named_contact', () => ({ namedContactReach: vi.fn(async () => 'not_found') }));
 vi.mock('@/services/items/item_list_query', () => ({ readItemById: vi.fn() }));
 
 const { writableItem, expectedVersionFor, parseItemIfMatch, sendWrittenItem, toResourceError } = await import('../_item_write');
