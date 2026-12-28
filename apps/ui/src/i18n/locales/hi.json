@@ -497,6 +497,7 @@
   "match.tooltip_need_signin": "मैच स्कोर देखने के लिए साइन इन करें",
   "match.tooltip_retry": "मैच स्कोर की पुनः गणना के लिए क्लिक करें",
   "nav.profile_fallback": "प्रोफ़ाइल",
+  "nav.named_contact_role": "इस पर आप {{role}} हैं",
   "card.view_more": "अधिक विवरण देखें",
   "card.hide_details": "विवरण छिपाएं",
   "tourist.call": "कॉल करें",

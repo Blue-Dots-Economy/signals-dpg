@@ -87,6 +87,17 @@ export function resolveMyItemsDomainId(
   return servedDomainIds && servedDomainIds.length === 1 ? servedDomainIds[0] : null;
 }
 
+/**
+ * The roles a profile names the viewer in, in words ("hiring manager"), or
+ * null when the viewer owns it. Consent stays with the owner, so the page
+ * never asks a named contact for it.
+ */
+export function namedContactRoleLabel(item: Pick<Item, 'access' | 'named_contact_roles'>): string | null {
+  if (item.access !== 'named_contact') return null;
+  const roles = (item.named_contact_roles ?? []).map((role) => role.replaceAll('_', ' '));
+  return roles.length > 0 ? roles.join(', ') : null;
+}
+
 export function AppSidebar({
   networks = [],
   selectedNetwork,
@@ -290,6 +301,7 @@ export function AppSidebar({
                                   ? String(profile.item_state[titleKey] ?? t('nav.profile_fallback'))
                                   : t('nav.profile_fallback');
                                 const isActiveProfile = profile.item_id === activeProfileId;
+                                const namedRole = namedContactRoleLabel(profile);
 
                                 return (
                                   <SidebarMenuItem
@@ -308,7 +320,14 @@ export function AppSidebar({
                                         isActiveProfile ? 'text-primary font-medium pl-2' : '',
                                       ].join(' ')}
                                     >
-                                      <span className="truncate" title={title}>{title}</span>
+                                      <span className="flex min-w-0 flex-col">
+                                        <span className="truncate" title={title}>{title}</span>
+                                        {namedRole && (
+                                          <span className="truncate text-[11px] font-normal text-muted-foreground">
+                                            {t('nav.named_contact_role', 'You are the {{role}} on this', { role: namedRole })}
+                                          </span>
+                                        )}
+                                      </span>
                                       {/* Lifecycle chip inside the pill, so it reads
                                           as part of the profile. */}
                                       {profile.lifecycle_status && (
