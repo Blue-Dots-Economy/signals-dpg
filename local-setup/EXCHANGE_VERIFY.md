@@ -774,6 +774,8 @@ SELECT 'blue_dot','provider','job_posting_2.0','19000000-0000-4000-8000-00000000
 FROM \"user\" WHERE email IS NOT NULL LIMIT 1"
 ```
 
+The posting stores masks (`R***`, `987***`) in place of its hiring contact, and raw SQL cannot store the real values (the API keeps them encrypted). Before the actions steps, set a test contact through B's API, as in `exchange-demo/EXCHANGE_DEMO_RUNBOOK.md` step 7: make `test-provider-1-b@example.in` the owner, sign in at http://localhost:3000 and set Hiring Manager Name `Ravi Kumar`, Mobile `+919876500001`, Email `ravi.textiles@example.in` on the posting's edit page. Otherwise the seeker sees only masks after an acceptance.
+
 ## 30. Admit the 2.0 pack: first without a mapping, then with one
 
 ```bash

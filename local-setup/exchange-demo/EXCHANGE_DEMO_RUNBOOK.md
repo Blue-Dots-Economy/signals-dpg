@@ -411,6 +411,16 @@ Expected: three rows, `Tailor`, `Driver`, `Nurse`, `live`.
 
 B's own portal shows them at once: http://localhost:3000/?view=list&domain=provider.
 
+**Hiring contact for the actions demo (R2.4–R2.5).** The SQL above stores masks (`R***`, `987***`) in place of the hiring contact, and raw SQL cannot store the real values, which the API keeps encrypted. The masks are then all that B can share after an acceptance, so the seeker sees masked details. Before the actions demo, give each posting a test contact through B's API: make a provider account that can sign in the owner (`UPDATE items SET created_by = (SELECT id FROM "user" WHERE email = 'test-provider-1-b@example.in') WHERE item_id::text LIKE '19000000-%'` on B), sign in at http://localhost:3000 as that account, open each posting's edit page and set:
+
+| Posting | Hiring Manager Name | Hiring Manager Mobile Number | Hiring Manager Email |
+|---|---|---|---|
+| Mysuru Textiles | Ravi Kumar | +919876500001 | ravi.textiles@example.in |
+| Karnataka Transport | Suresh Gowda | +919876500002 | suresh.transport@example.in |
+| Mysuru Hospital | Anita Rao | +919876500003 | anita.hospital@example.in |
+
+These are test values. A contact is not resent after an acceptance, so set them before applying.
+
 ## 8. Sync: A copies B's job postings
 
 ```bash
