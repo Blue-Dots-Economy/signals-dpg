@@ -7,11 +7,18 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
     select: () => ({ from: () => ({ where: () => ({ limit: async () => rows.shift() ?? [] }) }) }),
   },
 }));
-vi.mock('@/services/authz/caller', () => ({ assertCustody: vi.fn() }));
+// The real rule for owner callers; org cases set their own answers.
+vi.mock('@/services/authz/caller', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/services/authz/caller')>();
+  return { assertCustody: vi.fn(real.assertCustody) };
+});
 vi.mock('@/services/authz/subject_scope', () => ({ isSubjectProfile: vi.fn() }));
+vi.mock('@/services/authz/org_reach', () => ({ checkOrgReach: vi.fn() }));
+vi.mock('@/services/authz/named_contact', () => ({ namedContactReach: vi.fn(async () => 'not_found') }));
 
 const { assertCustody } = await import('@/services/authz/caller');
 const { isSubjectProfile } = await import('@/services/authz/subject_scope');
+const { namedContactReach } = await import('@/services/authz/named_contact');
 const { actorFromSource, actionAccess } = await import('../_action_access.js');
 import type { ActionRow } from '@/services/actions/change_action_status';
 
@@ -66,10 +73,10 @@ describe('actorFromSource', () => {
   });
 
   it('hides a profile outside reach as ITEM_NOT_FOUND and answers an unavailable check as PERMISSIONS_UNAVAILABLE', async () => {
-    rows.push([{ created_by: 'acct-2', custodian_org_id: null }], [{ created_by: 'acct-2', custodian_org_id: 'org-9' }]);
-    vi.mocked(assertCustody).mockResolvedValueOnce('not_found').mockResolvedValueOnce('unavailable');
-    const hidden = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
+    rows.push([{ created_by: 'acct-2', custodian_org_id: 'org-9' }], [{ created_by: 'acct-2', custodian_org_id: null }]);
+    vi.mocked(assertCustody).mockResolvedValueOnce('unavailable');
     const unavailable = await actorFromSource(ORG, { service_user_id: 'svc' }, log)({ source_item: SOURCE });
+    const hidden = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
     expect(!hidden.ok && hidden.failure.errorCode).toBe('ITEM_NOT_FOUND');
     expect(!unavailable.ok && unavailable.failure.errorCode).toBe('PERMISSIONS_UNAVAILABLE');
   });
@@ -96,6 +103,19 @@ describe('actorFromSource', () => {
       audit: { performed_by_org_id: 'org-1', performed_by_service_user_id: 'svc' },
     });
     expect(withoutUser).toMatchObject({ audit: { performed_by_org_id: 'org-1', performed_by_service_user_id: null } });
+  });
+
+  it('lets a named contact start an action from the profile, as its owner', async () => {
+    rows.push([{ created_by: 'acct-2', custodian_org_id: null }], [{ created_by: 'acct-2', custodian_org_id: null }]);
+    vi.mocked(namedContactReach).mockResolvedValueOnce('ok').mockResolvedValueOnce('not_found');
+    const named = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
+    expect(named).toEqual({
+      ok: true,
+      effective_user_id: 'acct-2',
+      audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+    });
+    const stranger = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
+    expect(!stranger.ok && stranger.failure.errorCode).toBe('ITEM_NOT_FOUND');
   });
 });
 
@@ -152,6 +172,23 @@ describe('actionAccess', () => {
     vi.mocked(assertCustody).mockResolvedValueOnce('ok');
     const refused = await actionAccess(ORG, log).resolveParty(ownerless, 'target');
     expect(!refused.ok && refused.failure.errorCode).toBe('NOT_TARGET_ITEM_OWNER');
+  });
+
+  it('lets a named contact on a profile answer for that side, acting as its owner', async () => {
+    const named = { kind: 'owner' as const, account_id: 'acct-9' };
+    vi.mocked(namedContactReach).mockImplementation(async (_account, itemId) => (itemId === 'item-2' ? 'ok' : 'not_found'));
+    expect(await actionAccess(named, log).hiddenFrom(action)).toBeNull();
+    expect(await actionAccess(named, log).resolveParty(action, 'target')).toEqual({ ok: true, userId: 'acct-2' });
+    const notSender = await actionAccess(named, log).resolveParty(action, 'source');
+    expect(!notSender.ok && notSender.failure.errorCode).toBe('NOT_SOURCE_ITEM_OWNER');
+    vi.mocked(namedContactReach).mockImplementation(async () => 'not_found');
+  });
+
+  it('hides an action from someone named on neither side, and answers an unavailable lookup', async () => {
+    const stranger = { kind: 'owner' as const, account_id: 'acct-9' };
+    expect((await actionAccess(stranger, log).hiddenFrom(action))?.errorCode).toBe('ACTION_NOT_FOUND');
+    vi.mocked(namedContactReach).mockResolvedValueOnce('unavailable');
+    expect((await actionAccess(stranger, log).hiddenFrom(action))?.errorCode).toBe('PERMISSIONS_UNAVAILABLE');
   });
 
   it('lets a child session act only on the side of a profile linked to the child', async () => {

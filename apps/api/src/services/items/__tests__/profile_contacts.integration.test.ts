@@ -162,7 +162,7 @@ describeIf('profile contacts (integration)', () => {
     const email = `hm-${run}-1@example.com`;
     track(phone, email);
 
-    expect(await sync(itemId, owner, { title: 'Cook', hmPhone: phone, hmEmail: email })).toEqual({
+    expect(await sync(itemId, owner, { title: 'Cook', hmPhone: phone, hmEmail: email })).toMatchObject({
       added: 1,
       removed: 0,
       orphansDeleted: 0, skipped: 0 });
@@ -172,7 +172,7 @@ describeIf('profile contacts (integration)', () => {
     expect(created?.createdBy).toBe(`account:${owner}`);
     expect(await linksOf(itemId)).toEqual([{ contactId: created?.id, role: 'hiring_manager' }]);
 
-    expect(await sync(itemId, owner, { title: 'Cook', hmPhone: phone, hmEmail: email })).toEqual({
+    expect(await sync(itemId, owner, { title: 'Cook', hmPhone: phone, hmEmail: email })).toMatchObject({
       added: 0,
       removed: 0,
       orphansDeleted: 0, skipped: 0 });
@@ -190,7 +190,7 @@ describeIf('profile contacts (integration)', () => {
     const oldContact = await contactByPhone(oldPhone);
     expect(oldContact).not.toBeNull();
 
-    expect(await sync(itemId, owner, { hmPhone: newPhone })).toEqual({ added: 1, removed: 1, orphansDeleted: 1, skipped: 0 });
+    expect(await sync(itemId, owner, { hmPhone: newPhone })).toMatchObject({ added: 1, removed: 1, orphansDeleted: 1, skipped: 0 });
     expect(await contactByPhone(oldPhone)).toBeNull();
     const newContact = await contactByPhone(newPhone);
     expect(await linksOf(itemId)).toEqual([{ contactId: newContact?.id, role: 'hiring_manager' }]);
@@ -203,7 +203,7 @@ describeIf('profile contacts (integration)', () => {
     track(phone);
 
     await sync(itemId, owner, { hmPhone: phone });
-    expect(await sync(itemId, owner, { hmPhone: '' })).toEqual({ added: 0, removed: 1, orphansDeleted: 1, skipped: 0 });
+    expect(await sync(itemId, owner, { hmPhone: '' })).toMatchObject({ added: 0, removed: 1, orphansDeleted: 1, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([]);
     expect(await contactByPhone(phone)).toBeNull();
   });
@@ -216,10 +216,10 @@ describeIf('profile contacts (integration)', () => {
 
     const owner = await seedOwner();
     const itemId = await insertItem(owner);
-    expect(await sync(itemId, owner, { hmPhone: accountPhone })).toEqual({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
+    expect(await sync(itemId, owner, { hmPhone: accountPhone })).toMatchObject({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([{ contactId: accountContact?.id, role: 'hiring_manager' }]);
 
-    expect(await sync(itemId, owner, {})).toEqual({ added: 0, removed: 1, orphansDeleted: 0, skipped: 0 });
+    expect(await sync(itemId, owner, {})).toMatchObject({ added: 0, removed: 1, orphansDeleted: 0, skipped: 0 });
     expect((await contactByPhone(accountPhone))?.id).toBe(accountContact?.id);
   });
 
@@ -229,7 +229,7 @@ describeIf('profile contacts (integration)', () => {
     const owner = await seedOwner(ownerPhone);
     const itemId = await insertItem(owner);
 
-    expect(await sync(itemId, owner, { hmPhone: ownerPhone })).toEqual({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 });
+    expect(await sync(itemId, owner, { hmPhone: ownerPhone })).toMatchObject({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([]);
     const [{ count } = { count: -1 }] = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -292,7 +292,7 @@ describeIf('profile contacts (integration)', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     release();
 
-    expect(await linker).toEqual({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
+    expect(await linker).toMatchObject({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await remover).toEqual({ removed: 1, orphansDeleted: 0 });
     expect(await contactByPhone(phone)).not.toBeNull();
     expect(await linksOf(second)).toHaveLength(1);
@@ -315,7 +315,7 @@ describeIf('profile contacts (integration)', () => {
     const phone = freshPhone();
     track(phone);
 
-    expect(await sync(itemId, owner, { hmPhone: phone, hmEmail: heldEmail })).toEqual({
+    expect(await sync(itemId, owner, { hmPhone: phone, hmEmail: heldEmail })).toMatchObject({
       added: 1,
       removed: 0,
       orphansDeleted: 0, skipped: 0 });
@@ -333,7 +333,7 @@ describeIf('profile contacts (integration)', () => {
 
     const owner = await seedOwner();
     const itemId = await insertItem(owner);
-    expect(await sync(itemId, owner, { hmEmail: heldEmail.toUpperCase() })).toEqual({
+    expect(await sync(itemId, owner, { hmEmail: heldEmail.toUpperCase() })).toMatchObject({
       added: 1,
       removed: 0,
       orphansDeleted: 0, skipped: 0 });
@@ -354,7 +354,7 @@ describeIf('profile contacts (integration)', () => {
   it('counts named values that do not normalise as skipped', async () => {
     const owner = await seedOwner();
     const itemId = await insertItem(owner);
-    expect(await sync(itemId, owner, { hmPhone: '12345', hmEmail: 'not-an-email' })).toEqual({
+    expect(await sync(itemId, owner, { hmPhone: '12345', hmEmail: 'not-an-email' })).toMatchObject({
       added: 0,
       removed: 0,
       orphansDeleted: 0,
@@ -368,7 +368,7 @@ describeIf('profile contacts (integration)', () => {
     track(undefined, ownerEmail);
     const owner = await seedOwner(null, ownerEmail);
     const itemId = await insertItem(owner);
-    expect(await sync(itemId, owner, { hmEmail: ownerEmail.toUpperCase(), hmPhone: freshPhone() })).toEqual({
+    expect(await sync(itemId, owner, { hmEmail: ownerEmail.toUpperCase(), hmPhone: freshPhone() })).toMatchObject({
       added: 0,
       removed: 0,
       orphansDeleted: 0,
@@ -804,8 +804,8 @@ describeIf('profile contacts (integration)', () => {
       await addSubject(itemId, owner, { phone: childPhone });
       const child = must(await contactByPhone(childPhone));
 
-      expect(await sync(itemId, owner, { hmPhone })).toEqual({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
-      expect(await sync(itemId, owner, {})).toEqual({ added: 0, removed: 1, orphansDeleted: 1, skipped: 0 });
+      expect(await sync(itemId, owner, { hmPhone })).toMatchObject({ added: 1, removed: 0, orphansDeleted: 0, skipped: 0 });
+      expect(await sync(itemId, owner, {})).toMatchObject({ added: 0, removed: 1, orphansDeleted: 1, skipped: 0 });
       expect(await linksOf(itemId)).toEqual([{ contactId: child.id, role: 'subject' }]);
     });
 
@@ -848,7 +848,7 @@ describeIf('profile contacts (integration)', () => {
         actor: `account:${owner}`,
       }),
     );
-    expect(result).toEqual({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 });
+    expect(result).toMatchObject({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 });
     expect(await linksOf(itemId)).toEqual([]);
   });
 });

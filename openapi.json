@@ -1629,6 +1629,21 @@
                             "enum": [
                               true
                             ]
+                          },
+                          "access": {
+                            "description": "Signed-in caller only: `owner` for a profile their account created, `named_contact` for one that names their contact. With `fields=`, only when it names `access`.",
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "named_contact"
+                            ]
+                          },
+                          "named_contact_roles": {
+                            "description": "With `access: named_contact`: the roles the caller is named under, from the domain `named_contacts`.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         },
                         "required": [
@@ -2546,6 +2561,21 @@
                       "enum": [
                         true
                       ]
+                    },
+                    "access": {
+                      "description": "Signed-in caller only: `owner` for a profile their account created, `named_contact` for one that names their contact. With `fields=`, only when it names `access`.",
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "named_contact"
+                      ]
+                    },
+                    "named_contact_roles": {
+                      "description": "With `access: named_contact`: the roles the caller is named under, from the domain `named_contacts`.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [

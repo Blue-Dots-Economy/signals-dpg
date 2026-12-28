@@ -1,15 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import {
-  buildOwnedActionsWhere,
-  counterpartyItemId,
-  ownItemId,
-  stateMatchesFacets,
-} from '../owned_actions';
+import { buildOwnedActionsWhere, stateMatchesFacets } from '../owned_actions';
 
 const dialect = new PgDialect();
-const render = (userId: string, f: Parameters<typeof buildOwnedActionsWhere>[1]) => {
-  const where = buildOwnedActionsWhere(userId, f);
+const render = (userId: string, f: Parameters<typeof buildOwnedActionsWhere>[1], named: string[] = []) => {
+  const where = buildOwnedActionsWhere(userId, f, named);
   if (!where) throw new Error('expected a where clause');
   return dialect.sqlToQuery(where);
 };
@@ -80,17 +75,17 @@ describe('buildOwnedActionsWhere — counterparty filters (#770 review #1)', () 
   });
 });
 
-describe('counterparty / own side', () => {
-  const row = { source_item_id: 'S', target_item_id: 'T', target_item_owner: 'owner-t' };
-
-  it('received (caller owns target) → counterparty is source', () => {
-    expect(counterpartyItemId(row, 'owner-t')).toBe('S');
-    expect(ownItemId(row, 'owner-t')).toBe('T');
+describe('named-contact scope', () => {
+  it('adds the named profiles to each side', () => {
+    const q = render('u1', { ownership_role: 'all' }, ['p-named']);
+    expect(q.sql).toContain('"source_item_id" in');
+    expect(q.sql).toContain('"target_item_id" in');
+    expect(q.params).toContain('p-named');
   });
 
-  it('initiated (caller owns source) → counterparty is target', () => {
-    expect(counterpartyItemId(row, 'owner-s')).toBe('T');
-    expect(ownItemId(row, 'owner-s')).toBe('S');
+  it('is the owner scope alone without named profiles', () => {
+    const q = render('u1', { ownership_role: 'all' });
+    expect(q.sql).not.toContain('"source_item_id" in');
   });
 });
 

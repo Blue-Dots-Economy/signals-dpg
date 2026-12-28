@@ -7,6 +7,7 @@ import type { Caller } from '@/services/authz/caller';
 import { checkOrgReach, ORG_NOT_IN_TREE } from '@/services/authz/org_reach';
 import { isMinorProfile, notMinorProfile } from '@/services/minor_profile';
 import { subjectProfileIds, subjectScopeCondition } from '@/services/authz/subject_scope';
+import { namedContactProfileIds } from '@/services/authz/named_contact';
 import { ownerScope, type ActionScope } from './owned_actions';
 
 /** The fields of a profile that decide whether a viewer holds it. */
@@ -33,7 +34,8 @@ const REACH_CONCURRENCY = 8;
 
 /**
  * The sides of actions a caller reads from (signals-dpg#1060, X4/X5). An owner
- * reads the actions on their own profiles. An org reads those on the profiles
+ * reads the actions on their own profiles and on those they are a named
+ * contact on. An org reads those on the profiles
  * in its custody, reached through the org tree, and never through a minor's
  * profile: an org reads no minor's profile anywhere. A network_service org on
  * its own service token reaches every custodian, still without minors.
@@ -43,10 +45,18 @@ export async function actionReadScope(caller: Caller, log: FastifyBaseLogger): P
     return childScope(caller.account_id, caller.subject_identity_id);
   }
   if (caller.kind === 'owner') {
+    let named: string[];
+    try {
+      named = await namedContactProfileIds(caller.account_id);
+    } catch (err) {
+      log.error({ err }, 'named-contact lookup failed');
+      return { kind: 'unavailable' };
+    }
+    const namedSet = new Set(named);
     return {
       kind: 'scope',
-      scope: ownerScope(caller.account_id),
-      holds: (item) => item.created_by === caller.account_id,
+      scope: ownerScope(caller.account_id, named),
+      holds: (item) => item.created_by === caller.account_id || namedSet.has(item.item_id),
     };
   }
   if (caller.org_type === 'network_service' && caller.via === 'service') {

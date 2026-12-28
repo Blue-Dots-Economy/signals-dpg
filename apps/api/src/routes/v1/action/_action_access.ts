@@ -3,7 +3,6 @@ import type { FastifyBaseLogger } from 'fastify';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { assertCustody, type Caller } from '@/services/authz/caller';
-import { isSubjectProfile } from '@/services/authz/subject_scope';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import type { PerformActor } from '@/services/actions/perform_actions';
 import type { ActionRow, PartyCheck, PartySide } from '@/services/actions/change_action_status';
@@ -32,8 +31,10 @@ async function ownership(key: ItemKey) {
 
 /**
  * The actor of `POST /actions` (X1): the owner of the source profile. An owner
- * acts from their own profiles; an org acts for the owner of a profile in its
- * custody. A profile outside reach is `ITEM_NOT_FOUND`, never "forbidden".
+ * acts from their own profiles, a named contact from the profiles it is named
+ * on (signals-dpg#1208), an org for the owner of a profile in its custody. The
+ * action stays the owner's; who made it is its `created_by`. A profile outside
+ * reach is `ITEM_NOT_FOUND`, never "forbidden".
  */
 export function actorFromSource(caller: Caller, acting_org: { service_user_id: string } | undefined, log: FastifyBaseLogger) {
   return async (body: { source_item: ItemKey }): Promise<PerformActor> => {
@@ -60,17 +61,16 @@ const sideKey = (action: ActionRow, side: PartySide): ItemKey =>
 
 /**
  * Who the caller may act for on one action (X2/X3): an owner for the side
- * whose profile they own, an org for the side whose profile is in its custody.
+ * whose profile they own or are a named contact on, an org for the side whose profile is in its custody.
  */
 export function actionAccess(caller: Caller, log: FastifyBaseLogger) {
   const reach = async (action: ActionRow, side: PartySide): Promise<'ok' | 'not_found' | 'unavailable'> => {
     if (caller.kind === 'owner') {
+      // The owner, a named contact on the profile, or (child session) only a
+      // profile linked to the child: the one rule in `assertCustody`.
       const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
-      if (owner !== caller.account_id) return 'not_found';
-      if (caller.subject_identity_id === undefined) return 'ok';
-      // A child session acts only on the side of a profile linked to the child.
-      const itemId = sideKey(action, side).item_id;
-      return (await isSubjectProfile(itemId, caller.subject_identity_id)) ? 'ok' : 'not_found';
+      const item = { created_by: owner ?? '', custodian_org_id: null, item_id: sideKey(action, side).item_id };
+      return assertCustody(caller, item, log);
     }
     const row = await ownership(sideKey(action, side));
     if (!row) return 'not_found';

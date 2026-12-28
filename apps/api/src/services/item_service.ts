@@ -17,7 +17,12 @@ import {
 } from '@dpg/schemas';
 import { classify_item, DEFAULT_GO_LIVE_GATES, type GoLiveGate } from './items/classifier.js';
 import type { DbOrTx } from '@/services/db_types';
-import { addSubjectContact, linkSubjectIdentity, syncProfileContacts } from './items/profile_contacts.js';
+import {
+  addSubjectContact,
+  linkSubjectIdentity,
+  syncProfileContacts,
+  type AddedContactLink,
+} from './items/profile_contacts.js';
 import {
   bindingKey,
   defaultAggregatorQuery,
@@ -501,19 +506,19 @@ async function syncNamedContacts(
     delta?: Record<string, unknown>;
   },
   log: ContactSyncLog | undefined,
-): Promise<void> {
+): Promise<AddedContactLink[]> {
   const entries = getDomainNamedContacts(
     await getNetworkConfigById(input.itemNetwork),
     input.itemNetwork,
     input.itemDomain,
   );
-  if (entries.length === 0) return;
+  if (entries.length === 0) return [];
   const delta = input.delta;
   if (
     delta !== undefined &&
     !entries.some((e) => (e.phone !== undefined && e.phone in delta) || (e.email !== undefined && e.email in delta))
   ) {
-    return;
+    return [];
   }
   const result = await exec.transaction((tx) =>
     syncProfileContacts(tx, {
@@ -532,6 +537,7 @@ async function syncNamedContacts(
       'named contact values skipped: not a valid phone or email',
     );
   }
+  return result.addedLinks;
 }
 
 export async function createItemInternal(
@@ -635,7 +641,7 @@ export async function createItemInternal(
       'An item with the same type and id already exists'
     );
   }
-  await syncNamedContacts(
+  const contactsAdded = await syncNamedContacts(
     exec,
     {
       itemId: result[0].itemId,
@@ -667,7 +673,7 @@ export async function createItemInternal(
   } else if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
     await exec.transaction((tx) => addSubjectContact(tx, { ...subjectItem, value: subjectContact }));
   }
-  return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification) };
+  return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification), contactsAdded };
 }
 
 export interface UpdateItemInternalResult {
@@ -692,6 +698,8 @@ export interface UpdateItemInternalResult {
   changed: boolean;
   /** What the save did to the profile's active verification record. */
   verificationEdit: EditCheckResult;
+  /** Named contacts this save linked to the profile, to be told after commit. */
+  contactsAdded: AddedContactLink[];
 }
 
 /** Whether a domain's configured gate set includes the `owner_required` gate. */
@@ -1203,7 +1211,8 @@ export async function updateItemInternal(
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
   let verificationState: Record<string, unknown> | undefined;
   let verificationEdit: EditCheckResult = 'none';
-  let contactSync: ((tx: DbOrTx) => Promise<void>) | undefined;
+  let contactSync: ((tx: DbOrTx) => Promise<AddedContactLink[]>) | undefined;
+  let contactsAdded: AddedContactLink[] = [];
 
   // Read for every edit, so the retired and version checks run even when the
   // body changes no column. The write below only lands if the item is still in
@@ -1289,7 +1298,7 @@ export async function updateItemInternal(
     if (reclassify) await reclassify(tx);
     const written = await writeItemUpdate(tx, updateValues, writeFilter, expectedStatus);
     const savedRow = written[0];
-    if (savedRow && contactSync) await contactSync(tx);
+    if (savedRow && contactSync) contactsAdded = await contactSync(tx);
     if (savedRow && verificationState) {
       verificationEdit = await applyVerificationEditCheck(
         tx,
@@ -1307,7 +1316,7 @@ export async function updateItemInternal(
   }
   const row = updateResult[0];
 
-  return { row, blockedByLiveLimit, changed, verificationEdit };
+  return { row, blockedByLiveLimit, changed, verificationEdit, contactsAdded };
 }
 
 /** The edit's column write, only from `expectedStatus`, the status the item was read in. */

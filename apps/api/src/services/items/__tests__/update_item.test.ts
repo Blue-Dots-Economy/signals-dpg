@@ -31,7 +31,7 @@ describe('updateItem', () => {
   });
 
   it('passes owner, admin flag, actor and expected version to the write', async () => {
-    updateItemInternal.mockResolvedValue({ row, changed: true });
+    updateItemInternal.mockResolvedValue({ row, changed: true, contactsAdded: [] });
     await updateItem({ ...input, expectedVersion: 3 });
     expect(updateItemInternal).toHaveBeenCalledWith({}, 'i1', 'owner-1', false, { item_state: {} }, {
       actor: 'account:owner-1',
@@ -41,7 +41,7 @@ describe('updateItem', () => {
   });
 
   it('publishes an upsert, sweeps the caches and emails the owner after a change', async () => {
-    updateItemInternal.mockResolvedValue({ row, changed: true });
+    updateItemInternal.mockResolvedValue({ row, changed: true, contactsAdded: [] });
     const result = await updateItem(input);
     await flush();
     expect(result.row).toBe(row);
@@ -57,17 +57,17 @@ describe('updateItem', () => {
   });
 
   it('sends no email for a save that changed nothing', async () => {
-    updateItemInternal.mockResolvedValue({ row, changed: false });
+    updateItemInternal.mockResolvedValue({ row, changed: false, contactsAdded: [] });
     await updateItem(input);
     await flush();
     expect(dispatchItemLifecycleNotification).not.toHaveBeenCalled();
   });
 
   it('a failed cache sweep or email never fails the update', async () => {
-    updateItemInternal.mockResolvedValue({ row, changed: true });
+    updateItemInternal.mockResolvedValue({ row, changed: true, contactsAdded: [] });
     invalidateItemFetchCache.mockRejectedValue(new Error('redis down'));
     dispatchItemLifecycleNotification.mockRejectedValue(new Error('ns down'));
-    await expect(updateItem(input)).resolves.toMatchObject({ changed: true });
+    await expect(updateItem(input)).resolves.toMatchObject({ changed: true, contactsAdded: [] });
     await flush();
     expect(log.warn).toHaveBeenCalledWith(expect.anything(), 'cache invalidation after update failed');
     expect(log.warn).toHaveBeenCalledWith(expect.anything(), 'item-lifecycle notify (update) failed');

@@ -94,7 +94,7 @@ process.env.OPA_URL = `http://127.0.0.1:${opaAddress.port}`;
 
 const { db } = await import('@api/db/postgres/drizzle_config');
 const { member, organization } = await import('@api/db/postgres/schema/auth');
-const { consent_record } = await import('@api/db/postgres/schema');
+const { consent_record, profile_contact, users } = await import('@api/db/postgres/schema');
 const database = await import('@dpg/database');
 const { items, item_actions } = database;
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
@@ -243,6 +243,23 @@ const actionsFrom = async (sourceId: string) =>
     .select({ action_id: item_actions.action_id })
     .from(item_actions)
     .where(and(eq(item_actions.partition_network, NETWORK), eq(item_actions.source_item_id, sourceId)));
+
+/** A participant named on the profile (#1208), linked as `profile_contact` on their sign-in contact. */
+const namedOn = async (itemId: string, kind: typeof SEEKER) => {
+  const person = await participant();
+  const [user] = await db.select({ contactId: users.contactId }).from(users).where(eq(users.id, person));
+  if (!user?.contactId) throw new Error('seeded participant has no contact');
+  await db.insert(profile_contact).values({
+    itemId,
+    itemNetwork: NETWORK,
+    itemDomain: kind.domain,
+    itemType: kind.type,
+    contactId: user.contactId,
+    role: 'hiring_manager',
+    createdBy: 'service:integration-test',
+  });
+  return person;
+};
 
 /** A seeker's open application to a fresh job posting, made by its owner through X1. */
 const openApplication = async () => {
@@ -652,6 +669,80 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
       const cancel = await changeStatus(owner, actionId, { status: 'cancelled' });
       expect(cancel.statusCode, cancel.body).toBe(200);
       expect(cancel.json()).toMatchObject({ action_status: 'cancelled' });
+    });
+
+    it('a person named on the job posting answers the application as its owner, recorded as them', async () => {
+      const { employer, targetId, actionId } = await openApplication();
+      const hiringManager = await namedOn(targetId, PROVIDER);
+      const res = await changeStatus(await ownerSession(hiringManager), actionId, { status: 'rejected' });
+      expect(res.statusCode, res.body).toBe(200);
+      const row = await actionRow(actionId);
+      expect(row?.action_status).toBe('rejected');
+      expect(row?.target_item_owner).toBe(employer);
+      expect(row?.updated_by).toBe(`account:${hiringManager}`);
+    });
+
+    it('a person named on a minor\'s profile, or on the other side only, cannot answer', async () => {
+      const { sourceId, actionId } = await openApplication();
+      const namedOnSeeker = await namedOn(sourceId, SEEKER);
+      // The seeker side's own answer: like its owner, it may not answer as the receiver.
+      const res = await changeStatus(await ownerSession(namedOnSeeker), actionId, { status: 'rejected' });
+      expect(res.statusCode, res.body).toBe(409);
+      expect((await actionRow(actionId))?.action_status).not.toBe('rejected');
+
+      const seeker = await participant();
+      const employer = await participant();
+      const src = await liveItem(SEEKER, seeker);
+      const minorPosting = await liveItem(PROVIDER, employer, { birthYear: new Date().getUTCFullYear() - 10 });
+      const created = await create({ ...(await ownerSession(seeker)), 'content-type': 'application/json' }, createBody(src, minorPosting));
+      expect(created.statusCode, created.body).toBe(201);
+      const named = await namedOn(minorPosting, PROVIDER);
+      const refused = await changeStatus(await ownerSession(named), created.json().action_id, { status: 'rejected' });
+      expect(refused.statusCode, refused.body).toBe(404);
+    });
+
+    it('a person named on a profile starts an action from it: the owner\'s action, created by them', async () => {
+      const seeker = await participant();
+      const employer = await participant();
+      const sourceId = await liveItem(SEEKER, seeker);
+      const targetId = await liveItem(PROVIDER, employer);
+      const named = await namedOn(sourceId, SEEKER);
+      const res = await create({ ...(await ownerSession(named)), 'content-type': 'application/json' }, createBody(sourceId, targetId));
+      expect(res.statusCode, res.body).toBe(201);
+      const row = await actionRow(res.json().action_id);
+      expect(row).toMatchObject({ source_item_owner: seeker, performed_by_org_id: null, created_by: `account:${named}` });
+      // The action consent stays on the owner's record; the named contact is who acknowledged it.
+      const consents = await db
+        .select({ userId: consent_record.userId, actor: consent_record.actorAccountId })
+        .from(consent_record)
+        .where(eq(consent_record.actionId, res.json().action_id));
+      expect(consents).toEqual([{ userId: seeker, actor: named }]);
+    });
+
+    it('a stranger, a removed contact, a retired profile and a minor\'s profile cannot start one', async () => {
+      const employer = await participant();
+      const targetId = await liveItem(PROVIDER, employer);
+      const refused = async (sourceId: string, who: string) => {
+        const res = await create({ ...(await ownerSession(who)), 'content-type': 'application/json' }, createBody(sourceId, targetId));
+        expect(res.statusCode, res.body).toBe(404);
+        expect(await actionsFrom(sourceId)).toEqual([]);
+      };
+
+      const strangerSource = await liveItem(SEEKER, await participant());
+      await refused(strangerSource, await participant());
+
+      const removedSource = await liveItem(SEEKER, await participant());
+      const removed = await namedOn(removedSource, SEEKER);
+      await db.delete(profile_contact).where(eq(profile_contact.itemId, removedSource));
+      await refused(removedSource, removed);
+
+      const retiredSource = await liveItem(SEEKER, await participant());
+      const onRetired = await namedOn(retiredSource, SEEKER);
+      await db.update(items).set({ lifecycle_status: 'retired' }).where(eq(items.item_id, retiredSource));
+      await refused(retiredSource, onRetired);
+
+      const minorSource = await liveItem(SEEKER, await participant(), { birthYear: new Date().getUTCFullYear() - 15 });
+      await refused(minorSource, await namedOn(minorSource, SEEKER));
     });
 
     it('a stranger: 404 action_not_found', async () => {

@@ -309,7 +309,7 @@ describeIf('named-contact links on every item write (integration)', () => {
     const phone = tracked(freshPhone());
     const warn = vi.fn();
     const log = { warn, error: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger;
-    syncSpy.mockResolvedValueOnce({ added: 0, removed: 0, orphansDeleted: 0, skipped: 1 });
+    syncSpy.mockResolvedValueOnce({ added: 0, removed: 0, orphansDeleted: 0, skipped: 1, addedLinks: [] });
     await db.transaction((tx) =>
       itemService.createItemInternal(tx, {
         item_network: primary.network,

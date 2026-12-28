@@ -58,6 +58,29 @@ export const list_items: FastifyPluginAsyncZod = async (fastify) => {
 
 const EMPTY = { data: [] };
 
+interface ListView {
+  ownerId: string | undefined;
+  subjectIdentityId: string | undefined;
+  /** The account whose named-contact profiles join the list (an adult owner session). */
+  namedViewer: string | undefined;
+}
+
+/**
+ * Whose items the list reads. An owner sees their own items and those they are
+ * a named contact on (a child session only that child's), so an `account_id`
+ * naming anyone else matches nothing (null).
+ */
+function viewOf(caller: Exclude<Caller, { kind: 'none' }>, accountId: string | undefined): ListView | null {
+  if (caller.kind !== 'owner') return { ownerId: accountId, subjectIdentityId: undefined, namedViewer: undefined };
+  if (accountId !== undefined && accountId !== caller.account_id) return null;
+  const subjectIdentityId = caller.subject_identity_id;
+  return {
+    ownerId: caller.account_id,
+    subjectIdentityId,
+    namedViewer: subjectIdentityId === undefined ? caller.account_id : undefined,
+  };
+}
+
 async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) {
   const caller = resolveCaller(request);
   if (caller.kind === 'none') {
@@ -88,11 +111,10 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     });
   }
 
-  // An owner sees their own items only (a child session only that child's), so an `account_id` naming anyone else matches nothing.
-  const ownerId = caller.kind === 'owner' ? caller.account_id : q.account_id;
-  if (caller.kind === 'owner' && q.account_id !== undefined && q.account_id !== ownerId) return sendEmpty(reply);
-  const subjectIdentityId = caller.kind === 'owner' ? caller.subject_identity_id : undefined;
-  const conditions = filterConditions(q, ownerId, caller.kind === 'org', subjectIdentityId);
+  const view = viewOf(caller, q.account_id);
+  if (view === null) return sendEmpty(reply);
+  const { ownerId, subjectIdentityId, namedViewer } = view;
+  const conditions = filterConditions(q, ownerId, caller.kind === 'org', subjectIdentityId, namedViewer !== undefined);
   if (conditions === null) return sendEmpty(reply);
 
   const scope = await custodyScope(caller, conditions, request);
@@ -100,11 +122,17 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
   if (scope === 'none') return sendEmpty(reply);
   if (scope !== 'all') conditions.push(scope);
 
-  return sendPage(request, reply, conditions, cursor);
+  return sendPage(request, reply, conditions, cursor, namedViewer);
 }
 
 /** Reads one page under the conditions and sends it, with the reveal audit. */
-async function sendPage(request: ListItemsRequest, reply: FastifyReply, conditions: SQL[], cursor: SQL | null) {
+async function sendPage(
+  request: ListItemsRequest,
+  reply: FastifyReply,
+  conditions: SQL[],
+  cursor: SQL | null,
+  viewerAccountId: string | undefined,
+) {
   const q = request.query;
   const reveal = q.reveal ?? [];
   const [page, total] = await Promise.all([
@@ -115,7 +143,7 @@ async function sendPage(request: ListItemsRequest, reply: FastifyReply, conditio
   const last = rows.at(-1);
   const { data, revealed } = await buildItemReads(
     rows,
-    { fields: q.fields, reveal, include: q.include ?? [] },
+    { fields: q.fields, reveal, include: q.include ?? [], ...(viewerAccountId === undefined ? {} : { viewerAccountId }) },
     request.log,
   );
   if (!(await auditAndCache(request, reply, revealed))) return reply;
@@ -129,6 +157,7 @@ function filterConditions(
   ownerId: string | undefined,
   excludeMinors: boolean,
   subjectIdentityId: string | undefined,
+  includeNamedContact: boolean,
 ): SQL[] | null {
   return listConditions({
     ...(ownerId === undefined ? {} : { ownerId }),
@@ -139,6 +168,7 @@ function filterConditions(
     ...(q.lifecycle_status === undefined ? {} : { lifecycle: q.lifecycle_status }),
     excludeMinors,
     ...(subjectIdentityId === undefined ? {} : { subjectIdentityId }),
+    includeNamedContact,
   });
 }
 

@@ -117,6 +117,12 @@ skip. The senders:
   `guardian.profiles_handed_over` event to the guardian's email and verified
   phone with `childName`, `profileCount` and `teamName`, keyed per child row.
   Best effort: a refusal or transport failure is logged, never raised.
+- **Named contact added** (`notifications/notify_contact_added.ts`, #1208) sends
+  one `profile.contact_added` event per new `profile_contact` link to the phone
+  or email the profile names, with `roleName`, `ctaUrl` and `teamName`, keyed per
+  link. Sent after the item create or edit commits (`POST /items`,
+  `PATCH /items/{id}`, `/admin/participant`); none for a profile with a
+  `subject_birth_year` or a retired one. Best effort.
 - **Welcome** (`notifications/welcome.ts`) sends one `user.welcome` event with
   every contact point the user has; NS's policy fans it out to the welcome
   email and the WhatsApp welcome. Its key is per user.
@@ -130,6 +136,8 @@ skip. The senders:
 `POST /actions` with an object answers `201` with the action or a problem, and with an array answers `200` with a result per entry. Status changes are `PATCH /actions/{action_id}` (one, optional `If-Match: "<version>"`) and `PATCH /actions` (array; entries `{action_id, status, remarks?, version?}`), in `patch_actions.ts` (#1178). The older `POST /actions/{action_id}/status` and `POST /actions/status-changes` (field `action_status`) stay, deprecated, until older Signals UI builds are gone; both pairs run the same handlers in `change_action_status.ts` with a different `entryShape`. Writes share `services/actions/perform_actions.ts` and `services/actions/change_action_status.ts`. There is no `acting_as_user_id`: an org acts as the owner of a profile in its custody (`_action_access.ts`). The services keep their original error codes and `_action_problem.ts` maps them to the standard codes and statuses.
 
 `POST /action/perform` (`perform_action.ts`) is a deprecated alias kept for the voice bot (#1060 decision 11). It takes a **single action object** (voice tools can only send an object), still accepts `acting_as_user_id`, answers the old `{results, summary}` envelope, and sends `Deprecation` and `Sunset` (`utils/deprecation.ts`). Every other old `/item/*` and `/action/*` route was removed in #1105, except `POST /action/export`, now deprecated in favour of `POST /actions/export` (#1178); the custodian move became `POST /items/{item_id}/custodian` (#1177).
+
+A person named on a profile (#1208, `services/authz/named_contact.ts`) acts on it as its owner does, through `assertCustody` and the owner action scope: they read, edit, pause, retire and export it (and delete it while a draft), and start and answer the actions on it, recorded as themselves (`created_by`; the action stays the owner's). The per-action consent row stays on the owner's record with the named contact as its actor; they never give or withdraw the owner's account or profile consent. Profiles with a `subject_birth_year`, retired profiles and child sessions never reach a profile this way.
 
 Reads are `GET /actions` and `GET /actions/{action_id}`. They build the row view (names, facets, `q`, distance, column fields) through `services/actions/action_view.ts`, and the contact reveal through `action_contact.ts`. An org reads the actions on the profiles in its custody (`action_scope.ts`), never through a minor's profile, and sees private names masked. The list pages by a keyset cursor (`action_cursor.ts`): every sort ends on `updated_at` then `action_id`, and `distance`, facets and `q` are applied in memory, cursor included. `reveal=contact` refuses with 500 when the audit row cannot be written.
 

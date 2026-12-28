@@ -93,7 +93,7 @@ const { countWards } = vi.hoisted(() => ({ countWards: vi.fn(async (..._a: unkno
 vi.mock('@/services/minor_wards', () => ({ countWards: (...a: unknown[]) => countWards(...a) }));
 vi.mock('../items/profile_contacts.js', () => ({
   addSubjectContact: (...a: unknown[]) => addSubjectContact(...a),
-  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
+  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0, addedLinks: [] }),
   removeProfileContacts: async () => ({ removed: 0, orphansDeleted: 0 }),
 }));
 
@@ -853,7 +853,7 @@ describe('createItemInternal — storage shape', () => {
     expect(values.item_private_state).toBe('enc:{"phone":"9990001111"}');
     expect(values.item_locations).toEqual([{ lat: 12.901, lng: 77.6, label: 'home' }]);
     expect(values.lifecycle_status).toBe('live');
-    expect(out).toEqual({ ...ROW, blockedByLiveLimit: false });
+    expect(out).toEqual({ ...ROW, blockedByLiveLimit: false, contactsAdded: [] });
   });
 
   it('stores an empty private blob (no encryption) when nothing is private', async () => {

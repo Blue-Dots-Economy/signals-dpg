@@ -127,6 +127,8 @@ CASES.set(
     'other',
   ),
 );
+// Sent to a person newly named on a profile (a hiring manager), who may now sign in and work with it (#1208).
+CASES.set('profile.contact_added', ctaCase('profile.contact_added', { roleName: 'text' }));
 CASES.set('otp.generic', plainCase('otp.generic', { otp: 'text' }, 'critical', 'realtime'));
 // No caller in this app sends `login.otp` (Keycloak owns login); its copy keys
 // are still required in the bundled defaults.

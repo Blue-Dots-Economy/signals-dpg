@@ -25,6 +25,7 @@ import { getAccountAge } from '@/services/account_age';
 import { isMinorBirthYear } from '@/services/minor_profile';
 import { isMinor, guardianConsentRequired } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
+import { notifyAddedContacts } from '@/notifications/notify_added_contacts';
 import { recordParticipantConsent, type RecordParticipantConsentArgs } from '@/services/participant_consent';
 
 /** The body fields a profile create reads, read by `POST /items` and `/admin/participant`. */
@@ -398,6 +399,10 @@ export async function createProfile<B>(
     );
 
     notifyCreated(request, ownerId, body, created);
+    notifyAddedContacts(
+      { itemId: created.itemId, network: body.item_network, domain: body.item_domain, contacts: created.contactsAdded },
+      request.log,
+    );
 
     return { ok: true, created, body: responseBody };
   } catch (err) {

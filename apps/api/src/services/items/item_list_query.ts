@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, getTableColumns, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import z from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
 import { notMinorProfile } from '@/services/minor_profile';
+import { namedContactItemCondition } from '@/services/authz/named_contact';
 import { subjectScopeCondition } from '@/services/authz/subject_scope';
 import { isAccountId } from '@/utils/account_id';
 
@@ -39,6 +40,8 @@ export interface ItemListFilter {
   excludeMinors: boolean;
   /** A child session: only the profiles whose `subject` row names this identity row. */
   subjectIdentityId?: string;
+  /** With `ownerId`: also the profiles that account is a named contact on (signals-dpg#1208). */
+  includeNamedContact?: boolean;
 }
 
 /** The lifecycle filter: the listed statuses, or everything but retired. */
@@ -53,7 +56,8 @@ export function listConditions(f: ItemListFilter): SQL[] | null {
   const conditions: SQL[] = [];
   if (f.ownerId !== undefined) {
     if (!isAccountId(f.ownerId)) return null;
-    conditions.push(eq(items.created_by, f.ownerId));
+    const owned = eq(items.created_by, f.ownerId);
+    conditions.push(f.includeNamedContact ? (or(owned, namedContactItemCondition(f.ownerId)) ?? owned) : owned);
   }
   if (f.itemIds !== undefined) {
     const ids = f.itemIds.filter((id) => isAccountId(id));
