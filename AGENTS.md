@@ -146,8 +146,8 @@ apps/api/src/routes/v1/item/
 
 Item and action routes live at `/api/v1/items` and `/api/v1/actions` (#1060).
 The old `/api/v1/item/*` and `/api/v1/action/*` routes were removed in #1105 and #1177,
-except `POST /action/export` and the deprecated
-`POST /action/perform` alias for service callers (the voice bot).
+except the deprecated `POST /action/perform` alias for service callers (the voice bot)
+and the deprecated `POST /action/export` (now `POST /actions/export`, #1178).
 
 ### Route pattern
 

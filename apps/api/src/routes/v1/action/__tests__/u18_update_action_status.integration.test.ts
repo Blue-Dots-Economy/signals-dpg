@@ -182,7 +182,7 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
   };
 
   const acceptPayload = (guardian_otp?: string) => ({
-    action_status: 'accepted',
+    status: 'accepted',
     consent: { acknowledged: true, version: CONSENT_VERSION },
     ...(guardian_otp ? { guardian_otp } : {}),
   });
@@ -391,8 +391,8 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
       return;
     }
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/actions/${minor_action_id}/status`,
+      method: 'PATCH',
+      url: `/api/v1/actions/${minor_action_id}`,
       headers: ownerHeaders(minor_provider_user_id),
       payload: acceptPayload(),
     });
@@ -424,8 +424,8 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
     expect(otp).toMatch(/^\d{6}$/);
 
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/actions/${minor_action_id}/status`,
+      method: 'PATCH',
+      url: `/api/v1/actions/${minor_action_id}`,
       headers: ownerHeaders(minor_provider_user_id),
       payload: acceptPayload(otp!),
     });
@@ -473,8 +473,8 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
 
   it('adult provider on their own profile accepting -> 200 directly, no guardian challenge (no adult regression)', async () => {
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/actions/${adult_action_id}/status`,
+      method: 'PATCH',
+      url: `/api/v1/actions/${adult_action_id}`,
       headers: ownerHeaders(adult_provider_user_id),
       payload: acceptPayload(),
     });
@@ -516,19 +516,19 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
     );
 
     const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/actions/status-changes',
+      method: 'PATCH',
+      url: '/api/v1/actions',
       headers: ownerHeaders(minor_provider_user_id),
       payload: [
         {
           action_id: gated_action_id,
-          action_status: 'accepted',
+          status: 'accepted',
           consent: { acknowledged: true, version: CONSENT_VERSION },
           // no guardian_otp -> blocked
         },
         {
           action_id: other_action_id,
-          action_status: 'rejected',
+          status: 'rejected',
         },
       ],
     });

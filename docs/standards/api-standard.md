@@ -8,7 +8,7 @@ Where this standard lives long term is still open with the architect (**Pending 
 
 ## URLs and methods (G1)
 
-- Resource-oriented: `GET /items/{item_id}`, `POST /items`, `PATCH /items/{item_id}`, `DELETE /items/{item_id}`. Searches that need a body: `POST /items/search`. State changes are sub-resources: `POST /actions/{action_id}/status`. One CRUD pattern per table.
+- Resource-oriented: `GET /items/{item_id}`, `POST /items`, `PATCH /items/{item_id}`, `DELETE /items/{item_id}`. Searches that need a body: `POST /items/search`. A status change is a `PATCH` of the record's `status`: `PATCH /actions/{action_id}`, and `PATCH /actions` with a list for several. One CRUD pattern per table.
 - Every path starts with the version segment `/v1`. A host-level prefix in front of it is a deployment choice: Signals keeps `/api/v1` because its ingress sends `/api` to the API and the rest to the UI.
 - Path segments are kebab-case and plural nouns (`/consent-records`); path parameters are snake_case (`{item_id}`). No trailing slash.
 - Methods: `GET` is safe; `PUT`, `PATCH` and `DELETE` are idempotent; `POST` creates, starts something, or searches. A read never uses `POST` except a search.

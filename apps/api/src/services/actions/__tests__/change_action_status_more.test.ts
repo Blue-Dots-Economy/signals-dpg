@@ -146,7 +146,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
             if (dbState.updateFailWith) return Promise.reject(dbState.updateFailWith);
             dbState.updates.push(values);
             if (dbState.updateReturnsNoRow) return Promise.resolve([]);
-            return Promise.resolve([{ ...(dbState.baseRow ?? {}), ...values }]);
+            return Promise.resolve([{ ...(dbState.baseRow ?? {}), ...values, version: 2 }]);
           }),
         })),
       })),

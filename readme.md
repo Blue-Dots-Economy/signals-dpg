@@ -36,7 +36,7 @@ Main route groups:
 
 - `/api/v1/accounts`
 - `/api/v1/items` (plus `POST /api/v1/item/custodian`)
-- `/api/v1/actions` (plus `POST /api/v1/action/export` and the deprecated `POST /api/v1/action/perform`)
+- `/api/v1/actions` (plus the deprecated `POST /api/v1/action/perform` and `POST /api/v1/action/export`)
 - `/api/v1/event` (read only: `GET /api/v1/event/fetch`)
 - `/api/v1/network`
 - `/api/v1/match-score`
@@ -152,7 +152,7 @@ PEER_AUTH_MODE="permissive"      # permissive (default) | enforced
 SELF_SIGNUP_MODE="allowed"
 LOGIN_CHANNELS="phone,email"     # ordered subset of phone,email
 
-# Bulk engagement export (POST /action/export). Optional; defaults shown.
+# Bulk engagement export (POST /actions/export). Optional; defaults shown.
 # Max rows per export (above it: 413), IANA zone for export timestamps, and
 # exports one user may run per hour (above it: 429 EXPORT_RATE_LIMITED).
 # EXPORT_MAX_ROWS=10000

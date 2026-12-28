@@ -177,7 +177,7 @@ const createBody = (sourceId: string, targetId: string) => ({
 });
 
 type Payload = Record<string, unknown> | unknown[];
-const inject = (method: 'GET' | 'POST', url: string, headers: Headers, payload?: Payload) =>
+const inject = (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) =>
   app.inject({
     method,
     url,
@@ -186,7 +186,7 @@ const inject = (method: 'GET' | 'POST', url: string, headers: Headers, payload?:
   });
 
 /** The request, then its repeat with the guardian's code after the 428. */
-const approved = async (method: 'GET' | 'POST', url: string, headers: Headers, payload?: Payload) => {
+const approved = async (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) => {
   // Every challenge goes to the one guardian contact; its hourly send limit is not under test here.
   const sent = await redis.keys('guardian_otp:crl:*');
   if (sent.length > 0) await redis.del(...sent);
@@ -196,7 +196,7 @@ const approved = async (method: 'GET' | 'POST', url: string, headers: Headers, p
 };
 
 /** A target the child does not hold: the route's 404 at once, and no code is sent. */
-const refusedUnasked = async (method: 'GET' | 'POST', url: string, headers: Headers, payload?: Payload) => {
+const refusedUnasked = async (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Headers, payload?: Payload) => {
   const before = (await redis.keys('guardian_otp:code:*')).length;
   const res = await inject(method, url, headers, payload);
   expect(res.statusCode, res.body).toBe(404);
@@ -362,15 +362,15 @@ describeIf('standard action routes in a child session (integration, minor sessio
     });
   });
 
-  describe('POST /actions/{action_id}/status and /actions/status-changes', () => {
+  describe('PATCH /actions/{action_id} and PATCH /actions', () => {
     it("refuses a sibling's and the guardian's actions", async () => {
       for (const id of [actionB, actionG, randomUUID()]) {
-        const res = await refusedUnasked('POST', `/api/v1/actions/${id}/status`, headersA, { action_status: 'cancelled' });
+        const res = await refusedUnasked('PATCH', `/api/v1/actions/${id}`, headersA, { status: 'cancelled' });
         expect(res.json().error).toBe('ACTION_NOT_FOUND');
       }
-      const batch = await approved('POST', '/api/v1/actions/status-changes', headersA, [
-        { action_id: actionB, action_status: 'cancelled' },
-        { action_id: actionG, action_status: 'cancelled' },
+      const batch = await approved('PATCH', '/api/v1/actions', headersA, [
+        { action_id: actionB, status: 'cancelled' },
+        { action_id: actionG, status: 'cancelled' },
       ]);
       expect(batch.statusCode, batch.body).toBe(200);
       expect(batch.json().results.map((r: { status: string }) => r.status)).toEqual(['error', 'error']);
@@ -385,16 +385,16 @@ describeIf('standard action routes in a child session (integration, minor sessio
       expect([x.statusCode, y.statusCode]).toEqual([201, 201]);
       const actionX: string = x.json().action_id;
       const actionY: string = y.json().action_id;
-      const cancel = { action_status: 'cancelled' };
+      const cancel = { status: 'cancelled' };
 
       const sent = await redis.keys('guardian_otp:crl:*');
       if (sent.length > 0) await redis.del(...sent);
-      const asked = await inject('POST', `/api/v1/actions/${actionX}/status`, headersA, cancel);
+      const asked = await inject('PATCH', `/api/v1/actions/${actionX}`, headersA, cancel);
       expect(asked.statusCode, asked.body).toBe(428);
 
       const replay = await inject(
-        'POST',
-        `/api/v1/actions/${actionY}/status`,
+        'PATCH',
+        `/api/v1/actions/${actionY}`,
         { ...headersA, 'x-guardian-otp': TEST_OTP },
         cancel,
       );
@@ -403,8 +403,8 @@ describeIf('standard action routes in a child session (integration, minor sessio
       expect(await statusOf(actionY)).not.toBe('cancelled');
 
       const own = await inject(
-        'POST',
-        `/api/v1/actions/${actionX}/status`,
+        'PATCH',
+        `/api/v1/actions/${actionX}`,
         { ...headersA, 'x-guardian-otp': TEST_OTP },
         cancel,
       );
@@ -413,7 +413,7 @@ describeIf('standard action routes in a child session (integration, minor sessio
     });
 
     it('a child cancels its own application once the guardian approves', async () => {
-      const res = await approved('POST', `/api/v1/actions/${actionA}/status`, headersA, { action_status: 'cancelled' });
+      const res = await approved('PATCH', `/api/v1/actions/${actionA}`, headersA, { status: 'cancelled' });
       expect(res.statusCode, res.body).toBe(200);
       expect(await statusOf(actionA)).toBe('cancelled');
     });
