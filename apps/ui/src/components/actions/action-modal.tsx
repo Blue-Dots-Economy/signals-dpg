@@ -8,6 +8,7 @@ import { SchemaForm } from '@/components/forms/schema-form';
 import { resolveRefs } from '@/engine/schema/resolve-schema';
 import { ActionModalHeader } from './action-modal-header';
 import { ConsentCheckbox } from './consent-checkbox';
+import { ExchangeConsentNotice } from './exchange-consent-notice';
 import { getActionDisplay } from '@/lib/action-display';
 import { ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
 import {
@@ -94,6 +95,14 @@ export function ActionModal({
   const consentText = exchange
     ? renderExchangeConsentStatement(exchangeDoc?.statement ?? '', actionSchema.to_domain, exchange)
     : renderConsentStatement(initVersion?.statement ?? '', actionSchema.to_domain);
+  // The full notice, when the config has one, is read before the tick.
+  const exchangeNotice =
+    exchange && exchangeDoc?.notice
+      ? {
+          title: renderExchangeConsentStatement(exchangeDoc.notice.title, actionSchema.to_domain, exchange),
+          content: renderExchangeConsentStatement(exchangeDoc.notice.content, actionSchema.to_domain, exchange),
+        }
+      : null;
   const consentRequired = exchange !== null || (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentAttempted, setConsentAttempted] = useState(false);
@@ -153,6 +162,16 @@ export function ActionModal({
     } else submitPayload({});
   };
 
+  const consentError =
+    consentAttempted && !consentChecked
+      ? t('actions.consent_required_error', 'Tick the box to agree before you confirm.')
+      : undefined;
+  const onConsentChange = (v: boolean) => {
+    consentRef.current = v;
+    setConsentChecked(v);
+    if (v && minor) handleMinorConsentTick();
+  };
+
   const formContent = (
     <>
       {resolvedSchema ? (
@@ -168,21 +187,24 @@ export function ActionModal({
       ) : (
         <p className="text-muted-foreground text-sm">{t('actions.modal_no_form')}</p>
       )}
-      {consentRequired && (
+      {consentRequired && exchangeNotice && (
+        <ExchangeConsentNotice
+          title={exchangeNotice.title}
+          content={exchangeNotice.content}
+          statement={consentText}
+          id={CONSENT_ID}
+          checked={consentChecked}
+          error={consentError}
+          onCheckedChange={onConsentChange}
+        />
+      )}
+      {consentRequired && !exchangeNotice && (
         <ConsentCheckbox
           text={consentText}
           id={CONSENT_ID}
           checked={consentChecked}
-          error={
-            consentAttempted && !consentChecked
-              ? t('actions.consent_required_error', 'Tick the box to agree before you confirm.')
-              : undefined
-          }
-          onCheckedChange={(v) => {
-            consentRef.current = v;
-            setConsentChecked(v);
-            if (v && minor) handleMinorConsentTick();
-          }}
+          error={consentError}
+          onCheckedChange={onConsentChange}
         />
       )}
     </>

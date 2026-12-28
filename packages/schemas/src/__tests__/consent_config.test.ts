@@ -74,6 +74,28 @@ describe('exchange statements (C112)', () => {
     expect(parseConsentConfigDocument(valid).actions?.connect?.exchange_accept).toBeUndefined();
   });
 
+  it('keeps a full notice (title and content) on an exchange stage', () => {
+    const withNotice = structuredClone(valid) as typeof valid & {
+      actions: Record<string, Record<string, unknown>>;
+    };
+    withNotice.actions.connect.exchange_initiate = {
+      current_version: 1,
+      versions: [{ version: 1, statement: 'I agree', title: 'Sharing with __EXCHANGE__', content: '**1. Who**', effective_from: '2026-12-28' }],
+    };
+    withNotice.actions.connect.exchange_accept = statement('from __EXCHANGE__');
+    const v = parseConsentConfigDocument(withNotice).actions?.connect?.exchange_initiate?.versions[0];
+    expect(v).toMatchObject({ title: 'Sharing with __EXCHANGE__', content: '**1. Who**', statement: 'I agree' });
+  });
+
+  it('refuses a notice title without content', () => {
+    const half = structuredClone(valid) as typeof valid & { actions: Record<string, Record<string, unknown>> };
+    half.actions.connect.exchange_initiate = {
+      current_version: 1,
+      versions: [{ version: 1, statement: 'I agree', title: 'Only a title', effective_from: '2026-12-28' }],
+    };
+    expect(() => parseConsentConfigDocument(half)).toThrow();
+  });
+
   it('every example consent config has both statements for every action type', () => {
     const root = resolve(__dirname, '../../../../examples/schemas');
     for (const network of ['blue_dot', 'purple_dot', 'yellow_dot']) {
@@ -87,6 +109,12 @@ describe('exchange statements (C112)', () => {
         expect(stages.exchange_initiate?.versions[0]?.statement).toContain('__COUNTERPARTY__');
         expect(stages.exchange_accept?.versions[0]?.statement).toContain('__EXCHANGE__');
         expect(stages.exchange_accept?.versions[0]?.statement).toContain('__COUNTERPARTY__');
+        // The current version carries the full notice the user reads first.
+        for (const doc of [stages.exchange_initiate, stages.exchange_accept]) {
+          const current = doc?.versions.find((v) => v.version === doc.current_version);
+          expect(current?.title).toBeTruthy();
+          expect(current?.content).toContain('__EXCHANGE__');
+        }
       }
     }
   });

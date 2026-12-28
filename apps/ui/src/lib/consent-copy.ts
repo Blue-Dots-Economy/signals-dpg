@@ -63,7 +63,15 @@ export type ExchangeConsentStage = 'exchange_initiate' | 'exchange_accept';
 
 interface StatementDoc {
   current_version: number;
-  versions: ReadonlyArray<{ version: number; statement: string }>;
+  versions: ReadonlyArray<{ version: number; statement: string; title?: string; content?: string }>;
+}
+
+/** An exchange stage's current text: the tick-box statement, and the full notice when configured. */
+export interface ExchangeConsentDoc {
+  statement: string;
+  version: number;
+  /** Notice the user reads before ticking (markdown `content` under `title`). */
+  notice?: { title: string; content: string };
 }
 
 /**
@@ -75,11 +83,16 @@ interface StatementDoc {
 export function currentExchangeStatement(
   actionDocs: unknown,
   stage: ExchangeConsentStage,
-): { statement: string; version: number } | null {
+): ExchangeConsentDoc | null {
   const doc = (actionDocs as Partial<Record<ExchangeConsentStage, StatementDoc>> | null | undefined)?.[stage];
   if (!doc) return null;
   const current = doc.versions.find((v) => v.version === doc.current_version);
-  return current ? { statement: current.statement, version: doc.current_version } : null;
+  if (!current) return null;
+  return {
+    statement: current.statement,
+    version: doc.current_version,
+    ...(current.title && current.content ? { notice: { title: current.title, content: current.content } } : {}),
+  };
 }
 
 /**

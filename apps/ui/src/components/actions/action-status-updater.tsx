@@ -11,6 +11,7 @@ import {
 import { useGuardianOtpGate } from '@/hooks/use-guardian-otp-gate';
 import { ActionModalHeader } from './action-modal-header';
 import { ConsentCheckbox } from './consent-checkbox';
+import { ExchangeConsentNotice } from './exchange-consent-notice';
 import { GuardianOtpDialog } from './guardian-otp-dialog';
 import { getActionDisplay } from '@/lib/action-display';
 import {
@@ -166,6 +167,18 @@ export function ActionStatusUpdater({
       ? renderExchangeConsentStatement(exchangeDoc?.statement ?? '', action.source_item_domain, action.exchange)
       : renderConsentStatement(acceptVersion?.statement ?? '', action.source_item_domain);
   const consentVersion = (exchangeResponse ? exchangeDoc?.version : acceptDoc?.current_version) ?? 1;
+  // The full notice, when the config has one, is read before the tick.
+  const exchangeNotice =
+    exchangeResponse && action.exchange && exchangeDoc?.notice
+      ? {
+          title: renderExchangeConsentStatement(exchangeDoc.notice.title, action.source_item_domain, action.exchange),
+          content: renderExchangeConsentStatement(exchangeDoc.notice.content, action.source_item_domain, action.exchange),
+        }
+      : null;
+  const consentError =
+    attempted && !consentChecked
+      ? t('actions.consent_required_error', 'Tick the box to agree before you confirm.')
+      : undefined;
 
   const handleSubmit = () => {
     setAttempted(true);
@@ -219,16 +232,21 @@ export function ActionStatusUpdater({
 
   const formContent = (
     <div className="space-y-4">
-      {requiresConsent ? (
+      {requiresConsent && exchangeNotice ? (
+        <ExchangeConsentNotice
+          title={exchangeNotice.title}
+          content={exchangeNotice.content}
+          statement={consentText}
+          checked={consentChecked}
+          onCheckedChange={setConsentChecked}
+          error={consentError}
+        />
+      ) : requiresConsent ? (
         <ConsentCheckbox
           text={consentText}
           checked={consentChecked}
           onCheckedChange={setConsentChecked}
-          error={
-            attempted && !consentChecked
-              ? t('actions.consent_required_error', 'Tick the box to agree before you confirm.')
-              : undefined
-          }
+          error={consentError}
         />
       ) : (
         <div className="space-y-2">
