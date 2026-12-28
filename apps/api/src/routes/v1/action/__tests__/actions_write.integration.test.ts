@@ -345,7 +345,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect(json).not.toHaveProperty('results');
       expect(res.headers.location).toBe(`/api/v1/actions/${json.action_id}`);
       const row = await actionRow(json.action_id);
-      expect(row).toMatchObject({ source_item_owner: seeker, performed_by_org_id: null });
+      expect(row).toMatchObject({ source_item_owner: seeker, performed_by_org_id: null, created_by: `account:${seeker}` });
     });
 
     it("owner acting from someone else's profile: 404 item_not_found problem", async () => {
@@ -385,7 +385,13 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       );
       expect(res.statusCode, res.body).toBe(201);
       const row = await actionRow(res.json().action_id);
-      expect(row).toMatchObject({ source_item_owner: seeker, performed_by_org_id: aggA });
+      // The coordinator made it, not the paired service account.
+      expect(row).toMatchObject({
+        source_item_owner: seeker,
+        performed_by_org_id: aggA,
+        created_by: `account:usr-coord-${run}`,
+        updated_by: `account:usr-coord-${run}`,
+      });
     });
 
     it('org outside the custodian reach: 404, nothing created', async () => {

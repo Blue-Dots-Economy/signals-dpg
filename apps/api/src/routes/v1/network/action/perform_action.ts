@@ -123,9 +123,9 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
 };
 
 /**
- * `created_by`/`updated_by` of an action stored for another instance. The
- * owner and performer ids in the body are kept in their own columns, not as
- * the writer.
+ * `created_by`/`updated_by` of an action stored for another instance whose
+ * body names no `created_by`. The owner and performer ids in the body are
+ * kept in their own columns, not as the writer.
  */
 const PEER_ACTOR = 'service:peer';
 
@@ -340,8 +340,8 @@ export const perform_network_action_handler = async (
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
-          created_by: PEER_ACTOR,
-          updated_by: PEER_ACTOR,
+          created_by: body.created_by ?? PEER_ACTOR,
+          updated_by: body.created_by ?? PEER_ACTOR,
         })
         .returning({
           action_id: item_actions.action_id,

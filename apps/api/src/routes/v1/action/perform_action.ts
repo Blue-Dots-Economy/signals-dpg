@@ -10,6 +10,7 @@ import {
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { performActions } from '@/services/actions/perform_actions';
 import { ACTION_WRITES_DEPRECATED_AT, ACTION_WRITES_SUNSET_AT, deprecatedRoute } from '@/utils/deprecation';
+import { requestActor } from '@/utils/audit_actor';
 import { sendProblem } from '@/utils/problem';
 import { isServiceCaller } from '@/utils/service_caller';
 
@@ -79,6 +80,7 @@ async function runPerformActions(
     },
     channel: request.acting_org ? 'external' : 'self',
     log: request.log,
+    actor: requestActor(request),
   });
 
   if (outcome.requestError) {
