@@ -78,3 +78,5 @@ POST /api/v1/consent/u18/profile-consent/precreate/verify API path removed witho
 POST /api/v1/consent/u18/profile-consent/finalize API path removed without deprecation
 # Pre-login consent retired; consent is recorded after sign-in.
 GET /api/v1/auth/session/login removed the `query` request parameter `consentAttempt`
+# Nothing calls it; GET /api/v1/actions/{action_id} returns an action's events (signals-dpg#1176).
+GET /api/v1/event/fetch api path removed without deprecation

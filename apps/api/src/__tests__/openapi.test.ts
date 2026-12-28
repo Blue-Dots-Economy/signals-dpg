@@ -104,7 +104,7 @@ describe('OpenAPI spec generation', () => {
     await app.close();
   }, 30_000);
 
-  // signals-dpg#1062: endpoints the rebuild review marked "retire" are gone.
+  // signals-dpg#1062, #1176: endpoints the rebuild review marked "retire" are gone.
   it('serves none of the retired endpoints', async () => {
     process.env.API_REFERENCE_ENABLED = 'true';
     vi.resetModules();
@@ -113,14 +113,15 @@ describe('OpenAPI spec generation', () => {
     await app.ready();
     const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
     expect(paths).not.toContain('/api/v1/event/store');
+    expect(paths).not.toContain('/api/v1/event/fetch');
     expect(paths).not.toContain('/api/v1/admin/participant/decrypt');
     expect(paths.filter((p) => p.startsWith('/api/auth/'))).toEqual([]);
-    // The event read and the voice bot's participant route stay.
-    expect(paths).toContain('/api/v1/event/fetch');
+    // The voice bot's participant route stays.
     expect(paths).toContain('/api/v1/admin/participant');
 
     for (const [method, url] of [
       ['POST', '/api/v1/event/store'],
+      ['GET', '/api/v1/event/fetch'],
       ['POST', '/api/v1/admin/participant/decrypt'],
       ['POST', '/api/auth/sign-in/email'],
     ] as const) {

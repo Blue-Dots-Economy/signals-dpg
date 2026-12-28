@@ -130,7 +130,7 @@ export async function moveSubjectProfiles(
       ),
     );
 
-  // Their past events too: `GET /event/fetch` lists events by these owner columns.
+  // Their past events too, which carry the same owner columns.
   await tx
     .update(action_events)
     .set({
