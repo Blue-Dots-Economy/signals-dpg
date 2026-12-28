@@ -150,7 +150,7 @@ export async function resolveOwnerGateContext(
 /**
  * Tag a user from the default aggregator for the domain they just joined.
  * Called where `users.domains` is established: `applySignupExtras`
- * (provisioning) and `POST /api/v1/user/domains`. `create_item` calls
+ * (provisioning) and `declareAccountDomain`. `create_item` calls
  * `tagUserWithDefaultAggregator` directly with the request's concrete network.
  *
  * Derives the network from the instance's served bindings because

@@ -41,7 +41,7 @@ With `MINOR_SESSIONS_ENABLED`, a minor signed in as themselves resolves to the *
 
 - **Deny by default.** A scoped request is refused 403 `SESSION_SCOPE_NOT_ALLOWED` unless the route sets `config.subject_scope_allowed: true`. `src/__tests__/subject_scope_routes.test.ts` pins the exact list; adding a route there means its reads and writes must go through `resolveCaller` / `assertCustody` or `subjectScopeCondition` (`services/authz/subject_scope.ts`) so they see only the child's profiles.
 - **Guardian code per write.** `registerRouteAccess` attaches `scoped_write_gate` to every allowlisted route except the two chooser routes, which set `identity_choice_allowed` to skip it; never set that flag elsewhere. In a child session an unsafe request, or a read asking to `reveal`, needs `x-guardian-otp` (428 `GUARDIAN_OTP_REQUIRED` first, 403 `GUARDIAN_OTP_INVALID` on a wrong code). The code is bound to the whole request (`canonicalJson` of params, query and body), so no input that changes what is written may come from outside params, query or body. Headers only as preconditions (`If-Match` on `PATCH /items/{id}` is not hashed).
-- **`request.user` is the guardian.** Never treat `request.user.id` as "the person using the app" in a scoped request: the account's name, contact, age and flags are the guardian's. `/auth/me` and `GET /accounts/{id}` leave those out for a child session.
+- **`request.user` is the guardian.** Never treat `request.user.id` as "the person using the app" in a scoped request: the account's name, contact, age and flags are the guardian's. `/auth/me` and `GET /users/{id}` leave those out for a child session.
 
 The full model, the chooser and the rollout rule are in `.claude/rules/auth-model.md`.
 
@@ -120,6 +120,10 @@ skip. The senders:
 - **Welcome** (`notifications/welcome.ts`) sends one `user.welcome` event with
   every contact point the user has; NS's policy fans it out to the welcome
   email and the WhatsApp welcome. Its key is per user.
+
+## Users routes: `/users`, plus the deprecated `/accounts` name
+
+`POST /users`, `POST /users/search`, `GET /users/{user_id}` and `PATCH /users/{user_id}` (#1175) are the account resource. The same route plugins also serve `/accounts` with `legacy: true` (`accounts/_route_variant.ts`): same handlers, the older operation ids and response shapes, plus `Deprecation` and `Sunset` headers, until the aggregator portal and e2e move. `GET /users/{user_id}` returns the declared `domains`; the owner declares one with `PATCH /users/{user_id}` `{ domains: [d] }` (added, never removed; served domains only; an org caller is refused), which also tags the default aggregator (`services/accounts/declare_domain.ts`). `GET`/`POST /user/domains` stay, deprecated, for older UI builds.
 
 ## Action routes: `/actions`, plus the `/action/perform` alias
 

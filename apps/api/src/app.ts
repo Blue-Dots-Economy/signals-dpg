@@ -122,7 +122,7 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
     url.startsWith('/api/v1/admin') ||
     url.startsWith('/api/v1/aggregator') ||
     url === '/api/v1/item/custodian';
-  const accountsRoute = url.startsWith('/api/v1/accounts');
+  const accountsRoute = url.startsWith('/api/v1/users') || url.startsWith('/api/v1/accounts');
   if (actingOrgRequired || url.startsWith('/api/v1/action') || accountsRoute) {
     // Merged into the route's own headers (Idempotency-Key, for example), not over them.
     const own = schema.headers;

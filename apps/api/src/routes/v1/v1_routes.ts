@@ -32,7 +32,8 @@ const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.register(network_routes, { prefix: '/network' });
   fastify.register(admin_routes, { prefix: '/admin' });
   fastify.register(aggregator_routes, { prefix: '/aggregator' });
-  fastify.register(accounts_routes, { prefix: '/accounts' });
+  fastify.register(accounts_routes, { prefix: '/users' });
+  fastify.register(accounts_routes, { prefix: '/accounts', legacy: true });
   fastify.register(consent_records_routes, { prefix: '/consent-records' });
   fastify.register(guardian_sign_offs_routes, { prefix: '/guardian-sign-offs' });
   fastify.register(auth_config, { prefix: '/auth' });

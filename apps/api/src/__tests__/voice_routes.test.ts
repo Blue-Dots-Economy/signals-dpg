@@ -23,6 +23,7 @@ const BLOCKED = [
   'POST /api/v1/item/custodian',
   'POST /api/v1/items/:item_id/lifecycle',
   'DELETE /api/v1/items/:item_id',
+  'PATCH /api/v1/users/:user_id',
   'PATCH /api/v1/accounts/:account_id',
 ];
 
