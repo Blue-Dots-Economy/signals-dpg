@@ -152,8 +152,12 @@ jobs:
       # `-- --coverage`, and vitest reads everything after `--` as a positional
       # test-name FILTER, so `--coverage` never enables coverage and no lcov is
       # written — SonarCloud then imports 0% (overall AND new code).
+      #
+      # --no-bail: pnpm -r stops at the first failing workspace, so one red UI
+      # test used to leave apps/api without coverage and fail the Sonar gate.
+      # Every workspace now runs and writes its lcov; the step still fails.
       - name: Unit tests with coverage (all workspaces)
-        run: pnpm -r run test:coverage
+        run: pnpm -r --no-bail run test:coverage
         continue-on-error: true
 
       # --- (2) api integration coverage against a real stack -------------
