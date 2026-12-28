@@ -13,7 +13,7 @@ import { sendProblem } from '@/utils/problem';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { accountsErrorHandler, parseIfMatch } from '../accounts/_account_access';
-import { batchHandler, changeHandler, PROBLEMS, refuse } from './change_action_status';
+import { batchHandler, changeHandler, CONSENT_PROBLEM, PROBLEMS, refuse } from './change_action_status';
 
 type PatchRequest = FastifyRequest<{
   Params: z.infer<typeof ActionIdParams>;
@@ -54,7 +54,7 @@ export const patch_actions: FastifyPluginAsyncZod = async (fastify) => {
       // JSON Merge Patch (RFC 7396); plain application/json is accepted too.
       consumes: ['application/merge-patch+json', 'application/json'],
       body: PatchActionBodySchema,
-      response: { 200: PatchedActionSchema, ...PROBLEMS, 412: ProblemResponse },
+      response: { 200: PatchedActionSchema, ...PROBLEMS, 412: ProblemResponse, 422: CONSENT_PROBLEM },
     },
     errorHandler: accountsErrorHandler,
     // The action is in the path, so it is part of the key's scope.

@@ -71,7 +71,9 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
         409: ProblemWithErrors,
-        422: ProblemWithErrors,
+        422: ProblemWithErrors.describe(
+          'A rule failed. `consent_required`: `profile_creation` consent is missing, or the owner withdrew platform terms or privacy consent on this network.',
+        ),
         428: PreconditionRequiredResponse,
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,

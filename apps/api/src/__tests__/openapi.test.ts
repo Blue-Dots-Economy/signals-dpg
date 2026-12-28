@@ -107,6 +107,40 @@ describe('OpenAPI spec generation', () => {
     await app.close();
   }, 30_000);
 
+  // signals-dpg#1149: the routes that answer 422 consent_required say so in the
+  // response description, and PATCH /items takes only the fields it edits.
+  it('documents consent_required on the 422 of the routes that return it', async () => {
+    process.env.API_REFERENCE_ENABLED = 'true';
+    vi.resetModules();
+    const { buildApp } = await import('@/app');
+    const app = await buildApp();
+    await app.ready();
+    type Op = {
+      requestBody?: { content: Record<string, { schema: { properties: Record<string, unknown> } }> };
+      responses: Record<string, { description: string; content: Record<string, { schema: Record<string, unknown> }> }>;
+    };
+    const spec: { paths: Record<string, Record<string, Op>> } = JSON.parse(JSON.stringify(app.swagger()));
+    const { paths } = spec;
+    for (const [path, method] of [
+      ['/api/v1/items', 'post'],
+      ['/api/v1/items/{item_id}', 'patch'],
+      ['/api/v1/accounts', 'post'],
+      ['/api/v1/users', 'post'],
+      ['/api/v1/actions/{action_id}', 'patch'],
+      ['/api/v1/consent-records', 'post'],
+      ['/api/v1/actions', 'post'],
+      ['/api/v1/actions/{action_id}/status', 'post'],
+      ['/api/v1/admin/participant', 'post'],
+    ] as const) {
+      const unprocessable = paths[path]?.[method]?.responses['422'];
+      expect(unprocessable?.description, `${method} ${path}`).toMatch(/consent_required/i);
+      expect(unprocessable?.content['application/problem+json']?.schema).not.toHaveProperty('description');
+    }
+    const patchBody = paths['/api/v1/items/{item_id}']?.patch?.requestBody?.content['application/merge-patch+json'];
+    expect(Object.keys(patchBody?.schema.properties ?? {}).sort()).toEqual(['item_locations', 'item_state']);
+    await app.close();
+  }, 30_000);
+
   // signals-dpg#1062, #1176: endpoints the rebuild review marked "retire" are gone.
   it('serves none of the retired endpoints', async () => {
     process.env.API_REFERENCE_ENABLED = 'true';

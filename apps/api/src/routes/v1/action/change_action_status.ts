@@ -33,6 +33,11 @@ type EntryShape = NonNullable<StatusChangeOptions['entryShape']>;
 export const refuse = (request: FastifyRequest, reply: FastifyReply) => (status: number, error: string, message: string) =>
   sendProblem(request, reply, status, error, message);
 
+/** The 422 of a single status change, which can be `consent_required`. */
+export const CONSENT_PROBLEM = ActionProblemResponse.describe(
+  'A rule failed. `consent_required`: the receiver consent acknowledgment is missing for a status that shares contact details.',
+);
+
 export const PROBLEMS = {
   400: ProblemOrLegacyResponse,
   403: ProblemOrLegacyResponse,
@@ -88,7 +93,11 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
       headers: IdempotencyHeaders,
       params: ActionIdParams,
       body: ChangeActionStatusBodySchema,
-      response: { 200: ChangedActionStatusSchema, ...PROBLEMS },
+      response: {
+        200: ChangedActionStatusSchema,
+        ...PROBLEMS,
+        422: CONSENT_PROBLEM,
+      },
     },
     errorHandler: accountsErrorHandler,
     // The action is in the path, so it is part of the key's scope.
