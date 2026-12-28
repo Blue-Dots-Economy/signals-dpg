@@ -71,9 +71,9 @@ describe('OpenAPI spec generation', () => {
     await app.close();
   }, 30_000);
 
-  // signals-dpg#1105: the old item and action routes are gone; `/action/perform`
-  // stays as a deprecated alias for the voice bot, and custodian move and
-  // export are not part of #1060.
+  // signals-dpg#1105, #1177: the old item and action routes are gone;
+  // `/action/perform` stays as a deprecated alias for the voice bot, and export
+  // is not part of #1060.
   it('serves the new item and action routes, not the old ones', async () => {
     process.env.API_REFERENCE_ENABLED = 'true';
     vi.resetModules();
@@ -82,8 +82,10 @@ describe('OpenAPI spec generation', () => {
     await app.ready();
     const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
     const legacy = paths.filter((p) => p.startsWith('/api/v1/item/') || p.startsWith('/api/v1/action/'));
-    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/perform', '/api/v1/item/custodian']);
-    expect(paths).toEqual(expect.arrayContaining(['/api/v1/items', '/api/v1/items/{item_id}', '/api/v1/actions']));
+    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/perform']);
+    expect(paths).toEqual(
+      expect.arrayContaining(['/api/v1/items', '/api/v1/items/{item_id}', '/api/v1/items/{item_id}/custodian', '/api/v1/actions']),
+    );
     const alias = (app.swagger() as { paths: Record<string, { post: Record<string, unknown> }> }).paths['/api/v1/action/perform']?.post;
     expect(alias).toMatchObject({ deprecated: true, operationId: 'performActionDeprecated', security: [{ apiKeyAuth: [] }] });
 
@@ -93,6 +95,7 @@ describe('OpenAPI spec generation', () => {
       ['PATCH', '/api/v1/item/00000000-0000-0000-0000-000000000000'],
       ['DELETE', '/api/v1/item/00000000-0000-0000-0000-000000000000'],
       ['POST', '/api/v1/item/lifecycle'],
+      ['POST', '/api/v1/item/custodian'],
       ['POST', '/api/v1/action/perform/bulk'],
       ['POST', '/api/v1/action/update-status'],
       ['GET', '/api/v1/action/fetch'],

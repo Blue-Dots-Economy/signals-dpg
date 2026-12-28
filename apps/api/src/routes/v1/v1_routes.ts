@@ -1,5 +1,4 @@
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import item_routes from '@/routes/v1/item/item_routes';
 import items_routes from '@/routes/v1/item/items_routes';
 import action_routes from '@/routes/v1/action/action_routes';
 import actions_routes from '@/routes/v1/action/actions_routes';
@@ -22,7 +21,6 @@ import { submit_support } from '@/routes/v1/support/submit_support';
 import { support_config } from '@/routes/v1/support/support_config';
 
 const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
-  fastify.register(item_routes, { prefix: '/item' });
   fastify.register(items_routes, { prefix: '/items' });
   fastify.register(action_routes, { prefix: '/action' });
   fastify.register(actions_routes, { prefix: '/actions' });
