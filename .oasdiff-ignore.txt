@@ -78,3 +78,8 @@ POST /api/v1/consent/u18/profile-consent/precreate/verify API path removed witho
 POST /api/v1/consent/u18/profile-consent/finalize API path removed without deprecation
 # Pre-login consent retired; consent is recorded after sign-in.
 GET /api/v1/auth/session/login removed the `query` request parameter `consentAttempt`
+# Additive: own item reads say whether the caller owns the profile or is a contact it names (signals-dpg#1208); the only client validating these responses (apps/ui) ships with the change.
+GET /api/v1/items added the optional property `data/items/access` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/named_contact_roles` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `access` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `named_contact_roles` to the response with the `200` status
