@@ -103,7 +103,8 @@ export function VerificationBanner({ verification, requiredFields, labelOf, onGo
 /** Scrolls a form field into view and puts the cursor in it. */
 export function focusFormField(field: string) {
   const id = `root_${field}`;
-  const target = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[id^="${id.replaceAll(/["\\]/g, String.raw`\$&`)}"]`);
+  const prefix = id.replaceAll(/["\\]/g, (char) => '\\' + char);
+  const target = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[id^="${prefix}"]`);
   if (!target) return;
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   const focusable = target.matches(FOCUSABLE) ? target : target.querySelector<HTMLElement>(FOCUSABLE);
