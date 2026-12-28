@@ -58,6 +58,8 @@ export type PerformOptions<B extends CreateActionBody> = {
   log: FastifyBaseLogger;
   /** `request.guardian_approved`: the guardian already approved this request. */
   guardianApproved?: boolean;
+  /** `requestActor(request)`: recorded as the action's `created_by`. */
+  actor: string;
 };
 
 // Pre-pass for a batch: gate the U18-gated subset with one guardian OTP + one
@@ -204,6 +206,7 @@ export async function performActions<B extends CreateActionBody>(
           requirements_snapshot: requirementsSnapshot,
           performed_by_org_id: actor.audit.performed_by_org_id,
           performed_by_service_user_id: actor.audit.performed_by_service_user_id,
+          created_by: options.actor,
           consent: body.consent,
         },
         index,
