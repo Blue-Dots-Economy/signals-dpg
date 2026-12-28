@@ -12,9 +12,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 //   differs from discover's `filters`, which travels as a POST JSON body.
 // Mocks the shared axios client so the exact `URLSearchParams` sent can be
 // inspected without a real HTTP call (mirrors network-api.test.ts).
-const { mockGet, mockPost } = vi.hoisted(() => ({ mockGet: vi.fn(), mockPost: vi.fn() }));
+const { mockGet, mockPost, mockPatch } = vi.hoisted(() => ({ mockGet: vi.fn(), mockPost: vi.fn(), mockPatch: vi.fn() }));
 vi.mock('./api-client', () => ({
-  createApiClient: () => ({ get: mockGet, post: mockPost }),
+  createApiClient: () => ({ get: mockGet, post: mockPost, patch: mockPatch }),
 }));
 
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -314,38 +314,38 @@ describe('performActionsBulk: POST /actions with an array', () => {
   });
 });
 
-describe('status changes: POST /actions/{id}/status and /actions/status-changes', () => {
+describe('status changes: PATCH /actions/{id} and PATCH /actions', () => {
   beforeEach(() => {
-    mockPost.mockReset();
+    mockPatch.mockReset();
   });
 
   it('updateActionStatus puts the id in the path and the change in the body', async () => {
-    const changed = { action_id: 'a1', action_type: 'connect', action_status: 'accepted', update_count: 1 };
-    mockPost.mockResolvedValue({ status: 200, data: changed });
+    const changed = { action_id: 'a1', action_type: 'connect', action_status: 'accepted', update_count: 1, version: 2 };
+    mockPatch.mockResolvedValue({ status: 200, data: changed });
 
     await expect(updateActionStatus({ action_id: 'a1', action_status: 'accepted', remarks: 'ok' })).resolves.toEqual(changed);
 
-    expect(mockPost).toHaveBeenCalledWith('/api/v1/actions/a1/status', { action_status: 'accepted', remarks: 'ok' });
+    expect(mockPatch).toHaveBeenCalledWith('/api/v1/actions/a1', { status: 'accepted', remarks: 'ok' });
   });
 
   it('updateActionStatus resubmits with guardian_otp, and throws the problem code', async () => {
-    mockPost.mockRejectedValue(problem(409, 'INVALID_STATUS_TRANSITION'));
+    mockPatch.mockRejectedValue(problem(409, 'INVALID_STATUS_TRANSITION'));
 
     await expect(updateActionStatus({ action_id: 'a1', action_status: 'accepted' }, '999111')).rejects.toMatchObject({
       code: 'INVALID_STATUS_TRANSITION',
     });
-    expect(mockPost).toHaveBeenCalledWith('/api/v1/actions/a1/status', { action_status: 'accepted', guardian_otp: '999111' });
+    expect(mockPatch).toHaveBeenCalledWith('/api/v1/actions/a1', { status: 'accepted', guardian_otp: '999111' });
   });
 
-  it('updateActionStatusBulk posts every entry, with action_id, to /actions/status-changes', async () => {
+  it('updateActionStatusBulk sends every entry, with action_id, to PATCH /actions', async () => {
     const env = {
       results: [
-        { index: 0, status: 'success', action_id: 'a1', action_type: 'connect', action_status: 'accepted', update_count: 1 },
+        { index: 0, status: 'success', action_id: 'a1', action_type: 'connect', action_status: 'accepted', update_count: 1, version: 2 },
         { index: 1, status: 'error', error: 'GUARDIAN_OTP_INVALID', code: 'guardian_otp_invalid', message: 'Incorrect code' },
       ],
       summary: { total: 2, succeeded: 1, failed: 1 },
     };
-    mockPost.mockResolvedValue({ status: 200, data: env });
+    mockPatch.mockResolvedValue({ status: 200, data: env });
 
     const res = await updateActionStatusBulk(
       [
@@ -355,9 +355,9 @@ describe('status changes: POST /actions/{id}/status and /actions/status-changes'
       '000000',
     );
 
-    expect(mockPost).toHaveBeenCalledWith('/api/v1/actions/status-changes', [
-      { action_id: 'a1', action_status: 'accepted', guardian_otp: '000000' },
-      { action_id: 'a2', action_status: 'accepted', guardian_otp: '000000' },
+    expect(mockPatch).toHaveBeenCalledWith('/api/v1/actions', [
+      { action_id: 'a1', status: 'accepted', guardian_otp: '000000' },
+      { action_id: 'a2', status: 'accepted', guardian_otp: '000000' },
     ]);
     expect(res).toEqual(env);
     expect(guardianOtpErrorOf(res.results[1])).toBe('GUARDIAN_OTP_INVALID');
