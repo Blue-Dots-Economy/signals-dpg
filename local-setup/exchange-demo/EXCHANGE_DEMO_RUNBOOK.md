@@ -6,7 +6,7 @@ from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVI
 > Tested on 2026-12-14 on an existing setup; a run from an empty machine has not been done end to end yet.
 > Updated 2026-12-16: local runs without embedding servers, and A serving job postings too. Steps 6, 8 and 9 were re-run in this mode.
 > Updated 2026-12-17: steps 1 to 5 run from an empty Linux (amd64) machine; the fixes it needed are in steps 1.2, 3 and 5.1 and in Troubleshooting.
-> Updated 2026-12-23: the handshake (step 6.3 onward) goes through each exchange's aggregator-dpg console (R2.10). Steps 6.3 and 6.4 were run this way; the console steps after them follow the same screens.
+> Updated 2026-12-23: the whole handshake, publishing included, goes through each exchange's aggregator-dpg console (R2.10). Steps 6.1 and 6.2 were run this way; the console steps after them follow the same screens.
 
 **Local runs use no embedding servers.** The two embedding servers need about 3 GB of memory each, and on a laptop they slow every step of the demo. In this mode both portals read records straight from Postgres: lists and the map work, typed search matches text, and results are newest first. Only "most relevant" ordering is not available. The exchange itself (handshake, sync, copies) does not use embeddings. Steps 1.4 and 5.3 set this up.
 
@@ -254,37 +254,7 @@ Then `docker restart exchange-a-adapter exchange-b-adapter signals-api signals-b
 
 ## 6. Handshake
 
-### 6.1 Register each exchange
-
-```bash
-HA register
-HB register
-```
-
-**Check:** `registered exchange-a.local` (B: `exchange-b.local`) and a signing key id. Running it again prints `… is already registered`.
-
-### 6.2 Publish each exchange
-
-```bash
-HA publish --projection-ttl 3600
-HB publish --projection-ttl 3600
-```
-
-Always publish with the same `--projection-ttl` (how long the other exchange keeps a copy, in seconds).
-
-**Check:** each prints `descriptor written at revision <n>`. Then the advertised packs:
-
-```bash
-curl -sk https://localhost:8443/.well-known/schema-packs.json     # A
-curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
-```
-
-| Exchange | Expected pack |
-|---|---|
-| A | `…/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` and `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` (A serves both domains) |
-| B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
-
-### 6.3 Start aggregator in both stacks
+### 6.1 Start aggregator in both stacks
 
 The handshake is done by each exchange's network admin in the aggregator-dpg
 console. `docker-compose.aggregator.yml` (profile `aggregator`) adds aggregator's
@@ -303,7 +273,7 @@ To stop them: the same `up` commands with `stop aggregator-web aggregator-api`.
 
 **Check:** `curl -s -o /dev/null -w '%{http_code}\n' localhost:4100/` (B: `4101`) prints `307`.
 
-### 6.4 Sign in to both aggregator consoles
+### 6.2 Sign in to both aggregator consoles
 
 | Instance | Console | Network admin | Code from |
 |---|---|---|---|
@@ -313,7 +283,28 @@ To stop them: the same `up` commands with `stop aggregator-web aggregator-api`.
 **Existing user — Sign in**, enter the email, **Continue**, then type the
 6-digit code. Open **Exchange** in the menu.
 
-**Check:** **Exchange** says "No other exchange is connected. Use Connect to add one."
+**Check:** **Exchange** says "No other exchange is connected. Use Connect to add one.", and **This exchange** shows Not registered.
+
+### 6.3 Publish each exchange
+
+In each aggregator console: **Exchange** → **This exchange** → **Projection TTL
+(seconds)** `3600` → **Publish**, confirm. The first publish also registers the
+exchange. Always publish with the same projection TTL (how long the other
+exchange keeps a copy, in seconds).
+
+**Check:** **State** shows Published, revision 1, with a key fingerprint. **Connect** is enabled.
+
+### 6.4 Check what each exchange offers
+
+```bash
+curl -sk https://localhost:8443/.well-known/schema-packs.json     # A
+curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
+```
+
+| Exchange | Expected pack |
+|---|---|
+| A | `…/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` and `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` (A serves both domains) |
+| B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
 
 ### 6.5 Prepare the mapping and host it on A
 
@@ -387,23 +378,23 @@ Click **Approve**.
 
 ## 7. Test data on B
 
-Three job postings in B's schema (`job_posting_2.0`). Private fields are stored as masks, as B's portal would store them. The third posting has an employment type the mapping does not convert, to show a rejection.
+Three job postings in B's schema (`job_posting_2.0`). Both addresses use `2742`, the port B's API has inside its container (`2743` is only the host port); with `2743`, B cannot read the posting's schema and editing it fails. Private fields are stored as masks, as B's portal would store them. The third posting has an employment type the mapping does not convert, to show a rejection.
 
 ```bash
 sqlB "CREATE TABLE IF NOT EXISTS i_p_bluedot PARTITION OF items FOR VALUES IN ('blue_dot') PARTITION BY LIST (item_domain)"
 sqlB "CREATE TABLE IF NOT EXISTS i_p_bluedot_provider PARTITION OF i_p_bluedot FOR VALUES IN ('provider')"
 sqlB "INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url, item_state, item_locations, created_by, lifecycle_status)
-SELECT 'blue_dot','provider','job_posting_2.0', v.id::uuid, 'http://localhost:2743',
-  'http://localhost:2743/api/v1/network/schema/blue_dot/provider/job_posting_2.0', v.state::jsonb, v.loc::jsonb, u.id, 'live'
+SELECT 'blue_dot','provider','job_posting_2.0', v.id::uuid, 'http://localhost:2742',
+  'http://localhost:2742/api/v1/network/schema/blue_dot/provider/job_posting_2.0', v.state::jsonb, v.loc::jsonb, u.id, 'live'
 FROM \"user\" u, (VALUES
  ('19000000-0000-4000-8000-000000000001',
-  '{\"employerName\":\"Mysuru Textiles\",\"jobRole\":\"Tailor\",\"numberOfOpenings\":4,\"employmentType\":\"FULL_TIME\",\"salary\":{\"min\":180000,\"max\":240000,\"currency\":\"INR\"},\"sector\":\"PRIVATE\",\"externalJobId\":\"NCS-1001\",\"candidateExperienceType\":\"Fresher\",\"workLocation\":\"M***\",\"contactPersonName\":\"R***\",\"contactPhone\":\"987***\",\"contactEmail\":\"r***@example.in\"}',
+  '{\"employerName\":\"Mysuru Textiles\",\"jobRole\":\"Tailor\",\"title\":\"Tailor\",\"numberOfOpenings\":4,\"employmentType\":\"FULL_TIME\",\"salary\":{\"min\":180000,\"max\":240000,\"currency\":\"INR\"},\"sector\":\"PRIVATE\",\"externalJobId\":\"NCS-1001\",\"candidateExperienceType\":\"Fresher\",\"workLocation\":\"M***\",\"contactPersonName\":\"R***\",\"contactPhone\":\"987***\",\"contactEmail\":\"r***@example.in\"}',
   '[{\"lat\":12.31,\"lng\":76.65,\"label\":\"Vijayanagar, Mysuru\"}]'),
  ('19000000-0000-4000-8000-000000000002',
-  '{\"employerName\":\"Karnataka Transport\",\"jobRole\":\"Driver\",\"numberOfOpenings\":2,\"employmentType\":\"CONTRACT\",\"salary\":{\"min\":200000,\"max\":260000,\"currency\":\"INR\"},\"sector\":\"GOVERNMENT\",\"workLocation\":\"M***\",\"contactPersonName\":\"S***\",\"contactPhone\":\"944***\"}',
+  '{\"employerName\":\"Karnataka Transport\",\"jobRole\":\"Driver\",\"title\":\"Driver\",\"numberOfOpenings\":2,\"employmentType\":\"CONTRACT\",\"salary\":{\"min\":200000,\"max\":260000,\"currency\":\"INR\"},\"sector\":\"GOVERNMENT\",\"workLocation\":\"M***\",\"contactPersonName\":\"S***\",\"contactPhone\":\"944***\"}',
   '[{\"lat\":12.30,\"lng\":76.64}]'),
  ('19000000-0000-4000-8000-000000000003',
-  '{\"employerName\":\"Mysuru Hospital\",\"jobRole\":\"Nurse\",\"numberOfOpenings\":3,\"employmentType\":\"APPRENTICESHIP\",\"sector\":\"PRIVATE\",\"workLocation\":\"M***\",\"contactPersonName\":\"A***\"}',
+  '{\"employerName\":\"Mysuru Hospital\",\"jobRole\":\"Nurse\",\"title\":\"Nurse\",\"numberOfOpenings\":3,\"employmentType\":\"APPRENTICESHIP\",\"sector\":\"PRIVATE\",\"workLocation\":\"M***\",\"contactPersonName\":\"A***\"}',
   '[{\"lat\":12.32,\"lng\":76.66}]')
 ) AS v(id, state, loc)
 WHERE u.email = 'exchange-adapter-svc@signals.local'
@@ -543,14 +534,14 @@ If **Remove** shows an error about the purge, the copies are still on A: see Tro
 | `401` from search, or the sync log shows `401` | Wrong key in `.env.search` or `EXCHANGE_SIGNALS_SEARCH_API_KEY` | Check step 1 values; recreate the service (step 5.3) |
 | `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` user | Redo step 5.2; recreate search |
 | `apikey: (existing …)` in step 5.1 | The stack was seeded before, with another key | `sqlA "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local')"` (B: `sqlB`), then repeat 5.1 |
-| **Approve** or the answer on A fails: "is the one we hold, with different contents" | The other exchange published without `--projection-ttl` after publishing with it | Publish again with `--projection-ttl 3600` |
+| **Approve** or the answer on A fails: "is the one we hold, with different contents" | The other exchange's documents changed without a new revision (published with the Release 1 script) | Its network admin **Publish**es again in the console, which always takes the next revision |
 | **Send request** refused: "has no item schema … name a mapping target" | Expected without a mapping (step 6.6) | Host the mapping (6.5), then set **Our schema** and **Mapping file** (6.6) |
 | Mapping URL returns 404 | The file is not in `mappings/exchange-a.local/exchange-b.local/`, or its name differs from the URL in the console | Move or rename it; no restart needed |
-| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | Publish both again (6.2), **Remove** in both consoles, then connect and approve again (6.6, 6.7) |
+| The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | **Publish** both again (6.3), **Remove** in both consoles, then connect and approve again (6.6, 6.7) |
 | `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
 | A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |
 | Handshake fails after a Docker restart | Vault (dev mode) lost its keys | Repeat step 6 |
-| No **Exchange** in the aggregator menu | aggregator was started without its Adapter, or the user is not the network admin | Step 6.3; sign in as the network admin (6.4) |
+| No **Exchange** in the aggregator menu | aggregator was started without its Adapter, or the user is not the network admin | Step 6.1; sign in as the network admin (6.2) |
 | An Exchange action shows that the Adapter refused the token | The Adapter's `operatorApi` `issuer` or `jwksUrl` does not match realm `aggregator` | Check `deploy/exchange/config/exchange-a.yaml` (B: `exchange-b.yaml`), then `docker restart exchange-a-adapter` |
 | A request shows a delivery error under **Requests** | The other exchange's front door was down | **Resend** once it is up |
 | `signals-api` keeps restarting: `SIGNALS_PII_KEY must be base64-encoded 32 bytes` | The `.env.example` placeholders were not replaced | Step 1.2 (the `sed` line), then the `up -d` of step 3 again |

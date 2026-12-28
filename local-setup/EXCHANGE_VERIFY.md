@@ -26,8 +26,9 @@ sequenceDiagram
 | Need | Where it is set up |
 |---|---|
 | Both stacks running | `LOCAL_SETUP.md` §8.1 |
-| For steps 12–16: signals-search on both stacks, the Adapter keys `A_KEY` and `B_KEY`, Keycloak and Mailpit on A | `LOCAL_SETUP.md` §8.4 |
-| For steps 17–21: the above, and each Adapter given its stack's key (`EXCHANGE_SIGNALS_SEARCH_API_KEY`) | `LOCAL_SETUP.md` §8.4, Sync |
+| For steps 12–16: signals-search on both stacks, the `exchange-adapter` Keycloak client on both stacks, Keycloak and Mailpit on A | `LOCAL_SETUP.md` §8.4, Adapter token |
+| For steps 17–21: the above, and `EXCHANGE_ADAPTER_CLIENT_SECRET` in `.env` | `LOCAL_SETUP.md` §8.4, Sync |
+| For steps 32–37: the above, `EXCHANGE_ACTIONS_ENABLED=true` for signals-api, and each stack's web app on its API front | Steps 32–33 |
 
 Run every command from `signals-dpg/local-setup`, in one terminal: the
 shortcuts in step 1 exist only in the shell that defines them.
@@ -355,7 +356,7 @@ sequenceDiagram
   participant You
   participant SB as signals-search B
   Note over SA: 12. job posting created in A's portal
-  You->>SA: 13. sync discover (A's Adapter key)
+  You->>SA: 13. sync discover (A's Adapter token)
   SA->>You: A's live records, public fields only
   You->>SB: 14. publish as copies from exchange-a.local
   Note over SB: worker indexes the copies
@@ -363,11 +364,13 @@ sequenceDiagram
   You->>SB: 16. remove A: copies purged
 ```
 
-Set the two Adapter keys from `LOCAL_SETUP.md` §8.4 in this terminal:
+Define `tok` in this terminal: `tok A` or `tok B` prints the Adapter's token
+from that stack's Keycloak (`LOCAL_SETUP.md` §8.4, Adapter token).
 
 ```bash
-A_KEY=<A's exchange-adapter key>
-B_KEY=<B's exchange-adapter key>
+tok() { curl -s "localhost:$([ "$1" = A ] && echo 8080 || echo 8180)/realms/bluedots/protocol/openid-connect/token" \
+  -d grant_type=client_credentials -d client_id=exchange-adapter -d client_secret=exchange-adapter-dev-secret-change-me \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'; }
 ```
 
 ## 12. Create a job posting in A's portal
@@ -386,12 +389,12 @@ docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 ## 13. Sync: read A's shareable records
 
 The call B's sync job makes to A in R1.4. `/v2/discover` answers with a sync
-when the key is A's Adapter key; no purpose is sent.
+when the caller is A's Adapter (its token); no purpose is sent.
 
 ```bash
 SYNC='{"context":{"messageId":"m1","networkId":"blue_dot","domain":"provider","itemType":"job_posting_1.0"},
        "message":{"intent":{}}}'
-curl -s -X POST localhost:3100/v2/discover -H "x-api-key: $A_KEY" -H 'content-type: application/json' \
+curl -s -X POST localhost:3100/v2/discover -H "Authorization: Bearer $(tok A)" -H 'content-type: application/json' \
   -d "$SYNC" > /tmp/a-sync.json
 python3 -m json.tool /tmp/a-sync.json
 ```
@@ -402,13 +405,14 @@ Expected: `message.items` lists A's live job postings (`"item_network":
 (`jobProviderLocation`, the hiring manager's name, phone and email) are not
 there.
 
-With B's key instead of A's, the answer is `401 UNAUTHORIZED`: B's key is not
-known on A. Any other key known on A gets an ordinary search, not the sync.
+With B's token instead of A's, the answer is `401 UNAUTHORIZED`: its issuer is
+B's Keycloak. An API key, including one A's Adapter held before, gets an
+ordinary search, not the sync.
 
 ## 14. Publish: store A's records in B as copies
 
 The call B's sync job makes to its own signals-search in R1.4. Only B's Adapter
-key may make it.
+(its token) may make it.
 
 ```bash
 # Turn the sync answer into a publish body: copies from exchange-a.local, kept for one hour
@@ -424,7 +428,7 @@ print(json.dumps({
     'records': items}))
 EOF
 
-curl -s -X POST localhost:3101/v1/publish -H "x-api-key: $B_KEY" -H 'content-type: application/json' \
+curl -s -X POST localhost:3101/v1/publish -H "Authorization: Bearer $(tok B)" -H 'content-type: application/json' \
   -d @/tmp/b-publish.json
 ```
 
@@ -457,9 +461,9 @@ curl -s -X POST localhost:3101/v2/discover -H "x-api-key: $SEARCH_KEY_B" -H 'con
   "message":{"intent":{}}}' | python3 -m json.tool
 ```
 
-`$SEARCH_KEY_B` is any key of stack B other than its Adapter key (for example
-signals-dpg's `SIGNALS_SEARCH_API_KEY`); with the Adapter key the answer is
-B's own sync instead.
+`$SEARCH_KEY_B` is any API key of stack B (for example signals-dpg's
+`SIGNALS_SEARCH_API_KEY`); with B's Adapter token the answer is B's own sync
+instead.
 
 Expected: A's job posting in `message.items` as B stores it,
 `"item_network": "exchange-a.local"` and `"created_by": "system"`, and
@@ -471,20 +475,20 @@ on `/v1/search` returns B's own records only.
 ## 16. Purge: remove A on B deletes A's copies
 
 `remove` and `suspend --direction source` purge the other exchange's copies.
-Point B's handshake at B's signals-search with B's key for this command:
+Point B's handshake at B's signals-search for this command; it sends the purge
+with B's Adapter token:
 
 ```bash
 export EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100    # B's search, inside stack B
-export EXCHANGE_SIGNALS_SEARCH_API_KEY=$B_KEY
 HB remove --network-id exchange-a.local          # prints: purged exchange-a.local's records in signals-search
-unset EXCHANGE_SIGNALS_SEARCH_URL EXCHANGE_SIGNALS_SEARCH_API_KEY
+unset EXCHANGE_SIGNALS_SEARCH_URL
 
 docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM items WHERE item_network = '"'"'exchange-a.local'"'"'"'
 # 0  (the partition i_p_exchangealocal is dropped)
 ```
 
 The purge endpoint on its own: `curl -s -X DELETE
-localhost:3101/v1/exchanges/exchange-a.local/records -H "x-api-key: $B_KEY"`
+localhost:3101/v1/exchanges/exchange-a.local/records -H "Authorization: Bearer $(tok B)"`
 answers `{"deleted":<n>}`.
 
 Connect B to A again afterwards: both `HB admit` lines of step 6.2.
@@ -503,21 +507,18 @@ sequenceDiagram
   participant SA as signals-search A
   Note over SA: 17. job posting created in A's portal
   AB->>AA: 18–19. signed discover, a page at a time
-  AA->>SA: sync discover (A's key)
+  AA->>SA: sync discover (A's token)
   SA->>AA: A's live records, public fields only
   AA->>AB: on_discover signed by A
-  AB->>SB: publish each page, then complete (B's key)
+  AB->>SB: publish each page, then complete (B's token)
   Note over SB: 20. copies in items, under exchange-a.local
   Note over SB: 21. a withdrawn posting is deleted
 ```
 
-Shortcuts for these steps, in the same terminal as step 1. The keys are read
-from each Adapter, so they are neither pasted nor printed:
+Shortcuts for these steps, in the same terminal as step 1 (and `tok` from
+before step 12):
 
 ```bash
-A_KEY=$(docker exec exchange-a-adapter printenv SIGNALS_SEARCH_API_KEY)
-B_KEY=$(docker exec exchange-b-adapter printenv SIGNALS_SEARCH_API_KEY)
-
 # sqlA / sqlB "<query>": SQL on stack A's or B's database
 sqlA() { docker exec signals-postgres   sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
 sqlB() { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
@@ -651,7 +652,7 @@ COMMIT;"
 ## 23. A's sync answer and B's copy
 
 ```bash
-curl -s -X POST localhost:3100/v2/discover -H "x-api-key: $A_KEY" -H 'content-type: application/json' \
+curl -s -X POST localhost:3100/v2/discover -H "Authorization: Bearer $(tok A)" -H 'content-type: application/json' \
   -d '{"context":{"messageId":"r16","networkId":"blue_dot","domain":"seeker","itemType":"profile_1.0"},"message":{"intent":{}}}' \
   | python3 -m json.tool
 curl -s -X POST localhost:8093/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-a.local"}'
@@ -699,7 +700,7 @@ curl -s localhost:2742/api/v1/auth/config | python3 -c 'import json,sys; print(j
 
 ```bash
 HB suspend --network-id exchange-a.local --direction source       # B stops copying from A
-curl -s -X DELETE localhost:3101/v1/exchanges/exchange-a.local/records -H "x-api-key: $B_KEY"   # A's copies on B
+curl -s -X DELETE localhost:3101/v1/exchanges/exchange-a.local/records -H "Authorization: Bearer $(tok B)"   # A's copies on B
 HA suspend --network-id exchange-b.local --direction requester    # B may no longer copy from A
 HA admit --network-id exchange-b.local --direction source --schema-packs all
 HB admit --network-id exchange-a.local --direction requester --schema-packs all
@@ -764,9 +765,9 @@ a descriptor without it, after one with it, is refused on the next admit
 ```bash
 sqlB "INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url,
   item_state, item_locations, created_by, lifecycle_status)
-SELECT 'blue_dot','provider','job_posting_2.0','19000000-0000-4000-8000-000000000001','http://localhost:2743',
-  'http://localhost:2743/api/v1/network/schema/blue_dot/provider/job_posting_2.0',
-  '{\"employerName\":\"Mysuru Textiles\",\"jobRole\":\"Tailor\",\"numberOfOpenings\":4,\"employmentType\":\"FULL_TIME\",
+SELECT 'blue_dot','provider','job_posting_2.0','19000000-0000-4000-8000-000000000001','http://localhost:2742',
+  'http://localhost:2742/api/v1/network/schema/blue_dot/provider/job_posting_2.0',
+  '{\"employerName\":\"Mysuru Textiles\",\"jobRole\":\"Tailor\",\"title\":\"Tailor\",\"numberOfOpenings\":4,\"employmentType\":\"FULL_TIME\",
     \"salary\":{\"min\":180000,\"max\":240000,\"currency\":\"INR\"},\"sector\":\"PRIVATE\",
     \"workLocation\":\"M***\",\"contactPersonName\":\"R***\",\"contactPhone\":\"987***\"}',
   '[{\"lat\":12.31,\"lng\":76.65,\"label\":\"Vijayanagar, Mysuru\"}]', id, 'live'
@@ -809,6 +810,123 @@ To go back to the repository's schema: recreate the same services without
 `NETWORK_CONFIG_FILE`, then `HA publish` and `HB publish`, and admit the packs
 again (step 6 or 26).
 
+## Actions across exchanges (R2.1–R2.3)
+
+Steps 32–37 have a seeker on A apply to one of B's job postings: A's web app →
+A's API front → Adapter A → B's front door → Adapter B → signals-dpg B, and B's
+answer back onto A's copy row. Both stacks serve both domains and admit each
+other both ways (step 6), and A holds a copy of a live posting of B (steps
+17–20 with the roles swapped: `curl -s -X POST localhost:8092/crawl/sync -H
+'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'`).
+
+```mermaid
+sequenceDiagram
+  actor U as Seeker on A
+  participant FA as API front A (2744)
+  participant NA as Adapter A
+  participant DA as signals-dpg A
+  participant NB as Adapter B
+  participant DB as signals-dpg B
+  U->>FA: apply on B's posting
+  FA->>NA: perform
+  NA->>DA: perform with the Adapter token
+  DA-->>NA: copy row requested, prepared request
+  NA->>NB: signed confirm (front door B, /confirm)
+  NB->>DB: peer route with the Adapter token
+  DB-->>NB: action created
+  NB-->>NA: signed on_confirm
+  NA->>DA: update-status: B's status on the copy row
+  NA-->>U: answer
+```
+
+## 32. Settings
+
+| File | Line | Stack |
+|---|---|---|
+| `.env` | `KEYCLOAK_SERVICE_CLIENT_IDS=exchange-adapter` (append with a comma if other clients are listed) | A and B |
+| `.env` | `EXCHANGE_ADAPTER_CLIENT_SECRET=exchange-adapter-dev-secret-change-me` | A and B |
+| `.env` | `UI_CONFIG_JS=./ui-config.a.js` | A (B's `stack-b.env` already sets `./ui-config.b.js`) |
+| `stack-b.env` | `EXCHANGE_API_FRONT_PORT=2745` | B |
+| `.env` | `ALLOWED_ORIGINS=http://localhost:5173,http://localhost:2742,http://localhost:2744`, `API_BASE_URL=http://localhost:2744` | A (sign-in returns to the front). The API image runs with `NODE_ENV=production`, where a set `ALLOWED_ORIGINS` replaces the localhost defaults, so list the web app too |
+| `stack-b.env` | `ALLOWED_ORIGINS=http://localhost:3000,http://localhost:2743,http://localhost:2745`, `API_BASE_URL=http://localhost:2745` | B (without it, B's sign-in returns to `localhost:2742`, A's API) |
+| `.env.search` | `EXCHANGE_ACTIONS_ENABLED=true` (next to `EXCHANGE_NETWORK_ID`) | A and B (both APIs read it) |
+
+The `exchange-adapter` client and the pinned issuer: `LOCAL_SETUP.md` §8.4,
+Adapter token. A running Keycloak also needs each front's sign-in return address
+(`API_BASE_URL` only reaches a Keycloak created after it is set):
+
+```bash
+kc() { docker exec "$1" /opt/keycloak/bin/kcadm.sh "${@:2}"; }
+for k in signals-keycloak:2744 signals-b-keycloak:2745; do
+  c=${k%%:*}; port=${k##*:}
+  kc $c config credentials --server http://localhost:8080 --realm master --user admin --password admin
+  id=$(kc $c get clients -r bluedots -q clientId=signals-ui --fields id | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+  kc $c get clients/$id -r bluedots --fields redirectUris,webOrigins | python3 -c "import json,sys; d=json.load(sys.stdin); u='http://localhost:$port'; print(json.dumps({'redirectUris': d['redirectUris']+[u+'/api/v1/auth/session/callback'], 'webOrigins': d['webOrigins']+[u]}))" \
+    | docker exec -i $c /opt/keycloak/bin/kcadm.sh update clients/$id -r bluedots -f -
+done
+``` Then recreate what reads them:
+
+```bash
+docker compose -f docker-compose.exchange.yml up -d --no-deps --force-recreate signals-api signals-ui exchange-adapter exchange-api-front
+B up -d --no-deps --force-recreate signals-api signals-ui exchange-adapter exchange-api-front
+```
+
+## 33. Checks before acting
+
+```bash
+curl -s localhost:2744/api/v1/auth/config | python3 -c 'import json,sys; print(json.load(sys.stdin)["exchangeActionsEnabled"])'   # True (A, through the front)
+curl -s localhost:2745/api/v1/auth/config | python3 -c 'import json,sys; print(json.load(sys.stdin)["exchangeActionsEnabled"])'   # True (B)
+claims() { python3 -c 'import sys,json,base64; p=sys.stdin.read().split(".")[1]; c=json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4))); print(c["iss"], c["azp"])'; }
+tok A | claims      # http://localhost:8080/realms/bluedots exchange-adapter
+tok B | claims      # http://localhost:8180/realms/bluedots exchange-adapter
+```
+
+Expected: `True` twice, and each token's issuer is its stack's browser-facing
+Keycloak URL. A's web app (http://localhost:5173) now calls `localhost:2744`.
+
+## 34. Apply from A's portal
+
+| Step | Action | Expected |
+|---|---|---|
+| 1 | Sign in on A as a seeker with a live profile; open Providers | B's postings carry the globe tag and now show the apply action; no match score, Share or bulk select |
+| 2 | Apply to one of B's postings, tick the consent | Success toast; the row in My actions carries "from exchange-b.local" and B's status (`created`), with no status buttons or contact |
+| 3 | B's Mailpit, http://localhost:8026 | Action emails need a notification service, which this local setup does not run: only sign-in codes arrive |
+
+```bash
+sqlA "SELECT action_id, action_status, update_count, source_item_owner, target_item_owner
+      FROM item_actions WHERE partition_network = 'exchange-b.local'"
+sqlB "SELECT action_id, action_status, source_item_network, source_item_owner
+      FROM item_actions WHERE source_item_network = 'exchange-a.local'"
+sqlB "SELECT count(*) FROM consent_record WHERE action_id IN
+      (SELECT action_id FROM item_actions WHERE source_item_network = 'exchange-a.local')"
+```
+
+| Check | Expected |
+|---|---|
+| A's copy row | Partition `exchange-b.local`, B's status, `source_item_owner` = A's user id, `target_item_owner` = `system` |
+| B's row | The same `action_id`; `source_item_network` = `exchange-a.local`; `source_item_owner` is a 43-character reference, not A's user id |
+| B's consent rows for it | `0`: consent stays on A |
+
+## 35. Repeat and limit
+
+Apply to the same posting again: refused `ACTION_LIMIT_REACHED` (A's pair cap).
+`docker logs exchange-b-adapter 2>&1 | grep -c confirm` does not grow for it.
+
+## 36. Refusals
+
+| Step | Action | Expected |
+|---|---|---|
+| 1 | `HB suspend --network-id exchange-a.local --direction requester`, wait a minute, apply to another of B's postings | Message "not admitted" (`EXCHANGE_NOT_ADMITTED`); A's copy row `failed`; no row on B. Admit again afterwards (step 6) |
+| 2 | `docker stop exchange-b-adapter`, apply to another posting | Answer after about 10 s, shown as Pending; A's copy row stays `requested`. `docker start exchange-b-adapter` |
+| 3 | Set A's web app back to `localhost:2742` (`UI_CONFIG_JS=./ui-config.js`, recreate `signals-ui`) and apply | `EXCHANGE_ROUTE_REQUIRED`: signals-dpg accepts actions on copies from the Adapter only. Set it back to `ui-config.a.js` |
+| 4 | `EXCHANGE_ACTIONS_ENABLED=false`, recreate `signals-api` | Actions on copies are hidden again; a direct call is refused `EXCHANGE_ACTIONS_DISABLED` |
+
+## 37. The other direction
+
+With a seeker profile on B and a live posting on A copied to B, apply from B's
+portal (http://localhost:3000) to A's posting. The same checks as step 34 with
+A and B swapped (`sqlA` and `sqlB` exchanged, Mailpit http://localhost:8025).
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -819,9 +937,12 @@ again (step 6 or 26).
 | `run.sh: exchange-b-adapter is not running` | Stack B not running | `LOCAL_SETUP.md` §8.1 |
 | An answer right after suspend or remove | 60-second registry cache | Wait a minute and send again |
 | `register` fails: the registry did not store the key | Vault recreated with a new key | Reset in `LOCAL_SETUP.md` §8.5 |
-| `FORBIDDEN_CALLER` on sync, publish or purge | Key is not that stack's Adapter key | Use the key of the stack you call (`A_KEY` on 3100, `B_KEY` on 3101) |
+| `FORBIDDEN_CALLER` on sync, publish or purge | The call carried an API key, not the Adapter's token | Use `tok A` on 3100, `tok B` on 3101 |
 | `curl localhost:3100/health` (or `3101`) fails | signals-search not running on that stack | `LOCAL_SETUP.md` §8.4 |
-| `UNAUTHORIZED` `valid x-api-key required` from search | The key is not known in that stack (another stack's key, or an old one) | Use that stack's key; after a change, recreate the Adapter (`LOCAL_SETUP.md` §8.4, Sync) |
+| `UNAUTHORIZED` `valid bearer token required` from search | The token is another stack's, its issuer is not pinned, or the client secret is wrong | Use that stack's `tok`; `LOCAL_SETUP.md` §8.4, Adapter token |
 | No `exchange synced` line after step 19 | The sync stopped; nothing was deleted | `docker logs exchange-b-adapter 2>&1 \| grep catalogcrawler \| tail` shows why |
 | `exchange synced` with `accepted=0` and no row in step 20 | A holds no live job posting, or the posting is not shareable | Step 17; check A's answer in step 18 |
 | `202` for an exchange id that is not admitted | `/crawl/sync` accepts any id; nothing is copied | Use an id from `HB list` |
+| `EXCHANGE_ROUTE_REQUIRED` from A's portal | The web app calls signals-api directly, or Adapter A has no token | Step 32: `UI_CONFIG_JS`, `EXCHANGE_ADAPTER_CLIENT_SECRET`; `docker logs exchange-a-adapter` |
+| `EXCHANGE_NOT_ADMITTED` with an agreement in place | The agreement does not cover the posting's pack, or two packs map to the same type | `HA list`, `HB list` |
+| Actions still hidden on copies | `exchangeActionsEnabled` is false | Step 32, `.env.search`; recreate `signals-api` |

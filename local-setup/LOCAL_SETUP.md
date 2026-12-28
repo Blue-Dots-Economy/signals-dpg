@@ -699,28 +699,32 @@ export SEARCH_PLATFORM=linux/arm64     # Apple Silicon: the local image is arm64
 B() { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
 ```
 
-**Adapter keys.** Only the `exchange-adapter` service user may call sync,
-publish and purge. Seeding creates it with an API key; passing your own key's
-hash makes the key known in advance (a generated key is printed once):
+**Adapter token.** Only the Exchange Adapter may call sync, publish and purge,
+and it proves it with a Keycloak client-credentials token of the client
+`exchange-adapter` (no API key). The realm file creates the client with the
+secret `exchange-adapter-dev-secret-change-me`; signals-dpg maps it to the
+`exchange-adapter` service user that `db:seed:services` creates.
+
+The token's issuer must be the browser-facing Keycloak URL, which signals-dpg and
+signals-search check, also when the Adapter fetches the token from
+`http://keycloak:8080`. A Keycloak started from this compose file pins it
+(`KC_HOSTNAME`). A Keycloak that was already running keeps its data only while
+the container lives (no volume), so add the client and pin the issuer in place
+instead of recreating it:
 
 ```bash
-A_KEY=sk_signals_localexchangeadaptera
-B_KEY=sk_signals_localexchangeadapterb
-h() { printf %s "$1" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-docker compose -f docker-compose.exchange.yml run --rm --no-deps \
-  -e EXCHANGE_ADAPTER_API_KEY_HASH=$(h $A_KEY) signals-bootstrap sh -lc "pnpm --filter api db:seed:services"
-B run --rm --no-deps \
-  -e EXCHANGE_ADAPTER_API_KEY_HASH=$(h $B_KEY) signals-bootstrap sh -lc "pnpm --filter api db:seed:services"
+kc() { docker exec "$1" /opt/keycloak/bin/kcadm.sh "${@:2}"; }
+for k in signals-keycloak:8080 signals-b-keycloak:8180; do
+  c=${k%%:*}; port=${k##*:}
+  kc $c config credentials --server http://localhost:8080 --realm master --user admin --password admin
+  kc $c create clients -r bluedots -s clientId=exchange-adapter -s publicClient=false \
+    -s serviceAccountsEnabled=true -s standardFlowEnabled=false -s directAccessGrantsEnabled=false \
+    -s secret=exchange-adapter-dev-secret-change-me
+  kc $c update realms/bluedots -s "attributes.frontendUrl=http://localhost:$port"
+done
 ```
 
-Note each stack's `exchange-adapter` `user_id`. `apikey: (existing …)` means the
-stack was seeded before; to replace that key with yours, delete it and seed
-again (the `user_id` stays):
-
-```bash
-docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = '"'"'exchange-adapter-svc@signals.local'"'"')"'
-# Stack B: signals-b-postgres
-```
+`Conflict` on `create clients` means the client is already there.
 
 **Settings.** Each stack's search reads its own file: A `.env.search.exchange`,
 B `.env.search.exchange.b` (`SEARCH_EXCHANGE_ENV_FILE` in `stack-b.env`).
@@ -730,7 +734,9 @@ B `.env.search.exchange.b` (`SEARCH_EXCHANGE_ENV_FILE` in `stack-b.env`).
 |---|---|---|---|
 | `EXCHANGE_ENABLED` | `true` | `true` | Turns on publish, sync, purge and copies in discover (default `false`) |
 | `EXCHANGE_ID` | `exchange-a.local` | `exchange-b.local` | This exchange's id; publish refuses it as a source |
-| `EXCHANGE_ADAPTER_USER_ID` | A's `user_id` | B's `user_id` | Only this key owner may call sync, publish and purge |
+| `KEYCLOAK_ISSUER_URL` | `http://localhost:8080/realms/bluedots` | `http://localhost:8180/realms/bluedots` | Issuer of the Adapter's token |
+| `KEYCLOAK_JWKS_URL` | `http://keycloak:8080/realms/bluedots/protocol/openid-connect/certs` | the same (B's own `keycloak`) | Where search reads the realm's keys |
+| `EXCHANGE_ADAPTER_CLIENT_ID` | `exchange-adapter` | `exchange-adapter` | Only this client may call sync, publish and purge |
 | `DISCOVER_RESULT_ORDER` | - | optional | `merged` (default): one ranking; `own_first`: local results, then copies |
 | `EMBEDDING_TIMEOUT_MS` | - | `60000` on Apple Silicon | At the 5 s default every emulated embed times out and copies stay unindexed |
 
@@ -753,24 +759,22 @@ take the new build.
 | B's embedding server | `docker logs -f signals-b-tei-embeddings` | `Ready` after a few minutes |
 
 For a purge from `handshake.py` to reach a stack's signals-search, set
-`EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` and
-`EXCHANGE_SIGNALS_SEARCH_API_KEY=<that stack's key>` in the shell that runs it.
-`run.sh` reads A's as `EXCHANGE_A_SIGNALS_SEARCH_URL` and
-`EXCHANGE_A_SIGNALS_SEARCH_API_KEY`, and then also checks that `remove` on A
+`EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in the shell that
+runs it; the purge is sent with the Adapter's token. `run.sh` reads A's as
+`EXCHANGE_A_SIGNALS_SEARCH_URL`, and then also checks that `remove` on A
 deletes copies.
 
 **Sync.** Each Adapter copies the other exchange's live records into its own
 search on a schedule (every 15 minutes, never later than half of `projectionTtl`).
-It needs that stack's `exchange-adapter` key, set in the stack's env file and read
-by the Adapter as `SIGNALS_SEARCH_API_KEY`:
+It needs the `exchange-adapter` client secret, which both stacks read from
+`.env`:
 
-| Stack | File | Line |
-|---|---|---|
-| A | `.env` | `EXCHANGE_SIGNALS_SEARCH_API_KEY=<A's key>` |
-| B | `stack-b.env` | `EXCHANGE_SIGNALS_SEARCH_API_KEY=<B's key>` (B reads `.env` too, so it needs its own line) |
+| File | Line |
+|---|---|
+| `.env` | `EXCHANGE_ADAPTER_CLIENT_SECRET=exchange-adapter-dev-secret-change-me` |
 
 Without it the Adapter starts, and search refuses its calls: nothing is copied.
-After setting or changing a key, recreate the Adapters:
+After setting or changing it, recreate the Adapters:
 
 ```bash
 docker compose -f docker-compose.exchange.yml up -d --no-deps --force-recreate exchange-adapter
@@ -795,7 +799,8 @@ A holds a copy of each.
 | `pull access denied for signals-search` | Local image is arm64, compose asks for amd64 | `export SEARCH_PLATFORM=linux/arm64` |
 | A runs the published `develop` image | Search started without `SIGNALS_SEARCH_IMAGE` | Export it, start again with `--force-recreate` |
 | Embedding server restarts (`docker inspect signals-b-tei-embeddings -f '{{.RestartCount}}'` grows) | Not enough Docker memory | Docker Desktop memory 12 GB or more |
-| `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` `user_id`, or the key is another stack's | Check the settings file and the key |
+| `UNAUTHORIZED` `valid bearer token required` from search | The token's issuer is not `KEYCLOAK_ISSUER_URL` (Keycloak issuer not pinned), the secret is wrong, or the token is another stack's | Pin the issuer (Adapter token, above); check `EXCHANGE_ADAPTER_CLIENT_SECRET` |
+| `FORBIDDEN_CALLER` from search | The call carried an API key, not the Adapter's token | Use the token |
 
 ### 8.5 Stop, restart, reset
 

@@ -33,12 +33,12 @@ The browser warns about the local certificate on 8443 and 8444 the first time; c
 | Network admin | A's aggregator, http://localhost:4100 | `netadmin@exchange-a.local` | Connects A to B | http://localhost:8025 |
 | Network admin | B's aggregator, http://localhost:4101 | `netadmin@exchange-b.local` | Approves A's request | http://localhost:8026 |
 
-Sign-in steps on either portal: **Existing user — Sign in** → enter the email → **Continue** → read the 6-digit code ("Your verification code") in that instance's Mailpit and type it; it signs in by itself. The aggregator console works the same way: **Existing user — Sign in** → email → **Continue** → code. It runs only when started (runbook step 6.3).
+Sign-in steps on either portal: **Existing user — Sign in** → enter the email → **Continue** → read the 6-digit code ("Your verification code") in that instance's Mailpit and type it; it signs in by itself. The aggregator console works the same way: **Existing user — Sign in** → email → **Continue** → code. It runs only when started (runbook step 6.1).
 
 ### Terminal setup: two tabs, one per instance
 
 Open two terminal tabs and name them **A** and **B**. Each tab gets the same
-short commands (`H` for register and publish, `SQL` for its database), pointing at its
+short commands (`SQL` for its database), pointing at its
 own instance, so the two tabs read like two operators.
 
 **Tab A** (instance A, `exchange-a.local`):
@@ -46,7 +46,6 @@ own instance, so the two tabs read like two operators.
 ```bash
 cd <parent>/signals-dpg/local-setup
 export EXCHANGE_ADAPTER_DIR=../../bluedots-exchange/exchange-adapter
-H()    { docker compose -f docker-compose.exchange.yml run --rm --no-deps -T exchange-handshake "$@" 2>&1 | grep -vE '^ ?(Container|Network|Volume)|^$|"command"'; }
 SQL()  { docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
 SYNC() { curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}' -w ' %{http_code}\n'; }
 LOG()  { docker logs exchange-a-adapter 2>&1 | grep -E 'record rejected|exchange synced' | tail -${1:-2}; }
@@ -58,7 +57,6 @@ RA()   { docker restart exchange-a-adapter >/dev/null && until curl -sf localhos
 ```bash
 cd <parent>/signals-dpg/local-setup
 export EXCHANGE_ADAPTER_DIR=../../bluedots-exchange/exchange-adapter
-H()    { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm --no-deps -T exchange-handshake "$@" 2>&1 | grep -vE '^ ?(Container|Network|Volume)|^$|"command"'; }
 SQL()  { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$0"' "$1"; }
 ```
 
@@ -116,15 +114,15 @@ A value missing from `$types` gives no `natureOfJob`, which A requires, so A rej
 
 ## Stage 3: Handshake
 
-Steps 1 to 4 are scripts each exchange runs for itself; steps 5 to 9 are in the
-two aggregator consoles. Run each step where shown, in this order.
+Every step is in the two aggregator consoles (network admins in the sign-in
+table). Run each step where shown, in this order.
 
 | # | Where | Do | Expected |
 |---|---|---|---|
-| 1 | Tab A | `H register` | `exchange-a.local is already registered` and its signing key id (first time: `registered exchange-a.local`) |
-| 2 | Tab B | `H register` | `exchange-b.local is already registered` (first time: `registered exchange-b.local`) |
-| 3 | Tab A | `H publish --projection-ttl 7200` | `exchange-a.local: descriptor written at revision <n>`, `packs … (2)` |
-| 4 | Tab B | `H publish --projection-ttl 7200` | `exchange-b.local: descriptor written at revision <n>`, `packs … (1)` |
+| 1 | A's aggregator console | Sign in, **Exchange** | **This exchange**: Not registered; **Connect** disabled: "Publish this exchange before you connect to another one." |
+| 2 | A's aggregator console | **Projection TTL (seconds)** `7200` → **Publish**, confirm | Published, revision 1; a key fingerprint; **Packs offered** `job_posting_1.0`, `profile_1.0` |
+| 3 | B's aggregator console | Sign in, **Exchange** | **This exchange**: Not registered |
+| 4 | B's aggregator console | **Projection TTL (seconds)** `7200` → **Publish**, confirm | Published, revision 1; **Packs offered** `job_posting_2.0` |
 | 5 | A's aggregator console | **Connect** → `exchange-b.local` → **Check** | Exchange B, status Active, its key fingerprint, one pack: `blue_dot/provider/job_posting_2.0` |
 | 6 | A's aggregator console | Tick the pack → **Send request** | Refused: `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target` |
 | 7 | A's aggregator console | **Our schema**: `blue_dot/provider/job_posting_1.0`; **Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Send request** | **Requests** lists `exchange-b.local`, Sent, Pending, Delivered |
@@ -133,8 +131,7 @@ two aggregator consoles. Run each step where shown, in this order.
 
 | Step | What it does |
 |---|---|
-| Register | Adds this exchange and its public signing key to its own registry |
-| Publish | Signs and publishes its identity, keys and the schemas it offers |
+| Publish | Registers the exchange the first time (its public signing key in its own registry), then signs and publishes its identity, keys and the schemas it offers |
 | Check | Fetches the other exchange's signed documents and verifies the signature |
 | Send request | A asks B for its job postings, with the mapping to A's schema; signed by A |
 | Approve | B lets A copy them and tells A; nothing flows before this |

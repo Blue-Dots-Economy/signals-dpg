@@ -48,7 +48,7 @@ The step-by-step guide is `EXCHANGE_DEMO_RUNBOOK.md` in this folder.
 sequenceDiagram
   participant B as Instance B (job_posting_2.0)
   participant A as Instance A (job_posting_1.0)
-  Note over A,B: 1. Each registers and publishes its documents
+  Note over A,B: 1. Each network admin publishes its exchange in the console
   A->>B: 2. aggregator console: A requests job_posting_2.0, with the mapping file
   Note over B: 3. B's network admin approves, then B tells A
   A->>B: 4. Sync: signed request for B's job postings
@@ -190,7 +190,7 @@ A value with no entry in `$types` gives no `natureOfJob`. A's schema requires `n
 | Exchange | One instance's gateway to other instances: its Adapter, front door, registry and signing keys |
 | Pack | One schema an exchange offers, e.g. `https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` |
 | Advertised packs | The packs an exchange offers, listed at `/.well-known/schema-packs.json`: only what it serves itself |
-| Handshake | Each exchange runs `register` and `publish`; one network admin sends a request in the aggregator console, the other approves it |
+| Handshake | In the aggregator console: each network admin publishes its exchange; one sends a request, the other approves it |
 | Agreement | One instance's approval of another, per direction (`source`: copy from it; `requester`: it may ask), for named packs |
 | Mapping | The file that converts another exchange's schema into this one's |
 | Copy | Another exchange's record stored here, read-only, kept for one hour and refreshed by each sync |

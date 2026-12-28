@@ -130,6 +130,11 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}
       KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
+      # Token issuer pinned to the browser-facing URL (the issuer signals-api
+      # checks), also for a token a container fetches from http://keycloak:8080,
+      # such as the Exchange Adapter's. Back-channel calls keep that host.
+      KC_HOSTNAME: ${KEYCLOAK_BASE_URL:-http://localhost:8080}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
       # Substituted into the realm JSON at boot (redirectUris, webOrigins,
       # post.logout.redirect.uris). Must be the browser-facing UI base URL.

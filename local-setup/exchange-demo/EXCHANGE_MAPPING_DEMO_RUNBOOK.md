@@ -145,7 +145,7 @@ MAP=$F2 MT nurse
 
 Set the new file in A's aggregator console. A uses a new file name immediately, so
 no restart is needed. In http://localhost:4100/console/exchange (sign in as
-`netadmin@exchange-a.local`, `EXCHANGE_DEMO_RUNBOOK.md` step 6.4):
+`netadmin@exchange-a.local`, `EXCHANGE_DEMO_RUNBOOK.md` step 6.2):
 Exchange B **Open** → **Change mappings** → **Mapping file**:
 `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml` →
 **Save mappings**. Then sync:
