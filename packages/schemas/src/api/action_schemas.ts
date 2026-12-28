@@ -63,7 +63,28 @@ export const UpdateActionStatusBodySchema = z.object({
   remarks: z.string().min(1).optional(),
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
+  version: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("The action's version when it was read; a change made since answers `action_conflict`."),
 });
+
+/**
+ * `PATCH /api/v1/actions` entry: the status change of one action. `status` and
+ * `remarks` are the fields a caller changes; `consent` and `guardian_otp`
+ * answer the accept's consent and guardian gates.
+ */
+export const PatchActionsEntrySchema = UpdateActionStatusBodySchema.omit({ action_status: true })
+  .extend({ status: z.string().min(1) })
+  .strict();
+
+/** `PATCH /api/v1/actions/{action_id}` body (JSON Merge Patch); the version is the `If-Match` header. */
+export const PatchActionBodySchema = PatchActionsEntrySchema.omit({ action_id: true, version: true }).strict();
+
+/** `PATCH /api/v1/actions` body: entries are checked one by one, so a bad entry fails only itself. */
+export const PatchActionsBodySchema = z.array(z.unknown());
 
 /**
  * `POST /api/v1/actions` (X1) entry: the action; the owner comes from the source
@@ -123,6 +144,11 @@ export const ChangedActionStatusSchema = z.object({
   action_status: z.string(),
   update_count: z.number().int().nonnegative(),
 });
+
+/** A `PATCH /actions` change: the status change and the action's new `version`. */
+export const PatchedActionSchema = ChangedActionStatusSchema.extend({ version: z.number().int().positive() });
+/** `PATCH /actions`: one result per entry. */
+export const PatchedActionsBatchSchema = actionBatch(PatchedActionSchema.shape);
 
 /** `POST /actions` with an array body: one result per entry. */
 export const CreatedActionsBatchSchema = actionBatch(CreatedActionSchema.shape);

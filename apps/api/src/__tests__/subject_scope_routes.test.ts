@@ -30,6 +30,9 @@ const ALLOWED = [
   'GET /api/v1/actions',
   'GET /api/v1/actions/:action_id',
   'POST /api/v1/actions',
+  'PATCH /api/v1/actions/:action_id',
+  'PATCH /api/v1/actions',
+  // The deprecated names of the two routes above, until their sunset (#1178).
   'POST /api/v1/actions/:action_id/status',
   'POST /api/v1/actions/status-changes',
   'GET /api/v1/users/:user_id',

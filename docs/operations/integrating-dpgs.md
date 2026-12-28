@@ -1002,7 +1002,7 @@ Two `acting_org.org_type` values may use `acting_as_user_id` on the alias:
 These are the only two. Every other `organization.type` — including the `voice`
 type retired by #518 — is rejected with `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
-Status changes go to `POST /api/v1/actions/{action_id}/status` (see
+Status changes go to `PATCH /api/v1/actions/{action_id}` (see
 [Status changes](#status-changes)). They take no `acting_as_user_id`: an org
 changes the status of an action on a profile in its custody.
 
@@ -1065,11 +1065,21 @@ There are no indexes on these columns today — query via
 
 ### Status changes
 
-`/action/update-status` was removed in signals-dpg#1105. Status changes are
-`POST /api/v1/actions/{action_id}/status` (one) and
-`POST /api/v1/actions/status-changes` (several). There is no
+Status changes are `PATCH /api/v1/actions/{action_id}` with
+`{ "status": "accepted", "remarks": "..." }` (one), and `PATCH /api/v1/actions`
+with a list of `{ action_id, status, remarks?, version? }` (several, one result
+per entry: a failing entry does not fail the others). An accept that reveals
+contact details also carries `consent`, and a minor's accept the guardian's
+`guardian_otp`, as before. Each change answers the action's new `version`. Send
+it back as `If-Match: "<version>"` on the single change, or as `version` on a
+batch entry, to refuse a change if someone else changed the action first (412
+on the single change, `action_conflict` on the entry). There is no
 `acting_as_user_id`: the caller is the party's own session, or an org whose
 custody holds that party's profile.
+
+`POST /api/v1/actions/{action_id}/status` and `POST /api/v1/actions/status-changes`
+(with `action_status` in place of `status`) still work until their sunset and
+answer `Deprecation` and `Sunset` headers. Move to the `PATCH` routes (#1178).
 
 ## Moving a profile to another custodian (`POST /api/v1/items/{item_id}/custodian`)
 
