@@ -87,10 +87,10 @@ export function VerificationBanner({ verification, requiredFields, labelOf, onGo
               <button
                 type="button"
                 onClick={() => onGoToField(field)}
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2.5 text-left"
+                className="group flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2.5 text-left"
               >
                 <span className="min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{labelOf(field)}</span>
-                <span className="shrink-0 text-sm font-semibold text-primary">{t('verification.go_to_field')}</span>
+                <span className="shrink-0 text-sm font-semibold text-primary underline-offset-4 group-hover:underline group-focus-visible:underline">{t('verification.go_to_field')}</span>
               </button>
             </li>
           ))}
