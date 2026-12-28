@@ -843,9 +843,10 @@ function BrowseHomePage() {
   React.useEffect(() => {
     if (
       // `activeProfileId` can briefly hold a stale stored value after sign-out
-      // or a user switch, so require a user and an owned profile.
+      // or a user switch, so require a user and an owned profile. A named
+      // contact's profile is not theirs to consent for (#1208).
       !user ||
-      !myItems.some((p) => p.item_id === activeProfileId) ||
+      !myItems.some((p) => p.item_id === activeProfileId && p.access !== 'named_contact') ||
       !profilesResolved ||
       !consentLoaded ||
       !profileConsentRequired ||
@@ -1516,7 +1517,8 @@ function BrowseHomePage() {
   };
 
   const handleActiveProfileChange = (profileId: string) => {
-    if (profileConsentRequired && !profileDecisions.has(profileId)) {
+    const ownsProfile = myItems.some((p) => p.item_id === profileId && p.access !== 'named_contact');
+    if (profileConsentRequired && ownsProfile && !profileDecisions.has(profileId)) {
       setPendingConsentProfileId(profileId);
       return;
     }

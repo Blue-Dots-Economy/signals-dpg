@@ -497,6 +497,7 @@
   "match.tooltip_need_signin": "ಹೊಂದಾಣಿಕೆ ಸ್ಕೋರ್‌ಗಳನ್ನು ನೋಡಲು ಸೈನ್ ಇನ್ ಮಾಡಿ",
   "match.tooltip_retry": "ಹೊಂದಾಣಿಕೆ ಸ್ಕೋರ್ ಅನ್ನು ಮತ್ತೆ ಲೆಕ್ಕ ಹಾಕಲು ಕ್ಲಿಕ್ ಮಾಡಿ",
   "nav.profile_fallback": "ಪ್ರೊಫೈಲ್",
+  "nav.named_contact_role": "ಇದರಲ್ಲಿ ನೀವು {{role}}",
   "card.view_more": "ಹೆಚ್ಚಿನ ವಿವರಗಳನ್ನು ನೋಡಿ",
   "card.hide_details": "ವಿವರಗಳನ್ನು ಮರೆಮಾಡಿ",
   "tourist.call": "ಕರೆ ಮಾಡಿ",
