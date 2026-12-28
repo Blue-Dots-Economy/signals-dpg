@@ -31,16 +31,15 @@ async function ownership(key: ItemKey) {
 
 /**
  * The actor of `POST /actions` (X1): the owner of the source profile. An owner
- * acts from their own profiles; an org acts for the owner of a profile in its
- * custody. A profile outside reach is `ITEM_NOT_FOUND`, never "forbidden".
+ * acts from their own profiles, a named contact from the profiles it is named
+ * on (signals-dpg#1208), an org for the owner of a profile in its custody. The
+ * action stays the owner's; who made it is its `created_by`. A profile outside
+ * reach is `ITEM_NOT_FOUND`, never "forbidden".
  */
 export function actorFromSource(caller: Caller, acting_org: { service_user_id: string } | undefined, log: FastifyBaseLogger) {
   return async (body: { source_item: ItemKey }): Promise<PerformActor> => {
     const row = await ownership(body.source_item);
     if (!row) return { ok: false, failure: ITEM_NOT_FOUND() };
-    // Only the owner starts an action from their profile; a named contact
-    // answers the actions on it (signals-dpg#1208).
-    if (caller.kind === 'owner' && row.created_by !== caller.account_id) return { ok: false, failure: ITEM_NOT_FOUND() };
     const custody = await assertCustody(caller, { ...row, item_id: body.source_item.item_id }, log);
     if (custody === 'unavailable') return { ok: false, failure: UNAVAILABLE() };
     if (custody === 'not_found') return { ok: false, failure: ITEM_NOT_FOUND() };

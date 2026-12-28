@@ -73,10 +73,10 @@ describe('actorFromSource', () => {
   });
 
   it('hides a profile outside reach as ITEM_NOT_FOUND and answers an unavailable check as PERMISSIONS_UNAVAILABLE', async () => {
-    rows.push([{ created_by: 'acct-2', custodian_org_id: null }], [{ created_by: 'acct-2', custodian_org_id: 'org-9' }]);
+    rows.push([{ created_by: 'acct-2', custodian_org_id: 'org-9' }], [{ created_by: 'acct-2', custodian_org_id: null }]);
     vi.mocked(assertCustody).mockResolvedValueOnce('unavailable');
-    const hidden = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
     const unavailable = await actorFromSource(ORG, { service_user_id: 'svc' }, log)({ source_item: SOURCE });
+    const hidden = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
     expect(!hidden.ok && hidden.failure.errorCode).toBe('ITEM_NOT_FOUND');
     expect(!unavailable.ok && unavailable.failure.errorCode).toBe('PERMISSIONS_UNAVAILABLE');
   });
@@ -105,13 +105,17 @@ describe('actorFromSource', () => {
     expect(withoutUser).toMatchObject({ audit: { performed_by_org_id: 'org-1', performed_by_service_user_id: null } });
   });
 
-  it('does not let a named contact start an action from the profile', async () => {
-    rows.push([{ created_by: 'acct-2', custodian_org_id: null }]);
-    vi.mocked(namedContactReach).mockResolvedValue('ok');
-    const actor = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
-    expect(!actor.ok && actor.failure.errorCode).toBe('ITEM_NOT_FOUND');
-    expect(assertCustody).not.toHaveBeenCalled();
-    vi.mocked(namedContactReach).mockResolvedValue('not_found');
+  it('lets a named contact start an action from the profile, as its owner', async () => {
+    rows.push([{ created_by: 'acct-2', custodian_org_id: null }], [{ created_by: 'acct-2', custodian_org_id: null }]);
+    vi.mocked(namedContactReach).mockResolvedValueOnce('ok').mockResolvedValueOnce('not_found');
+    const named = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
+    expect(named).toEqual({
+      ok: true,
+      effective_user_id: 'acct-2',
+      audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+    });
+    const stranger = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
+    expect(!stranger.ok && stranger.failure.errorCode).toBe('ITEM_NOT_FOUND');
   });
 });
 

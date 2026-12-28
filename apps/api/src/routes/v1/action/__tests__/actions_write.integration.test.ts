@@ -701,15 +701,48 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect(refused.statusCode, refused.body).toBe(404);
     });
 
-    it('a person named on a profile cannot start an action from it', async () => {
+    it('a person named on a profile starts an action from it: the owner\'s action, created by them', async () => {
       const seeker = await participant();
       const employer = await participant();
       const sourceId = await liveItem(SEEKER, seeker);
       const targetId = await liveItem(PROVIDER, employer);
       const named = await namedOn(sourceId, SEEKER);
       const res = await create({ ...(await ownerSession(named)), 'content-type': 'application/json' }, createBody(sourceId, targetId));
-      expect(res.statusCode, res.body).toBe(404);
-      expect(await actionsFrom(sourceId)).toEqual([]);
+      expect(res.statusCode, res.body).toBe(201);
+      const row = await actionRow(res.json().action_id);
+      expect(row).toMatchObject({ source_item_owner: seeker, performed_by_org_id: null, created_by: `account:${named}` });
+      // The action consent stays on the owner's record; the named contact is who acknowledged it.
+      const consents = await db
+        .select({ userId: consent_record.userId, actor: consent_record.actorAccountId })
+        .from(consent_record)
+        .where(eq(consent_record.actionId, res.json().action_id));
+      expect(consents).toEqual([{ userId: seeker, actor: named }]);
+    });
+
+    it('a stranger, a removed contact, a retired profile and a minor\'s profile cannot start one', async () => {
+      const employer = await participant();
+      const targetId = await liveItem(PROVIDER, employer);
+      const refused = async (sourceId: string, who: string) => {
+        const res = await create({ ...(await ownerSession(who)), 'content-type': 'application/json' }, createBody(sourceId, targetId));
+        expect(res.statusCode, res.body).toBe(404);
+        expect(await actionsFrom(sourceId)).toEqual([]);
+      };
+
+      const strangerSource = await liveItem(SEEKER, await participant());
+      await refused(strangerSource, await participant());
+
+      const removedSource = await liveItem(SEEKER, await participant());
+      const removed = await namedOn(removedSource, SEEKER);
+      await db.delete(profile_contact).where(eq(profile_contact.itemId, removedSource));
+      await refused(removedSource, removed);
+
+      const retiredSource = await liveItem(SEEKER, await participant());
+      const onRetired = await namedOn(retiredSource, SEEKER);
+      await db.update(items).set({ lifecycle_status: 'retired' }).where(eq(items.item_id, retiredSource));
+      await refused(retiredSource, onRetired);
+
+      const minorSource = await liveItem(SEEKER, await participant(), { birthYear: new Date().getUTCFullYear() - 15 });
+      await refused(minorSource, await namedOn(minorSource, SEEKER));
     });
 
     it('a stranger: 404 action_not_found', async () => {

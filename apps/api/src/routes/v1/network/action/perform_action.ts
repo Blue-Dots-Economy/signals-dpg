@@ -390,7 +390,13 @@ export const perform_network_action_handler = async (
               },
             ],
             {
-              actor: `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
+              // The row stays the owner's (their profile, their action); its
+              // actor is who acknowledged it: on the owner channel the owner
+              // or a contact the profile names (signals-dpg#1208).
+              actor:
+                org === null && body.created_by?.startsWith('account:')
+                  ? body.created_by
+                  : `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
               onBehalfOrgId: org,
               channel: org === null ? 'self' : null,
             },
