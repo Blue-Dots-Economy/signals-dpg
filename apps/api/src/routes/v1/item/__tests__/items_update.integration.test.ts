@@ -182,7 +182,7 @@ const seededParticipant = async () => {
 const accountVia = async (caller: Caller) => {
   const res = await app.inject({
     method: 'POST',
-    url: '/api/v1/accounts',
+    url: '/api/v1/users',
     headers: caller,
     payload: {
       phone_number: `+9198${String(randomInt(10_000_000, 99_999_999))}`,
@@ -305,7 +305,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.register(item_routes, { prefix: '/api/v1/item' });
     await app.ready();

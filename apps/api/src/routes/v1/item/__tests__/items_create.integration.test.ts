@@ -211,7 +211,7 @@ const itemBody = (overrides: Record<string, unknown> = {}) => ({
 const accountVia = async (caller: Caller, age = 30) => {
   const res = await app.inject({
     method: 'POST',
-    url: '/api/v1/accounts',
+    url: '/api/v1/users',
     headers: caller,
     payload: {
       phone_number: `+9198${String(randomInt(10_000_000, 99_999_999))}`,
@@ -288,7 +288,7 @@ describeIf('POST /items (integration, #1098)', () => {
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.ready();
   });
