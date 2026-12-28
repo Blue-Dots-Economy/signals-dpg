@@ -35,9 +35,13 @@ function documentWith<T extends z.ZodTypeAny>(versionSchema: T) {
 const ContentDocument = documentWith(ContentVersion);
 const StatementDocument = documentWith(StatementVersion);
 
+// The exchange statements are for actions between Blue Dots exchanges; a
+// config without them cannot take part in those (CONSENT_VERSION_UNCONFIGURED).
 const ActionStages = z.object({
   initiate: StatementDocument,
   accept: StatementDocument,
+  exchange_initiate: StatementDocument.optional(),
+  exchange_accept: StatementDocument.optional(),
 });
 
 // U18 (minor) document set, versioned separately and never aliased to the

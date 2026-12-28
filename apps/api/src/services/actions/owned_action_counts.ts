@@ -3,6 +3,7 @@ import { item_actions } from '@dpg/database';
 import { getActionInteraction, interactionInputOf, type NetworkConfigDocument } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { buildOwnedActionsWhere } from '@/services/actions/owned_actions';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
 
 export interface OwnedActionViewCounts {
   all: number;
@@ -34,7 +35,7 @@ interface CountGroup {
 
 /** The status-dependent views one group counts toward, per its interaction. */
 function addStatusViews(counts: OwnedActionViewCounts, g: CountGroup, cfg: NetworkConfigDocument): void {
-  const interaction = getActionInteraction(cfg, interactionInputOf(g));
+  const interaction = getActionInteraction(cfg, interactionInputOf(g), storedActionLookup());
   if (g.received && (interaction.metric_categories?.create ?? []).includes(g.action_status)) {
     counts.needs_response += g.n;
   }

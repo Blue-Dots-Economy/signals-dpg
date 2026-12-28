@@ -24,7 +24,13 @@ import {
  * stubbed to yield the real name so we assert the gate — not the crypto.
  */
 
+vi.mock('@/services/actions/exchange_peer', () => ({ exchangePeerOf: vi.fn(async () => null) }));
+vi.mock('@/services/actions/exchange_lookup', () => ({
+  exchangeActionsOn: () => false,
+  storedActionLookup: () => ({ foreignNetworksAsLocal: false }),
+}));
 vi.mock('@/config', () => ({
+  signalsSearchConfig: { exchange_network_id: '' },
   apiConfig: {
     domain: 'http://source.local',
     port: 3000,

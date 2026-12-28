@@ -20,12 +20,12 @@ import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
 
 /**
  * Whether to answer as for the Exchange Adapter: true for the Adapter, and
- * when the key cannot be checked, so the Adapter never receives a copy and the
+ * when the token cannot be checked, so the Adapter never receives a copy and the
  * request still answers.
  */
 async function adapterOrUnchecked(request: FastifyRequest): Promise<boolean> {
   return isExchangeAdapterCaller(request).catch((err: unknown) => {
-    request.log.warn({ err }, 'API key could not be checked; no copies returned');
+    request.log.warn({ err }, 'Adapter token could not be checked; no copies returned');
     return true;
   });
 }

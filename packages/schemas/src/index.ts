@@ -22,6 +22,7 @@ export * from './uri_fields';
 export * from './phone';
 export * from './phone_rules';
 export {
+  configNamesNetwork,
   findMetricCategoryAsymmetries,
   getActionInteraction,
   getDomainMinimumCacheTtlSeconds,
@@ -34,6 +35,7 @@ export {
   interactionInputOf,
   type ActionInteractionInput,
   type ActionRowSides,
+  type InteractionLookupOptions,
   getExportableCounterparties,
   getExportableStatuses,
   type ExportableCounterparty,

@@ -6,6 +6,20 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 
+// Local actions only here; copy rows are covered in update_action_status.exchange.test.ts.
+vi.mock('@/services/actions/exchange_peer', () => ({ exchangePeerOf: vi.fn(async () => null) }));
+vi.mock('@/services/actions/exchange_lookup', () => ({
+  exchangeActionsOn: () => false,
+  storedActionLookup: () => ({ foreignNetworksAsLocal: false }),
+}));
+vi.mock('@/services/actions/exchange_copy', () => ({
+  isExchangeCopyRow: vi.fn(async () => false),
+  applyExchangeAnswer: vi.fn(),
+}));
+vi.mock('@/utils/exchange_adapter_caller', () => ({
+  isExchangeAdapterCaller: vi.fn(async () => false),
+}));
+
 vi.mock('@/config', () => ({
   apiConfig: {
     domain: 'http://source.local',

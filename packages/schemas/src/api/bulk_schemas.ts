@@ -1,4 +1,5 @@
 import z from 'zod';
+import { ExchangeContactSchema } from './action_schemas';
 
 export const BulkItemErrorSchema = z.object({
   index: z.number().int().nonnegative(),
@@ -38,6 +39,25 @@ export const BulkPerformActionResponseSchema = bulkEnvelope({
   update_count: z.number().int().nonnegative(),
   source_item_id: z.string(),
   target_item_id: z.string(),
+  // Only on an action on another exchange's record, only to the Exchange
+  // Adapter, which removes it before answering the app.
+  exchange: z
+    .object({ peer: z.string(), request: z.record(z.string(), z.unknown()) })
+    .optional(),
+});
+
+/**
+ * What the Exchange Adapter sends on to the other exchange after an
+ * update-status (C114). Only on a call with the Adapter's token; the Adapter
+ * removes it before answering the app.
+ */
+export const ExchangeStatusBlockSchema = z.object({
+  peer: z.string(),
+  kind: z.enum(['status', 'cancel', 'contact']),
+  action_id: z.string(),
+  action_status: z.string().optional(),
+  update_count: z.number().int().nonnegative().optional(),
+  contact: ExchangeContactSchema.optional(),
 });
 
 export const BulkUpdateActionStatusResponseSchema = bulkEnvelope({
@@ -45,6 +65,7 @@ export const BulkUpdateActionStatusResponseSchema = bulkEnvelope({
   action_type: z.string(),
   action_status: z.string(),
   update_count: z.number().int().nonnegative(),
+  exchange: ExchangeStatusBlockSchema.optional(),
 });
 
 /** Request-level (non-array / empty / over-limit) error body. */

@@ -130,7 +130,7 @@ export async function fetchLocalItemSnapshot(
 }
 
 export async function insertActionEvent(
-  db: NodePgDatabase<any>,
+  db: Pick<NodePgDatabase<any>, 'insert'>,
   event: StoredActionEvent
 ) {
   const [created] = await db

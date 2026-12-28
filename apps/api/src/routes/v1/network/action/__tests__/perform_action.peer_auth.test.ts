@@ -12,7 +12,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance, RouteOptions } from 'fastify';
 
-const { peerConfig } = vi.hoisted(() => ({
+const { peerConfig, adapterCaller } = vi.hoisted(() => ({
+  adapterCaller: vi.fn(async () => false),
   peerConfig: {
     shared_secret: 'p'.repeat(48),
     auth_mode: 'enforced' as 'permissive' | 'enforced',
@@ -28,10 +29,13 @@ vi.mock('@/config', () => ({
   databasesConfig: { pg_url: 'postgres://test/test', redis_url: 'redis://test' },
 }));
 
+vi.mock('@/utils/exchange_adapter_caller', () => ({ isExchangeAdapterCaller: adapterCaller }));
+
 import {
   peer_instance_guard,
   peer_instance_guard_strict,
 } from '@/middleware/peer_instance_guard';
+import { peer_or_exchange_adapter_guard } from '@/middleware/exchange_adapter_guard';
 import {
   buildPeerHeaders,
   INSTANCE_TOKEN_HEADER,
@@ -100,9 +104,31 @@ describe('POST /network/action/perform — peer auth wiring', () => {
     // Specifically the strict variant: the plain guard would honour
     // PEER_AUTH_MODE=permissive and leave the route open in every deployment
     // that has not flipped the flag.
-    expect(preHandlers[0]).toBe(peer_instance_guard_strict);
+    // The guard admits the Exchange Adapter by its token, else applies the
+    // strict variant (R21-6).
+    expect(preHandlers[0]).toBe(peer_or_exchange_adapter_guard);
     expect(preHandlers[0]).not.toBe(peer_instance_guard);
     expect(preHandlers).toHaveLength(2);
+  });
+
+  it('admits the Exchange Adapter by its token without an instance token', async () => {
+    adapterCaller.mockResolvedValueOnce(true);
+    const reply = makeReply();
+    await peer_or_exchange_adapter_guard(makeRequest('{"action_type":"apply"}'), reply);
+    expect(reply.code).not.toHaveBeenCalled();
+  });
+
+  it('applies the strict instance-token check to anyone else', async () => {
+    const reply = makeReply();
+    await peer_or_exchange_adapter_guard(makeRequest('{"action_type":"apply"}'), reply);
+    expect(reply.statusCode).toBe(401);
+  });
+
+  it('falls back to the instance-token check when the Adapter token cannot be checked', async () => {
+    adapterCaller.mockRejectedValueOnce(new Error('keycloak down'));
+    const reply = makeReply();
+    await peer_or_exchange_adapter_guard(makeRequest('{"action_type":"apply"}'), reply);
+    expect(reply.statusCode).toBe(401);
   });
 
   it('rejects a request carrying no instance token', async () => {

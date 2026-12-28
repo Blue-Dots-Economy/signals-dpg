@@ -54,6 +54,26 @@
             "effective_from": "2026-06-01"
           }
         ]
+      },
+      "exchange_initiate": {
+        "current_version": 1,
+        "versions": [
+          {
+            "version": 1,
+            "statement": "I agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__, another Blue Dots exchange, and my contact details if they accept my request.",
+            "effective_from": "2026-12-24"
+          }
+        ]
+      },
+      "exchange_accept": {
+        "current_version": 1,
+        "versions": [
+          {
+            "version": 1,
+            "statement": "This request comes from __EXCHANGE__, another Blue Dots exchange. I agree to respond to it, and if I accept, to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__.",
+            "effective_from": "2026-12-24"
+          }
+        ]
       }
     }
   }

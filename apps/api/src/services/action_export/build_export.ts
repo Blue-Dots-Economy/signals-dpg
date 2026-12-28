@@ -15,6 +15,7 @@ import {
 import { privateNameShown } from '@/services/actions/visible_name';
 import { resolveAllowedFacetFilters } from '@/utils/facet_guard';
 import { resolveProfileColumns, valueAtPath, type ProfileColumn } from './columns';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
 
 /**
  * Pure core of `POST /api/v1/action/export`: turns the caller's action rows
@@ -210,8 +211,8 @@ function interactionRules(input: BuildExportInput, row: ExportActionRow): Intera
   try {
     return {
       ok: true,
-      requesters: getInteractionExportRequesterDomains(cfg, interactionInputOf(row)),
-      revealStatuses: getInteractionPiiRevealStatuses(cfg, interactionInputOf(row)),
+      requesters: getInteractionExportRequesterDomains(cfg, interactionInputOf(row), storedActionLookup()),
+      revealStatuses: getInteractionPiiRevealStatuses(cfg, interactionInputOf(row), storedActionLookup()),
     };
   } catch (err) {
     input.onRuleError?.(err, row.action_id);

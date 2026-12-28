@@ -1,3 +1,4 @@
+import { signalsSearchConfig } from '@/config';
 import { asc, desc, inArray, sql } from 'drizzle-orm';
 import { item_actions, items } from '@dpg/database';
 import z, {
@@ -35,6 +36,8 @@ import { countOwnedActionsForViews } from '@/services/actions/owned_action_count
 import { PRIVATE_NAME_FIELDS, privateNameShown } from '@/services/actions/visible_name';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { memoizeNetworkConfigs } from '@/utils/network_config_memo';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
+import { exchangePeerOf } from '@/services/actions/exchange_peer';
 
 type FetchOwnedActionsRequest = FastifyRequest<{
   Querystring: z.infer<typeof FetchOwnedActionsQuerySchema>;
@@ -278,7 +281,7 @@ const fetch_actions_handler = async (
       try {
         const cfg = configs.get(row.target_item_network);
         if (cfg) {
-          statuses = getInteractionPiiRevealStatuses(cfg, interactionInputOf(row));
+          statuses = getInteractionPiiRevealStatuses(cfg, interactionInputOf(row), storedActionLookup());
         }
       } catch (err) {
         request.log.warn(
@@ -402,6 +405,7 @@ const fetch_actions_handler = async (
             cfg,
             interactionInputOf(row),
             counterpartyId(row) === row.source_item_id ? 'from' : 'to',
+            storedActionLookup()
           );
           // Only declared, non-private fields ever leave the server, whatever
           // the config lists — so the values carry no personal data.
@@ -435,6 +439,10 @@ const fetch_actions_handler = async (
           await Promise.all(pageRows.map(async (r) => [r.action_id, await counterpartyFor(r)] as const)),
         )
       : null;
+
+    const exchangePeers = new Map(
+      await Promise.all(pageRows.map(async (row) => [row.action_id, await exchangePeerOf(row)] as const)),
+    );
 
     const counts = includes.includes('counts')
       ? await countOwnedActionsForViews(userId, {
@@ -487,6 +495,7 @@ const fetch_actions_handler = async (
         // Computed from item locations; null when either side has none.
         distance_m: distanceByActionId.get(row.action_id) ?? null,
         ...(counterparties ? { counterparty: counterparties.get(row.action_id) ?? null } : {}),
+        ...(exchangePeers.get(row.action_id) ? { exchange: exchangePeers.get(row.action_id) } : {}),
       })),
     });
   } catch (err) {
@@ -584,8 +593,12 @@ async function resolveItemNames(
     log.warn({ err, network }, 'network config unavailable while resolving action names'),
   );
 
+  // Another exchange's copy is stored under that exchange's id in this
+  // exchange's own schema: its config is EXCHANGE_NETWORK_ID's.
+  const exchangeNetwork = signalsSearchConfig.exchange_network_id;
   for (const item of itemRows) {
-    const cfg = await getConfig(item.item_network);
+    const cfg =
+      (await getConfig(item.item_network)) ?? (exchangeNetwork ? await getConfig(exchangeNetwork) : null);
     const domain = cfg?.domains.find((d) => d.id === item.item_domain);
     const schema = domain?.item_schemas?.[item.item_type] as
       | { display_name_field?: string; properties?: Record<string, unknown> }

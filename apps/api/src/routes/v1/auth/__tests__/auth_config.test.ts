@@ -25,7 +25,7 @@ const mockKeycloakConfig = {
 };
 
 const mockApiConfig = { minor_bulk_actions_enabled: true };
-const mockSignalsSearchConfig: { exchange_network_id?: string } = {};
+const mockSignalsSearchConfig: { exchange_network_id?: string; exchange_actions_enabled?: boolean } = {};
 
 const { exchangeOnlyDomainsMock } = vi.hoisted(() => ({ exchangeOnlyDomainsMock: vi.fn(async () => [] as string[]) }));
 vi.mock('@/utils/exchange_copies', () => ({ exchangeOnlyDomains: () => exchangeOnlyDomainsMock() }));
@@ -91,6 +91,17 @@ describe('GET /api/v1/auth/config', () => {
     });
   });
 
+
+  it('offers actions on other exchanges\' records only with an exchange network and the setting on', async () => {
+    mockSignalsSearchConfig.exchange_actions_enabled = true;
+    expect((await get()).json().exchangeActionsEnabled).toBe(false);
+    mockSignalsSearchConfig.exchange_network_id = 'blue_dot';
+    expect((await get()).json().exchangeActionsEnabled).toBe(true);
+    mockSignalsSearchConfig.exchange_actions_enabled = false;
+    expect((await get()).json().exchangeActionsEnabled).toBe(false);
+    delete mockSignalsSearchConfig.exchange_network_id;
+    delete mockSignalsSearchConfig.exchange_actions_enabled;
+  });
 
   it('tells the UI whether a minor may send or accept in bulk (#917)', async () => {
     mockApiConfig.minor_bulk_actions_enabled = false;

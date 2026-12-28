@@ -33,6 +33,12 @@ const {
 // The route is peer-guarded (AUTH-VULN-05). These cases cover the notify /
 // match-score seams, not auth, so let every request through — the guard's own
 // wiring is asserted in the network route-registration test.
+vi.mock('@/middleware/exchange_adapter_guard', () => ({
+  peer_or_exchange_adapter_guard: vi.fn(async () => {}),
+}));
+vi.mock('@/utils/exchange_adapter_caller', () => ({
+  isExchangeAdapterCaller: vi.fn(async () => false),
+}));
 vi.mock('@/middleware/peer_instance_guard', () => ({
   peer_instance_guard: async () => {},
   // The route uses the STRICT variant, which never honours permissive — stub it

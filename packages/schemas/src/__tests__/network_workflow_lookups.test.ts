@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseNetworkConfigDocument,
+  configNamesNetwork,
   getActionInteraction,
   getDomainItemSchema,
   getDomainItemTypes,
@@ -161,6 +162,69 @@ describe('getActionInteraction', () => {
     ).toThrow(
       'Action "apply" is not allowed from "yellow_dot/student" to "yellow_dot/college".',
     );
+  });
+});
+
+describe('getActionInteraction with foreignNetworksAsLocal', () => {
+  const fromExchange = {
+    actionType: 'apply',
+    fromNetwork: 'exchange-a.local',
+    fromDomain: 'student',
+    fromItemType: 'profile_1.0',
+    toNetwork: 'yellow_dot',
+    toDomain: 'college',
+  };
+
+  it('finds no interaction for a network the config does not name, by default', () => {
+    expect(() => getActionInteraction(config, fromExchange)).toThrow(
+      'Action "apply" is not allowed from "exchange-a.local/student/profile_1.0" to "yellow_dot/college".',
+    );
+  });
+
+  it("uses this network's own interaction for a side the config does not name", () => {
+    const interaction = getActionInteraction(config, fromExchange, { foreignNetworksAsLocal: true });
+    expect(interaction.from_domain).toBe('student');
+    expect(interaction.from_items).toEqual(['profile_1.0']);
+  });
+
+  it('applies to the target side too', () => {
+    const interaction = getActionInteraction(
+      config,
+      { ...fromExchange, fromNetwork: 'yellow_dot', toNetwork: 'exchange-b.local' },
+      { foreignNetworksAsLocal: true },
+    );
+    expect(interaction.to_domain).toBe('college');
+  });
+
+  it('keeps a network the config names: its own interactions only', () => {
+    expect(() =>
+      getActionInteraction(
+        config,
+        { ...fromExchange, fromNetwork: 'blue_dot' },
+        { foreignNetworksAsLocal: true },
+      ),
+    ).toThrow('Action "apply" is not allowed from "blue_dot/student/profile_1.0" to "yellow_dot/college".');
+  });
+
+  it("still checks this network's domains and item types", () => {
+    expect(() =>
+      getActionInteraction(
+        config,
+        { ...fromExchange, fromItemType: 'resume_1.0' },
+        { foreignNetworksAsLocal: true },
+      ),
+    ).toThrow(/is not allowed from "exchange-a.local\/student\/resume_1.0"/);
+  });
+});
+
+describe('configNamesNetwork', () => {
+  it('names its own id and the networks its interactions name', () => {
+    expect(configNamesNetwork(config, 'yellow_dot')).toBe(true);
+    expect(configNamesNetwork(config, 'blue_dot')).toBe(true);
+  });
+
+  it("does not name another exchange's id", () => {
+    expect(configNamesNetwork(config, 'exchange-a.local')).toBe(false);
   });
 });
 

@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseConsentConfigDocument } from '../consent_config';
 
 const valid = {
@@ -50,6 +52,43 @@ describe('parseConsentConfigDocument', () => {
     const noActions = structuredClone(valid);
     delete (noActions as { actions?: unknown }).actions;
     expect(() => parseConsentConfigDocument(noActions)).not.toThrow();
+  });
+});
+
+describe('exchange statements (C112)', () => {
+  const statement = (text: string) => ({
+    current_version: 1,
+    versions: [{ version: 1, statement: text, effective_from: '2026-12-24' }],
+  });
+
+  it('keeps exchange_initiate and exchange_accept, which are optional', () => {
+    const withExchange = structuredClone(valid) as typeof valid & {
+      actions: Record<string, Record<string, unknown>>;
+    };
+    withExchange.actions.connect.exchange_initiate = statement('to __EXCHANGE__');
+    withExchange.actions.connect.exchange_accept = statement('from __EXCHANGE__');
+    const parsed = parseConsentConfigDocument(withExchange);
+    expect(parsed.actions?.connect?.exchange_initiate?.versions[0]?.statement).toBe('to __EXCHANGE__');
+    expect(parsed.actions?.connect?.exchange_accept?.current_version).toBe(1);
+
+    expect(parseConsentConfigDocument(valid).actions?.connect?.exchange_accept).toBeUndefined();
+  });
+
+  it('every example consent config has both statements for every action type', () => {
+    const root = resolve(__dirname, '../../../../examples/schemas');
+    for (const network of ['blue_dot', 'purple_dot', 'yellow_dot']) {
+      const parsed = parseConsentConfigDocument(
+        JSON.parse(readFileSync(resolve(root, network, 'consent.json'), 'utf8')),
+      );
+      const actions = Object.entries(parsed.actions ?? {});
+      expect(actions.length).toBeGreaterThan(0);
+      for (const [, stages] of actions) {
+        expect(stages.exchange_initiate?.versions[0]?.statement).toContain('__EXCHANGE__');
+        expect(stages.exchange_initiate?.versions[0]?.statement).toContain('__COUNTERPARTY__');
+        expect(stages.exchange_accept?.versions[0]?.statement).toContain('__EXCHANGE__');
+        expect(stages.exchange_accept?.versions[0]?.statement).toContain('__COUNTERPARTY__');
+      }
+    }
   });
 });
 

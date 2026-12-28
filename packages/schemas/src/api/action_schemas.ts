@@ -41,6 +41,20 @@ export const PerformActionBodySchema = z.object({
   guardian_otp: z.string().length(6).optional(),
 });
 
+/**
+ * The acting exchange's statement of the channel rule's inputs, sent with an
+ * action on another exchange's record so the holding exchange can re-check it.
+ */
+export const ExchangeGateSchema = z
+  .object({
+    channel: z.enum(['self', 'external']),
+    age: z.enum(['adult', 'minor', 'unknown']),
+    guardian: z.enum(['not_required', 'verified']),
+  })
+  .strict();
+
+export type ExchangeGate = z.infer<typeof ExchangeGateSchema>;
+
 export const PerformNetworkActionBodySchema = z.object({
   action_type: z.string().min(1),
   source_item: ActionItemRefWithInstanceSchema,
@@ -53,7 +67,22 @@ export const PerformNetworkActionBodySchema = z.object({
   performed_by_service_user_id: z.string().min(1).nullable().optional(),
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
+  // Exchange Adapter only: the acting exchange's id for this action, so a
+  // repeat is answered with the stored action, and its channel statement.
+  action_id: z.uuid().optional(),
+  exchange_gate: ExchangeGateSchema.optional(),
 });
+
+/** The canonical contact fields of a domain's `contact_fields` map (C116), values only. */
+export const ExchangeContactSchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    email: z.string().min(1).optional(),
+    phone: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type ExchangeContact = z.infer<typeof ExchangeContactSchema>;
 
 export const UpdateActionStatusBodySchema = z.object({
   action_id: z.uuid(),
@@ -61,6 +90,17 @@ export const UpdateActionStatusBodySchema = z.object({
   remarks: z.string().min(1).optional(),
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
+  // Exchange Adapter only: the other exchange's answer, cancel or contact
+  // (C102). `update_count` is absent on a cancel and on a contact `update`.
+  exchange: z
+    .object({
+      peer: z.string().min(1),
+      update_count: z.number().int().nonnegative().optional(),
+      error_code: z.string().min(1).optional(),
+      contact: ExchangeContactSchema.optional(),
+    })
+    .strict()
+    .optional(),
 });
 
 export const StoreEventBodySchema = z.object({
@@ -234,6 +274,8 @@ export const OwnedItemActionSchema = ItemActionSelectSchema.extend({
   // items' locations.
   match_score: z.number().nullable().optional(),
   distance_m: z.number().nullable().optional(),
+  // The other exchange's id, on a row whose other side is on another exchange (C118).
+  exchange: z.string().optional(),
   // `include=column_fields` only: the counterparty's item kind and its
   // interaction `column_fields`, non-private fields only.
   counterparty: z
@@ -272,7 +314,12 @@ export const ActionContactDetailsResponseSchema = z.object({
   // profile is not live; `other` = the counterparty's is not; `retired` = the
   // counterparty retired theirs.
   reveal_blocked_reason: z.enum(['self', 'other', 'retired']).optional(),
+  // The other exchange's id, when the other party is on another exchange.
+  exchange: z.string().optional(),
   other_actor: z.object({
-    item: ItemResponseSchema,
+    // The other party's item; absent for a party on another exchange.
+    item: ItemResponseSchema.optional(),
+    // The contact stored from the other exchange (C116), on a reveal status.
+    contact: ExchangeContactSchema.optional(),
   }),
 });

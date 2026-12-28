@@ -169,6 +169,13 @@
       "when": 1797509054559,
       "tag": "0023_items_copies",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797941927793,
+      "tag": "0024_item_actions_local_fk",
+      "breakpoints": true
     }
   ]
 }

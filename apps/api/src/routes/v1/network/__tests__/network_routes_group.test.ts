@@ -254,6 +254,9 @@ vi.mock('@/utils/item_fetch_runtime', () => ({
   fetchLocalItems: pass(fetchLocalItems),
 }));
 
+vi.mock('@/middleware/exchange_adapter_guard', () => ({
+  peer_or_exchange_adapter_guard: vi.fn(async () => {}),
+}));
 vi.mock('@/middleware/peer_instance_guard', () => ({
   peer_instance_guard: pass(peer_instance_guard),
 }));

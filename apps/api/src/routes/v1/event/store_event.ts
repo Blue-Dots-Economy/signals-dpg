@@ -16,6 +16,7 @@ import {
   insertActionEvent,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
 
 type StoreEventRequest = FastifyRequest<{
   Body: z.infer<typeof StoreEventBodySchema>;
@@ -74,7 +75,7 @@ export const store_event_handler = async (
       toNetwork: body.target_item.item_network,
       toDomain: body.target_item.item_domain,
       toItemType: body.target_item.item_type,
-    });
+    }, storedActionLookup());
 
     validateActionEventPayload(interaction.event_schema, body.event_payload);
   } catch (err) {

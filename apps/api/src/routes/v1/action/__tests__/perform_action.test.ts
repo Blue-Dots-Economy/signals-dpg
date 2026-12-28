@@ -38,6 +38,8 @@ vi.mock('@/config', () => ({
     create_test_otp: false,
   },
   matchScoreConfig: { provider: 'noop', signals_search: {} },
+  // No exchange network: actions on copies are covered in perform_action.exchange.test.ts.
+  signalsSearchConfig: { exchange_network_id: undefined, exchange_actions_enabled: false },
   getCurrentApiBaseUrl: () => 'http://source.local',
   instance: { INSTANCE_NAME: 'test', INSTANCE_ENV: 'development' },
   api: { API_DOMAIN: 'http://source.local', API_PORT: 3000 },

@@ -3,6 +3,7 @@ import z, {
   ActionContactDetailsParamsSchema,
   ActionContactDetailsResponseSchema,
   getInteractionPiiRevealStatuses,
+  interactionInputOf,
 } from '@dpg/schemas';
 import { item_actions } from '@dpg/database';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -14,6 +15,9 @@ import { getCurrentApiBaseUrl } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
 import { fetchLocalItems } from '@/utils/item_fetch_runtime';
 import { fetchLocalItemSnapshot } from '@/utils/action_event_runtime';
+import { copyRowInteraction, exchangePeerOf } from '@/services/actions/exchange_peer';
+import { storedContact } from '@/services/actions/exchange_contact';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
 
 type Params = z.infer<typeof ActionContactDetailsParamsSchema>;
 
@@ -70,6 +74,11 @@ export const get_action_contact_details_handler = async (
       message: 'Caller is not a participant in this action',
     });
   }
+
+  // The other party is on another exchange: its contact was sent with its
+  // answer (or, for the requester, after acceptance) and is stored here.
+  const peer = await exchangePeerOf(action);
+  if (peer) return replyForExchangeAction(request, reply, action, peer, callerIsSource);
 
   const other = callerIsSource
     ? {
@@ -149,7 +158,7 @@ export const get_action_contact_details_handler = async (
       toNetwork: action.target_item_network,
       toDomain: action.target_item_domain,
       toItemType: action.target_item_type,
-    });
+    }, storedActionLookup());
   } catch (err) {
     request.log.error({ err, action_id }, 'Failed to resolve interaction for reveal');
     return reply.code(500).send({
@@ -249,3 +258,100 @@ export const get_action_contact_details_handler = async (
     },
   });
 };
+
+/**
+ * Contact details for an action whose other side is on another exchange (E4):
+ * served from the contact stored on its status event, only while the status
+ * reveals and the viewer's own profile is live, and audited as a local reveal.
+ */
+async function replyForExchangeAction(
+  request: Req,
+  reply: FastifyReply,
+  action: typeof item_actions.$inferSelect,
+  peer: string,
+  callerIsSource: boolean,
+) {
+  const userId = request.user.id;
+  const actingSide = peer === action.target_item_network;
+  let revealStatuses: readonly string[];
+  try {
+    revealStatuses = actingSide
+      ? (await copyRowInteraction(action)).reveals_pii_on_status
+      : getInteractionPiiRevealStatuses(
+          await getNetworkConfigById(action.target_item_network),
+          interactionInputOf(action),
+          storedActionLookup(),
+        );
+  } catch (err) {
+    request.log.error({ err, action_id: action.action_id }, 'Failed to resolve interaction for reveal');
+    return reply.code(500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to resolve action interaction',
+    });
+  }
+  if (!revealStatuses.includes(action.action_status)) {
+    return reply.code(403).send({
+      error: 'PII_NOT_REVEALED',
+      message: 'Contact details are not currently available for this action',
+    });
+  }
+
+  const callerSnapshot = await fetchLocalItemSnapshot(
+    db,
+    callerIsSource
+      ? {
+          item_network: action.source_item_network,
+          item_domain: action.source_item_domain,
+          item_type: action.source_item_type,
+          item_id: action.source_item_id,
+          item_instance_url: action.source_item_instance_url,
+        }
+      : {
+          item_network: action.target_item_network,
+          item_domain: action.target_item_domain,
+          item_type: action.target_item_type,
+          item_id: action.target_item_id,
+          item_instance_url: action.target_item_instance_url,
+        },
+  );
+  const callerLive = callerSnapshot ? callerSnapshot.lifecycle_status === 'live' : true;
+
+  let contact: Awaited<ReturnType<typeof storedContact>> = null;
+  try {
+    contact = callerLive ? await storedContact(action.action_id) : null;
+  } catch (err) {
+    request.log.error({ err, action_id: action.action_id }, 'Failed to read the stored exchange contact');
+    return reply.code(500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to read contact details',
+    });
+  }
+
+  if (contact) {
+    try {
+      await db.insert(pii_reveal_audit).values({
+        actionId: action.action_id,
+        viewerUserId: userId,
+        revealedItemId: callerIsSource ? action.target_item_id : action.source_item_id,
+        revealedItemOwner: (callerIsSource ? action.target_item_owner : action.source_item_owner) ?? '',
+        revealedActionType: action.action_type,
+        revealedActionStatusAtView: action.action_status,
+      });
+    } catch (err) {
+      request.log.error(
+        { err, action_id: action.action_id, viewer_user_id: userId },
+        'Failed to write pii_reveal_audit row',
+      );
+    }
+  }
+
+  reply.header('Cache-Control', 'no-store');
+  return reply.code(200).send({
+    action_id: action.action_id,
+    action_status: action.action_status,
+    revealed: contact !== null,
+    ...(callerLive ? {} : { reveal_blocked_reason: 'self' as const }),
+    exchange: peer,
+    other_actor: contact ? { contact } : {},
+  });
+}
