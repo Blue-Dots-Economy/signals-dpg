@@ -17,6 +17,7 @@ import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { requestActor } from '@/utils/audit_actor';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
+  ProblemOrLegacyResponse,
   UpsertParticipantRequest,
   UpsertParticipantResponse,
   type UpsertParticipantRequest as UpsertBody,
@@ -73,7 +74,12 @@ export const participant: FastifyPluginCallback = (app, _opts, done) => {
     schema: {
       tags: ['admin'],
       body: UpsertParticipantRequest,
-      response: { 200: UpsertParticipantResponse },
+      response: {
+        200: UpsertParticipantResponse,
+        422: ProblemOrLegacyResponse.describe(
+          'A rule failed. `CONSENT_REQUIRED`: the account holder withdrew platform terms or privacy consent on this network; only they can give it again.',
+        ),
+      },
     },
     handler: participant_handler,
   });

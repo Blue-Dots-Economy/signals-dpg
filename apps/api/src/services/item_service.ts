@@ -1200,19 +1200,21 @@ export async function updateItemInternal(
   };
   let blockedByLiveLimit = false;
   let changed = false;
-  // Set once the item was read: the write below only lands if it is still in
-  // that status, so a retire, pause or go-live committed meanwhile is never
-  // overwritten (a retire's scrubbed PII must not come back).
-  let expectedStatus: string | undefined;
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
   let verificationState: Record<string, unknown> | undefined;
   let verificationEdit: EditCheckResult = 'none';
   let contactSync: ((tx: DbOrTx) => Promise<void>) | undefined;
 
+  // Read for every edit, so the retired and version checks run even when the
+  // body changes no column. The write below only lands if the item is still in
+  // the status read here, so a retire, pause or go-live committed meanwhile is
+  // never overwritten (a retire's scrubbed PII must not come back).
+  const existingItem = await readEditableItem(exec, ownershipFilter, expectedVersion);
+  const expectedStatus = existingItem.lifecycle_status;
+
   // The schema is needed to merge/validate state, classify lifecycle, and
   // jitter a private location field.
   if (body.item_state !== undefined || body.item_locations !== undefined) {
-    const existingItem = await readEditableItem(exec, ownershipFilter, expectedVersion);
 
     const itemSchema = await getOrFetchSchemaByUrl({
       schemaUrl: existingItem.item_schema_url,
@@ -1253,7 +1255,6 @@ export async function updateItemInternal(
       );
     }
 
-    expectedStatus = existingItem.lifecycle_status;
     if (body.item_state) {
       const state = mergedFullState;
       verificationState = state;
@@ -1302,31 +1303,25 @@ export async function updateItemInternal(
 
   if (updateResult.length === 0) {
     if (expectedVersion !== undefined) throw versionMismatchError();
-    throw expectedStatus
-      ? itemChangedError()
-      : new ItemServiceError(
-          404,
-          'ITEM_NOT_FOUND_OR_FORBIDDEN',
-          'Item not found or does not belong to the authenticated user',
-        );
+    throw itemChangedError();
   }
   const row = updateResult[0];
 
   return { row, blockedByLiveLimit, changed, verificationEdit };
 }
 
-/** The edit's column write, only from `expectedStatus` when the item was read first. */
+/** The edit's column write, only from `expectedStatus`, the status the item was read in. */
 function writeItemUpdate(
   exec: DbOrTx,
   updateValues: Record<string, unknown>,
   ownershipFilter: SQL | undefined,
-  expectedStatus: string | undefined,
+  expectedStatus: string,
 ) {
   return exec
     .update(items)
     .set(updateValues)
     .where(
-      expectedStatus ? and(ownershipFilter, eq(items.lifecycle_status, expectedStatus)) : ownershipFilter,
+      and(ownershipFilter, eq(items.lifecycle_status, expectedStatus)),
     )
     .returning({
       item_network: items.item_network,
