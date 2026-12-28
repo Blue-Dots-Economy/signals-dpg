@@ -60,7 +60,9 @@ export const create_actions: FastifyPluginAsyncZod = async (fastify) => {
         403: ProblemOrLegacyResponse,
         404: ActionProblemResponse,
         409: ActionProblemResponse,
-        422: ActionProblemResponse,
+        422: ActionProblemResponse.describe(
+          'An object body was refused. `consent_required`: the initiator consent acknowledgment is missing for a contact-sharing action, or the source owner withdrew platform terms or privacy consent. An array body reports this per entry.',
+        ),
         428: PreconditionRequiredResponse,
         429: ActionProblemResponse,
         500: ProblemOrLegacyResponse,

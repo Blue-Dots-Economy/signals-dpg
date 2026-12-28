@@ -78,7 +78,13 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
       headers: IdempotencyHeaders,
       params: ActionIdParams,
       body: ChangeActionStatusBodySchema,
-      response: { 200: ChangedActionStatusSchema, ...PROBLEMS },
+      response: {
+        200: ChangedActionStatusSchema,
+        ...PROBLEMS,
+        422: ActionProblemResponse.describe(
+          'A rule failed. `consent_required`: the receiver consent acknowledgment is missing for a status that shares contact details.',
+        ),
+      },
     },
     errorHandler: accountsErrorHandler,
     // The action is in the path, so it is part of the key's scope.

@@ -1216,7 +1216,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "A rule failed. `consent_required`: `profile_creation` consent is missing, or the owner withdrew platform terms or privacy consent on this network.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3529,12 +3529,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "item_instance_url": {
-                    "type": "string"
-                  },
-                  "item_schema_url": {
-                    "type": "string"
-                  },
                   "item_state": {
                     "anyOf": [
                       {
@@ -4101,7 +4095,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "A rule failed. `consent_required`: the owner withdrew platform terms or privacy consent on this network; it must be given again first.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7470,7 +7464,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "An object body was refused. `consent_required`: the initiator consent acknowledgment is missing for a contact-sharing action, or the source owner withdrew platform terms or privacy consent. An array body reports this per entry.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9256,7 +9250,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "A rule failed. `consent_required`: the receiver consent acknowledgment is missing for a status that shares contact details.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14726,6 +14720,75 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "A rule failed. `CONSENT_REQUIRED`: the account holder withdrew platform terms or privacy consent on this network; only they can give it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code",
+                    "request_id",
+                    "detail",
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -16216,7 +16279,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "A rule failed. `consent_required`: the account holder withdrew platform terms or privacy consent on this network; only they can give it again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19150,7 +19213,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "A rule failed. `consent_required`: an organisation records account consent after the holder withdrew it; only the holder can give it again.",
             "content": {
               "application/problem+json": {
                 "schema": {
