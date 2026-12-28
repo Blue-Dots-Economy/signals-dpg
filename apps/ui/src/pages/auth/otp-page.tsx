@@ -112,7 +112,7 @@ export function OtpPage() {
         if (!state.userExists) {
           setStoredSignupDomain(themeId, domain);
           try {
-            await setUserDomains([domain]);
+            await setUserDomains(accountId, [domain]);
           } catch {
             // Best-effort: profile-form falls back to held items if unset.
           }
