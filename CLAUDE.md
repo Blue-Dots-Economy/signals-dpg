@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-> 📚 The full public documentation site has moved to its own repo: [Blue-Dots-Economy/bluedots-docs](https://github.com/Blue-Dots-Economy/bluedots-docs) (live at https://blue-dots-economy.github.io/bluedots-docs/). Edit docs content there, not here.
+> 📚 The full public documentation site has moved to its own repo: [Blue-Dots-Economy/bluedots-docs](https://github.com/Blue-Dots-Economy/bluedots-docs) (live at https://docs.bluedotseconomy.org). Edit docs content there, not here.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
