@@ -76,7 +76,9 @@ export const create_account: FastifyPluginAsyncZod = async (fastify) => {
         403: ProblemOrLegacyResponse,
         409: ProblemResponse,
         // Also the shared idempotency helper's legacy body (IDEMPOTENCY_KEY_REUSED).
-        422: ProblemOrLegacyResponse,
+        422: ProblemOrLegacyResponse.describe(
+          'A rule failed. `consent_required`: the account holder withdrew platform terms or privacy consent on this network; only they can give it again.',
+        ),
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,
