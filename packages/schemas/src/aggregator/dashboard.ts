@@ -84,7 +84,7 @@ export const ItemRow = z.object({
     .object({
       status: z.enum(['pending', 'verified', 'not_applicable']),
       can_verify: z.boolean(),
-      can_revoke: z.boolean().optional().describe('Ticks on this profile can be removed now, including on a draft.'),
+      can_revoke: z.boolean().describe('Ticks on this profile can be removed now, including on a draft.'),
       changed_fields: z.array(z.string()).meta({ deprecated: true }),
       fields_to_check_again: z.array(z.string()).meta({ deprecated: true }),
       verified_at: z.string().nullable(),
