@@ -22,16 +22,23 @@ import { sendProblem } from '@/utils/problem';
 import { accountsErrorHandler } from '../accounts/_account_access';
 import { actionAccess } from './_action_access';
 import { failureOf, sendActionProblem, standardResults } from './_action_problem';
+import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
 
 type ChangeBody = z.infer<typeof ChangeActionStatusBodySchema>;
 type ChangeRequest = FastifyRequest<{ Params: ActionIdParams; Body: ChangeBody }>;
 type ActionIdParams = z.infer<typeof ActionIdParams>;
 type BatchRequest = FastifyRequest<{ Body: unknown[] }>;
+type EntryShape = NonNullable<StatusChangeOptions['entryShape']>;
 
-const refuse = (request: FastifyRequest, reply: FastifyReply) => (status: number, error: string, message: string) =>
+export const refuse = (request: FastifyRequest, reply: FastifyReply) => (status: number, error: string, message: string) =>
   sendProblem(request, reply, status, error, message);
 
-const PROBLEMS = {
+/** The 422 of a single status change, which can be `consent_required`. */
+export const CONSENT_PROBLEM = ActionProblemResponse.describe(
+  'A rule failed. `consent_required`: the receiver consent acknowledgment is missing for a status that shares contact details.',
+);
+
+export const PROBLEMS = {
   400: ProblemOrLegacyResponse,
   403: ProblemOrLegacyResponse,
   404: ActionProblemResponse,
@@ -43,9 +50,10 @@ const PROBLEMS = {
   503: ProblemOrLegacyResponse,
 };
 
-function changeOptions(request: FastifyRequest, caller: Caller): StatusChangeOptions {
+function changeOptions(request: FastifyRequest, caller: Caller, entryShape: EntryShape): StatusChangeOptions {
   const access = actionAccess(caller, request.log);
   return {
+    entryShape,
     hiddenFrom: access.hiddenFrom,
     resolveParty: access.resolveParty,
     channel: caller.kind === 'org' ? 'external' : 'self',
@@ -56,6 +64,11 @@ function changeOptions(request: FastifyRequest, caller: Caller): StatusChangeOpt
     guardianApproved: request.guardian_approved === true,
   };
 }
+
+// Replaced by PATCH /api/v1/actions/{action_id} and PATCH /api/v1/actions; kept
+// until Signals UI builds older than signals-dpg#1178 are gone.
+const deprecated = (successor: string) =>
+  deprecatedRoute({ deprecatedAt: STANDARD_ROUTES_DEPRECATED_AT, sunsetAt: STANDARD_ROUTES_SUNSET_AT, successor });
 
 /**
  * POST /api/v1/actions/{action_id}/status (X2) and POST
@@ -70,7 +83,9 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
     method: 'POST',
     url: '/:action_id/status',
     config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
+    onRequest: deprecated('/api/v1/actions/{action_id}'),
     schema: {
+      deprecated: true,
       operationId: 'changeActionStatus',
       tags: ['actions'],
       summary: "Change an action's status",
@@ -81,16 +96,14 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
       response: {
         200: ChangedActionStatusSchema,
         ...PROBLEMS,
-        422: ActionProblemResponse.describe(
-          'A rule failed. `consent_required`: the receiver consent acknowledgment is missing for a status that shares contact details.',
-        ),
+        422: CONSENT_PROBLEM,
       },
     },
     errorHandler: accountsErrorHandler,
     // The action is in the path, so it is part of the key's scope.
     handler: withIdempotencyKey<ChangeRequest>(
       (request) => `actions.status:${request.params.action_id}`,
-      changeHandler,
+      (request, reply, scope) => changeHandler(request, reply, scope, { ...request.body, action_id: request.params.action_id }, 'action_status'),
       { refusal: refuse },
     ),
   });
@@ -99,7 +112,9 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
     method: 'POST',
     url: '/status-changes',
     config: { rbac: { owner: true, capability: 'profiles.onboard' }, subject_scope_allowed: true },
+    onRequest: deprecated('/api/v1/actions'),
     schema: {
+      deprecated: true,
       operationId: 'changeActionStatuses',
       tags: ['actions'],
       summary: 'Change the status of a batch of actions',
@@ -111,17 +126,33 @@ export const change_action_status: FastifyPluginAsyncZod = async (fastify) => {
       response: { 200: ChangedActionStatusesBatchSchema, ...PROBLEMS },
     },
     errorHandler: accountsErrorHandler,
-    handler: withIdempotencyKey<BatchRequest>('actions.status-changes', batchHandler, { refusal: refuse }),
+    handler: withIdempotencyKey<BatchRequest>(
+      'actions.status-changes',
+      (request, reply, scope) => batchHandler(request, reply, scope, 'action_status'),
+      { refusal: refuse },
+    ),
   });
 };
 
-async function changeHandler(request: ChangeRequest, reply: FastifyReply, scope: IdempotencyScope | null) {
+/**
+ * One status change; `entry` carries the action id and is parsed in
+ * `entryShape`. With `versionFromIfMatch`, the entry's version came from
+ * `If-Match`, so a stale one answers 412 rather than 409.
+ */
+export async function changeHandler(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  scope: IdempotencyScope | null,
+  entry: Record<string, unknown>,
+  entryShape: EntryShape,
+  versionFromIfMatch = false,
+) {
   const caller = resolveCaller(request);
   if (caller.kind === 'none') {
     return sendProblem(request, reply, 400, 'MISSING_ACTING_ORG', 'x-acting-org-id is required for a service caller.');
   }
-  const outcome = await changeActionStatuses([{ ...request.body, action_id: request.params.action_id }], {
-    ...changeOptions(request, caller),
+  const outcome = await changeActionStatuses([entry], {
+    ...changeOptions(request, caller, entryShape),
     // Stored in the status write's transaction: a retry after commit replays
     // this 200, and a failed save undoes the change.
     inTransaction: (tx, changed) => saveResponse(tx, scope, 200, changed),
@@ -135,19 +166,25 @@ async function changeHandler(request: ChangeRequest, reply: FastifyReply, scope:
   // answer it with the first one's stored 200 once that has committed.
   const replayed = scope ? sendStored(reply, await findStoredResponse(db, scope), refuse(request, reply)) : undefined;
   if (replayed) return replayed;
-  return sendActionProblem(
-    request,
-    reply,
-    failureOf(result) ?? { error: 'INTERNAL_SERVER_ERROR', message: 'Status not changed.' },
-  );
+  const failure = failureOf(result) ?? { error: 'INTERNAL_SERVER_ERROR', message: 'Status not changed.' };
+  if (versionFromIfMatch && failure.error === 'ACTION_CONFLICT') {
+    return sendProblem(request, reply, 412, 'PRECONDITION_FAILED', 'The action changed since it was read.');
+  }
+  return sendActionProblem(request, reply, failure);
 }
 
-async function batchHandler(request: BatchRequest, reply: FastifyReply, scope: IdempotencyScope | null) {
+/** A batch of status changes, one result per entry, parsed in `entryShape`. */
+export async function batchHandler(
+  request: FastifyRequest<{ Body: unknown[] }>,
+  reply: FastifyReply,
+  scope: IdempotencyScope | null,
+  entryShape: EntryShape,
+) {
   const caller = resolveCaller(request);
   if (caller.kind === 'none') {
     return sendProblem(request, reply, 400, 'MISSING_ACTING_ORG', 'x-acting-org-id is required for a service caller.');
   }
-  const outcome = await changeActionStatuses(request.body, changeOptions(request, caller));
+  const outcome = await changeActionStatuses(request.body, changeOptions(request, caller, entryShape));
   if (outcome.requestError) {
     return sendProblem(request, reply, 400, outcome.requestError.code, outcome.requestError.message);
   }
@@ -156,7 +193,7 @@ async function batchHandler(request: BatchRequest, reply: FastifyReply, scope: I
   try {
     await saveResponse(db, scope, 200, body);
   } catch (err) {
-    request.log.error({ err }, 'storing the idempotent answer for POST /actions/status-changes failed');
+    request.log.error({ err }, 'storing the idempotent answer for a status-change batch failed');
   }
   return reply.code(200).send(body);
 }

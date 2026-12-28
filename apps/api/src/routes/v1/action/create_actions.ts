@@ -21,6 +21,7 @@ import {
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { performActions } from '@/services/actions/perform_actions';
+import { requestActor } from '@/utils/audit_actor';
 import { sendProblem } from '@/utils/problem';
 import { accountsErrorHandler } from '../accounts/_account_access';
 import { actorFromSource } from './_action_access';
@@ -97,6 +98,7 @@ async function createHandler(request: CreateRequest, reply: FastifyReply, scope:
     channel: caller.kind === 'org' ? 'external' : 'self',
     log: request.log,
     guardianApproved: request.guardian_approved === true,
+    actor: requestActor(request),
   });
   if (outcome.requestError) {
     return sendProblem(request, reply, 400, outcome.requestError.code, outcome.requestError.message);

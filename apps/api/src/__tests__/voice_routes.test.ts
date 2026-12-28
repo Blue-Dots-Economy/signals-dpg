@@ -20,9 +20,10 @@ const ALLOWED = ['GET /api/v1/admin/participant', 'POST /api/v1/admin/participan
 const BLOCKED = [
   'GET /api/v1/actions',
   'GET /api/v1/actions/:action_id',
-  'POST /api/v1/item/custodian',
+  'POST /api/v1/items/:item_id/custodian',
   'POST /api/v1/items/:item_id/lifecycle',
   'DELETE /api/v1/items/:item_id',
+  'PATCH /api/v1/users/:user_id',
   'PATCH /api/v1/accounts/:account_id',
 ];
 

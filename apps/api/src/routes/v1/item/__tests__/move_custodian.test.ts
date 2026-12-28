@@ -12,6 +12,8 @@ vi.mock('@/middleware/acting_org', () => ({
   }),
 }));
 vi.mock('@/services/items/move_custodian', () => ({ moveCustodian: vi.fn() }));
+const readItem = vi.hoisted(() => vi.fn(async (_id: string): Promise<Record<string, string> | null> => null));
+vi.mock('@/services/items/item_list_query', () => ({ readItemById: (id: string) => readItem(id) }));
 vi.mock('@/utils/publish_item_event', () => ({ publishItemEvent: vi.fn(async () => undefined) }));
 // The authenticated service principal (token client id, or the verified key
 // owner's service org slug); the test header stands in for it.
@@ -36,13 +38,9 @@ const { publishItemEvent } = await import('@/utils/publish_item_event');
 const { move_custodian } = await import('../move_custodian.js');
 
 const ITEM_ID = '0b4396c3-1dd2-4fb8-ad20-28364249871a';
-const BODY = {
-  item_network: 'blue_dot',
-  item_domain: 'seeker',
-  item_type: 'profile_1.0',
-  item_id: ITEM_ID,
-  to_org_id: 'org_b',
-};
+const KEY = { item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0', item_id: ITEM_ID };
+const BODY = { org_id: 'org_b' };
+const STORED = { ...KEY, created_at_key: '' };
 
 async function buildApp() {
   const app = Fastify();
@@ -54,13 +52,14 @@ async function buildApp() {
 
 const SERVICE = { 'x-api-key': 'k', 'x-test-org-type': 'aggregator', 'x-test-principal': 'aggregator-dpg' };
 
-const post = async (headers: Record<string, string>, payload: Record<string, string> = BODY) =>
-  (await buildApp()).inject({ method: 'POST', url: '/custodian', headers, payload });
+const post = async (headers: Record<string, string>, payload: Record<string, string> = BODY, itemId = ITEM_ID) =>
+  (await buildApp()).inject({ method: 'POST', url: `/${itemId}/custodian`, headers, payload });
 
-describe('POST /item/custodian', () => {
+describe('POST /items/{item_id}/custodian', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     allowlist.ids = ['aggregator-dpg'];
+    readItem.mockResolvedValue(STORED);
   });
 
   it('403s a signed-in person (no service credential) even when acting for an aggregator', async () => {
@@ -92,14 +91,23 @@ describe('POST /item/custodian', () => {
   });
 
   it('404s a profile in a network/domain this instance does not serve, without moving', async () => {
-    const res = await post(SERVICE, { ...BODY, item_domain: 'provider' });
+    readItem.mockResolvedValue({ ...STORED, item_domain: 'provider' });
+    const res = await post(SERVICE);
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ code: 'item_not_found', error: 'ITEM_NOT_FOUND' });
     expect(moveCustodian).not.toHaveBeenCalled();
   });
 
-  it('answers a body validation error as 400 problem details', async () => {
-    const res = await post(SERVICE, { ...BODY, item_id: 'not-a-uuid' });
+  it('404s an item id with no profile, without moving', async () => {
+    readItem.mockResolvedValue(null);
+    const res = await post(SERVICE);
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ code: 'item_not_found', error: 'ITEM_NOT_FOUND' });
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
+  it('answers a validation error as 400 problem details', async () => {
+    const res = await post(SERVICE, BODY, 'not-a-uuid');
     expect(res.statusCode).toBe(400);
     expect(res.headers['content-type']).toContain('application/problem+json');
     expect(res.json()).toMatchObject({ status: 400, code: 'invalid_request', error: 'INVALID_REQUEST' });
@@ -152,7 +160,7 @@ describe('POST /item/custodian', () => {
     const res = await post(SERVICE);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ item_id: ITEM_ID, from_org_id: 'org_a', to_org_id: 'org_b', changed: true });
-    expect(moveCustodian).toHaveBeenCalledWith(BODY, 'service:aggregator-dpg');
+    expect(moveCustodian).toHaveBeenCalledWith({ ...KEY, to_org_id: 'org_b' }, 'service:aggregator-dpg');
     expect(publishItemEvent).toHaveBeenCalledWith(
       { item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0', item_id: ITEM_ID, op: 'upsert' },
       expect.anything(),

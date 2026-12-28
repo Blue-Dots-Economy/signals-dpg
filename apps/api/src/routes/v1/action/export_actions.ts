@@ -30,9 +30,10 @@ import { formatIsoInZone } from '@/services/action_export/time';
 import { memoizeNetworkConfigs } from '@/utils/network_config_memo';
 import { humanizeKey } from '@/services/action_export/columns';
 import { buildExportWorkbook, XLSX_CONTENT_TYPE } from '@/services/action_export/xlsx';
+import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
 
 /**
- * `POST /api/v1/action/export`: Excel file of the caller's engagement
+ * `POST /api/v1/actions/export` (and, deprecated, `POST /api/v1/action/export`): Excel file of the caller's engagement
  * counterparties, one counterparty type per file. Thin I/O shell around
  * `buildExport`, which owns the per-row export rules; this handler enforces
  * everything that needs I/O, so no rule depends on the UI:
@@ -59,11 +60,20 @@ const EXPORT_BODY_LIMIT = 64 * 1024 + EXPORT_ACTION_IDS_MAX * 40;
 // Keeps each pii_reveal_audit INSERT well under Postgres' 65535-parameter cap.
 const REVEAL_AUDIT_BATCH = 1000;
 
-export const export_actions: FastifyPluginAsyncZod = function (fastify) {
+// The older path, kept until Signals UI builds older than signals-dpg#1178 are gone.
+const deprecated = deprecatedRoute({
+  deprecatedAt: STANDARD_ROUTES_DEPRECATED_AT,
+  sunsetAt: STANDARD_ROUTES_SUNSET_AT,
+  successor: '/api/v1/actions/export',
+});
+
+export const export_actions: FastifyPluginAsyncZod<{ legacy?: boolean }> = function (fastify, options) {
+  const legacy = options.legacy === true;
   fastify.route({
     url: '/export',
     config: { rbac: { access: 'signed_in' } },
     method: 'POST',
+    ...(legacy ? { onRequest: deprecated } : {}),
     // Room for the largest selection the body schema allows
     // (EXPORT_ACTION_IDS_MAX UUIDs ≈ 39 bytes each in JSON) — above Fastify's
     // 1 MiB default, which would otherwise refuse it with a generic 413
@@ -71,7 +81,7 @@ export const export_actions: FastifyPluginAsyncZod = function (fastify) {
     bodyLimit: EXPORT_BODY_LIMIT,
     preHandler: auth_middleware_if_enabled,
     schema: {
-      tags: ['action'],
+      ...(legacy ? { tags: ['action'], deprecated: true } : { operationId: 'exportActions', tags: ['actions'], security: [{ sessionAuth: [] }] }),
       description:
         'Download the counterparty profiles of the caller’s engagements as an Excel workbook (.xlsx). ' +
         'Human session only. One counterparty type per file; only statuses the network ' +

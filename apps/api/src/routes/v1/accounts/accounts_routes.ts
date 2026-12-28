@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type { AccountRouteOptions } from './_route_variant';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { acting_org_preHandler_optional } from '@/middleware/acting_org_optional';
 import { create_account } from './create_account';
@@ -7,7 +8,8 @@ import { get_account } from './get_account';
 import { update_account } from './update_account';
 
 /**
- * The accounts resource (#1060). One set of routes for every caller: the
+ * The users resource (#1060), at `/users` and, with `legacy`, at the deprecated
+ * `/accounts` (#1175). One set of routes for every caller: the
  * signed-in owner (cookie), a forwarded coordinator, the QR form's narrowed
  * client and other service callers acting for an org.
  *
@@ -16,7 +18,7 @@ import { update_account } from './update_account';
  * `request.acting_org` before the handler resolves the caller. The org is
  * optional here because the owner routes are also called with no org.
  */
-const accounts_routes: FastifyPluginAsync = async (fastify) => {
+const accounts_routes: FastifyPluginAsync<AccountRouteOptions> = async (fastify, options) => {
   fastify.addHook('preHandler', auth_middleware_if_enabled);
   fastify.addHook('preHandler', acting_org_preHandler_optional);
 
@@ -27,10 +29,11 @@ const accounts_routes: FastifyPluginAsync = async (fastify) => {
     fastify.getDefaultJsonParser('error', 'error'),
   );
 
-  fastify.register(create_account);
-  fastify.register(search_accounts);
-  fastify.register(get_account);
-  fastify.register(update_account);
+  const variant: AccountRouteOptions = { legacy: options.legacy === true };
+  fastify.register(create_account, variant);
+  fastify.register(search_accounts, variant);
+  fastify.register(get_account, variant);
+  fastify.register(update_account, variant);
 };
 
 export default accounts_routes;

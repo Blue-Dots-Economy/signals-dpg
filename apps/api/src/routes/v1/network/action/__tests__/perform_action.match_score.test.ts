@@ -44,6 +44,11 @@ vi.mock('@/middleware/peer_instance_guard', () => ({
   peer_instance_guard_strict: async () => {},
 }));
 
+// The route's public rate limit counts in Redis; keep it under the limit.
+vi.mock('@/utils/rate_window', () => ({
+  incrWithinWindow: vi.fn(async () => 1),
+}));
+
 vi.mock('@/config', () => ({
   apiConfig: {
     domain: BASE_URL,
@@ -251,7 +256,7 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     expect(updateWhereSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('stamps created_by/updated_by as the verified peer, not a body claim, even when an org acted', async () => {
+  it('stamps created_by/updated_by as the peer when the peer names no actor, even when an org acted', async () => {
     const serviceUser = '5ee6e000-0000-4000-8000-0000000000aa';
     const res = await buildApp().inject({
       method: 'POST',
@@ -264,6 +269,29 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
       updated_by: 'service:peer',
       performed_by_service_user_id: serviceUser,
     });
+  });
+
+  it('records the actor the signed peer names as created_by/updated_by', async () => {
+    const res = await buildApp().inject({
+      method: 'POST',
+      url: '/action/perform',
+      payload: { ...VALID_BODY, created_by: 'account:5ee6e000-0000-4000-8000-0000000000bb' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({
+      created_by: 'account:5ee6e000-0000-4000-8000-0000000000bb',
+      updated_by: 'account:5ee6e000-0000-4000-8000-0000000000bb',
+    });
+  });
+
+  it('refuses a created_by that is not an account or service actor', async () => {
+    const res = await buildApp().inject({
+      method: 'POST',
+      url: '/action/perform',
+      payload: { ...VALID_BODY, created_by: 'someone' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(insertValuesSpy).not.toHaveBeenCalled();
   });
 
   it('rejects a self-action (source item === target item) with 400 SELF_ACTION_NOT_ALLOWED', async () => {

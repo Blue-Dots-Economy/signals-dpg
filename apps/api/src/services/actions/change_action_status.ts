@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { getActionInteraction, UpdateActionStatusBodySchema } from '@dpg/schemas';
+import { getActionInteraction, PatchActionsEntrySchema, UpdateActionStatusBodySchema } from '@dpg/schemas';
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { ensureActionEventPartition, item_actions } from '@dpg/database';
@@ -40,6 +40,7 @@ export type ChangedActionStatus = {
   action_type: string;
   action_status: string;
   update_count: number;
+  version: number;
 };
 
 export type StatusChangeOptions = {
@@ -62,6 +63,8 @@ export type StatusChangeOptions = {
   log: FastifyBaseLogger;
   /** Refuse unknown keys in an entry (`acting_as_user_id` on `/actions/status-changes`) as `INVALID_PAYLOAD`. */
   strictEntries?: boolean;
+  /** `status`: entries name the new status `status` (`PATCH /actions`), always strict; default `action_status`. */
+  entryShape?: 'action_status' | 'status';
   /** `request.guardian_approved`: the guardian already approved this request. */
   guardianApproved?: boolean;
   /** Runs inside the status write's transaction after the change, e.g. to store an idempotent response. */
@@ -91,7 +94,7 @@ async function buildBulkGuardianAcceptGate(
   const gateItems: BulkGateItem[] = [];
   let otp: string | undefined;
   for (let index = 0; index < items.length; index++) {
-    const parsed = UpdateActionStatusBodySchema.safeParse(items[index]);
+    const parsed = entrySchema(options).safeParse(items[index]);
     if (!parsed.success) continue;
     const body = parsed.data;
     if (!otp && body.guardian_otp) otp = body.guardian_otp;
@@ -163,8 +166,12 @@ export async function changeActionStatuses(
   return runBulk(
     items,
     async (raw, index): Promise<ChangedActionStatus> => {
-      const body = parseStatusEntry(raw, options.strictEntries === true);
+      const body = parseStatusEntry(raw, options);
       const existingAction = await loadVisibleAction(body.action_id, options);
+      // Checked here for a clear answer, and again at the write.
+      if (body.version !== undefined && body.version !== existingAction.version) {
+        throw new BulkItemFailure('ACTION_CONFLICT', 'This request was updated by someone else; reload and try again.');
+      }
       const interaction = await actionInteractionOrFail(existingAction);
 
       // A cancellation (any status under metric_categories.cancel) is driven
@@ -284,9 +291,16 @@ type ActionInteraction = ReturnType<typeof getActionInteraction>;
 type EventPayload = ReturnType<typeof buildActionEventPayload>;
 
 /** One entry of the batch, validated; a bad entry is `INVALID_PAYLOAD`. */
-function parseStatusEntry(raw: unknown, strict: boolean): StatusBody {
-  const schema = strict ? UpdateActionStatusBodySchema.strict() : UpdateActionStatusBodySchema;
-  const parsed = schema.safeParse(raw);
+/** The entry schema for `options`; every shape parses to the `action_status` form. */
+function entrySchema(options: StatusChangeOptions) {
+  if (options.entryShape === 'status') {
+    return PatchActionsEntrySchema.transform(({ status, ...rest }): StatusBody => ({ ...rest, action_status: status }));
+  }
+  return options.strictEntries === true ? UpdateActionStatusBodySchema.strict() : UpdateActionStatusBodySchema;
+}
+
+function parseStatusEntry(raw: unknown, options: StatusChangeOptions): StatusBody {
+  const parsed = entrySchema(options).safeParse(raw);
   if (!parsed.success) {
     throw new BulkItemFailure(
       'INVALID_PAYLOAD',
@@ -514,6 +528,7 @@ async function writeStatusChange(
           and(
             eq(item_actions.action_id, existingAction.action_id),
             eq(item_actions.update_count, existingAction.update_count),
+            ...(body.version === undefined ? [] : [eq(item_actions.version, body.version)]),
           ),
         )
         .returning({
@@ -521,6 +536,7 @@ async function writeStatusChange(
           action_type: item_actions.action_type,
           action_status: item_actions.action_status,
           update_count: item_actions.update_count,
+          version: item_actions.version,
           source_item_network: item_actions.source_item_network,
           source_item_domain: item_actions.source_item_domain,
           source_item_type: item_actions.source_item_type,
@@ -754,6 +770,7 @@ const changedOf = (row: ChangedActionStatus): ChangedActionStatus => ({
   action_type: row.action_type,
   action_status: row.action_status,
   update_count: row.update_count,
+  version: row.version,
 });
 
 async function externalSideBlocked(

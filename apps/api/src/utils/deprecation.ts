@@ -17,3 +17,7 @@ export function deprecatedRoute(input: { deprecatedAt: Date; sunsetAt: Date; suc
 /** The `/action/*` writes that `/actions` replaces (signals-dpg#1060). */
 export const ACTION_WRITES_DEPRECATED_AT = new Date(Date.UTC(2026, 11, 22));
 export const ACTION_WRITES_SUNSET_AT = new Date(Date.UTC(2027, 2, 22));
+
+/** The special-purpose routes the standard ones replace in signals-dpg#1203. */
+export const STANDARD_ROUTES_DEPRECATED_AT = new Date(Date.UTC(2026, 11, 28));
+export const STANDARD_ROUTES_SUNSET_AT = new Date(Date.UTC(2027, 2, 28));

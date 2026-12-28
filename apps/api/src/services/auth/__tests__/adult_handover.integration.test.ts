@@ -166,7 +166,7 @@ async function seedEvent(actionId: string, sourceItem: string, sourceOwner: stri
   `);
 }
 
-/** The action ids `GET /event/fetch` lists for this user and item (its default owner filter). */
+/** The action ids whose events name this user as the owner of this item. */
 const visibleEvents = async (userId: string, itemId: string) => {
   const rows = await db.execute<{ action_id: string }>(sql`
     SELECT action_id FROM action_events

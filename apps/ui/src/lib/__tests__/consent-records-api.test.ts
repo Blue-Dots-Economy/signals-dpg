@@ -114,7 +114,7 @@ describe('account-api', () => {
   it('getAccountAge maps age_known and is_minor', async () => {
     get.mockResolvedValue({ data: { age_known: false, is_minor: false } });
     await expect(accountApi.getAccountAge('acc-1')).resolves.toEqual({ ageKnown: false, isMinor: false });
-    expect(get).toHaveBeenCalledWith('/api/v1/accounts/acc-1');
+    expect(get).toHaveBeenCalledWith('/api/v1/users/acc-1');
   });
 
   it("getAccountAge reads a child's own session (no fields) as known", async () => {
@@ -125,7 +125,7 @@ describe('account-api', () => {
   it('setAccountAge PATCHes the age with If-Match *', async () => {
     patch.mockResolvedValue({ data: {} });
     await expect(accountApi.setAccountAge('acc-1', 34)).resolves.toEqual({ isMinor: false });
-    expect(patch).toHaveBeenCalledWith('/api/v1/accounts/acc-1', { age: 34 }, { headers: { 'If-Match': '*' } });
+    expect(patch).toHaveBeenCalledWith('/api/v1/users/acc-1', { age: 34 }, { headers: { 'If-Match': '*' } });
   });
 
   it('setAccountAge reads 422 U18_NOT_ALLOWED as a minor', async () => {
