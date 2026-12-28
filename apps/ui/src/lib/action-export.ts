@@ -2,7 +2,7 @@ import { createApiClient } from './api-client';
 
 /**
  * Client side of the engagement bulk export: groups a My Actions selection by
- * counterparty type, calls `POST /api/v1/action/export`, and saves the returned
+ * counterparty type, calls `POST /api/v1/actions/export`, and saves the returned
  * Excel file. The server applies every rule (eligibility, reveal gate, skips).
  */
 
@@ -170,7 +170,7 @@ async function toExportError(err: unknown): Promise<ActionExportError> {
  */
 export async function exportActions(body: ExportActionsBody): Promise<ExportActionsResult> {
   try {
-    const res = await apiClient.post<Blob>('/api/v1/action/export', body, { responseType: 'blob' });
+    const res = await apiClient.post<Blob>('/api/v1/actions/export', body, { responseType: 'blob' });
     const headers = res.headers as Record<string, string | undefined>;
     const num = (h: string) => Number(headers[h] ?? 0) || 0;
     return {
