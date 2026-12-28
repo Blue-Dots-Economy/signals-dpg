@@ -92,8 +92,8 @@ vi.mock('@/lib/pending-signup-extras', () => ({
 }));
 
 
-const setUserDomains = vi.fn(async (_domains: string[]) => ['seeker']);
-vi.mock('@/lib/user-api', () => ({ setUserDomains: (d: string[]) => setUserDomains(d) }));
+const setUserDomains = vi.fn(async (_accountId: string, _domains: string[]) => undefined);
+vi.mock('@/lib/user-api', () => ({ setUserDomains: (a: string, d: string[]) => setUserDomains(a, d) }));
 
 const setStoredSignupDomain = vi.fn();
 vi.mock('@/lib/signup-domain', () => ({
@@ -175,7 +175,7 @@ beforeEach(() => {
   servedScope = null;
   resolveHeldDomains.mockResolvedValue([]);
   takePendingSignupExtras.mockReturnValue(null);
-  setUserDomains.mockResolvedValue(['seeker']);
+  setUserDomains.mockResolvedValue(undefined);
   submitU18Dob.mockResolvedValue({ isMinor: false });
   // Default: a resolved ADULT, so tests that are not about the age gate never
   // trip it. `ageKnown: false` is a gating condition (an unknown age must
@@ -259,7 +259,7 @@ describe('G3 — durable domains/age write', () => {
 
     renderPage();
 
-    await waitFor(() => expect(setUserDomains).toHaveBeenCalledWith(['seeker']));
+    await waitFor(() => expect(setUserDomains).toHaveBeenCalledWith('user-1', ['seeker']));
     expect(setStoredSignupDomain).toHaveBeenCalledWith('blue_dot', 'seeker');
   });
 
@@ -375,7 +375,7 @@ describe('ordering', () => {
     takePendingSignupExtras.mockReturnValue({ domain: 'seeker' });
     setUserDomains.mockImplementation(async () => {
       order.push('setUserDomains');
-      return ['seeker'];
+      return undefined;
     });
 
     renderPage();

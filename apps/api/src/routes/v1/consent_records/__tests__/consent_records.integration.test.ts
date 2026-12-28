@@ -252,7 +252,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     await app.register(cookie);
     registerRouteAccess(app);
     await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.ready();
   });
@@ -646,15 +646,15 @@ describeIf('consent-records resource (integration, #1061)', () => {
       const person = await seedParticipant({ age: 30 });
       const headers = await ownerSession(person);
       await send('POST', '', headers, [terms(), privacy()]);
-      const plain = await send('GET', `/${person}`, headers, undefined, '/api/v1/accounts');
+      const plain = await send('GET', `/${person}`, headers, undefined, '/api/v1/users');
       expect(plain.statusCode, plain.body).toBe(200);
       expect(plain.json()).toMatchObject({ age_known: true, is_minor: false });
       expect(plain.json()).not.toHaveProperty('consent');
-      const withConsent = await send('GET', `/${person}?include=consent`, headers, undefined, '/api/v1/accounts');
+      const withConsent = await send('GET', `/${person}?include=consent`, headers, undefined, '/api/v1/users');
       const categories = (withConsent.json().consent as Array<{ category: string }>).map((c) => c.category).sort();
       expect(categories).toEqual(['platform_terms', 'privacy']);
       const unknown = await seedParticipant();
-      const noAge = await send('GET', `/${unknown}`, await ownerSession(unknown), undefined, '/api/v1/accounts');
+      const noAge = await send('GET', `/${unknown}`, await ownerSession(unknown), undefined, '/api/v1/users');
       expect(noAge.json()).toMatchObject({ age_known: false, is_minor: false });
     });
 

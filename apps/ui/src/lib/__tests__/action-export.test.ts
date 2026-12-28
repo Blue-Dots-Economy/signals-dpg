@@ -152,7 +152,7 @@ describe('exportActions', () => {
       },
     });
     const res = await exportActions(body);
-    expect(post).toHaveBeenCalledWith('/api/v1/action/export', body, { responseType: 'blob' });
+    expect(post).toHaveBeenCalledWith('/api/v1/actions/export', body, { responseType: 'blob' });
     expect(res).toEqual({ blob, filename: 'f.xlsx', exportId: 'e1', rowCount: 3, skipped: 3 });
   });
 

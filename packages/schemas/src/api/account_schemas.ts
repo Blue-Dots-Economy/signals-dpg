@@ -73,6 +73,15 @@ export const AccountRead = AccountSummary.extend({
 });
 export type AccountRead = z.infer<typeof AccountRead>;
 
+/** `GET /users/{user_id}`: `AccountRead` with the declared domains. */
+export const UserRead = AccountRead.extend({
+  domains: z
+    .array(z.string())
+    .optional()
+    .describe("The domains the account has declared; the profile form offers these. Absent in a child's own session."),
+});
+export type UserRead = z.infer<typeof UserRead>;
+
 export const CreateAccountResponse = AccountSummary.extend({
   created: z.boolean().describe('true when this call created the account (201), false when it found it (200).'),
 });
@@ -99,7 +108,21 @@ export const GetAccountQuery = z.object({
 });
 export type GetAccountQuery = z.infer<typeof GetAccountQuery>;
 
+export const UserParams = z.object({ user_id: z.string().min(1) });
+export type UserParams = z.infer<typeof UserParams>;
+
 export const PatchAccountBody = z
-  .object({ age: z.number().int().min(0).max(120) })
-  .strict();
+  .object({
+    age: z.number().int().min(0).max(120).optional(),
+    domains: z
+      .array(z.string().min(1))
+      .min(1)
+      .max(1)
+      .optional()
+      .describe(
+        'Declares this domain for the account. A domain already declared is kept once, and none is removed. One per request; the owner only.',
+      ),
+  })
+  .strict()
+  .refine((body) => body.age !== undefined || body.domains !== undefined, { message: 'send age or domains' });
 export type PatchAccountBody = z.infer<typeof PatchAccountBody>;

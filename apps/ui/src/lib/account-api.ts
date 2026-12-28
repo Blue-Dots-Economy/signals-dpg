@@ -3,7 +3,7 @@ import { readApiError } from './api-error';
 
 const apiClient = createApiClient();
 
-/** What the age step needs from `GET /accounts/{id}`. */
+/** What the age step needs from `GET /users/{id}`. */
 export interface AccountAge {
   /** An age is recorded for the account. */
   ageKnown: boolean;
@@ -16,7 +16,7 @@ interface AccountBody {
   is_minor?: boolean;
 }
 
-const accountPath = (accountId: string): string => `/api/v1/accounts/${encodeURIComponent(accountId)}`;
+const accountPath = (accountId: string): string => `/api/v1/users/${encodeURIComponent(accountId)}`;
 
 /**
  * The account's age state. A child's own session gets neither field; that
@@ -28,7 +28,7 @@ export async function getAccountAge(accountId: string): Promise<AccountAge> {
 }
 
 /**
- * Records the account holder's age (`PATCH /accounts/{id}`). `If-Match: *`:
+ * Records the account holder's age (`PATCH /users/{id}`). `If-Match: *`:
  * the age is written once, so there is no read to be stale against. The API
  * keeps no minor's age on an account and answers 422
  * `U18_NOT_ALLOWED`: that is the "this person is a minor" answer, not a failure.
