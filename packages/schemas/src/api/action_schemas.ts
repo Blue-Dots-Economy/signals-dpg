@@ -53,6 +53,12 @@ export const PerformNetworkActionBodySchema = z.object({
   requirements_snapshot: z.record(z.string(), z.unknown()).default({}),
   performed_by_org_id: z.string().min(1).nullable().optional(),
   performed_by_service_user_id: z.string().min(1).nullable().optional(),
+  // Who made the create on the sending instance, taken there from the
+  // verified caller; stored as the action's created_by. Absent: `service:peer`.
+  created_by: z
+    .string()
+    .regex(/^(account|service):[^\s]{1,200}$/)
+    .optional(),
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
 });

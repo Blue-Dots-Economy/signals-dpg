@@ -1056,9 +1056,11 @@ These columns identify the **tier**, not the service: every integrating DPG
 holds a `network_service` org, so `performed_by_org_id` cannot by itself tell
 the voice bot from aggregator-dpg. On the client-credentials path that
 distinction lives in `request.service_client_id` (`azp`), which is bound onto
-the request logger rather than persisted — so today it is recoverable from logs,
-not by querying `item_actions`. Persisting it is a follow-up if audit ever needs
-to query on it.
+the request logger. `item_actions.created_by` names who made the create, from
+the verified caller: `service:<client id>` for a service token or `x-api-key`,
+`account:<id>` for a signed-in owner or a forwarded coordinator token (the
+coordinator, not the paired service account). A create from an instance that
+predates this field is stored as `service:peer`.
 
 There are no indexes on these columns today — query via
 `WHERE performed_by_org_id = $1` sequentially when needed.
