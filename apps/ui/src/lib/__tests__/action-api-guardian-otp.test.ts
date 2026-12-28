@@ -54,19 +54,19 @@ describe('action-api guardian_otp threading', () => {
 
   it('updateActionStatus includes guardian_otp only when guardianOtp is passed', async () => {
     vi.resetModules();
-    const post = vi.fn().mockResolvedValue({
+    const patch = vi.fn().mockResolvedValue({
       data: { results: [{ index: 0, status: 'success', action_id: 'a1' }], summary: { total: 1, succeeded: 1, failed: 0 } },
     });
-    vi.doMock('../api-client', () => ({ createApiClient: () => ({ post }) }));
+    vi.doMock('../api-client', () => ({ createApiClient: () => ({ patch }) }));
     const { updateActionStatus } = await import('../action-api');
 
     const payload = { action_id: 'a1', action_status: 'accepted' };
     await updateActionStatus(payload);
-    expect(post).toHaveBeenCalledWith('/api/v1/actions/a1/status', { action_status: 'accepted' });
+    expect(patch).toHaveBeenCalledWith('/api/v1/actions/a1', { status: 'accepted' });
 
     await updateActionStatus(payload, '654321');
-    expect(post).toHaveBeenCalledWith('/api/v1/actions/a1/status', {
-      action_status: 'accepted',
+    expect(patch).toHaveBeenCalledWith('/api/v1/actions/a1', {
+      status: 'accepted',
       guardian_otp: '654321',
     });
   });

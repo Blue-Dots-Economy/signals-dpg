@@ -15,7 +15,8 @@ const { findStoredResponse, saveResponse } = await import('@/services/idempotenc
 const { change_action_status } = await import('../change_action_status.js');
 
 const ACTION_ID = '2d4396c3-1dd2-4fb8-ad20-28364249871c';
-const CHANGED = { action_id: ACTION_ID, action_type: 'apply', action_status: 'accepted', update_count: 1 };
+const LEGACY = { action_id: ACTION_ID, action_type: 'apply', action_status: 'accepted', update_count: 1 };
+const CHANGED = { ...LEGACY, version: 2 };
 
 type Who = 'owner' | 'org' | 'service-without-org';
 
@@ -57,10 +58,11 @@ describe('POST /actions/{action_id}/status', () => {
     const app = await buildApp('owner');
     const res = await app.inject({ ...one, payload: { action_status: 'accepted', remarks: 'ok' } });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual(CHANGED);
+    expect(res.json()).toEqual(LEGACY);
+    expect(res.headers.deprecation).toMatch(/^@\d+$/);
     const [items, options] = vi.mocked(changeActionStatuses).mock.calls[0]!;
     expect(items).toEqual([{ action_status: 'accepted', remarks: 'ok', action_id: ACTION_ID }]);
-    expect(options).toMatchObject({ channel: 'self', strictEntries: true, actor: 'account:acct-1' });
+    expect(options).toMatchObject({ channel: 'self', strictEntries: true, entryShape: 'action_status', actor: 'account:acct-1' });
     expect(options.hiddenFrom).toBeTypeOf('function');
   });
 
@@ -111,7 +113,7 @@ describe('POST /actions/{action_id}/status', () => {
     const res = await app.inject({ ...one, payload: { action_status: 'accepted' }, headers: { 'idempotency-key': 'k2' } });
     expect(res.statusCode).toBe(200);
     expect(res.headers['idempotent-replayed']).toBe('true');
-    expect(res.json()).toEqual(CHANGED);
+    expect(res.json()).toEqual(LEGACY);
   });
 
   it('answers 500 when the service returns no result', async () => {
@@ -168,7 +170,7 @@ describe('POST /actions/status-changes', () => {
       expect.anything(),
       expect.objectContaining({ key: 'b1', route: 'actions.status-changes' }),
       200,
-      body,
+      expect.objectContaining({ summary: body.summary }),
     );
   });
 

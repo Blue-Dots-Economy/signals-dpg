@@ -130,7 +130,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
       set: vi.fn((values: Record<string, unknown>) => ({
         where: vi.fn(() => ({
           returning: vi.fn(async () => [
-            { ...EXISTING_ACTION, ...values, update_count: 1 },
+            { ...EXISTING_ACTION, ...values, update_count: 1, version: 2 },
           ]),
         })),
       })),

@@ -172,6 +172,23 @@ describe('loadConsentConfigs brand overrides', () => {
     expect(loaded[0].brand).toBeNull();
   });
 
+  it('skips hidden sub-folders, such as a Kubernetes ConfigMap timestamp folder holding consent.json', async () => {
+    const { dir, networkFile } = await makeNetworkDir();
+    await writeFile(join(dir, 'consent.json'), JSON.stringify(fullConsentConfig()), 'utf8');
+    const hidden = join(dir, '..2026_12_28_08_59_37.4239066522');
+    await mkdir(hidden);
+    await writeFile(join(hidden, 'consent.json'), JSON.stringify(fullConsentConfig()), 'utf8');
+
+    const loaded = await loadConsentConfigs({
+      source: 'local',
+      networkLocalFile: networkFile,
+      networks: ['yellow_dot'],
+    });
+
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].brand).toBeNull();
+  });
+
   it('ignores sibling files, only immediate sub-folders are brands', async () => {
     const { dir, networkFile } = await makeNetworkDir();
     await writeFile(join(dir, 'consent.json'), JSON.stringify(fullConsentConfig()), 'utf8');

@@ -3,16 +3,23 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
-import { apiConfig } from '@/config';
 import { findAccountById } from '@/services/accounts/account_store';
+import { declareAccountDomain, isServedDomain } from '@/services/accounts/declare_domain';
 import { requestActor } from '@/utils/audit_actor';
-import { tagUserForDomain } from '@/services/aggregator/default_aggregator';
-import { appendUserDomain } from '@/services/items/single_domain_lock';
+import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
 
 // `.max(1)`: one domain per call; repeat the call to declare another.
 const SetDomainsBody = z.object({ domains: z.array(z.string().min(1)).min(1).max(1) });
 const DomainsResponse = z.object({ domains: z.array(z.string()) });
 type SetReq = FastifyRequest<{ Body: z.infer<typeof SetDomainsBody> }>;
+
+// Replaced by `domains` on GET and PATCH /api/v1/users/{user_id}; kept until
+// Signals UI builds older than signals-dpg#1175 are gone.
+const deprecated = deprecatedRoute({
+  deprecatedAt: STANDARD_ROUTES_DEPRECATED_AT,
+  sunsetAt: STANDARD_ROUTES_SUNSET_AT,
+  successor: '/api/v1/users/{user_id}',
+});
 
 /**
  * The domain roles the current user has declared, persisted at signup and on
@@ -30,7 +37,8 @@ export const user_domains: FastifyPluginAsyncZod = async (fastify) => {
     config: { rbac: { access: 'signed_in' } },
     method: 'GET',
     preHandler: auth_middleware_if_enabled,
-    schema: { tags: ['user'], response: { 200: DomainsResponse } },
+    onRequest: deprecated,
+    schema: { tags: ['user'], deprecated: true, response: { 200: DomainsResponse } },
     handler: get_domains_handler,
   });
 
@@ -39,7 +47,8 @@ export const user_domains: FastifyPluginAsyncZod = async (fastify) => {
     config: { rbac: { access: 'signed_in' } },
     method: 'POST',
     preHandler: auth_middleware_if_enabled,
-    schema: { tags: ['user'], body: SetDomainsBody, response: { 200: DomainsResponse } },
+    onRequest: deprecated,
+    schema: { tags: ['user'], deprecated: true, body: SetDomainsBody, response: { 200: DomainsResponse } },
     handler: set_domains_handler,
   });
 };
@@ -57,25 +66,17 @@ const set_domains_handler = async (request: SetReq, reply: FastifyReply) => {
 
   // Only real served domains may be stored — reject arbitrary strings, which
   // would otherwise poison the profile-form picker (empty → creation lockout).
-  const served = new Set(apiConfig.served_domains.map((b) => b.domain));
-  const invalid = request.body.domains.filter((d) => !served.has(d));
+  const invalid = request.body.domains.filter((d) => !isServedDomain(d));
   if (invalid.length > 0) {
     return reply.code(400).send({ error: 'UNSERVED_DOMAIN', message: `Not served: ${invalid.join(', ')}` });
   }
 
   const [requested] = request.body.domains;
-  const actor = requestActor(request);
-
-  const domains = await appendUserDomain(db, userId, requested, actor);
-  if (domains === null) return reply.code(200).send({ domains: [requested] });
-
-  // The account's onboarding org: the default aggregator of the first domain
-  // joined. No-op when it already has one or no default is nominated.
-  // Best-effort: a tagging failure must not fail the domain write.
-  try {
-    await tagUserForDomain(db, userId, requested, actor);
-  } catch (err) {
-    request.log.error({ err, userId, domain: requested }, 'default-aggregator tagging failed');
-  }
-  return reply.code(200).send({ domains });
+  const domains = await declareAccountDomain(db, {
+    accountId: userId,
+    domain: requested,
+    actor: requestActor(request),
+    log: request.log,
+  });
+  return reply.code(200).send({ domains: domains ?? [requested] });
 };

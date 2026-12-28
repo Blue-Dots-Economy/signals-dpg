@@ -1,6 +1,6 @@
 /**
- * #1101 — `POST /api/v1/actions` (X1), `POST /api/v1/actions/{action_id}/status`
- * (X2) and `POST /api/v1/actions/status-changes` (X3) against real Postgres and
+ * #1101, #1178 — `POST /api/v1/actions`, `PATCH /api/v1/actions/{action_id}`
+ * and `PATCH /api/v1/actions` (and the deprecated POST status routes) against real Postgres and
  * Redis, a loopback JWKS, a fake OPA and a real `sid` browser session. The app
  * listens on API_PORT because a create relays to this instance's
  * `/network/action/perform` over HTTP.
@@ -224,9 +224,9 @@ const create = (headers: Caller, payload: unknown, extra: Caller = {}) =>
 
 const changeStatus = (headers: Caller, actionId: string, payload: unknown, extra: Caller = {}) =>
   app.inject({
-    method: 'POST',
-    url: `/api/v1/actions/${actionId}/status`,
-    headers: { 'content-type': 'application/json', ...headers, ...extra },
+    method: 'PATCH',
+    url: `/api/v1/actions/${actionId}`,
+    headers: { 'content-type': 'application/merge-patch+json', ...headers, ...extra },
     payload: JSON.stringify(payload),
   });
 
@@ -272,7 +272,7 @@ const openApplication = async () => {
   return { seeker, employer, sourceId, targetId, actionId: res.json().action_id as string };
 };
 
-describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integration, #1101)', () => {
+describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #1101, #1178)', () => {
   beforeAll(async () => {
     instanceUrl = getCurrentApiBaseUrl();
     const serviceAccountId = randomUUID();
@@ -564,11 +564,11 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     });
   });
 
-  describe('POST /actions/{action_id}/status (X2)', () => {
+  describe('PATCH /actions/{action_id}', () => {
     it('coordinator without profiles.onboard: 403', async () => {
       const { actionId } = await openApplication();
       deniedCapabilities.add('profiles.onboard');
-      const res = await changeStatus(await asCoordinator(aggA), actionId, { action_status: 'rejected' });
+      const res = await changeStatus(await asCoordinator(aggA), actionId, { status: 'rejected' });
       expect(res.statusCode, res.body).toBe(403);
       expect((await actionRow(actionId))?.action_status).not.toBe('rejected');
     });
@@ -588,12 +588,12 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const actionId: string = made.json().action_id;
       const org = await asCoordinator(aggA);
       // The org withdrawing for the minor: refused, nothing changed.
-      const cancel = await changeStatus(org, actionId, { action_status: 'cancelled' });
+      const cancel = await changeStatus(org, actionId, { status: 'cancelled' });
       expect(cancel.statusCode, cancel.body).toBe(422);
       expect(cancel.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
       expect((await actionRow(actionId))?.update_count).toBe(0);
       // The org answering for the job posting the minor applied to: allowed.
-      const reject = await changeStatus(org, actionId, { action_status: 'rejected' });
+      const reject = await changeStatus(org, actionId, { status: 'rejected' });
       expect(reject.statusCode, reject.body).toBe(200);
       expect((await actionRow(actionId))?.action_status).toBe('rejected');
     });
@@ -612,7 +612,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       expect(made.statusCode, made.body).toBe(201);
       const actionId: string = made.json().action_id;
       // The org withdrawing for them: refused (gate reason age_unknown), nothing changed.
-      const cancel = await changeStatus(await asCoordinator(aggA), actionId, { action_status: 'cancelled' });
+      const cancel = await changeStatus(await asCoordinator(aggA), actionId, { status: 'cancelled' });
       expect(cancel.statusCode, cancel.body).toBe(422);
       expect(cancel.json()).toMatchObject({ code: 'minor_action_channel_blocked' });
       expect(await actionRow(actionId)).toMatchObject({ action_status: made.json().action_status, update_count: 0 });
@@ -621,7 +621,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     it('acting_as_user_id is refused: 400, nothing changed', async () => {
       const { employer, actionId } = await openApplication();
       const res = await changeStatus(await asCoordinator(aggA), actionId, {
-        action_status: 'rejected',
+        status: 'rejected',
         acting_as_user_id: employer,
       });
       expect(res.statusCode, res.body).toBe(400);
@@ -631,7 +631,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     it('target owner accepts with consent: 200, status changed', async () => {
       const { employer, actionId } = await openApplication();
       const res = await changeStatus(await ownerSession(employer), actionId, {
-        action_status: 'accepted',
+        status: 'accepted',
         consent: ack,
       });
       expect(res.statusCode, res.body).toBe(200);
@@ -641,21 +641,21 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
 
     it('accept without consent: 422 consent_required', async () => {
       const { employer, actionId } = await openApplication();
-      const res = await changeStatus(await ownerSession(employer), actionId, { action_status: 'accepted' });
+      const res = await changeStatus(await ownerSession(employer), actionId, { status: 'accepted' });
       expect(res.statusCode, res.body).toBe(422);
       expect(res.json()).toMatchObject({ code: 'consent_required' });
     });
 
     it('org with custody of the target profile answers for its owner', async () => {
       const { actionId } = await openApplication();
-      const res = await changeStatus(await asCoordinator(aggA), actionId, { action_status: 'rejected' });
+      const res = await changeStatus(await asCoordinator(aggA), actionId, { status: 'rejected' });
       expect(res.statusCode, res.body).toBe(200);
       expect(res.json()).toMatchObject({ action_status: 'rejected' });
     });
 
     it('org without custody of either side: 404 action_not_found', async () => {
       const { actionId } = await openApplication();
-      const res = await changeStatus(await asCoordinator(aggB), actionId, { action_status: 'rejected' });
+      const res = await changeStatus(await asCoordinator(aggB), actionId, { status: 'rejected' });
       expect(res.statusCode, res.body).toBe(404);
       expect(res.json()).toMatchObject({ code: 'action_not_found' });
     });
@@ -663,10 +663,10 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     it('source owner withdraws; the source owner accepting is an invalid transition', async () => {
       const { seeker, actionId } = await openApplication();
       const owner = await ownerSession(seeker);
-      const accept = await changeStatus(owner, actionId, { action_status: 'accepted', consent: ack });
+      const accept = await changeStatus(owner, actionId, { status: 'accepted', consent: ack });
       expect(accept.statusCode, accept.body).toBe(409);
       expect(accept.json()).toMatchObject({ code: 'invalid_status_transition' });
-      const cancel = await changeStatus(owner, actionId, { action_status: 'cancelled' });
+      const cancel = await changeStatus(owner, actionId, { status: 'cancelled' });
       expect(cancel.statusCode, cancel.body).toBe(200);
       expect(cancel.json()).toMatchObject({ action_status: 'cancelled' });
     });
@@ -674,7 +674,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     it('a person named on the job posting answers the application as its owner, recorded as them', async () => {
       const { employer, targetId, actionId } = await openApplication();
       const hiringManager = await namedOn(targetId, PROVIDER);
-      const res = await changeStatus(await ownerSession(hiringManager), actionId, { action_status: 'rejected' });
+      const res = await changeStatus(await ownerSession(hiringManager), actionId, { status: 'rejected' });
       expect(res.statusCode, res.body).toBe(200);
       const row = await actionRow(actionId);
       expect(row?.action_status).toBe('rejected');
@@ -686,7 +686,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const { sourceId, actionId } = await openApplication();
       const namedOnSeeker = await namedOn(sourceId, SEEKER);
       // The seeker side's own answer: like its owner, it may not answer as the receiver.
-      const res = await changeStatus(await ownerSession(namedOnSeeker), actionId, { action_status: 'rejected' });
+      const res = await changeStatus(await ownerSession(namedOnSeeker), actionId, { status: 'rejected' });
       expect(res.statusCode, res.body).toBe(409);
       expect((await actionRow(actionId))?.action_status).not.toBe('rejected');
 
@@ -697,7 +697,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const created = await create({ ...(await ownerSession(seeker)), 'content-type': 'application/json' }, createBody(src, minorPosting));
       expect(created.statusCode, created.body).toBe(201);
       const named = await namedOn(minorPosting, PROVIDER);
-      const refused = await changeStatus(await ownerSession(named), created.json().action_id, { action_status: 'rejected' });
+      const refused = await changeStatus(await ownerSession(named), created.json().action_id, { status: 'rejected' });
       expect(refused.statusCode, refused.body).toBe(404);
     });
 
@@ -747,7 +747,7 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
 
     it('a stranger: 404 action_not_found', async () => {
       const { actionId } = await openApplication();
-      const res = await changeStatus(await ownerSession(await participant()), actionId, { action_status: 'rejected' });
+      const res = await changeStatus(await ownerSession(await participant()), actionId, { status: 'rejected' });
       expect(res.statusCode, res.body).toBe(404);
       expect(res.json()).toMatchObject({ code: 'action_not_found' });
     });
@@ -756,25 +756,25 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const { employer, actionId } = await openApplication();
       const owner = await ownerSession(employer);
       const key = { 'idempotency-key': `axw-${randomUUID()}` };
-      const first = await changeStatus(owner, actionId, { action_status: 'rejected' }, key);
+      const first = await changeStatus(owner, actionId, { status: 'rejected' }, key);
       expect(first.statusCode, first.body).toBe(200);
-      const second = await changeStatus(owner, actionId, { action_status: 'rejected' }, key);
+      const second = await changeStatus(owner, actionId, { status: 'rejected' }, key);
       expect(second.statusCode, second.body).toBe(200);
       expect(second.headers['idempotent-replayed']).toBe('true');
       expect((await actionRow(actionId))?.update_count).toBe(1);
     });
   });
 
-  describe('POST /actions/status-changes (X3)', () => {
+  describe('PATCH /actions', () => {
     it('per-item results: one changed, one not found', async () => {
       const { employer, actionId } = await openApplication();
       const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/actions/status-changes',
+        method: 'PATCH',
+        url: '/api/v1/actions',
         headers: { ...(await ownerSession(employer)), 'content-type': 'application/json' },
         payload: JSON.stringify([
-          { action_id: actionId, action_status: 'rejected' },
-          { action_id: randomUUID(), action_status: 'rejected' },
+          { action_id: actionId, status: 'rejected' },
+          { action_id: randomUUID(), status: 'rejected' },
         ]),
       });
       expect(res.statusCode, res.body).toBe(200);
@@ -785,8 +785,8 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     });
     const statusChanges = (headers: Caller, payload: unknown) =>
       app.inject({
-        method: 'POST',
-        url: '/api/v1/actions/status-changes',
+        method: 'PATCH',
+        url: '/api/v1/actions',
         headers: { ...headers, 'content-type': 'application/json' },
         payload: JSON.stringify(payload),
       });
@@ -806,8 +806,8 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const { actionId: adultAction } = await openApplication();
 
       const res = await statusChanges(await asCoordinator(aggA), [
-        { action_id: minorAction, action_status: 'cancelled' },
-        { action_id: adultAction, action_status: 'rejected' },
+        { action_id: minorAction, status: 'cancelled' },
+        { action_id: adultAction, status: 'rejected' },
       ]);
       expect(res.statusCode, res.body).toBe(200);
       const json = res.json();
@@ -820,8 +820,23 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
     it('coordinator without profiles.onboard: 403, nothing changed', async () => {
       deniedCapabilities.add('profiles.onboard');
       const { actionId } = await openApplication();
-      const res = await statusChanges(await asCoordinator(aggA), [{ action_id: actionId, action_status: 'rejected' }]);
+      const res = await statusChanges(await asCoordinator(aggA), [{ action_id: actionId, status: 'rejected' }]);
       expect(res.statusCode, res.body).toBe(403);
+      expect((await actionRow(actionId))?.update_count).toBe(0);
+    });
+
+    it('an entry with a stale version fails action_conflict; the others still run', async () => {
+      const { actionId } = await openApplication();
+      const other = await openApplication();
+      const version = (await actionRow(actionId))?.version;
+      const res = await statusChanges(await asCoordinator(aggA), [
+        { action_id: actionId, status: 'rejected', version: (version ?? 0) + 5 },
+        { action_id: other.actionId, status: 'rejected', version: (await actionRow(other.actionId))?.version },
+      ]);
+      expect(res.statusCode, res.body).toBe(200);
+      const json = res.json();
+      expect(json.results[0]).toMatchObject({ index: 0, status: 'error', code: 'action_conflict' });
+      expect(json.results[1]).toMatchObject({ index: 1, status: 'success', version: expect.any(Number) });
       expect((await actionRow(actionId))?.update_count).toBe(0);
     });
 
@@ -829,8 +844,8 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
       const { employer, actionId } = await openApplication();
       const other = await openApplication();
       const res = await statusChanges(await asCoordinator(aggA), [
-        { action_id: actionId, action_status: 'rejected', acting_as_user_id: employer },
-        { action_id: other.actionId, action_status: 'rejected' },
+        { action_id: actionId, status: 'rejected', acting_as_user_id: employer },
+        { action_id: other.actionId, status: 'rejected' },
       ]);
       expect(res.statusCode, res.body).toBe(200);
       const json = res.json();
@@ -841,6 +856,31 @@ describeIf('POST /actions, /actions/{id}/status, /actions/status-changes (integr
   });
 
   describe('old routes', () => {
+    it('POST /actions/{id}/status and /actions/status-changes still change a status, with Deprecation and Sunset', async () => {
+      const { employer, actionId } = await openApplication();
+      const owner = { ...(await ownerSession(employer)), 'content-type': 'application/json' };
+      const one = await app.inject({
+        method: 'POST',
+        url: `/api/v1/actions/${actionId}/status`,
+        headers: owner,
+        payload: JSON.stringify({ action_status: 'shortlisted' }),
+      });
+      expect(one.statusCode, one.body).toBe(200);
+      expect(one.json()).toEqual({ action_id: actionId, action_type: expect.any(String), action_status: 'shortlisted', update_count: 1 });
+      expect(one.headers.deprecation).toMatch(/^@\d+$/);
+      expect(one.headers.link).toContain('/api/v1/actions/{action_id}');
+
+      const batch = await app.inject({
+        method: 'POST',
+        url: '/api/v1/actions/status-changes',
+        headers: owner,
+        payload: JSON.stringify([{ action_id: actionId, action_status: 'rejected' }]),
+      });
+      expect(batch.statusCode, batch.body).toBe(200);
+      expect(batch.json().results[0]).toMatchObject({ status: 'success', action_status: 'rejected' });
+      expect(batch.headers.sunset).toEqual(expect.any(String));
+    });
+
     it('POST /action/perform still answers the bulk envelope for a service caller acting for a user, with Deprecation and Sunset', async () => {
       const seeker = await participant();
       const sourceId = await liveItem(SEEKER, seeker);

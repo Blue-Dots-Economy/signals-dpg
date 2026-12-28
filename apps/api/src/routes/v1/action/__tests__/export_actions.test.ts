@@ -202,7 +202,8 @@ const itemRow = (id: string, domain: string, st: Record<string, unknown>) => ({
 async function buildApp(
   userId: string | null = ME,
   role = 'user',
-  serviceClientId?: string
+  serviceClientId?: string,
+  legacy = false,
 ): Promise<FastifyInstance> {
   // Capture structured log lines: the download audit is a log record.
   const stream = {
@@ -217,13 +218,13 @@ async function buildApp(
     if (userId) (req as unknown as { user: { id: string; role: string } }).user = { id: userId, role };
     if (serviceClientId) req.service_client_id = serviceClientId;
   });
-  await app.register(export_actions, { prefix: '/api/v1/action' });
+  await app.register(export_actions, legacy ? { prefix: '/api/v1/action', legacy } : { prefix: '/api/v1/actions' });
   await app.ready();
   return app;
 }
 
 const post = (app: FastifyInstance, payload: unknown) =>
-  app.inject({ method: 'POST', url: '/api/v1/action/export', payload: payload as object });
+  app.inject({ method: 'POST', url: '/api/v1/actions/export', payload: payload as object });
 
 beforeEach(() => {
   refundWithinWindow.mockClear();
@@ -236,10 +237,19 @@ beforeEach(() => {
   state.rateThrows = false;
 });
 
-describe('POST /api/v1/action/export', () => {
+describe('POST /api/v1/actions/export', () => {
   it('401 without a user', async () => {
     const app = await buildApp(null);
     expect((await post(app, {})).statusCode).toBe(401);
+  });
+
+  it('the older POST /api/v1/action/export still answers, with Deprecation and a successor link', async () => {
+    const app = await buildApp(undefined, undefined, undefined, true);
+    const res = await app.inject({ method: 'POST', url: '/api/v1/action/export', payload: { format: 'csv' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.headers.deprecation).toMatch(/^@\d+$/);
+    expect(res.headers.link).toContain('/api/v1/actions/export');
+    expect((await post(await buildApp(), { format: 'csv' })).headers.deprecation).toBeUndefined();
   });
 
   it('400 on an invalid body — CSV is no longer offered', async () => {
@@ -365,7 +375,7 @@ describe('POST /api/v1/action/export', () => {
     const app = await buildApp('svc-user', 'user');
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/action/export',
+      url: '/api/v1/actions/export',
       headers: { 'x-api-key': 'k' },
       payload: {},
     });

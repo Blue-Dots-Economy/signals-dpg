@@ -1,9 +1,7 @@
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import item_routes from '@/routes/v1/item/item_routes';
 import items_routes from '@/routes/v1/item/items_routes';
 import action_routes from '@/routes/v1/action/action_routes';
 import actions_routes from '@/routes/v1/action/actions_routes';
-import event_routes from '@/routes/v1/event/event_routes';
 import network_routes from '@/routes/v1/network/network_routes';
 import match_score_routes from '@/routes/v1/match_score/match_score_routes';
 import admin_routes from '@/routes/v1/admin/admin_routes';
@@ -23,16 +21,15 @@ import { submit_support } from '@/routes/v1/support/submit_support';
 import { support_config } from '@/routes/v1/support/support_config';
 
 const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
-  fastify.register(item_routes, { prefix: '/item' });
   fastify.register(items_routes, { prefix: '/items' });
   fastify.register(action_routes, { prefix: '/action' });
   fastify.register(actions_routes, { prefix: '/actions' });
-  fastify.register(event_routes, { prefix: '/event' });
   fastify.register(match_score_routes, { prefix: '/match-score' });
   fastify.register(network_routes, { prefix: '/network' });
   fastify.register(admin_routes, { prefix: '/admin' });
   fastify.register(aggregator_routes, { prefix: '/aggregator' });
-  fastify.register(accounts_routes, { prefix: '/accounts' });
+  fastify.register(accounts_routes, { prefix: '/users' });
+  fastify.register(accounts_routes, { prefix: '/accounts', legacy: true });
   fastify.register(consent_records_routes, { prefix: '/consent-records' });
   fastify.register(guardian_sign_offs_routes, { prefix: '/guardian-sign-offs' });
   fastify.register(auth_config, { prefix: '/auth' });

@@ -39,7 +39,7 @@ async function flushPendingSignupExtras(
   // Also hand the domain to profile-form-page (one-shot).
   setStoredSignupDomain(network, signupExtras.domain);
   try {
-    await setUserDomains([signupExtras.domain]);
+    await setUserDomains(accountId, [signupExtras.domain]);
   } catch {
     // Best-effort: profile-form falls back to held items if unset.
   }

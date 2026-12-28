@@ -221,7 +221,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
     await app.register(guardian_sign_offs_routes, { prefix: '/api/v1/guardian-sign-offs' });
@@ -440,7 +440,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
 
   describe('accounts', () => {
     it("GET /accounts/{id} lists only this child's profiles", async () => {
-      const res = await inject('GET', `/api/v1/accounts/${guardianId}`, headersB);
+      const res = await inject('GET', `/api/v1/users/${guardianId}`, headersB);
       expect(res.statusCode, res.body).toBe(200);
       const held = (res.json().held_items as Array<{ item_id: string }>).map((h) => h.item_id);
       expect(held).toEqual([profileB]);
@@ -450,13 +450,13 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     });
 
     it('the guardian still gets the account flags', async () => {
-      const res = await inject('GET', `/api/v1/accounts/${guardianId}`, guardianHeaders);
+      const res = await inject('GET', `/api/v1/users/${guardianId}`, guardianHeaders);
       expect(res.json()).toHaveProperty('terms_accepted');
       expect(res.json()).toHaveProperty('contact_verified');
     });
 
     it('scoped PATCH is 403', async () => {
-      const res = await inject('PATCH', `/api/v1/accounts/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
+      const res = await inject('PATCH', `/api/v1/users/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
       expect(res.statusCode, res.body).toBe(403);
       expect(res.json().error).toBe('SESSION_SCOPE_NOT_ALLOWED');
     });

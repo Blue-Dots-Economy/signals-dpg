@@ -274,7 +274,7 @@ async function isMinorItem(action: ActionViewRow, side: 'source' | 'target'): Pr
 /**
  * The action's events. An org or service caller never gets the location
  * snapshots: no reveal on this route unlocks them, and a side may be a minor's
- * profile. Owners get them, as on `/event/fetch`.
+ * profile. Owners get them.
  */
 async function actionEvents(action: ActionViewRow, caller: Caller) {
   const rows = await db
