@@ -95,9 +95,8 @@ export interface FetchItemsResponse {
   items: Item[];
 }
 
+/** The only fields `PATCH /items/{id}` accepts; anything else is a 400. */
 export interface UpdateItemPayload {
-  item_instance_url?: string;
-  item_schema_url?: string;
   item_state?: Record<string, unknown>;
   item_locations?: ItemLocation[];
 }
