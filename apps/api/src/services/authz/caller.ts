@@ -53,20 +53,26 @@ export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' 
  * `not_found` is answered as 404 so the item's existence is not disclosed;
  * `unavailable` (the org tree cannot answer) as 503.
  */
+async function ownerCustody(
+  caller: Extract<Caller, { kind: 'owner' }>,
+  item: { created_by: string; item_id?: string },
+  log: FastifyBaseLogger,
+): Promise<CustodyCheck> {
+  if (caller.subject_identity_id !== undefined) {
+    if (item.created_by !== caller.account_id || item.item_id === undefined) return 'not_found';
+    return (await isSubjectProfile(item.item_id, caller.subject_identity_id)) ? 'ok' : 'not_found';
+  }
+  if (item.created_by === caller.account_id) return 'ok';
+  if (item.item_id === undefined) return 'not_found';
+  return namedContactReach(caller.account_id, item.item_id, log);
+}
+
 export async function assertCustody(
   caller: Caller,
   item: { custodian_org_id: string | null; created_by: string; item_id?: string },
   log: FastifyBaseLogger,
 ): Promise<CustodyCheck> {
-  if (caller.kind === 'owner') {
-    if (caller.subject_identity_id !== undefined) {
-      if (item.created_by !== caller.account_id || item.item_id === undefined) return 'not_found';
-      return (await isSubjectProfile(item.item_id, caller.subject_identity_id)) ? 'ok' : 'not_found';
-    }
-    if (item.created_by === caller.account_id) return 'ok';
-    if (item.item_id === undefined) return 'not_found';
-    return namedContactReach(caller.account_id, item.item_id, log);
-  }
+  if (caller.kind === 'owner') return ownerCustody(caller, item, log);
   // The network-wide scope belongs to a network_service org's own service
   // token; any other route to that org is held to custody like an aggregator.
   if (caller.org_type === 'network_service' && caller.via === 'service') return 'ok';

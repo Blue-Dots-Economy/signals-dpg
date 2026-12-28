@@ -58,6 +58,29 @@ export const list_items: FastifyPluginAsyncZod = async (fastify) => {
 
 const EMPTY = { data: [] };
 
+interface ListView {
+  ownerId: string | undefined;
+  subjectIdentityId: string | undefined;
+  /** The account whose named-contact profiles join the list (an adult owner session). */
+  namedViewer: string | undefined;
+}
+
+/**
+ * Whose items the list reads. An owner sees their own items and those they are
+ * a named contact on (a child session only that child's), so an `account_id`
+ * naming anyone else matches nothing (null).
+ */
+function viewOf(caller: Exclude<Caller, { kind: 'none' }>, accountId: string | undefined): ListView | null {
+  if (caller.kind !== 'owner') return { ownerId: accountId, subjectIdentityId: undefined, namedViewer: undefined };
+  if (accountId !== undefined && accountId !== caller.account_id) return null;
+  const subjectIdentityId = caller.subject_identity_id;
+  return {
+    ownerId: caller.account_id,
+    subjectIdentityId,
+    namedViewer: subjectIdentityId === undefined ? caller.account_id : undefined,
+  };
+}
+
 async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) {
   const caller = resolveCaller(request);
   if (caller.kind === 'none') {
@@ -88,12 +111,9 @@ async function listItemsHandler(request: ListItemsRequest, reply: FastifyReply) 
     });
   }
 
-  // An owner sees their own items and those they are a named contact on (a
-  // child session only that child's), so an `account_id` naming anyone else matches nothing.
-  const ownerId = caller.kind === 'owner' ? caller.account_id : q.account_id;
-  if (caller.kind === 'owner' && q.account_id !== undefined && q.account_id !== ownerId) return sendEmpty(reply);
-  const subjectIdentityId = caller.kind === 'owner' ? caller.subject_identity_id : undefined;
-  const namedViewer = caller.kind === 'owner' && subjectIdentityId === undefined ? caller.account_id : undefined;
+  const view = viewOf(caller, q.account_id);
+  if (view === null) return sendEmpty(reply);
+  const { ownerId, subjectIdentityId, namedViewer } = view;
   const conditions = filterConditions(q, ownerId, caller.kind === 'org', subjectIdentityId, namedViewer !== undefined);
   if (conditions === null) return sendEmpty(reply);
 

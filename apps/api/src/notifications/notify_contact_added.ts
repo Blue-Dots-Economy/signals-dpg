@@ -38,7 +38,7 @@ async function reachable(notice: ContactAddedNotice): Promise<boolean> {
       ),
     )
     .limit(1);
-  return row !== undefined && row.birthYear === null && row.status !== 'retired';
+  return row?.birthYear === null && row.status !== 'retired';
 }
 
 export async function notifyContactsAdded(notice: ContactAddedNotice, log: FastifyBaseLogger): Promise<void> {

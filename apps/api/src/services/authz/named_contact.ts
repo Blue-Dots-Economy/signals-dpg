@@ -73,8 +73,10 @@ export async function namedContactRoles(
     );
   for (const row of rows) {
     const held = roles.get(row.itemId) ?? [];
-    if (!held.includes(row.role)) held.push(row.role);
-    roles.set(row.itemId, held.sort());
+    if (held.includes(row.role)) continue;
+    const sorted = [...held, row.role];
+    sorted.sort((a, b) => a.localeCompare(b));
+    roles.set(row.itemId, sorted);
   }
   return roles;
 }
