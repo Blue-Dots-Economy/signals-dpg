@@ -189,18 +189,14 @@ jobs:
           done
 
       - name: Apply schema (deploy migration runner)
-        # Builds the schema the same way a deployment does: the apps/api/drizzle/
-        # ledger owns every table, including items/actions/events and the
-        # columns added after the raw SQL bundle (db/postgres/schema.sql) was
-        # last regenerated. drizzle-kit push + schema.sql leaves those columns
-        # out, and the integration suites then fail on insert.
+        # Same command as local setup: db_init.ts creates the extensions, then
+        # runs the deploy migrations (migrate.mjs). The apps/api/drizzle/ ledger
+        # owns every table and the custom-migration objects (the consent
+        # ledger's insert-only trigger, table comments) that drizzle-kit push
+        # and the schema.sql bundle leave out.
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
-          psql "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB" -v ON_ERROR_STOP=1 \
-            -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' -c 'CREATE EXTENSION IF NOT EXISTS cube' \
-            -c 'CREATE EXTENSION IF NOT EXISTS earthdistance' -c 'CREATE EXTENSION IF NOT EXISTS vector' \
-            -c 'CREATE EXTENSION IF NOT EXISTS postgis'
-          pnpm --filter api db:migrate:deploy
+          pnpm --filter api db:init
 
       - name: Tables follow the table standard
         # docs/standards/table-standard.md. Fails on any break not in the
@@ -213,11 +209,7 @@ jobs:
         run: |
           admin="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB"
           psql "$admin" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE table_standard'
-          psql "$POSTGRES_URL" -v ON_ERROR_STOP=1 \
-            -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' -c 'CREATE EXTENSION IF NOT EXISTS cube' \
-            -c 'CREATE EXTENSION IF NOT EXISTS earthdistance' -c 'CREATE EXTENSION IF NOT EXISTS vector' \
-            -c 'CREATE EXTENSION IF NOT EXISTS postgis'
-          pnpm --filter api db:migrate:deploy
+          pnpm --filter api db:init
           pnpm --filter api db:check:standard
 
       - name: API integration tests with coverage
@@ -401,8 +393,9 @@ jobs:
 
       - name: Apply Drizzle push to pg-sql (creates the tables the bundle FKs to)
         # The bundle FKs items.created_by → "users"; post-#287 the Drizzle-owned
-        # tables are not in the bundle, so push them here before applying it —
-        # mirrors local dev (db_init.ts: db:push:api then the bundle).
+        # tables are not in the bundle, so push them here before applying it.
+        # This job only checks the bundle; local and integration databases are
+        # built by the migrations (db_init.ts).
         env:
           POSTGRES_URL: ${{ env.PG_SQL_URL }}
         run: pnpm --filter api exec drizzle-kit push --force
