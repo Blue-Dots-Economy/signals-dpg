@@ -13,6 +13,7 @@ import {
   type NameResolutionLog,
 } from '@/utils/private_display_name';
 import {
+  compareCodeUnits,
   DashboardRequestQuery,
   DashboardResponse,
   type DashboardRequestQuery as DQ,
@@ -24,10 +25,8 @@ import {
 import { item_verification } from '@api/db/postgres/schema';
 import { getVerificationSettings } from '@/feature_configs';
 import { apiConfig } from '@/config';
-import { compareCodeUnits } from '@dpg/schemas';
 import { verifiedFields } from '@/services/verification/field_state';
-import type { VerificationRow } from '@/services/verification/records';
-import { loadCurrentRows } from '@/services/verification/records';
+import { loadCurrentRows, type VerificationRow } from '@/services/verification/records';
 
 /**
  * GET /api/v1/aggregator/dashboard

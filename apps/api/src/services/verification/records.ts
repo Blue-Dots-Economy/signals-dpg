@@ -1,10 +1,8 @@
 import { and, eq, inArray, type SQL } from 'drizzle-orm';
 import { items } from '@dpg/database';
-import { compareCodeUnits, hiddenFields } from '@dpg/schemas';
-import type { EnabledVerificationSettings } from '@dpg/schemas';
+import { compareCodeUnits, hiddenFields, type EnabledVerificationSettings, type ItemVerificationBlock } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_verification } from '@api/db/postgres/schema';
-import type { ItemVerificationBlock } from '@dpg/schemas';
 import { verificationConfig } from '@/config';
 import { getVerificationSettings } from '@/feature_configs';
 import { getNetworkConfigById } from '@/network_configs';
