@@ -9,7 +9,7 @@ const LifecycleEnum = z.enum(['draft', 'live', 'paused', 'retired']);
  *
  * page, limit  — offset pagination over item_metrics.
  * domain       — narrows the response to one of org.metadata.domains.
- * status       — filter item rows by profile_status.
+ * status       — comma-separated profile_status values; rows matching any of them.
  * lifecycle    — comma-separated lifecycle_status values; default 'live,draft'.
  * q            — accepted but currently ignored.
  * refresh      — force recompute, bypass TTL, blocking advisory lock.
@@ -18,7 +18,12 @@ export const DashboardRequestQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(500).default(50),
   domain: z.string().min(1).optional(),
-  status: StatusEnum.optional(),
+  status: z
+    .string()
+    .transform((v) => v.split(',').map((t) => t.trim()))
+    .pipe(z.array(StatusEnum).refine((list) => new Set(list).size === list.length, 'a status is listed twice'))
+    .optional()
+    .describe("Comma-separated profile_status values (new, active, at_risk, inactive), e.g. 'new,active'. Rows matching any of them."),
   lifecycle: z.string().min(1).optional()
     .describe("Comma-separated lifecycle_status values, e.g. 'live,draft'. Default: live,draft."),
   q: z.string().min(1).max(200).optional(),

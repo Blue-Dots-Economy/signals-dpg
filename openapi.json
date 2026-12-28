@@ -17385,17 +17385,12 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "new",
-                "active",
-                "at_risk",
-                "inactive"
-              ]
+              "type": "string"
             },
             "in": "query",
             "name": "status",
-            "required": false
+            "required": false,
+            "description": "Comma-separated profile_status values (new, active, at_risk, inactive), e.g. 'new,active'. Rows matching any of them."
           },
           {
             "schema": {

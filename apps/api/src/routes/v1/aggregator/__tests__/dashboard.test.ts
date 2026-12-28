@@ -661,6 +661,30 @@ describe('GET /aggregator/dashboard — verification', () => {
   });
 });
 
+describe('?status= as a list', () => {
+  beforeEach(() => resetState());
+
+  it('counts the list and both tabs over every listed status', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const { db } = await import('@api/db/postgres/drizzle_config');
+    const execute = vi.mocked(db.execute);
+    execute.mockClear();
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: '/dashboard?status=new,active' })).statusCode).toBe(200);
+    const rollup = new PgDialect().sqlToQuery(execute.mock.calls[0]![0] as SQL);
+    const tabCounts = rollup.sql.slice(rollup.sql.indexOf('AS engaged_users'));
+    expect(tabCounts.match(/profile_status" in \(\$\d+, \$\d+\)/g)).toHaveLength(2);
+    expect(rollup.params).toEqual(expect.arrayContaining(['new', 'active']));
+  });
+
+  it('400s on an unknown status, a repeated one, or an empty entry', async () => {
+    const app = await buildApp();
+    for (const q of ['new,bogus', 'new,new', 'new,', ',', '']) {
+      expect((await app.inject({ method: 'GET', url: `/dashboard?status=${q}` })).statusCode).toBe(400);
+    }
+  });
+});
+
 describe('resolve_lifecycle_filter', () => {
   it('defaults to live + draft when the param is absent', () => {
     expect(resolve_lifecycle_filter(undefined)).toEqual(['live', 'draft']);

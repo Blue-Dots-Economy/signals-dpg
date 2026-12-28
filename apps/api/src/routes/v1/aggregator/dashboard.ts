@@ -154,7 +154,7 @@ export const aggregator_dashboard_handler = async (
 interface DomainBlockOptions {
   page: number;
   limit: number;
-  status: string | undefined;
+  status: DQ['status'];
   lifecycle: string | undefined;
   verificationTab: 'all' | 'needs_review' | 'verified';
   joinedOnFrom: string | undefined;
@@ -190,7 +190,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
     eq(item_metrics.itemDomain, domain),
     inArray(item_metrics.lifecycleStatus, lifecycleFilter),
   );
-  const listScope = and(status ? eq(item_metrics.profileStatus, status) : undefined, ...joinedOnWhere(options)) ?? sql`true`;
+  const listScope = and(status ? inArray(item_metrics.profileStatus, status) : undefined, ...joinedOnWhere(options)) ?? sql`true`;
   const filter_where = and(base_where, listScope, tabWhere);
 
   // Per-(direction,bucket) integer extraction from the jsonb action maps.
