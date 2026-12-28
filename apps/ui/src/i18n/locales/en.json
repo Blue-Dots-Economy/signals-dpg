@@ -493,6 +493,9 @@
   "auth.contact_label_email": "email address",
   "auth.contact_label_phone": "phone number",
   "contact.dialog_desc": "Shared once the connection is accepted.",
+  "contact.field_name": "Name",
+  "contact.field_email": "Email",
+  "contact.field_phone": "Phone",
   "contact.dialog_title": "Contact details",
   "contact.error_action_not_found": "This action no longer exists.",
   "contact.error_cross_instance": "This contact is hosted on another instance and isn't supported yet.",
@@ -679,6 +682,7 @@
   "profile.card_desc_full": "Full profile, including the shared contact details.",
   "profile.card_desc_reveal_unavailable": "This profile is currently paused or not active, so its contact details aren’t available right now. They’ll show again once the profile is active.",
   "profile.card_desc_reveal_retired": "This profile is retired and no longer available. Its contact details have been removed and this connection has ended.",
+  "profile.card_desc_exchange_pending": "Accepted. Contact details from the other exchange have not arrived yet.",
   "profile.card_desc_reveal_blocked_self": "Your profile is currently paused, so contact details are hidden for you. Resume your profile to see them again.",
   "nav.status_live": "Active",
   "nav.status_paused": "Paused",
@@ -872,5 +876,14 @@
   "verification.pending_title": "Your profile is pending verification",
   "verification.pending_desc": "Your coordinator will check the details marked \"Required for verification\" and then verify your profile. If any of them is empty, fill it in first.",
   "filters.group_verification": "Verification",
-  "filters.verified_only": "Verified only"
+  "filters.verified_only": "Verified only",
+  "errors.exchange_not_admitted": "That exchange isn't available for requests from here.",
+  "errors.item_not_available": "This record is no longer available.",
+  "errors.exchange_route_required": "This request can't be sent from this app.",
+  "errors.exchange_actions_disabled": "Requests to other exchanges are not available right now.",
+  "errors.exchange_action_not_local": "This request is with another exchange, so it can't be changed here.",
+  "errors.action_id_conflict": "This request clashes with an earlier one. Please try again.",
+  "home.toast_action_pending": "{{action}} request sent: Pending",
+  "home.toast_action_pending_desc": "The other exchange has not answered yet. It will show as Pending in My actions.",
+  "my_actions.no_longer_available": "No longer available"
 }

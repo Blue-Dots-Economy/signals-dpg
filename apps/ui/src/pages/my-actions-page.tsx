@@ -190,7 +190,7 @@ function canSelectRows(input: {
   pendingStatuses: readonly string[];
 }): boolean {
   if (input.canExport || (input.needsResponseCount ?? 0) > 0) return true;
-  return input.rows.some((a) => needsResponse(a, input.pendingStatuses));
+  return input.rows.some((a) => needsResponse(a, input.pendingStatuses) && !a.exchange);
 }
 
 /**
@@ -441,7 +441,8 @@ export function MyActionsPage() {
 
   // Bulk commands (counts reflect what each would act on).
   const pickedRows = [...picked.values()];
-  const respondable = pickedRows.filter((a) => needsResponse(a, pending));
+  // A request from another exchange is answered one by one, with its consent.
+  const respondable = pickedRows.filter((a) => needsResponse(a, pending) && !a.exchange);
   const minorBulkBlocked = useMinorBulkBlocked(network, respondable[0]?.target_item_domain);
   const { exportable: exportableCount, notExportable } = exportSelectionCounts({
     pickedStatuses: pickedRows.map((a) => a.action_status),
@@ -622,6 +623,7 @@ export function MyActionsPage() {
         <ActionsTable
           emptyState={emptyState}
           selectable={selectable}
+          networkId={targetNetworkId ?? undefined}
           rows={rows}
           total={total}
           page={filter.page}

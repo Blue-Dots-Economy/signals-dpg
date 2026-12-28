@@ -1561,6 +1561,37 @@ describe('ProfileCardModal', () => {
     expect(await screen.findByText(/currently paused or not active/i)).toBeInTheDocument();
   });
 
+  it("shows another exchange's contact when it arrives after acceptance", async () => {
+    mocks.getActionContactDetails.mockResolvedValue({
+      action_id: 'act-1',
+      action_status: 'accepted',
+      revealed: true,
+      exchange: 'exchange-a.local',
+      other_actor: { contact: { name: 'Asha Kumari', email: 'asha@example.in' } },
+    });
+
+    renderProfileModal('accepted');
+
+    expect(await screen.findByText('Asha Kumari')).toBeInTheDocument();
+    expect(screen.getByText('asha@example.in')).toBeInTheDocument();
+    expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
+  });
+
+  it("says the other exchange's contact is not available yet, without a local lookup", async () => {
+    mocks.getActionContactDetails.mockResolvedValue({
+      action_id: 'act-1',
+      action_status: 'accepted',
+      revealed: false,
+      exchange: 'exchange-a.local',
+      other_actor: {},
+    });
+
+    renderProfileModal('accepted');
+
+    expect(await screen.findByText(/have not arrived yet/i)).toBeInTheDocument();
+    expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
+  });
+
   it('shows the self-blocked note when the viewer’s own profile is paused', async () => {
     mocks.getActionContactDetails.mockResolvedValue(
       contactDetails({ revealed: false, reveal_blocked_reason: 'self' }),

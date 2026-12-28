@@ -38,6 +38,30 @@ describe('useEditItem', () => {
     expect(result.current.data?.item_id).toBe('x');
   });
 
+  it('skips a domain this API does not serve and finds the item in the next', async () => {
+    vi.mocked(fetchItems).mockImplementation(async (q) => {
+      if (q.item_domain === 'student') {
+        throw Object.assign(new Error('Request failed with status code 403'), {
+          response: { status: 403, data: { error: 'UNSERVED_DOMAIN_BINDING' } },
+        });
+      }
+      return { meta: { total: 1, limit: 1, offset: 0 }, items: [item('x', 'mentor')] };
+    });
+    const { result } = renderHook(() => useEditItem(network, 'x'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.item_domain).toBe('mentor');
+  });
+
+  it('still fails on any other error', async () => {
+    vi.mocked(fetchItems).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 500'), {
+        response: { status: 500, data: { error: 'INTERNAL_ERROR' } },
+      }),
+    );
+    const { result } = renderHook(() => useEditItem(network, 'x'), { wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
   it('returns null when no domain has the item', async () => {
     vi.mocked(fetchItems).mockResolvedValue({ meta: { total: 0, limit: 1, offset: 0 }, items: [] });
     const { result } = renderHook(() => useEditItem(network, 'missing'), { wrapper });

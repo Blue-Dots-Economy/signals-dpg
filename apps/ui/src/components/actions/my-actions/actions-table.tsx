@@ -22,6 +22,8 @@ import {
 import { getStatusStyle } from '@/components/actions/action-card';
 import { useIsMobile } from '@/hooks/use-mobile';
 import type { Action } from '@/lib/action-api';
+import { isOtherExchangeItem } from '@/lib/item-api';
+import { ExchangeOriginBadge } from '@/components/cards/exchange-origin-badge';
 import {
   needsResponse,
   pageList,
@@ -92,6 +94,15 @@ interface ActionsTableProps extends Labels {
    * to this caller, so checkboxes that lead nowhere are hidden.
    */
   selectable?: boolean;
+  /**
+   * The network these rows belong to. A sent action whose target sits under
+   * another id is on another exchange's record, and a row the API marks with
+   * `exchange` crosses exchanges: tagged with its origin and never selectable
+   * or exportable. A sent copy can be withdrawn until it is answered and shows
+   * contact details once its status reveals them; a received request can be
+   * answered one by one.
+   */
+  networkId?: string;
 }
 
 export interface EmptyStateCopy {
@@ -116,6 +127,43 @@ function EmptyMessage({ copy }: Readonly<{ copy: EmptyStateCopy | undefined }>) 
         </Button>
       ) : null}
     </div>
+  );
+}
+
+/** The other exchange of a row that crosses exchanges, else null. */
+function exchangeOrigin(a: Action, networkId: string | undefined): string | null {
+  if (a.exchange) return a.exchange;
+  if (a.ownership_roles.includes('received')) return null;
+  return isOtherExchangeItem({ item_network: a.target_item_network }, networkId) ? a.target_item_network : null;
+}
+
+/** The counterparty's name; a copy that expired has none left locally. */
+function counterpartyName(
+  sides: ActionSides,
+  origin: string | null,
+  labels: Labels,
+  t: Translate,
+): string {
+  if (sides.other.name && sides.other.name !== sides.other.itemId) return sides.other.name;
+  // Only a sent copy can expire; a received request carries its own name or none.
+  return origin && sides.direction === 'sent'
+    ? t('my_actions.no_longer_available', 'No longer available')
+    : labels.domainLabel(sides.other.domain);
+}
+
+/** Name with the origin tag beside it, when the row is on a copy. */
+function NameWithOrigin({ name, origin }: Readonly<{ name: string; origin: string | null }>) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="truncate font-medium" title={name}>
+        {name}
+      </span>
+      {origin ? (
+        <span className="shrink-0 rounded-full bg-primary">
+          <ExchangeOriginBadge exchange={origin} />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -246,7 +294,7 @@ export function ActionsTable(props: Readonly<ActionsTableProps>) {
   const { rows, selected, columns } = props;
   const selectable = props.selectable ?? true;
 
-  const pageIds = rows.map((r) => r.action_id);
+  const pageIds = rows.filter((r) => !exchangeOrigin(r, props.networkId)).map((r) => r.action_id);
   const pageSelected = pageIds.filter((id) => selected.has(id)).length;
   const allOnPage = pageIds.length > 0 && pageSelected === pageIds.length;
   const someOnPage = pageSelected > 0 && !allOnPage;
@@ -431,6 +479,7 @@ function TableBody(props: Readonly<ActionsTableProps & { visible: ColumnId[]; co
           action={a}
           visible={props.visible}
           colCount={colCount}
+          origin={exchangeOrigin(a, props.networkId)}
           selectable={props.selectable ?? true}
           selected={props.selected.has(a.action_id)}
           review={needsResponse(a, props.pendingStatuses)}
@@ -559,6 +608,7 @@ function CardList(props: Readonly<ActionsTableProps>) {
         <ActionCard
           key={a.action_id}
           action={a}
+          origin={exchangeOrigin(a, props.networkId)}
           selectable={props.selectable ?? true}
           selected={props.selected.has(a.action_id)}
           review={needsResponse(a, props.pendingStatuses)}
@@ -574,6 +624,7 @@ function CardList(props: Readonly<ActionsTableProps>) {
 
 function ActionCard({
   action: a,
+  origin,
   selectable,
   selected,
   review,
@@ -584,15 +635,14 @@ function ActionCard({
 }: Readonly<Omit<ActionRowProps, 'visible' | 'colCount'>>) {
   const { t } = useTranslation();
   const sides = sidesOf(a);
-  const hasName = !!sides.other.name && sides.other.name !== sides.other.itemId;
-  const name = hasName ? sides.other.name! : labels.domainLabel(sides.other.domain);
+  const name = counterpartyName(sides, origin, labels, t);
   return (
     <li
       className={`flex gap-3 border-b px-3 py-3 ${selected ? 'bg-primary/5' : ''} ${
         review ? 'shadow-[inset_3px_0_0_theme(colors.amber.500)]' : ''
       }`}
     >
-      {selectable ? (
+      {selectable && !origin ? (
         <div className="pt-1">
           <SelectBox on={selected} label={t('my_actions.select_row', 'Select {{name}}', { name })} onClick={onToggle} />
         </div>
@@ -600,9 +650,7 @@ function ActionCard({
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="truncate font-semibold" title={name}>
-              {name}
-            </p>
+            <NameWithOrigin name={name} origin={origin} />
             <p className="text-xs text-muted-foreground">
               {labels.domainLabel(sides.other.domain)} · {labels.profileLabel(sides.mine.itemId)}
             </p>
@@ -622,10 +670,10 @@ function ActionCard({
             <span className="px-3 text-xs text-muted-foreground">{(a.distance_m / 1000).toFixed(1)} km</span>
           )}
         </div>
-        {review ? <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} /> : null}
+        {review ? <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} showProfile={!origin} /> : null}
       </div>
       <div>
-        <RowMenu items={rowMenu(a, sides, review, exportable, t)} onCommand={onCommand} />
+        <ActionMenuIfAny items={rowMenu(a, sides, review, exportable, origin, t)} onCommand={onCommand} />
       </div>
     </li>
   );
@@ -634,6 +682,8 @@ function ActionCard({
 
 interface ActionRowProps {
   action: Action;
+  /** The exchange holding the target, for a sent action on a copy. */
+  origin: string | null;
   visible: ColumnId[];
   colCount: number;
   selectable: boolean;
@@ -658,15 +708,35 @@ function actionText(a: Action, sides: ActionSides, t: Translate): string {
   return t(key, fallback);
 }
 
+/** Statuses of a row across exchanges that carry no contact details yet. */
+const NO_CONTACT_STATUSES: ReadonlySet<string> = new Set([
+  'requested',
+  'created',
+  'pending',
+  'submitted',
+  'invited',
+  'new',
+  'rejected',
+  'declined',
+  'cancelled',
+  'withdrawn',
+  'failed',
+]);
+
 function rowMenu(
   a: Action,
   sides: ActionSides,
   review: boolean,
   exportable: boolean,
+  origin: string | null,
   t: Translate,
 ): Array<{ c: RowCommand; label: string; danger?: boolean }> {
   const received = sides.direction === 'received';
-  const pending = review || a.action_status === 'created' || a.action_status === 'pending';
+  // Before the other exchange answers, a sent copy can only be withdrawn and
+  // there is no contact to show; contact opens once the status is not one of
+  // the unanswered or refused ones (the API serves it when the status reveals it).
+  const hasContact = !origin || !NO_CONTACT_STATUSES.has(a.action_status);
+  const pending = review || a.action_status === 'created' || a.action_status === 'pending' || a.action_status === 'requested';
   type Item = { c: RowCommand; label: string; danger?: boolean };
   const onlyIf = (cond: boolean, ...items: Item[]): Item[] => (cond ? items : []);
   return [
@@ -680,13 +750,14 @@ function rowMenu(
       c: 'completed',
       label: t('my_actions.mark_complete', 'Mark complete'),
     }),
-    { c: 'view_profile', label: t('actions.btn_view_profile', 'View profile') },
-    ...onlyIf(exportable, { c: 'export', label: t('my_actions.export_profile', 'Export profile') }),
+    ...onlyIf(hasContact, { c: 'view_profile', label: t('actions.btn_view_profile', 'View profile') }),
+    ...onlyIf(exportable && !origin, { c: 'export', label: t('my_actions.export_profile', 'Export profile') }),
   ];
 }
 
 function ActionRow({
   action: a,
+  origin,
   visible,
   colCount,
   selectable,
@@ -699,9 +770,8 @@ function ActionRow({
 }: Readonly<ActionRowProps>) {
   const { t } = useTranslation();
   const sides = sidesOf(a);
-  const hasName = !!sides.other.name && sides.other.name !== sides.other.itemId;
-  const name = hasName ? sides.other.name! : labels.domainLabel(sides.other.domain);
-  const menu = rowMenu(a, sides, review, exportable, t);
+  const name = counterpartyName(sides, origin, labels, t);
+  const menu = rowMenu(a, sides, review, exportable, origin, t);
   const cells: Record<ColumnId, React.ReactNode> = {
     action: <ActionCell text={actionText(a, sides, t)} type={a.action_type} />,
     direction: <DirectionCell received={sides.direction === 'received'} />,
@@ -723,7 +793,7 @@ function ActionRow({
     <>
       <tr className={`${review ? '' : 'border-b'} ${edge} ${selected ? 'bg-primary/5' : 'hover:bg-muted/40'}`}>
         <td className="h-[52px]">
-          {selectable ? (
+          {selectable && !origin ? (
             <span className="flex justify-center">
               <SelectBox on={selected} label={t('my_actions.select_row', 'Select {{name}}', { name })} onClick={onToggle} />
             </span>
@@ -736,9 +806,7 @@ function ActionRow({
             </div>
             <div className="flex min-w-0 flex-col">
               {/* One line; the full name on hover when it does not fit. */}
-              <span className="truncate font-medium" title={name}>
-                {name}
-              </span>
+              <NameWithOrigin name={name} origin={origin} />
               <span className="text-xs text-muted-foreground">{labels.domainLabel(sides.other.domain)}</span>
             </div>
           </div>
@@ -750,19 +818,26 @@ function ActionRow({
         ))}
         <td>
           <span className="flex justify-center">
-            <RowMenu items={menu} onCommand={onCommand} />
+            {menu.length > 0 ? <RowMenu items={menu} onCommand={onCommand} /> : null}
           </span>
         </td>
       </tr>
       {review ? (
         <tr className={`border-b ${edge}`}>
           <td colSpan={colCount} className="pb-3 pl-[54px] pr-3">
-            <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} />
+            <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} showProfile={!origin} />
           </td>
         </tr>
       ) : null}
     </>
   );
+}
+
+function ActionMenuIfAny({
+  items,
+  onCommand,
+}: Readonly<{ items: Array<{ c: RowCommand; label: string; danger?: boolean }>; onCommand: (c: RowCommand) => void }>) {
+  return items.length > 0 ? <RowMenu items={items} onCommand={onCommand} /> : null;
 }
 
 function ActionCell({ text, type }: Readonly<{ text: string; type: string }>) {
@@ -849,7 +924,15 @@ function ReviewStrip({
   sides,
   labels,
   onCommand,
-}: Readonly<{ action: Action; sides: ActionSides; labels: Labels; onCommand: (c: RowCommand) => void }>) {
+  showProfile,
+}: Readonly<{
+  action: Action;
+  sides: ActionSides;
+  labels: Labels;
+  onCommand: (c: RowCommand) => void;
+  /** False for a request from another exchange: its sender has no local profile to open. */
+  showProfile: boolean;
+}>) {
   const { t } = useTranslation();
   const summary = Object.entries(action.counterparty?.column_fields ?? {});
   return (
@@ -873,9 +956,11 @@ function ReviewStrip({
         ))}
       </div>
       <div className="flex shrink-0 gap-1.5">
-        <Button variant="outline" size="sm" className="h-8" onClick={() => onCommand('view_profile')}>
-          {t('actions.btn_view_profile', 'View profile')}
-        </Button>
+        {showProfile ? (
+          <Button variant="outline" size="sm" className="h-8" onClick={() => onCommand('view_profile')}>
+            {t('actions.btn_view_profile', 'View profile')}
+          </Button>
+        ) : null}
         <Button variant="outline" size="sm" className="h-8 text-red-600 dark:text-red-400" onClick={() => onCommand('rejected')}>
           {t('actions.btn_reject', 'Reject')}
         </Button>

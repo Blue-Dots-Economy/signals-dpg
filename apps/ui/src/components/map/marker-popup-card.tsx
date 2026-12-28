@@ -56,9 +56,11 @@ interface MarkerPopupCardProps {
   cardVariant?: 'popup' | 'list';
   /**
    * Set for another exchange's record: shows "from <name>" in place of Share,
-   * and no actions or match score.
+   * and no match score. Actions only with `exchangeActionsEnabled`.
    */
   originExchangeName?: string;
+  /** The instance allows actions on other exchanges' records. */
+  exchangeActionsEnabled?: boolean;
 }
 
 export function MarkerPopupCard({
@@ -75,6 +77,7 @@ export function MarkerPopupCard({
   domains,
   cardVariant = 'popup',
   originExchangeName,
+  exchangeActionsEnabled = false,
 }: Readonly<MarkerPopupCardProps>) {
   const { t } = useTranslation();
   const precisionInfo = getPrecisionInfo(marker.precision);
@@ -82,7 +85,7 @@ export function MarkerPopupCard({
 
   const isCopy = !!originExchangeName;
   const canMatch = !isCopy && !!localItem && !!networkItem;
-  const canConnect = !isCopy && actions.length > 0 && !!onConnect;
+  const canConnect = (!isCopy || exchangeActionsEnabled) && actions.length > 0 && !!onConnect;
   const actionLabel = actions[0]
     ? actions[0].action_type.charAt(0).toUpperCase() + actions[0].action_type.slice(1)
     : t('map.connect');

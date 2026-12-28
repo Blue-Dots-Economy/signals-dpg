@@ -55,3 +55,43 @@ export function formatBatchCounterpartyNoun(
   ].map(formatCounterpartyNoun);
   return nouns.length > 0 ? nouns.join(' / ') : formatCounterpartyNoun(null);
 }
+
+export const CONSENT_EXCHANGE_PLACEHOLDER = '__EXCHANGE__';
+
+/** The consent statements of one action type that apply between exchanges. */
+export type ExchangeConsentStage = 'exchange_initiate' | 'exchange_accept';
+
+interface StatementDoc {
+  current_version: number;
+  versions: ReadonlyArray<{ version: number; statement: string }>;
+}
+
+/**
+ * The current statement and version of an exchange stage (`exchange_initiate`
+ * at perform on a copy, `exchange_accept` on a response to another exchange's
+ * request), or null when the config has none. Read loosely: the stage is
+ * optional per network.
+ */
+export function currentExchangeStatement(
+  actionDocs: unknown,
+  stage: ExchangeConsentStage,
+): { statement: string; version: number } | null {
+  const doc = (actionDocs as Partial<Record<ExchangeConsentStage, StatementDoc>> | null | undefined)?.[stage];
+  if (!doc) return null;
+  const current = doc.versions.find((v) => v.version === doc.current_version);
+  return current ? { statement: current.statement, version: doc.current_version } : null;
+}
+
+/**
+ * Fills both placeholders of an exchange statement: `__COUNTERPARTY__` with
+ * the counterparty domain's noun and `__EXCHANGE__` with the other exchange.
+ */
+export function renderExchangeConsentStatement(
+  statement: string,
+  counterpartyDomainId: string | null | undefined,
+  exchange: string,
+): string {
+  return renderConsentStatement(statement, counterpartyDomainId)
+    .split(CONSENT_EXCHANGE_PLACEHOLDER)
+    .join(exchange);
+}

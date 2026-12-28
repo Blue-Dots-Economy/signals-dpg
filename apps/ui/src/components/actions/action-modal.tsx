@@ -10,7 +10,11 @@ import { ActionModalHeader } from './action-modal-header';
 import { ConsentCheckbox } from './consent-checkbox';
 import { getActionDisplay } from '@/lib/action-display';
 import { ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
-import { renderConsentStatement } from '@/lib/consent-copy';
+import {
+  currentExchangeStatement,
+  renderConsentStatement,
+  renderExchangeConsentStatement,
+} from '@/lib/consent-copy';
 import { cn } from '@/lib/utils';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -42,6 +46,11 @@ interface ActionModalProps {
   minor?: boolean;
   /** The server's per-field messages from the last failed submit. */
   serverErrors?: Record<string, string>;
+  /**
+   * The exchange holding the target, when it is a copy of another exchange's
+   * record: the dialog then asks for the `exchange_initiate` statement, always.
+   */
+  exchange?: string | null;
 }
 
 const ACTION_FORM_ID = 'action-requirement-form';
@@ -66,6 +75,7 @@ export function ActionModal({
   initialData,
   minor = false,
   serverErrors,
+  exchange = null,
 }: ActionModalProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -73,15 +83,18 @@ export function ActionModal({
   const { config } = useConsentConfig();
   const { brand } = useNetworkTheme();
   const actionType = actionSchema.action_type;
-  const initDoc = config?.actions?.[actionType]?.initiate;
+  const actionDocs = config?.actions?.[actionType];
+  const initDoc = actionDocs?.initiate;
   const initVersion = initDoc?.versions.find((v) => v.version === initDoc.current_version);
+  // On a copy the exchange statement stands in for the initiate one; a config
+  // without it shows an empty statement, as a missing initiate does.
+  const exchangeDoc = exchange ? currentExchangeStatement(actionDocs, 'exchange_initiate') : null;
   // Initiate stage: the actor shares details with the item they're connecting
   // to, so the counterparty noun is the target domain.
-  const consentText = renderConsentStatement(
-    initVersion?.statement ?? '',
-    actionSchema.to_domain,
-  );
-  const consentRequired = (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
+  const consentText = exchange
+    ? renderExchangeConsentStatement(exchangeDoc?.statement ?? '', actionSchema.to_domain, exchange)
+    : renderConsentStatement(initVersion?.statement ?? '', actionSchema.to_domain);
+  const consentRequired = exchange !== null || (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentAttempted, setConsentAttempted] = useState(false);
   // Read at submit time: a minor's tick submits in the same event, before state updates.
@@ -114,7 +127,7 @@ export function ActionModal({
     if (consentRequired) {
       payload[ACTION_CONSENT_SENTINEL] = {
         acknowledged: true as const,
-        version: initDoc?.current_version ?? 1,
+        version: (exchange ? exchangeDoc?.version : initDoc?.current_version) ?? 1,
         brand: brand === 'standard' ? null : brand,
       };
     }

@@ -10,7 +10,7 @@ import {
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { DomainCard } from '@/components/cards/domain-card';
 import { useNetworkConfig } from '@/hooks/use-network-config';
-import { getActionContactDetails } from '@/lib/action-api';
+import { getActionContactDetails, type ExchangeContact } from '@/lib/action-api';
 import { fetchNetworkItems } from '@/lib/network-api';
 
 /** The counterparty of an action (the other party's item), resolved by the card. */
@@ -72,12 +72,13 @@ interface ResolvedItem {
 // reveal_unavailable: public profile, the other party is not live;
 // reveal_blocked_self: public profile, the viewer's own profile is not live;
 // reveal_retired: the counterparty permanently removed their profile.
-type ViewMode = 'masked' | 'full' | 'reveal_unavailable' | 'reveal_blocked_self' | 'reveal_retired';
+// exchange_pending: accepted, the other exchange's contact has not arrived yet.
+type ViewMode = 'masked' | 'full' | 'reveal_unavailable' | 'reveal_blocked_self' | 'reveal_retired' | 'exchange_pending';
 
 type ModalState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'success'; item: ResolvedItem; mode: ViewMode }
+  | { status: 'success'; item: ResolvedItem | null; contact?: ExchangeContact; mode: ViewMode }
   | { status: 'error'; message: string };
 
 /**
@@ -129,7 +130,7 @@ export function ProfileCardModal({
       };
     };
 
-    const resolve = async (): Promise<{ item: ResolvedItem; mode: ViewMode }> => {
+    const resolve = async (): Promise<{ item: ResolvedItem | null; contact?: ExchangeContact; mode: ViewMode }> => {
       // Contact-details first: it is the only source that can resolve a
       // paused or retired counterparty (the item fetch is live-only). It
       // reveals PII when allowed, else returns the masked view and a
@@ -137,6 +138,13 @@ export function ProfileCardModal({
       try {
         const data = await getActionContactDetails(actionId);
         const it = data.other_actor.item;
+        // Another exchange's party has no item here, only the contact it sent.
+        if (!it) {
+          const contact = data.other_actor.contact;
+          return contact && data.revealed
+            ? { item: null, contact, mode: 'full' }
+            : { item: null, mode: data.reveal_blocked_reason === 'self' ? 'reveal_blocked_self' : 'exchange_pending' };
+        }
         return {
           item: {
             item_network: it.item_network,
@@ -208,7 +216,9 @@ export function ProfileCardModal({
     state.status === 'success'
       ? state.mode === 'full'
         ? 'profile.card_desc_full'
-        : state.mode === 'reveal_retired'
+        : state.mode === 'exchange_pending'
+          ? 'profile.card_desc_exchange_pending'
+          : state.mode === 'reveal_retired'
           ? 'profile.card_desc_reveal_retired'
           : state.mode === 'reveal_blocked_self'
             ? 'profile.card_desc_reveal_blocked_self'
@@ -254,6 +264,19 @@ export function ProfileCardModal({
             data={item.item_state}
             verified={item.verification_status === 'verified'}
           />
+        )}
+
+        {state.status === 'success' && state.contact && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            {(['name', 'email', 'phone'] as const).map((key) =>
+              state.contact?.[key] ? (
+                <React.Fragment key={key}>
+                  <dt className="text-muted-foreground">{t(`contact.field_${key}`, key)}</dt>
+                  <dd className="break-words">{state.contact[key]}</dd>
+                </React.Fragment>
+              ) : null,
+            )}
+          </dl>
         )}
 
         {state.status === 'success' && state.mode !== 'reveal_retired' && item && !schema && (

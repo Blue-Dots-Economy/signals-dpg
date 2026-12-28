@@ -5,6 +5,7 @@ import { ActionModal } from './action-modal';
 import { GuardianOtpDialog } from './guardian-otp-dialog';
 import { GuardianOtpPurpose, type GuardianPurpose } from '@/components/consent/u18/guardian-otp-purpose';
 import { ActionAbortedError } from '@/lib/action-abort';
+import { withoutConsent } from '@/lib/action-api';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
 import { resolveRefs } from '@/engine/schema/resolve-schema';
 import { splitServerFieldErrors } from '@/components/forms/field-error-message';
@@ -60,6 +61,12 @@ interface ActionHandlerProps {
    * the guardian OTP is not sent until the ward opts in.
    */
   guardianConfirmRequired?: boolean;
+  /**
+   * The exchange holding the target item when it is a copy of another
+   * exchange's record, else null. Such an action always opens the dialog, which
+   * carries the exchange consent statement.
+   */
+  exchangeOf?: (targetItemId: string) => string | null;
 }
 
 /** State for a pending action that's mid guardian-OTP challenge/response. */
@@ -70,13 +77,14 @@ interface GuardianChallenge {
   formData: Record<string, unknown>;
 }
 
-export function ActionHandler({ children, onActionSubmit, guardianConfirmRequired }: ActionHandlerProps) {
+export function ActionHandler({ children, onActionSubmit, guardianConfirmRequired, exchangeOf }: ActionHandlerProps) {
   const { t } = useTranslation();
   const { signOut } = useAuth();
   const [activeAction, setActiveAction] = React.useState<{
     type: string;
     schema: DotActionSchema;
     targetItemId: string;
+    exchange: string | null;
   } | null>(null);
   const [loading, setLoading] = React.useState(false);
   // The form stays mounted until the submit succeeds; while a guardian dialog
@@ -104,13 +112,14 @@ export function ActionHandler({ children, onActionSubmit, guardianConfirmRequire
 
   const triggerAction = React.useCallback(
     (type: string, schema: DotActionSchema, targetItemId: string) => {
-      if (!schema.requirement_schema) {
+      const exchange = exchangeOf?.(targetItemId) ?? null;
+      if (!schema.requirement_schema && !exchange) {
         handleDirectSubmit(type, schema, targetItemId);
         return;
       }
-      setActiveAction({ type, schema, targetItemId });
+      setActiveAction({ type, schema, targetItemId, exchange });
     },
-    []
+    [exchangeOf]
   );
 
   /**
@@ -183,7 +192,7 @@ export function ActionHandler({ children, onActionSubmit, guardianConfirmRequire
   const handleModalSubmit = (formData: Record<string, unknown>) => {
     if (!activeAction) return;
     const { type, schema, targetItemId } = activeAction;
-    setDraft(formData);
+    setDraft(withoutConsent(formData));
     // Hide the form behind the confirm/OTP dialog so only one is visible.
     if (guardianConfirmRequired) setModalHidden(true);
     gateSubmit(() => {
@@ -207,6 +216,7 @@ export function ActionHandler({ children, onActionSubmit, guardianConfirmRequire
           onSubmit={handleModalSubmit}
           loading={loading}
           minor={guardianConfirmRequired}
+          exchange={activeAction.exchange}
           {...(serverErrors ? { serverErrors } : {})}
         />
       )}

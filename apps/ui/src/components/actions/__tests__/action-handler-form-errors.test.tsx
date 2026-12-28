@@ -21,6 +21,7 @@ vi.mock('@/hooks/use-consent-config', () => ({
 vi.mock('@/lib/action-api', () => ({
   ACTION_CONSENT_SENTINEL: '__consent',
   guardianOtpErrorFromThrown: () => null,
+  withoutConsent: ({ __consent: _c, ...fields }: Record<string, unknown>) => fields,
 }));
 
 beforeAll(() => {

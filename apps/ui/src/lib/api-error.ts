@@ -76,6 +76,25 @@ export function isReadableServerMessage(message: string | undefined): message is
 }
 
 /**
+ * Codes from acting on another exchange's record, each with its own message
+ * (the server's wording is not meant for people). Keys sit in the locale files.
+ */
+const EXCHANGE_ERROR_KEYS: Readonly<Record<string, readonly [key: string, fallback: string]>> = {
+  EXCHANGE_NOT_ADMITTED: ['errors.exchange_not_admitted', "That exchange isn't available for requests from here."],
+  ITEM_NOT_AVAILABLE: ['errors.item_not_available', 'This record is no longer available.'],
+  EXCHANGE_ROUTE_REQUIRED: ['errors.exchange_route_required', "This request can't be sent from this app."],
+  EXCHANGE_ACTIONS_DISABLED: [
+    'errors.exchange_actions_disabled',
+    'Requests to other exchanges are not available right now.',
+  ],
+  EXCHANGE_ACTION_NOT_LOCAL: [
+    'errors.exchange_action_not_local',
+    "This request is with another exchange, so it can't be changed here.",
+  ],
+  ACTION_ID_CONFLICT: ['errors.action_id_conflict', 'This request clashes with an earlier one. Please try again.'],
+};
+
+/**
  * One short, human message for a failed request that is not about a specific
  * field. Status-level failures get shared copy; a 4xx keeps the server's own
  * sentence when it is readable, else `fallback`.
@@ -86,6 +105,8 @@ export function apiErrorMessage(err: unknown, t: TFunction, fallback?: string): 
   if (info.network) {
     return t('errors.network', "Couldn't reach the server. Check your connection and try again.");
   }
+  const exchangeCopy = info.code ? EXCHANGE_ERROR_KEYS[info.code] : undefined;
+  if (exchangeCopy) return t(exchangeCopy[0], exchangeCopy[1]);
   const { status } = info;
   if (status === undefined) return generic;
   // "Session ended" only makes sense if this browser held a session; a sign-in

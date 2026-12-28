@@ -865,5 +865,14 @@
   "verification.pending_title": "आपकी प्रोफ़ाइल का सत्यापन लंबित है",
   "verification.pending_desc": "आपके समन्वयक \"सत्यापन के लिए आवश्यक\" चिह्नित विवरणों की जाँच करके आपकी प्रोफ़ाइल सत्यापित करेंगे। अगर इनमें से कोई विवरण खाली है, तो पहले उसे भरें।",
   "filters.group_verification": "सत्यापन",
-  "filters.verified_only": "केवल सत्यापित"
+  "filters.verified_only": "केवल सत्यापित",
+  "errors.exchange_not_admitted": "यह एक्सचेंज यहाँ से अनुरोधों के लिए उपलब्ध नहीं है।",
+  "errors.item_not_available": "यह रिकॉर्ड अब उपलब्ध नहीं है।",
+  "errors.exchange_route_required": "यह अनुरोध इस ऐप से नहीं भेजा जा सकता।",
+  "errors.exchange_actions_disabled": "दूसरे एक्सचेंज को अनुरोध अभी उपलब्ध नहीं हैं।",
+  "errors.exchange_action_not_local": "यह अनुरोध दूसरे एक्सचेंज के पास है, इसलिए इसे यहाँ बदला नहीं जा सकता।",
+  "errors.action_id_conflict": "यह अनुरोध पहले के एक अनुरोध से टकराता है। कृपया फिर से प्रयास करें।",
+  "home.toast_action_pending": "{{action}} अनुरोध भेजा गया: लंबित",
+  "home.toast_action_pending_desc": "दूसरे एक्सचेंज ने अभी उत्तर नहीं दिया है। यह मेरी कार्रवाइयाँ में लंबित दिखेगा।",
+  "my_actions.no_longer_available": "अब उपलब्ध नहीं"
 }

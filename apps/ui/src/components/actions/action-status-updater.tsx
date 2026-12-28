@@ -13,9 +13,15 @@ import { ActionModalHeader } from './action-modal-header';
 import { ConsentCheckbox } from './consent-checkbox';
 import { GuardianOtpDialog } from './guardian-otp-dialog';
 import { getActionDisplay } from '@/lib/action-display';
-import { renderConsentStatement } from '@/lib/consent-copy';
+import {
+  currentExchangeStatement,
+  renderConsentStatement,
+  renderExchangeConsentStatement,
+} from '@/lib/consent-copy';
 import { cn } from '@/lib/utils';
 import { useNetworkConfig } from '@/hooks/use-network-config';
+import { useExchangeActionsEnabled } from '@/hooks/use-exchange-actions-enabled';
+import { interactionLookupNetwork } from '@/lib/profile-actions';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
 
@@ -106,6 +112,7 @@ export function ActionStatusUpdater({
     action?.target_item_network ?? null,
   );
 
+  const exchangeActionsOn = useExchangeActionsEnabled();
   const interaction = React.useMemo(() => {
     if (!networkConfig || !action) return null;
     const actionDef = networkConfig.actions?.[action.action_type];
@@ -117,16 +124,16 @@ export function ActionStatusUpdater({
         const fromItems = i.from_items ?? [];
         const toItems = i.to_items ?? [];
         return (
-          fromNet === action.source_item_network &&
+          fromNet === interactionLookupNetwork(networkConfig, action.source_item_network, exchangeActionsOn) &&
           i.from_domain === action.source_item_domain &&
           (fromItems.length === 0 || fromItems.includes(action.source_item_type)) &&
-          toNet === action.target_item_network &&
+          toNet === interactionLookupNetwork(networkConfig, action.target_item_network, exchangeActionsOn) &&
           i.to_domain === action.target_item_domain &&
           (toItems.length === 0 || toItems.includes(action.target_item_type))
         );
       }) ?? null
     );
-  }, [networkConfig, action]);
+  }, [networkConfig, action, exchangeActionsOn]);
 
   // Reset when the resolved interaction changes (e.g. the network config loads
   // after opening), so a stale consentChecked cannot bypass a newly required
@@ -142,15 +149,23 @@ export function ActionStatusUpdater({
   if (!action) return null;
 
   const revealStatuses = interaction?.reveals_pii_on_status ?? [];
-  const requiresConsent = revealStatuses.includes(targetStatus);
-  const acceptDoc = config?.actions?.[action.action_type]?.accept;
+  // A response to another exchange's request (any status but cancel) always
+  // carries the exchange_accept consent, not only a status that reveals PII.
+  const exchangeResponse =
+    Boolean(action.exchange) && Boolean(action.ownership_roles?.includes('received')) && targetStatus !== 'cancelled';
+  const requiresConsent = exchangeResponse || revealStatuses.includes(targetStatus);
+  const actionDocs = config?.actions?.[action.action_type];
+  const acceptDoc = actionDocs?.accept;
   const acceptVersion = acceptDoc?.versions.find((v) => v.version === acceptDoc.current_version);
+  const exchangeDoc = exchangeResponse ? currentExchangeStatement(actionDocs, 'exchange_accept') : null;
   // Accept stage: the accepter shares details with whoever initiated the
-  // request, so the counterparty noun is the source (requester) domain.
-  const consentText = renderConsentStatement(
-    acceptVersion?.statement ?? '',
-    action.source_item_domain,
-  );
+  // request, so the counterparty noun is the source (requester) domain. A
+  // missing statement shows empty, as for accept.
+  const consentText =
+    exchangeResponse && action.exchange
+      ? renderExchangeConsentStatement(exchangeDoc?.statement ?? '', action.source_item_domain, action.exchange)
+      : renderConsentStatement(acceptVersion?.statement ?? '', action.source_item_domain);
+  const consentVersion = (exchangeResponse ? exchangeDoc?.version : acceptDoc?.current_version) ?? 1;
 
   const handleSubmit = () => {
     setAttempted(true);
@@ -176,7 +191,7 @@ export function ActionStatusUpdater({
         ? {
             consent: {
               acknowledged: true as const,
-              version: acceptDoc?.current_version ?? 1,
+              version: consentVersion,
               brand: brand === 'standard' ? null : brand,
             },
           }

@@ -865,5 +865,14 @@
   "verification.pending_title": "ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ",
   "verification.pending_desc": "ನಿಮ್ಮ ಸಂಯೋಜಕರು \"ಪರಿಶೀಲನೆಗೆ ಅಗತ್ಯ\" ಎಂದು ಗುರುತಿಸಿದ ವಿವರಗಳನ್ನು ನೋಡಿ ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಅನ್ನು ಪರಿಶೀಲಿಸುತ್ತಾರೆ. ಇವುಗಳಲ್ಲಿ ಯಾವುದಾದರೂ ಖಾಲಿ ಇದ್ದರೆ, ಮೊದಲು ಅದನ್ನು ಭರ್ತಿ ಮಾಡಿ.",
   "filters.group_verification": "ಪರಿಶೀಲನೆ",
-  "filters.verified_only": "ಪರಿಶೀಲಿಸಿದವು ಮಾತ್ರ"
+  "filters.verified_only": "ಪರಿಶೀಲಿಸಿದವು ಮಾತ್ರ",
+  "errors.exchange_not_admitted": "ಈ ಎಕ್ಸ್‌ಚೇಂಜ್ ಇಲ್ಲಿಂದ ವಿನಂತಿಗಳಿಗೆ ಲಭ್ಯವಿಲ್ಲ.",
+  "errors.item_not_available": "ಈ ದಾಖಲೆ ಇನ್ನು ಲಭ್ಯವಿಲ್ಲ.",
+  "errors.exchange_route_required": "ಈ ವಿನಂತಿಯನ್ನು ಈ ಆ್ಯಪ್‌ನಿಂದ ಕಳುಹಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.",
+  "errors.exchange_actions_disabled": "ಇನ್ನೊಂದು ಎಕ್ಸ್‌ಚೇಂಜ್‌ಗೆ ವಿನಂತಿಗಳು ಈಗ ಲಭ್ಯವಿಲ್ಲ.",
+  "errors.exchange_action_not_local": "ಈ ವಿನಂತಿ ಇನ್ನೊಂದು ಎಕ್ಸ್‌ಚೇಂಜ್‌ನಲ್ಲಿದೆ, ಆದ್ದರಿಂದ ಇಲ್ಲಿ ಬದಲಾಯಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.",
+  "errors.action_id_conflict": "ಈ ವಿನಂತಿ ಹಿಂದಿನ ವಿನಂತಿಯೊಂದಿಗೆ ಸಂಘರ್ಷಿಸುತ್ತದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+  "home.toast_action_pending": "{{action}} ವಿನಂತಿ ಕಳುಹಿಸಲಾಗಿದೆ: ಬಾಕಿ",
+  "home.toast_action_pending_desc": "ಇನ್ನೊಂದು ಎಕ್ಸ್‌ಚೇಂಜ್ ಇನ್ನೂ ಉತ್ತರಿಸಿಲ್ಲ. ಇದು ನನ್ನ ಕ್ರಿಯೆಗಳಲ್ಲಿ ಬಾಕಿ ಎಂದು ತೋರಿಸುತ್ತದೆ.",
+  "my_actions.no_longer_available": "ಇನ್ನು ಲಭ್ಯವಿಲ್ಲ"
 }

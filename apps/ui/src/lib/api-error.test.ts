@@ -78,3 +78,33 @@ describe('isReadableServerMessage', () => {
   });
 });
 
+
+describe('apiErrorMessage, actions on another exchange\'s record', () => {
+  const locales = import.meta.glob<Record<string, string>>('../i18n/locales/*.json', { eager: true, import: 'default' });
+  const en = locales['../i18n/locales/en.json']!;
+  const fromLocale = ((key: string) => en[key] ?? key) as unknown as TFunction;
+  const codes = [
+    ['EXCHANGE_NOT_ADMITTED', 'errors.exchange_not_admitted'],
+    ['ITEM_NOT_AVAILABLE', 'errors.item_not_available'],
+    ['EXCHANGE_ROUTE_REQUIRED', 'errors.exchange_route_required'],
+    ['EXCHANGE_ACTIONS_DISABLED', 'errors.exchange_actions_disabled'],
+    ['EXCHANGE_ACTION_NOT_LOCAL', 'errors.exchange_action_not_local'],
+    ['ACTION_ID_CONFLICT', 'errors.action_id_conflict'],
+  ] as const;
+
+  it.each(codes)('%s gets its own message, whatever the server wrote', (code, key) => {
+    const err = httpError(409, { error: code, message: 'raw server text that must not show' });
+    expect(apiErrorMessage(err, fromLocale)).toBe(en[key]);
+    expect(en[key]).toBeTruthy();
+  });
+
+  it.each(['en', 'hi', 'kn'])('%s has a message for every code', (locale) => {
+    const strings = locales[`../i18n/locales/${locale}.json`]!;
+    for (const [, key] of codes) expect(strings[key], key).toBeTruthy();
+  });
+
+  it('keeps the usual handling for other codes from the holding exchange', () => {
+    const err = httpError(409, { error: 'ACTION_LIMIT_REACHED', message: 'A request is already open.' });
+    expect(apiErrorMessage(err, t)).toBe('A request is already open.');
+  });
+});

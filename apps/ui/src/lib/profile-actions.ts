@@ -66,6 +66,26 @@ export function resolveTargetInstanceUrl(
 }
 
 /**
+ * The network an action side is matched under in the network config. While
+ * actions between exchanges are on, a network the config never names is
+ * another exchange's id and stands for this network, as the API does
+ * (`foreignNetworksAsLocal` in `@dpg/schemas`).
+ */
+export function interactionLookupNetwork(
+  network: DotNetworkSchema,
+  sideNetwork: string,
+  exchangeActionsOn: boolean,
+): string {
+  if (!exchangeActionsOn || sideNetwork === network.id) return sideNetwork;
+  for (const action of Object.values(network.actions ?? {})) {
+    for (const i of action?.interactions ?? []) {
+      if (i.from_network === sideNetwork || i.to_network === sideNetwork) return sideNetwork;
+    }
+  }
+  return network.id;
+}
+
+/**
  * Action statuses that terminate a source/target pair, freeing it for a new
  * action. While a non-terminal action is open, the pair's Apply/Connect CTA is
  * disabled. The server cap is the real guard; the UI only pre-empts the click.
@@ -77,6 +97,8 @@ export const OPEN_ACTION_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
   'rejected',
   'declined',
   'withdrawn',
+  // An action on another exchange's record that the holding exchange refused.
+  'failed',
 ]);
 
 /** Minimal shape of an action row needed for open-action detection. */
