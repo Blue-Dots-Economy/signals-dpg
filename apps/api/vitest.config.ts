@@ -17,7 +17,8 @@ export default defineConfig({
     ],
     environment: 'node',
     globals: false,
-    setupFiles: ['./vitest.setup.ts'],
+    // vitest.unit.setup.ts refuses any network connection (#1233).
+    setupFiles: ['./vitest.setup.ts', './vitest.unit.setup.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],

@@ -133,6 +133,8 @@ Reads are `GET /actions` and `GET /actions/{action_id}`. They build the row view
 
 Colocated `__tests__/` per directory is the norm (17+ such folders) — a test for `foo.ts` lives at `__tests__/foo.test.ts` next to it. `src/__tests__/` (top-level, 3 files) is the exception, reserved for tests that cut across multiple directories (e.g. `consent_config_serving.integration.test.ts`) rather than exercising one module. If your test exercises a single file/module, colocate it; only use the top-level folder when it genuinely doesn't belong to one directory.
 
+Unit tests may not open a network connection: `vitest.unit.setup.ts` refuses every one (a server the test starts itself excepted) and fails the test, naming the host and port. Mock the client instead. The shared Redis client (`db/secondary/redis`) is replaced there by one that connects only when a command is sent, so importing it is free but sending a command fails the test.
+
 `*.integration.test.ts` requires Postgres + Redis running (`docker compose up -d db redis` from repo root) and is excluded from the default `pnpm --filter api test` run — see root `CLAUDE.md`'s "Commands not covered in AGENTS.md" for the exact invocations.
 
 ## Metrics subsystem
