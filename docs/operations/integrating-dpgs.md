@@ -348,8 +348,7 @@ Individual routes can narrow further — e.g.
 
 ```bash
 docker compose up -d db redis
-pnpm db:push:api          # apply the Drizzle schema to Postgres
-pnpm db:init:api          # apply the non-Drizzle SQL bootstrap (items / actions / events)
+pnpm db:init:api          # create the extensions, then run the deploy migrations
 pnpm db:seed:services:api # create the integrating-DPG service user and apikey
 ```
 

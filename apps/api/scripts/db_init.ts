@@ -1,23 +1,25 @@
 /**
- * Apply the idempotent SQL bootstrap files that aren't managed by Drizzle.
+ * Build the local database the way a deploy does: create the Postgres
+ * extensions, then run the deploy migrations (scripts/migrate.mjs) over the
+ * one Drizzle ledger in apps/api/drizzle/.
  *
- * The auth tables (user, account, organization, etc.) live in
- * apps/api/db/postgres/schema/ and are pushed by drizzle-kit
- * (`pnpm db:push:api`). The partitioned `items`, `item_actions` and
- * `action_events` tables (with extensions + GIN/GiST indexes) are raw
- * idempotent SQL under packages/database/src/utils/sql_scripts/, applied only
- * by this script; without it a fresh clone hits `PARTITION_SETUP_FAILED` on
- * the first item create.
+ * The extensions are superuser-level. In deploy, common-services creates
+ * them and the migrate runner only checks they are there; locally the dev
+ * superuser creates them here. Everything else (declarative tables, the
+ * partitioned items / actions / events tables, the custom migrations with
+ * their triggers and comments) comes from the migrations, so a local
+ * database matches a deployed one.
  *
  * Run from repo root: pnpm db:init:api
  * Run inside apps/api: pnpm db:init
  *
- * Idempotent — safe to re-run.
+ * Idempotent: safe to re-run; it applies only the migrations not yet applied.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
 import dotenv from 'dotenv';
+import { runMigrations } from './migrate.mjs';
 
 dotenv.config({ path: '../../.env' });
 
@@ -25,24 +27,10 @@ const pgUrl =
   process.env.POSTGRES_URL ??
   `postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@${process.env.POSTGRES_HOST ?? '127.0.0.1'}:${process.env.POSTGRES_PORT ?? process.env.DATABASE_PORT ?? '5432'}/${process.env.POSTGRES_DB}`;
 
-const sqlDir = resolve(
+const extensionsSql = resolve(
   import.meta.dirname,
-  '../../../packages/database/src/utils/sql_scripts'
+  '../../../packages/database/src/utils/sql_scripts/extensions/extensions.sql'
 );
-
-// Applies the raw (non-Drizzle) layer for local dev: extensions first (the
-// item/search tables use vector/geo types), then the partitioned core tables.
-// Order matters: items must exist before any code-side ensureItemPartition()
-// call hits it; same for actions/events.
-//
-// The auth / item_metrics / pii_reveal_audit / consent_record tables are owned
-// by Drizzle (`pnpm db:push:api` locally, apps/api/drizzle/ migrations via
-// scripts/migrate.mjs in deploy), so they are not in this list.
-const FILES = [
-  'extensions/extensions.sql',
-  'core/create_items.sql',
-  'core/create_actions_events.sql',
-];
 
 const main = async () => {
   const maskedUrl = pgUrl.replace(/:[^:@/]+@/, ':***@');
@@ -51,16 +39,19 @@ const main = async () => {
   const client = new Client({ connectionString: pgUrl });
   await client.connect();
   try {
-    for (const f of FILES) {
-      process.stdout.write(`  applying ${f}... `);
-      const sql = await readFile(resolve(sqlDir, f), 'utf8');
-      await client.query(sql);
-      console.log('ok');
-    }
-    console.log('db_init complete.');
+    process.stdout.write('  creating extensions... ');
+    await client.query(await readFile(extensionsSql, 'utf8'));
+    console.log('ok');
   } finally {
     await client.end();
   }
+
+  await runMigrations({
+    url: pgUrl,
+    piiKey: process.env.SIGNALS_PII_KEY,
+    log: (m) => console.log(`  ${m}`),
+  });
+  console.log('db_init complete.');
 };
 
 main().catch((err) => {

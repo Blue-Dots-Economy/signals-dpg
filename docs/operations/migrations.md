@@ -53,9 +53,12 @@ EXISTS` / DO-block-guarded, so re-applying is a no-op.
   create) → auto-baseline (legacy cutover) → `migrate()`, using prod deps only
   (`drizzle-orm` + `pg`) inside the app image. It does **not** read
   `sql_scripts/` or the generated `schema.sql` bundle.
-- **Local dev:** `pnpm db:init:api` applies the raw `sql_scripts/{extensions,core}`
-  directly, and `apps/api/db/postgres/schema.sql` is a generated reference bundle
-  of those (see "Local dev" below).
+- **Local dev and CI:** `pnpm db:init:api` creates the extensions (the dev
+  superuser may) and then calls the same `runMigrations` from `migrate.mjs`,
+  so a local or CI database has every custom-migration object a deployed one
+  has (for example the consent ledger's insert-only trigger, `0051`).
+  `apps/api/db/postgres/schema.sql` is a generated reference bundle, checked by
+  the `schema-parity` CI job; nothing builds a working database from it.
 
 ### Local dev
 
@@ -63,29 +66,17 @@ From a clean checkout:
 
 ```bash
 docker compose up -d db redis      # bring up postgres + redis
-pnpm db:push:api                   # drizzle-kit push → declarative schema tables
-pnpm db:init:api                   # apply create_items.sql + create_actions_events.sql
+pnpm db:init:api                   # extensions, then the deploy migrations
 ```
 
-Script wiring:
-
-- `pnpm db:push:api` (root) → `pnpm --filter api db:push` →
-  `drizzle-kit push` (see root `package.json` and `apps/api/package.json`).
-  This diffs the schema in `apps/api/db/postgres/schema/` against the
-  database and pushes the changes directly — no migration file is
-  generated.
-- `pnpm db:init:api` (root) → `pnpm --filter api db:init` →
-  `tsx scripts/db_init.ts`. That script (see `apps/api/scripts/db_init.ts`)
-  connects via `POSTGRES_URL` (or the `POSTGRES_USER` / `POSTGRES_PASSWORD`
-  / `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` quintuple), then
-  reads and executes, in order:
-  ```ts
-  const FILES = ['create_items.sql', 'create_actions_events.sql'];
-  ```
-  `db_init.ts` doesn't include the declarative (Drizzle-schema) tables because
-  local dev uses `pnpm db:push:api` for them. In deploy, all tables (declarative + raw) are
-  applied by the single Drizzle ledger via `migrate.mjs` (see "Deployed" below),
-  not by this local script. The script is idempotent and safe to re-run.
+`pnpm db:init:api` (root) → `pnpm --filter api db:init` →
+`tsx scripts/db_init.ts`. It connects via `POSTGRES_URL` (or the
+`POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` /
+`POSTGRES_DB` quintuple), runs `sql_scripts/extensions/extensions.sql`, then
+`runMigrations`. It is idempotent: a re-run applies only migrations not yet in
+the ledger. A database built earlier with `drizzle-kit push` has no ledger;
+the runner's baseline step checks its parity and refuses a drifted one, in
+which case reset it (`docker compose down -v`) and run it again.
 
 Without `pnpm db:init:api`, the first `POST /api/v1/items` against a
 fresh database fails with `PARTITION_SETUP_FAILED` — the parent `items`
@@ -427,7 +418,7 @@ idempotent: canonical rows are not rewritten.
   `apps/api/scripts/db_init.ts` and the helm migrate-Job.
 - `apps/api/drizzle.config.ts` — Drizzle Kit configuration for the
   declarative schema (`apps/api/db/postgres/schema/`).
-- `apps/api/scripts/db_init.ts` — local idempotent SQL applier.
+- `apps/api/scripts/db_init.ts` — local database build: extensions, then `migrate.mjs`.
 - `dpg/charts/api/templates/migrate-job.yaml` (charts repo) —
   deploy-time Job.
 - `apps/api/db/postgres/schema.sql` — generated deploy-time bundle
