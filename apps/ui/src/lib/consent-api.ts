@@ -53,9 +53,24 @@ function idempotencyKey(): Record<string, string> {
     : {};
 }
 
+/**
+ * The brand a consent write names. The API refuses a brand that has no consent
+ * override of its own, and the documents shown for such a brand are the
+ * network default, so the write names no brand.
+ */
+async function withConsentBrand<T extends { network: string; brand?: string | null }>(
+  body: T,
+): Promise<T | Omit<T, 'brand'>> {
+  if (!body.brand) return body;
+  const configs = await fetchConsentConfigs(body.network);
+  if (configs.some((e) => e.brand === body.brand)) return body;
+  const { brand: _dropped, ...rest } = body;
+  return rest;
+}
+
 /** `POST /consent-records`: records one consent given or withdrawn. */
 export async function recordConsent(body: RecordConsentBody): Promise<CreatedConsentRecord> {
-  const response = await apiClient.post<CreatedConsentRecord>('/api/v1/consent-records', body, {
+  const response = await apiClient.post<CreatedConsentRecord>('/api/v1/consent-records', await withConsentBrand(body), {
     headers: idempotencyKey(),
   });
   return response.data;
@@ -107,7 +122,7 @@ export async function listConsent(params: ListConsentParams): Promise<ConsentRec
  * dialog collects it and the request is sent again unchanged.
  */
 export async function guardianSignOff(body: CreateGuardianSignOffBody): Promise<GuardianSignOff> {
-  const response = await apiClient.post<GuardianSignOff>('/api/v1/guardian-sign-offs', body, {
+  const response = await apiClient.post<GuardianSignOff>('/api/v1/guardian-sign-offs', await withConsentBrand(body), {
     headers: idempotencyKey(),
     guardianSignOff: true,
   });
