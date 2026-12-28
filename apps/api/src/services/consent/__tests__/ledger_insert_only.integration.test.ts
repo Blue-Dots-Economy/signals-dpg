@@ -1,52 +1,49 @@
 /**
- * The deployed consent ledger refuses UPDATE, DELETE and TRUNCATE (#1061).
- * The trigger ships in a custom migration that the push-built test database
- * does not run, so this suite migrates its own throwaway database with the
- * deploy runner. Needs a superuser connection, as account_cutover_migrate does.
+ * The consent ledger refuses UPDATE, DELETE and TRUNCATE (#1061). The trigger
+ * ships in a custom migration, so this suite runs against the shared test
+ * database, which is built by the deploy migrations (`pnpm db:init:api`
+ * locally, the same runner in CI). Cleanup turns triggers off for its own
+ * transaction only, as `consent_ledger_access.ts` does.
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { runMigrations } from '../../../../scripts/migrate.mjs';
 
-const adminUrl =
+const url =
   process.env.POSTGRES_URL ??
   `postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@${process.env.POSTGRES_HOST ?? '127.0.0.1'}:${process.env.DATABASE_PORT ?? process.env.POSTGRES_PORT ?? '5432'}/${process.env.POSTGRES_DB}`;
-const dbName = `consent_ledger_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
 let client: pg.Client;
-
-function urlFor(database: string): string {
-  const url = new URL(adminUrl);
-  url.pathname = `/${database}`;
-  return url.toString();
-}
-
-async function adminQuery(query: string): Promise<void> {
-  const admin = new pg.Client({ connectionString: adminUrl });
-  await admin.connect();
-  try {
-    await admin.query(query);
-  } finally {
-    await admin.end();
-  }
-}
+const accountIds: string[] = [];
+let triggers: string[] = [];
 
 beforeAll(async () => {
-  await adminQuery(`CREATE DATABASE ${dbName}`);
-  client = new pg.Client({ connectionString: urlFor(dbName) });
+  client = new pg.Client({ connectionString: url });
   await client.connect();
-  await client.query('CREATE EXTENSION IF NOT EXISTS vector');
-  await client.query('CREATE EXTENSION IF NOT EXISTS postgis');
-  await runMigrations({ url: urlFor(dbName), piiKey: process.env.SIGNALS_PII_KEY });
-}, 120_000);
+  // Without the triggers the TRUNCATE case below would empty a shared table.
+  const { rows } = await client.query<{ tgname: string }>(
+    `SELECT tgname FROM pg_trigger WHERE tgrelid = 'consent_record'::regclass AND NOT tgisinternal ORDER BY tgname`,
+  );
+  triggers = rows.map((r) => r.tgname);
+  if (triggers.length === 0) {
+    throw new Error('consent_record has no insert-only trigger: build the test database with `pnpm db:init:api`');
+  }
+});
 
 afterAll(async () => {
-  await client?.end();
-  await adminQuery(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  if (!client) return;
+  if (accountIds.length > 0) {
+    await client.query('BEGIN');
+    await client.query('SET LOCAL session_replication_role = replica');
+    await client.query('DELETE FROM consent_record WHERE user_id = ANY($1::uuid[])', [accountIds]);
+    await client.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [accountIds]);
+    await client.query('COMMIT');
+  }
+  await client.end();
 });
 
 async function insertRow(): Promise<string> {
   const accountId = randomUUID();
+  accountIds.push(accountId);
   await client.query(
     `INSERT INTO users (id, account_type, created_by, updated_by) VALUES ($1, 'service', 'service:test', 'service:test')`,
     [accountId],
@@ -71,6 +68,10 @@ async function refusal(query: string, params: unknown[] = []): Promise<string | 
 }
 
 describe('consent_record is insert only', () => {
+  it('has its insert-only triggers in the test database', () => {
+    expect(triggers).toEqual(['consent_record_no_truncate', 'consent_record_no_update_delete']);
+  });
+
   it('accepts an insert with the new columns defaulted', async () => {
     const id = await insertRow();
     const { rows } = await client.query<{ decision: string; given_by: string }>(
