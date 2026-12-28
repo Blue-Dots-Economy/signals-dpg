@@ -112,8 +112,6 @@ const fakeTx = {
 const removeVerification = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@/services/verification/store', () => ({ removeVerification }));
 vi.mock('@/services/verification/records', () => ({
-  loadVerificationRows: vi.fn(async () => new Map()),
-  buildVerificationBlock: vi.fn(async () => null),
   settingsFor: vi.fn(async () => null),
   itemSchemaProperties: vi.fn(async () => ({})),
 }));
