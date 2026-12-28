@@ -8,6 +8,7 @@ import { patch_item } from './patch_item';
 import { delete_draft_item } from './delete_draft_item';
 import { post_item_lifecycle } from './post_item_lifecycle';
 import { assign_subject } from './assign_subject';
+import { put_item_verification } from './put_item_verification';
 
 /**
  * `/api/v1/items` (signals-dpg#1060): one set of item routes for the signed-in
@@ -34,6 +35,7 @@ const items_routes: FastifyPluginAsync = async (fastify) => {
   fastify.register(delete_draft_item);
   fastify.register(post_item_lifecycle);
   fastify.register(assign_subject);
+  fastify.register(put_item_verification);
 };
 
 export default items_routes;
