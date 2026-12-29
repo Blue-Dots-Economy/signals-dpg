@@ -277,6 +277,25 @@ describeIf('named-contact links on every item write (integration)', () => {
     expect(await contactIdOf(phone)).toBeNull();
   });
 
+  it('the named person gets the messages about the profile, except on a minor\'s profile', async () => {
+    const { resolveProfileContacts } = await import('@/notifications/resolve_owner');
+    const { key } = await newCaller();
+    const phone = tracked(freshPhone());
+    const itemId = await createViaRoute(key, phone);
+    expect(await resolveProfileContacts(itemId)).toEqual([{ contactId: await contactIdOf(phone), phone }]);
+
+    await db.update(itemsTable).set({ subject_birth_year: 2012 }).where(eq(itemsTable.item_id, itemId));
+    expect(await resolveProfileContacts(itemId)).toEqual([]);
+  });
+
+  it('a profile that names nobody has no one but its owner to tell', async () => {
+    const { resolveProfileContacts } = await import('@/notifications/resolve_owner');
+    named.domain = null;
+    const { key } = await newCaller();
+    const itemId = await createViaRoute(key, tracked(freshPhone()));
+    expect(await resolveProfileContacts(itemId)).toEqual([]);
+  });
+
   it('retire removes the links and the orphaned contact', async () => {
     const { key } = await newCaller();
     const phone = tracked(freshPhone());

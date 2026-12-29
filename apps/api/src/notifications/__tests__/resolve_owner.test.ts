@@ -3,10 +3,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // --- mocks (hoisted) -------------------------------------------------------
 // One shared queue: each `db.select()` chain resolves to the next queued rows,
 // which keeps the drizzle builder chain (select→from→where→limit) simple to fake.
-const { rowQueue, readContact } = vi.hoisted(() => ({ rowQueue: [] as unknown[][], readContact: vi.fn() }));
+const { rowQueue, readContact, readContactValues, namedContactIds } = vi.hoisted(() => ({
+  rowQueue: [] as unknown[][],
+  readContact: vi.fn(),
+  readContactValues: vi.fn(),
+  namedContactIds: vi.fn(),
+}));
 
 vi.mock('@/services/accounts/account_store', () => ({
   readContact: (...a: unknown[]) => readContact(...a),
+  readContactValues: (...a: unknown[]) => readContactValues(...a),
+}));
+
+vi.mock('@/services/authz/named_contact', () => ({
+  namedContactIds: (...a: unknown[]) => namedContactIds(...a),
 }));
 
 const contactOf = (over: Partial<{ name: string | null; email: string | null; phone: string | null; phoneVerified: boolean }>) => ({
@@ -62,7 +72,7 @@ vi.mock('@/network_configs', () => ({
   }),
 }));
 
-import {
+import { resolveProfileContacts,
   resolveOwnerEmail,
   resolveOwnerNameEmail,
   resolveOrgName,
@@ -199,5 +209,21 @@ describe('resolveProviderServiceName', () => {
   it('returns null when item_state itself is missing', async () => {
     rowQueue.push(row(undefined));
     await expect(resolveProviderServiceName('i1', 'blue_dot')).resolves.toBeNull();
+  });
+});
+
+describe('resolveProfileContacts', () => {
+  it('returns each named person with the values they can be reached on, verified or not', async () => {
+    namedContactIds.mockResolvedValueOnce(['c-1', 'c-2', 'c-3', 'c-4']);
+    readContactValues
+      .mockResolvedValueOnce({ email: 'manager@example.com', phone: '+919800000001' })
+      .mockResolvedValueOnce({ email: 'abc@no-email.local', phone: '+919800000002' })
+      .mockResolvedValueOnce({ email: 'abc@no-email.local', phone: null })
+      .mockResolvedValueOnce(null);
+    expect(await resolveProfileContacts('item-1')).toEqual([
+      { contactId: 'c-1', email: 'manager@example.com', phone: '+919800000001' },
+      { contactId: 'c-2', phone: '+919800000002' },
+    ]);
+    expect(namedContactIds).toHaveBeenCalledWith('item-1');
   });
 });

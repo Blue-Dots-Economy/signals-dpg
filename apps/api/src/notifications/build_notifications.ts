@@ -28,6 +28,8 @@ export interface NotificationEvent {
 
 export interface NotificationPlan {
   recipientUserId: string | null;
+  /** The recipient's profile, whose named contacts are told instead of the owner. */
+  recipientItemId: string;
   recipientDomain: string;
   /** Used to resolve the provider's service name. */
   counterpartyItemId: string;
@@ -48,6 +50,7 @@ function planFor(
 ): NotificationPlan {
   return {
     recipientUserId: recipient.ownerUserId,
+    recipientItemId: recipient.itemId,
     recipientDomain: recipient.domain,
     counterpartyItemId: counterparty.itemId,
     counterpartyDomain: counterparty.domain,
