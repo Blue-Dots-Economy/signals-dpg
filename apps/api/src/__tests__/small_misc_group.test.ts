@@ -219,6 +219,7 @@ vi.mock('@/notifications/action_copy', () => ({
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveOwnerEmail,
   resolveOwnerSmsPhone: vi.fn(async () => undefined),
+  resolveProfileContacts: vi.fn(async () => []),
   resolveProviderServiceName,
 }));
 vi.mock('@/network_schema_cache', () => ({
@@ -597,6 +598,7 @@ const event: NotificationEvent = {
 
 const plan: NotificationPlan = {
   recipientUserId: 'usr-a',
+  recipientItemId: 'item-a',
   recipientDomain: 'seeker',
   counterpartyItemId: 'item-b',
   counterpartyDomain: 'provider',

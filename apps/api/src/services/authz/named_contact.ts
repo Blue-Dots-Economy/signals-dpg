@@ -99,6 +99,31 @@ export async function namedContactReach(
   }
 }
 
+/** The contacts named on a profile that has named-contact access, each once. */
+export async function namedContactIds(itemId: string): Promise<string[]> {
+  if (!isAccountId(itemId)) return [];
+  const rows = await db
+    .selectDistinct({ contactId: profile_contact.contactId })
+    .from(profile_contact)
+    .innerJoin(
+      items,
+      and(
+        eq(items.item_network, profile_contact.itemNetwork),
+        eq(items.item_domain, profile_contact.itemDomain),
+        eq(items.item_id, profile_contact.itemId),
+      ),
+    )
+    .where(
+      and(
+        eq(profile_contact.itemId, itemId),
+        notInArray(profile_contact.role, [...RESERVED_CONTACT_ROLES]),
+        ...reachableProfile(),
+      ),
+    )
+    .orderBy(profile_contact.contactId);
+  return rows.map((r) => r.contactId);
+}
+
 /** Every profile the account is named on (not the ones it owns). */
 export async function namedContactProfileIds(accountId: string): Promise<string[]> {
   if (!isAccountId(accountId)) return [];

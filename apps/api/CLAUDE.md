@@ -117,6 +117,13 @@ skip. The senders:
   `guardian.profiles_handed_over` event to the guardian's email and verified
   phone with `childName`, `profileCount` and `teamName`, keyed per child row.
   Best effort: a refusal or transport failure is logged, never raised.
+- **Who gets an action event** (`resolveProfileContacts` in `resolve_owner.ts`,
+  #1249): the people named on the recipient's profile, once each, instead of
+  its owner. The owner is told when nobody is named, and also when no named
+  person has an email, because action events have no SMS copy yet. A minor's or
+  retired profile has no named recipients. `notify_retire.ts` applies the same
+  rule. A named person's phone needs no verification here, and their
+  idempotency key ends in their contact id.
 - **Named contact added** (`notifications/notify_contact_added.ts`, #1208) sends
   one `profile.contact_added` event per new `profile_contact` link to the linked
   contact's own phone and email (what the person signs in with), with `roleName`, `ctaUrl` and `teamName`, keyed per
