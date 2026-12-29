@@ -246,25 +246,12 @@ export const MarkerResponseSchema = z.object({
   item_locations: ItemLocationsArray,
 });
 
-export const UpdateItemBodySchema = ItemInsertSchema.omit({
-  created_by: true,
-  item_network: true,
-  item_domain: true,
-  item_type: true,
-  item_id: true,
-  item_private_state: true,
-  created_at: true,
-  updated_at: true,
-  lifecycle_status: true,
-  verification_status: true,
-  source_id: true,
-  custodian_org_id: true,
-  subject_birth_year: true,
-  updated_by: true,
-  version: true,
-})
-  .extend({
-    item_locations: ItemLocationsArray.optional(),
+// Only the fields an edit can change: anything else is a 400, so a body of
+// ignored columns can't pass as an edit (signals-dpg#1149).
+export const UpdateItemBodySchema = z
+  .object({
+    item_state: ItemInsertSchema.shape.item_state,
+    item_locations: ItemLocationsArray,
   })
   .partial()
   .strict()

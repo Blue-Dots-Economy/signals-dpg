@@ -60,6 +60,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { and, eq, inArray } from 'drizzle-orm';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // Guardian OTP send -> recorded, no real notifier. Only the code's hash is in
 // Redis, so the test reads the code from the recorded send. Mocked before app import.
@@ -181,7 +182,7 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
   };
 
   const acceptPayload = (guardian_otp?: string) => ({
-    action_status: 'accepted',
+    status: 'accepted',
     consent: { acknowledged: true, version: CONSENT_VERSION },
     ...(guardian_otp ? { guardian_otp } : {}),
   });
@@ -343,9 +344,7 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
             adult_provider_user_id,
           ]),
         );
-      await db
-        .delete(consentRecordTable)
-        .where(inArray(consentRecordTable.userId, seeded_user_ids));
+      await deleteConsentRecords(inArray(consentRecordTable.userId, seeded_user_ids));
       await db
         .delete(itemsTable)
         .where(
@@ -392,8 +391,8 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
       return;
     }
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/actions/${minor_action_id}/status`,
+      method: 'PATCH',
+      url: `/api/v1/actions/${minor_action_id}`,
       headers: ownerHeaders(minor_provider_user_id),
       payload: acceptPayload(),
     });
@@ -425,8 +424,8 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
     expect(otp).toMatch(/^\d{6}$/);
 
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/actions/${minor_action_id}/status`,
+      method: 'PATCH',
+      url: `/api/v1/actions/${minor_action_id}`,
       headers: ownerHeaders(minor_provider_user_id),
       payload: acceptPayload(otp!),
     });
@@ -474,8 +473,8 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
 
   it('adult provider on their own profile accepting -> 200 directly, no guardian challenge (no adult regression)', async () => {
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/actions/${adult_action_id}/status`,
+      method: 'PATCH',
+      url: `/api/v1/actions/${adult_action_id}`,
       headers: ownerHeaders(adult_provider_user_id),
       payload: acceptPayload(),
     });
@@ -517,19 +516,19 @@ describeIf(`U18 guardian action gate — POST /actions/{id}/status (${NETWORK}/$
     );
 
     const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/actions/status-changes',
+      method: 'PATCH',
+      url: '/api/v1/actions',
       headers: ownerHeaders(minor_provider_user_id),
       payload: [
         {
           action_id: gated_action_id,
-          action_status: 'accepted',
+          status: 'accepted',
           consent: { acknowledged: true, version: CONSENT_VERSION },
           // no guardian_otp -> blocked
         },
         {
           action_id: other_action_id,
-          action_status: 'rejected',
+          status: 'rejected',
         },
       ],
     });

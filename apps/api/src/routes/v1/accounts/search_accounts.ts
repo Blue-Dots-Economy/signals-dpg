@@ -13,24 +13,26 @@ import {
   requireOrgCaller,
   sendRefusal,
 } from './_account_access';
+import { routeVariant, type AccountRouteOptions } from './_route_variant';
 
 type SearchRequest = FastifyRequest<{ Body: SearchAccountsBody }>;
 
 /**
- * POST /api/v1/accounts/search — the account for one phone or email, if any.
+ * POST /api/v1/users/search — the account for one phone or email, if any.
  *
  * The contact travels in the body, never the URL. The account id is returned
  * whenever the account exists (find-or-create discloses it anyway); its held
  * profiles are only those in the caller's custody, ids and status only.
  */
-export const search_accounts: FastifyPluginAsyncZod = async (fastify) => {
+export const search_accounts: FastifyPluginAsyncZod<AccountRouteOptions> = async (fastify, options) => {
+  const variant = routeVariant(options, { current: 'searchUsers', legacy: 'searchAccounts' });
   fastify.route({
     method: 'POST',
     url: '/search',
     config: { rbac: { capability: 'profiles.view', narrowed_service: true } },
+    ...variant.route,
     schema: {
-      operationId: 'searchAccounts',
-      tags: ['accounts'],
+      ...variant.schema,
       summary: 'Look up the account for a phone or email',
       security: [{ apiKeyAuth: [] }],
       body: SearchAccountsBody,

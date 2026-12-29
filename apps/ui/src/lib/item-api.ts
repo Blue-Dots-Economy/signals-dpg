@@ -72,6 +72,10 @@ export interface Item {
   verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
   /** Owner reads only: the profile is a child's, held by this account. */
   subject_is_minor?: boolean;
+  /** Own reads: the caller owns the profile, or is a contact the profile names (#1208). */
+  access?: 'owner' | 'named_contact';
+  /** With `access: 'named_contact'`: the roles the profile names the caller in. */
+  named_contact_roles?: string[];
   // Set only on discover BFF items: the cosine relevance score, rescaled by
   // `fetchDiscover` from the wire's ~0-1 to 0-100 (see `toPercentScale`).
   // `distanceMeters` mirrors the discover response shape and is unused.
@@ -95,9 +99,8 @@ export interface FetchItemsResponse {
   items: Item[];
 }
 
+/** The only fields `PATCH /items/{id}` accepts; anything else is a 400. */
 export interface UpdateItemPayload {
-  item_instance_url?: string;
-  item_schema_url?: string;
   item_state?: Record<string, unknown>;
   item_locations?: ItemLocation[];
 }

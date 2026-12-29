@@ -388,9 +388,9 @@ describeIf('voice fence (integration)', () => {
     it('refuses a voice caller with VOICE_ROUTE_NOT_ALLOWED', async () => {
       const res = await app.inject({
         method: 'POST',
-        url: '/api/v1/admin/participant/decrypt',
+        url: '/api/v1/action/export',
         headers: headers(),
-        payload: { item_ids: [profileA] },
+        payload: {},
       });
       expect(res.statusCode).toBe(403);
       expect(res.json().code).toBe('voice_route_not_allowed');
@@ -399,9 +399,9 @@ describeIf('voice fence (integration)', () => {
     it('leaves another service caller alone', async () => {
       const res = await app.inject({
         method: 'POST',
-        url: '/api/v1/admin/participant/decrypt',
+        url: '/api/v1/action/export',
         headers: headers(other),
-        payload: { item_ids: [profileA] },
+        payload: {},
       });
       expect(String(res.json().code ?? '')).not.toMatch(/^voice_/);
     });
@@ -413,9 +413,9 @@ describeIf('voice fence (integration)', () => {
       try {
         const res = await app.inject({
           method: 'POST',
-          url: '/api/v1/admin/participant/decrypt',
+          url: '/api/v1/action/export',
           headers: headers(),
-          payload: { item_ids: [profileA] },
+          payload: {},
         });
         expect(String(res.json().code ?? '')).not.toMatch(/^voice_/);
       } finally {

@@ -11,6 +11,7 @@ import {
 import { findIdentitiesBySubject, findIdentityForSubject } from '@/services/accounts/account_store';
 import type { IdentityRow } from '@/services/accounts/account_store';
 import { usableIdentityRows } from '@/services/auth/minor_sessions';
+import { handOverIfAdult } from '@/services/auth/adult_handover';
 import { refreshTokens, OidcExchangeError } from '@/services/auth/oidc_exchange';
 import {
   resolveHumanSession,
@@ -161,7 +162,7 @@ async function bindIdentity(
       const row = await findIdentityForSubject(session.identityId, sub);
       // Kept, not destroyed: the session works again if the setting is turned back on.
       if (row && usableIdentityRows([row]).length === 0) return { kind: 'failed', failure: MINOR_SESSIONS_DISABLED };
-      if (row) return { kind: 'bound', row };
+      if (row) return await bindAdultHandover(request, sessionId, row, sub);
       await destroySession(sessionId);
       clearSessionCookie(reply);
       return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
@@ -180,12 +181,38 @@ async function bindIdentity(
       return { kind: 'choice_pending', accountId };
     }
     const [row] = rows;
-    if (row) await updateSession(sessionId, { identityId: row.id });
-    return { kind: 'bound', row };
+    if (!row) return { kind: 'bound', row };
+    await updateSession(sessionId, { identityId: row.id });
+    return await bindAdultHandover(request, sessionId, row, sub);
   } catch (err) {
     request.log.error({ err }, 'browser session: identity lookup failed');
     return { kind: 'failed', failure: IDENTITY_LOOKUP_FAILED };
   }
+}
+
+/**
+ * A child row whose subject is now an adult is handed over first (#1110), and
+ * the session moves to the new owner row so the same request runs as the
+ * young adult's own account.
+ */
+async function bindAdultHandover(
+  request: FastifyRequest,
+  sessionId: string,
+  row: IdentityRow,
+  sub: string,
+): Promise<Binding> {
+  if (row.role !== 'child') return { kind: 'bound', row };
+  const handover = await handOverIfAdult(row, sub, request.log);
+  if (handover.kind === 'gone') {
+    // Another request handed this row over first: bind the new owner row, never the deleted child row.
+    const owner = usableIdentityRows(await findIdentitiesBySubject(sub)).find((r) => r.role === 'owner');
+    if (!owner) return { kind: 'failed', failure: SESSION_IDENTITY_GONE };
+    await updateSession(sessionId, { identityId: owner.id });
+    return { kind: 'bound', row: owner };
+  }
+  if (handover.kind !== 'handed_over') return { kind: 'bound', row };
+  await updateSession(sessionId, { identityId: handover.row.id });
+  return { kind: 'bound', row: handover.row };
 }
 
 /**

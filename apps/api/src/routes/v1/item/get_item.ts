@@ -89,7 +89,12 @@ async function getItemHandler(request: GetItemRequest, reply: FastifyReply) {
 
   const { data, revealed } = await buildItemReads(
     [row],
-    { fields: request.query.fields, reveal, include },
+    {
+      fields: request.query.fields,
+      reveal,
+      include,
+      ...(caller.kind === 'owner' && caller.subject_identity_id === undefined ? { viewerAccountId: caller.account_id } : {}),
+    },
     request.log,
   );
   if (!(await auditAndCache(request, reply, revealed))) return reply;

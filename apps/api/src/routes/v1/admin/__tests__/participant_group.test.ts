@@ -1,13 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
- * Dependency-mocked unit tests for the two read-side admin participant
- * handlers:
- *   - GET  /api/v1/admin/participant          (participant_read.ts)
- *   - POST /api/v1/admin/participant/decrypt  (participant_decrypt.ts)
+ * Dependency-mocked unit tests for the read-side admin participant handler
+ * `GET /api/v1/admin/participant` (participant_read.ts).
  *
- * The sibling `participant_read.test.ts` / `participant_decrypt.test.ts` mount
- * the real routes to exercise *schema validation* and the acting-org rejection
+ * The sibling `participant_read.test.ts` mounts the real route to exercise *schema validation* and the acting-org rejection
  * matrix with a `vi.fn()` db. This file goes the other way: it invokes the
  * exported handlers directly against a fake drizzle chain so the DB-backed
  * bodies (ownership gating, item/consent projection, decrypt-failure
@@ -29,7 +26,6 @@ const {
   dbState,
   configState,
   decryptImpl,
-  networkCfgState,
   consentVersionState,
   accountState,
 } = vi.hoisted(() => ({
@@ -52,10 +48,6 @@ const {
     decryptImpl: vi.fn((_row: { item_state: Record<string, unknown> }) => ({
       mergedState: {} as Record<string, unknown>,
     })),
-    // #237: per-network config fixture, consumed by getNetworkConfigById only
-    // when a test's body carries `contact` — every other test in this file
-    // leaves it null and never triggers the lookup.
-    networkCfgState: { cfg: null as Record<string, unknown> | null },
     // #692: the live version per consent category, as the instance's config
     // would report it. `null` models an unconfigured category.
     consentVersionState: {
@@ -67,13 +59,9 @@ const {
         network: string;
       }>,
     },
-    // The account store: every lookup by email/phone, in order, and each item
-    // creator's onboarding org and contact for the decrypt route.
+    // The account store: every lookup by email/phone, in order.
     accountState: {
       lookups: [] as Array<{ by: 'email' | 'phone'; value: string }>,
-      creatorOrg: new Map<string, string | null>(),
-      noAccount: new Set<string>(),
-      contacts: new Map<string, { name: string | null; email: string | null; phone: string | null }>(),
     },
   }));
 
@@ -192,21 +180,6 @@ vi.mock('@/services/accounts/account_store', () => {
   return {
     findAccountByEmail: vi.fn(lookup('email')),
     findAccountByPhone: vi.fn(lookup('phone')),
-    findAccountsByIds: vi.fn(async (ids: string[]) =>
-      [...new Set(ids)].filter((id) => !accountState.noAccount.has(id)).map((id) => ({
-        id,
-        onboardedByOrgId: accountState.creatorOrg.has(id) ? accountState.creatorOrg.get(id) : 'org_agg',
-      })),
-    ),
-    readContacts: vi.fn(
-      async (ids: string[]) =>
-        new Map(
-          ids.flatMap((id) => {
-            const c = accountState.contacts.get(id);
-            return c ? [[id, { ...c, emailVerified: false, phoneVerified: false }]] : [];
-          }),
-        ),
-    ),
   };
 });
 
@@ -234,8 +207,6 @@ vi.mock('@dpg/schemas', () => ({
   default: {},
   GetParticipantRequest: {},
   GetParticipantResponse: {},
-  DecryptParticipantRequest: {},
-  DecryptParticipantResponse: {},
 }));
 
 vi.mock('@/config', () => ({ apiConfig: configState }));
@@ -287,32 +258,7 @@ vi.mock('@/utils/item_decrypt', () => ({
     decryptImpl(row),
 }));
 
-// #237: participant_decrypt now imports getNetworkConfigById to resolve the
-// per-domain contact-field context, but only calls it when body.contact is
-// present — mocked here so the pre-existing (contact-omitted) tests in this
-// file never need a real network config.
-// participant_decrypt now scopes an aggregator to the domains its org declares
-// (defence in depth for per-domain default aggregators). Mocked here rather
-// than adding `organization` to the schema mock, so tests can drive the
-// declared set directly and this stays a unit test.
-const declaredDomains = { value: ['seeker'] as string[] };
-vi.mock('@/utils/org_metadata', () => ({
-  readConfiguredDomains: async () => declaredDomains.value,
-}));
-
-vi.mock('@/network_configs', () => ({
-  getNetworkConfigById: vi.fn(async () => {
-    if (!networkCfgState.cfg) {
-      throw new Error(
-        'participant_group.test.ts: no network_configs fixture set (only needed when body.contact is present)',
-      );
-    }
-    return networkCfgState.cfg;
-  }),
-}));
-
 import { participant_read_handler } from '../participant_read';
-import { participant_decrypt_handler } from '../participant_decrypt';
 
 // --- helpers ---------------------------------------------------------------
 
@@ -428,12 +374,7 @@ beforeEach(() => {
   // Reset, or a version set by one test silently drives the next.
   consentVersionState.current = {};
   consentVersionState.calls.length = 0;
-  declaredDomains.value = ['seeker'];
-  networkCfgState.cfg = null;
   accountState.lookups.length = 0;
-  accountState.creatorOrg.clear();
-  accountState.noAccount.clear();
-  accountState.contacts.clear();
   vi.clearAllMocks();
   decryptImpl.mockImplementation((row: { item_state: Record<string, unknown> }) => ({
     mergedState: { ...row.item_state, phone: '+919999900000' },
@@ -635,8 +576,6 @@ describe('participant_read_handler — ownership disclosure', () => {
 
 /**
  * The ORDER BY `ITEMS_NEWEST_FIRST` emits through the mocked `desc`. Written
- * once so the read and decrypt assertions pin the SAME ordering — that identity
- * is the invariant, since the two build separate queries.
  *
  * Asserted with `toEqual([...])` on the whole recorded list rather than
  * `toContainEqual`: the latter passes as long as SOME emitted ordering matches,
@@ -1353,540 +1292,5 @@ describe('participant_read_handler — item + consent projection', () => {
         query: { email: 'a@b.com' },
       }),
     ).rejects.toThrow('db down');
-  });
-});
-
-// --- participant_decrypt ---------------------------------------------------
-
-/** An item row as the decrypt route selects it: creator 'u1', custodian 'org_agg'. */
-function decryptRow(overrides: Record<string, unknown> = {}) {
-  return itemRow({ created_by: 'u1', custodian_org_id: 'org_agg', ...overrides });
-}
-
-describe('participant_decrypt_handler — item_ids mode', () => {
-  it('gates an aggregator on each profile custodian_org_id, not the account or item_metrics', async () => {
-    // The creator of i2 was onboarded by this aggregator, but i2 moved to another custodian.
-    rowQueue.push([
-      decryptRow({ item_id: 'i1' }),
-      decryptRow({ item_id: 'i2', created_by: 'u2', custodian_org_id: 'org_other' }),
-    ]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { item_ids: ['i1', 'i2'] },
-    });
-
-    expect(queries).toHaveLength(1);
-    expect(queries[0].table).toBe('items');
-    expect(queries[0].joined).toEqual([]);
-    expect(leaves(queries[0].where).map((c) => c.a)).not.toContain(
-      'item_metrics.org_id',
-    );
-    const body = reply.body as { profiles: Array<{ item_id: string }>; skipped: string[] };
-    expect(body.profiles.map((p) => p.item_id)).toEqual(['i1']);
-    expect(body.skipped).toEqual(['i2']);
-  });
-
-  it('skips an item whose creator has no account', async () => {
-    rowQueue.push([decryptRow({ created_by: 'gone' })]);
-    accountState.noAccount.add('gone');
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect((reply.body as { skipped: string[] }).skipped).toEqual(['i1']);
-  });
-
-  it('also scopes an aggregator to the domains its org declares', async () => {
-    // Defence in depth for per-domain default aggregators: the org tag is per
-    // ACCOUNT and items are per DOMAIN, so without this a seeker default could
-    // decrypt a provider profile belonging to an account that spans both.
-    // Dashboard and export already filter this way (`export.ts`).
-    declaredDomains.value = ['seeker'];
-    rowQueue.push([]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect(leafFor(queries[0].where, 'items.item_domain')).toEqual({
-      op: 'inArray',
-      a: 'items.item_domain',
-      b: ['seeker'],
-    });
-  });
-
-  it('applies NO domain filter for network_service', async () => {
-    // A network_service caller is not a tenant; it sees every served network.
-    declaredDomains.value = ['seeker'];
-    rowQueue.push([]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect(leafFor(queries[0].where, 'items.item_domain')).toBeUndefined();
-  });
-
-  it('400 NO_DOMAINS_CONFIGURED for an aggregator that declares nothing', async () => {
-    // Fail closed: with no declared domains there is no scope to honour, and
-    // defaulting to "all of them" on a path that returns decrypted PII is the
-    // wrong direction. `aggregator/export.ts` refuses the same way.
-    declaredDomains.value = [];
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect(reply.statusCode).toBe(400);
-    expect((reply.body as { error: string }).error).toBe('NO_DOMAINS_CONFIGURED');
-    // Refused before any query ran — no chance of a wide read slipping out.
-    expect(queries).toHaveLength(0);
-  });
-
-  it('applies no org filter for network_service but keeps the served-network scope', async () => {
-    rowQueue.push([]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect(leafFor(queries[0].where, 'user.onboardedByOrgId')).toBeUndefined();
-    expect(leafFor(queries[0].where, 'items.item_network')).toEqual({
-      op: 'inArray',
-      a: 'items.item_network',
-      b: ['blue_dot'],
-    });
-  });
-
-  it('de-duplicates requested item_ids for both the query and the audit count', async () => {
-    rowQueue.push([]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { item_ids: ['a', 'b', 'a', 'b', 'a'] },
-    });
-
-    expect(leafFor(queries[0].where, 'items.item_id')).toEqual({
-      op: 'inArray',
-      a: 'items.item_id',
-      b: ['a', 'b'],
-    });
-    expect(reply.body).toEqual({ profiles: [], skipped: ['a', 'b'] });
-    expect(log.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        operation: 'admin.participant.decrypt',
-        acting_org_id: 'org_agg',
-        org_type: 'aggregator',
-        mode: 'item_ids',
-        requested_count: 2,
-        returned_count: 0,
-        skipped_count: 2,
-      }),
-    );
-  });
-
-  it('returns decrypted snapshots and lists unreturned ids as skipped', async () => {
-    rowQueue.push([decryptRow({ item_id: 'i2' })]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1', 'i2', 'i3'] },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    expect(reply.body).toEqual({
-      profiles: [
-        {
-          item_id: 'i2',
-          item_network: 'blue_dot',
-          item_domain: 'seeker',
-          item_type: 'profile_1.0',
-          item_state: { name: 'Public Name', phone: '+919999900000' },
-          created_at: '2026-01-01T00:00:00.000Z',
-          updated_at: '2026-02-02T00:00:00.000Z',
-        },
-      ],
-      // Not found / not owned / not in a served network are indistinguishable.
-      skipped: ['i1', 'i3'],
-    });
-  });
-
-  it('a snapshot never carries lifecycle_status, locations or the raw blob', async () => {
-    rowQueue.push([decryptRow()]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'] },
-    });
-
-    const profile = (reply.body as { profiles: Record<string, unknown>[] })
-      .profiles[0];
-    expect(Object.keys(profile).sort()).toEqual([
-      'created_at',
-      'item_domain',
-      'item_id',
-      'item_network',
-      'item_state',
-      'item_type',
-      'updated_at',
-    ]);
-  });
-
-  it('isolates a row whose decrypt throws: skipped, logged, batch still succeeds', async () => {
-    decryptImpl.mockImplementationOnce(() => {
-      throw new Error('bad key');
-    });
-    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1', 'i2'] },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as {
-      profiles: { item_id: string }[];
-      skipped: string[];
-    };
-    expect(body.profiles.map((p) => p.item_id)).toEqual(['i2']);
-    expect(body.skipped).toEqual(['i1']);
-    expect(log.error).toHaveBeenCalledWith(
-      expect.objectContaining({
-        operation: 'admin.participant.decrypt.row_failed',
-        item_id: 'i1',
-      }),
-      expect.any(String),
-    );
-  });
-
-  it('drops the network filter when no domains are served', async () => {
-    configState.served_domains = [];
-    rowQueue.push([]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect(leafFor(queries[0].where, 'items.item_network')).toBeUndefined();
-  });
-
-  it("never decrypts a minor's profile (#1095)", async () => {
-    rowQueue.push([]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'] },
-    });
-
-    expect(leafFor(queries[0].where, 'items.subject_birth_year')).toBeDefined();
-  });
-});
-
-const U1 = '0b1e5e00-0000-4000-8000-000000000001';
-
-describe('participant_decrypt_handler — user_id mode', () => {
-  it('scopes to the creator and still enforces the aggregator ownership join', async () => {
-    rowQueue.push([decryptRow()]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { user_id: U1 },
-    });
-
-    expect(leafFor(queries[0].where, 'items.created_by')).toEqual({
-      op: 'eq',
-      a: 'items.created_by',
-      b: U1,
-    });
-    expect((reply.body as { profiles: unknown[] }).profiles).toHaveLength(1);
-    expect((reply.body as { skipped: string[] }).skipped).toEqual([]);
-  });
-
-  it('orders newest-first, identically to GET/POST /admin/participant', async () => {
-    // This query cannot reuse `readItemsForUser`, so nothing but this assertion
-    // stops it drifting from the sibling routes — which is the failure the
-    // shared `ITEMS_NEWEST_FIRST` exists to prevent, and it is only real if the
-    // test pins the same value the read path is pinned to.
-    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { user_id: U1 },
-    });
-
-    expect(orderings).toEqual([ITEMS_NEWEST_FIRST_EMITTED]);
-  });
-
-  it('audits user_id mode with requested_count 1 regardless of rows returned', async () => {
-    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { user_id: U1 },
-    });
-
-    expect(log.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mode: 'user_id',
-        requested_count: 1,
-        returned_count: 2,
-        skipped_count: 0,
-      }),
-    );
-    // The audit entry carries counts only — never item_state values.
-    const logged = log.info.mock.calls[0][0] as Record<string, unknown>;
-    expect(logged).not.toHaveProperty('item_state');
-    expect(logged).not.toHaveProperty('profiles');
-  });
-
-  it('pushes an undecryptable row id into skipped', async () => {
-    decryptImpl.mockImplementationOnce(() => {
-      throw new Error('bad key');
-    });
-    rowQueue.push([decryptRow({ item_id: 'i1' }), decryptRow({ item_id: 'i2' })]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { user_id: U1 },
-    });
-
-    expect(reply.body).toEqual({
-      profiles: [expect.objectContaining({ item_id: 'i2' })],
-      skipped: ['i1'],
-    });
-  });
-
-  it('a non-uuid user_id owns nothing: empty results without querying', async () => {
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { user_id: 'usr_not-a-uuid' },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    expect(reply.body).toEqual({ profiles: [], skipped: [] });
-    expect(queries).toEqual([]);
-  });
-
-  it('returns empty results (not 404) when the user owns nothing visible', async () => {
-    rowQueue.push([]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: AGG,
-      body: { user_id: 'aaaaaaaa-0000-4000-8000-00000000000f' },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    expect(reply.body).toEqual({ profiles: [], skipped: [] });
-  });
-
-  it('propagates a DB failure instead of returning a 5xx body (no try/catch)', async () => {
-    dbState.failWith = new Error('db down');
-
-    await expect(
-      callRaw(participant_decrypt_handler, {
-        acting_org: AGG,
-        body: { user_id: U1 },
-      }),
-    ).rejects.toThrow('db down');
-  });
-});
-
-// --- participant_decrypt fields / contact / locations (#521) ---------------
-//
-// The fields/contact/locations-omitted path is exercised throughout the two
-// describe blocks above (none of those bodies set any of the three), which is
-// the regression this endpoint must never break. These cases cover the three
-// independent controls: `fields` (pure item_state projection, no canonical
-// mapping/user fallback), `contact` (canonical block resolved against a
-// per-domain contact_fields fixture + the row's account columns), and
-// `include_locations` (the row's item_locations column).
-
-describe('participant_decrypt_handler — fields / contact / locations (#521)', () => {
-  it('fields: ["full_name"] is a pure projection — no contact_fields mapping is consulted', async () => {
-    // networkCfgState.cfg is deliberately left null: getNetworkConfigById
-    // throws if called, so this also proves `fields` never triggers a config
-    // lookup (that's `contact`'s job).
-    decryptImpl.mockImplementationOnce(() => ({
-      mergedState: { full_name: 'Real Name', mobile: '+911234567890' },
-    }));
-    rowQueue.push([decryptRow()]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'], fields: ['full_name'] },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as { profiles: { item_state: Record<string, unknown> }[] };
-    expect(body.profiles[0].item_state).toEqual({ full_name: 'Real Name' });
-  });
-
-  it('contact: ["name","phone"] resolve via contact_fields; profile value wins', async () => {
-    networkCfgState.cfg = {
-      domains: [
-        {
-          id: 'seeker',
-          item_schemas: { 'profile_1.0': { display_name_field: 'full_name' } },
-          card: { title_field: 'full_name' },
-          contact_fields: { name: 'full_name', phone: 'mobile' },
-        },
-      ],
-    };
-    decryptImpl.mockImplementationOnce(() => ({
-      mergedState: { full_name: 'Real Name', mobile: '+911234567890' },
-    }));
-    accountState.contacts.set('u1', {
-      name: 'Account Name',
-      email: 'account@example.com',
-      phone: '+910000000000',
-    });
-    rowQueue.push([decryptRow()]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'], contact: ['name', 'phone'] },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as {
-      profiles: {
-        item_state: Record<string, unknown>;
-        contact: Record<string, { value: string | null; source: string | null }>;
-      }[];
-    };
-    // fields was omitted -> item_state stays the full merged state, unaffected
-    // by the contact block.
-    expect(body.profiles[0].item_state).toEqual({ full_name: 'Real Name', mobile: '+911234567890' });
-    expect(body.profiles[0].contact).toEqual({
-      name: { value: 'Real Name', source: 'item' },
-      phone: { value: '+911234567890', source: 'item' },
-    });
-  });
-
-  it('contact: ["email"] with no profile mapping/value falls back to the account email', async () => {
-    networkCfgState.cfg = {
-      domains: [
-        {
-          id: 'seeker',
-          item_schemas: { 'profile_1.0': {} },
-          contact_fields: { name: 'full_name' }, // no `email` mapping
-        },
-      ],
-    };
-    decryptImpl.mockImplementationOnce(() => ({ mergedState: { full_name: 'Real Name' } }));
-    accountState.contacts.set('u1', { name: 'Account Name', email: 'account@example.com', phone: null });
-    rowQueue.push([decryptRow()]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'], contact: ['email'] },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as { profiles: { contact: Record<string, unknown> }[] };
-    expect(body.profiles[0].contact).toEqual({ email: { value: 'account@example.com', source: 'user' } });
-  });
-
-  it('canonical field absent in both profile and account resolves to {value:null, source:null}', async () => {
-    networkCfgState.cfg = {
-      domains: [{ id: 'seeker', item_schemas: {}, contact_fields: {} }],
-    };
-    decryptImpl.mockImplementationOnce(() => ({ mergedState: { full_name: 'Real Name' } }));
-    rowQueue.push([decryptRow()]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'], contact: ['email'] },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as { profiles: { contact: Record<string, unknown> }[] };
-    expect(body.profiles[0].contact).toEqual({ email: { value: null, source: null } });
-  });
-
-  it('include_locations: true returns the row\'s item_locations, without touching contact/fields', async () => {
-    rowQueue.push([decryptRow({ item_locations: [{ lat: 1, lng: 2, label: 'home' }] })]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { item_ids: ['i1'], include_locations: true },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as { profiles: { locations: unknown; contact?: unknown }[] };
-    expect(body.profiles[0].locations).toEqual([{ lat: 1, lng: 2, label: 'home' }]);
-    expect(body.profiles[0]).not.toHaveProperty('contact');
-  });
-
-  it('user_id mode applies contact + include_locations to every returned item', async () => {
-    networkCfgState.cfg = {
-      domains: [{ id: 'seeker', item_schemas: {}, contact_fields: { name: 'full_name' } }],
-    };
-    decryptImpl.mockImplementation((row: { item_state: Record<string, unknown> }) => ({
-      mergedState: { ...row.item_state },
-    }));
-    rowQueue.push([
-      decryptRow({ item_id: 'i1', item_state: { full_name: 'A' }, item_locations: [{ lat: 1, lng: 1 }] }),
-      decryptRow({ item_id: 'i2', item_state: { full_name: 'B' }, item_locations: [{ lat: 2, lng: 2 }] }),
-    ]);
-
-    const reply = await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: { user_id: U1, contact: ['name'], include_locations: true },
-    });
-
-    expect(reply.statusCode).toBe(200);
-    const body = reply.body as {
-      profiles: { item_id: string; contact: Record<string, unknown>; locations: unknown }[];
-    };
-    expect(body.profiles.map((p) => [p.item_id, p.contact.name, p.locations])).toEqual([
-      ['i1', { value: 'A', source: 'item' }, [{ lat: 1, lng: 1 }]],
-      ['i2', { value: 'B', source: 'item' }, [{ lat: 2, lng: 2 }]],
-    ]);
-  });
-
-  it('audits fields_requested / contact_requested / include_locations as counts/booleans only, never values', async () => {
-    networkCfgState.cfg = {
-      domains: [
-        {
-          id: 'seeker',
-          item_schemas: {},
-          contact_fields: { name: 'full_name', phone: 'mobile' },
-        },
-      ],
-    };
-    accountState.contacts.set('u1', { name: 'Account Name', email: null, phone: null });
-    rowQueue.push([decryptRow()]);
-
-    await call(participant_decrypt_handler, {
-      acting_org: NETSVC,
-      body: {
-        item_ids: ['i1'],
-        fields: ['full_name'],
-        contact: ['name', 'phone'],
-        include_locations: true,
-      },
-    });
-
-    expect(log.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        fields_requested: 1,
-        contact_requested: 2,
-        include_locations: true,
-      }),
-    );
-    const logged = log.info.mock.calls[0][0] as Record<string, unknown>;
-    expect(logged).not.toHaveProperty('fields');
-    expect(logged).not.toHaveProperty('contact');
-    expect(logged).not.toHaveProperty('item_state');
-    expect(logged).not.toHaveProperty('locations');
   });
 });

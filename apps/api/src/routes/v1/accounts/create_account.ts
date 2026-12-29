@@ -43,28 +43,30 @@ import {
   type OrgCaller,
   type Refusal,
 } from './_account_access';
+import { routeVariant, type AccountRouteOptions } from './_route_variant';
 
 type CreateRequest = FastifyRequest<{ Body: CreateAccountBody }>;
 
 const ReplayedAccount = z.object({ account_id: z.string() });
 
 /**
- * POST /api/v1/accounts — find or create the account for a phone or email.
+ * POST /api/v1/users — find or create the account for a phone or email.
  *
  * 201 when this call created it, 200 when it already existed; `Location` names
  * the account either way. A retry therefore returns the same account, and an
  * `Idempotency-Key` replays the first response. The account part of
  * `POST /admin/participant`, without the profile: that is a separate create.
  */
-export const create_account: FastifyPluginAsyncZod = async (fastify) => {
+export const create_account: FastifyPluginAsyncZod<AccountRouteOptions> = async (fastify, options) => {
   const base = fastify.prefix;
+  const variant = routeVariant(options, { current: 'createUser', legacy: 'createAccount' });
   fastify.route({
     method: 'POST',
     url: '',
     config: { rbac: { capability: 'profiles.onboard', narrowed_service: true } },
+    ...variant.route,
     schema: {
-      operationId: 'createAccount',
-      tags: ['accounts'],
+      ...variant.schema,
       summary: 'Find or create an account by phone or email',
       security: [{ apiKeyAuth: [] }],
       headers: IdempotencyHeaders,
@@ -76,7 +78,9 @@ export const create_account: FastifyPluginAsyncZod = async (fastify) => {
         403: ProblemOrLegacyResponse,
         409: ProblemResponse,
         // Also the shared idempotency helper's legacy body (IDEMPOTENCY_KEY_REUSED).
-        422: ProblemOrLegacyResponse,
+        422: ProblemOrLegacyResponse.describe(
+          'A rule failed. `consent_required`: the account holder withdrew platform terms or privacy consent on this network; only they can give it again.',
+        ),
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,

@@ -2,7 +2,7 @@
 
 Code: `apps/api/src/middleware/acting_org.ts` (layer 1),
 `apps/api/src/routes/v1/action/_resolve_acting_actor.ts` and the admin read
-paths such as `apps/api/src/routes/v1/admin/participant_decrypt.ts` (layer 2).
+paths such as `apps/api/src/routes/v1/admin/participant_read.ts` (layer 2).
 
 An on-behalf-of request carries three things: a credential (who the caller is),
 `x-acting-org-id` (the org it acts as), and the target user. Authorisation of

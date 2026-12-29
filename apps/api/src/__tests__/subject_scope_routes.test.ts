@@ -30,8 +30,13 @@ const ALLOWED = [
   'GET /api/v1/actions',
   'GET /api/v1/actions/:action_id',
   'POST /api/v1/actions',
+  'PATCH /api/v1/actions/:action_id',
+  'PATCH /api/v1/actions',
+  // The deprecated names of the two routes above, until their sunset (#1178).
   'POST /api/v1/actions/:action_id/status',
   'POST /api/v1/actions/status-changes',
+  'GET /api/v1/users/:user_id',
+  // The deprecated name of the route above, until its sunset (#1175).
   'GET /api/v1/accounts/:account_id',
   // A child session records and reads consent for its own profiles; account
   // consent is refused in the handler (SUBJECT_SCOPE_FORBIDDEN), and every
@@ -77,6 +82,7 @@ describe('routes open to a child-scoped session', () => {
 
     const names = routes.flatMap((r) => [r.method].flat().map((m) => `${m} ${r.url}`));
     expect(names).toContain('POST /api/v1/action/perform');
+    expect(names).toContain('PATCH /api/v1/users/:user_id');
     expect(names).toContain('PATCH /api/v1/accounts/:account_id');
     expect(names).toContain('POST /api/v1/items/:item_id/subject');
 

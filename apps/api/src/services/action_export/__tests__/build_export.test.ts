@@ -191,6 +191,18 @@ describe('buildExport — counterparty and columns', () => {
     expect(r.records.map((rec) => rec[col(r, 'direction')])).toEqual(['received', 'initiated']);
   });
 
+  it('treats a profile the requester is named on as their own side', () => {
+    const named = { id: 'p-named', domain: 'provider', owner: 'user-owner' };
+    const items = baseItems();
+    items.set('p-named', item('p-named', 'provider', { organisation_name: 'Named' }));
+    const received = row(seekerA, named);
+    const initiated = row(named, seekerB);
+    const r = okOf(buildExport(input({ rows: [received, initiated], items, namedItemIds: new Set(['p-named']) })));
+    expect(r.records.map((rec) => rec[col(r, 'counterparty_item_id')])).toEqual(['s-a', 's-b']);
+    expect(r.records.map((rec) => rec[col(r, 'direction')])).toEqual(['received', 'initiated']);
+    expect(r.records.flat()).not.toContain('p-named');
+  });
+
   it('never exports the requester’s own item', () => {
     const r = okOf(buildExport(input({ rows: [row(seekerA, myProvider)] })));
     expect(r.records.flat()).not.toContain('p-me');

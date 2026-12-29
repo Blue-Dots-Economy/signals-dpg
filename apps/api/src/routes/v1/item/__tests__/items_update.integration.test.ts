@@ -16,6 +16,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
@@ -96,7 +97,6 @@ const { keycloakConfig } = await import('@/config');
 const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../items_routes');
-const { default: item_routes } = await import('../item_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 const orgIds: string[] = [];
@@ -181,7 +181,7 @@ const seededParticipant = async () => {
 const accountVia = async (caller: Caller) => {
   const res = await app.inject({
     method: 'POST',
-    url: '/api/v1/accounts',
+    url: '/api/v1/users',
     headers: caller,
     payload: {
       phone_number: `+9198${String(randomInt(10_000_000, 99_999_999))}`,
@@ -304,9 +304,8 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
-    await app.register(item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -322,7 +321,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     await new Promise<void>((resolve) => jwksServer.close(() => resolve()));
     await new Promise<void>((resolve) => opaServer.close(() => resolve()));
     if (accountIds.length > 0) {
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
       await db.delete(items).where(inArray(items.created_by, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
@@ -459,6 +458,22 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       const res = await patchItem(owner, itemId, { item_state: itemState }, { 'if-match': await etagOf(itemId) });
       expect(res.statusCode, res.body).toBe(409);
       expect(res.json()).toMatchObject({ error: 'ITEM_RETIRED' });
+    });
+
+    it('a non-editable or unknown field is 400 and writes nothing (#1149)', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const owner = await ownerSession(ownerId);
+      const version = (await readRow(itemId))?.version ?? 0;
+      for (const body of [
+        { item_schema_url: 'https://cfg.test/schema/profile_1.0' },
+        { item_state: itemState, lifecycle_status: 'live' },
+        { not_a_column: 1 },
+      ]) {
+        const res = await patchItem(owner, itemId, body, { 'if-match': await etagOf(itemId) });
+        expect(res.statusCode, `${JSON.stringify(body)}: ${res.body}`).toBe(400);
+      }
+      expect((await readRow(itemId))?.version).toBe(version);
     });
 
     it('an invalid item_state is 422 INVALID_ITEM_STATE', async () => {
@@ -658,9 +673,9 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     });
   });
 
-  // signals-dpg#1105: the old item routes are gone; only the custodian move stays under /item.
+  // signals-dpg#1105, #1177: the old /item routes are gone.
   describe('/item routes removed', () => {
-    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle answer 404', async () => {
+    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle and /item/custodian answer 404', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);
       const headers = await ownerSession(ownerId);
@@ -668,6 +683,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
         ['PATCH', `/api/v1/item/${itemId}`],
         ['DELETE', `/api/v1/item/${itemId}`],
         ['POST', '/api/v1/item/lifecycle'],
+        ['POST', '/api/v1/item/custodian'],
       ] as const) {
         const res = await app.inject({ method, url, headers, payload: method === 'DELETE' ? undefined : { item_id: itemId } });
         expect(res.statusCode, `${method} ${url}`).toBe(404);

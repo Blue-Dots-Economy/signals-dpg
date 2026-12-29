@@ -100,7 +100,7 @@ const CardConfigSchema = z.object({
 
 /**
  * Maps canonical name/email/phone to the domain's item_state field names (e.g.
- * `mobile_number`), used by participant/decrypt field resolution. `name`
+ * `mobile_number`), used by the item reads' contact resolution. `name`
  * falls back to display_name_field / card.title_field when unset.
  */
 const ContactFieldsSchema = z

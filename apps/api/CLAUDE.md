@@ -10,7 +10,7 @@ There is no single auth default a new route inherits. Three patterns coexist in 
 
    > Fastify runs plugin-level `preHandler` hooks (registration order) before the route-level `preHandler` chain, so installing auth at the plugin scope guarantees `request.user` is set before the acting-org check reads it. Each route also declares its own `auth_middleware_if_enabled` for handler-local readability — `auth_middleware` is idempotent, so the second pass costs nothing.
 
-2. **Per-route `preHandler`** — `item_routes.ts` (the older `/item/*` group, now only `POST /item/custodian`; not `items_routes.ts`) has **no group-level hook at all** (verified: the file is a pure `fastify.register(...)` call, nothing else). Every route under it (`move_custodian.ts`) sets `preHandler: auth_middleware_if_enabled` itself. **If you add a route to this group and forget the per-route `preHandler`, it is unauthenticated — there is no group default catching the omission.**
+2. **Per-route `preHandler`** — a route that needs a stricter acting-org check than its group sets its own: `move_custodian.ts` (`POST /items/{item_id}/custodian`) adds `acting_org_preHandler` (required org) on top of the `/items` group's optional one. The `/item/*` group is gone (#1177).
 
 3. **Peer-only guard** — the network `*_local` routes (`network/item/fetch_item.ts`, `count_local`/`fetch_local`) use `peer_instance_guard` instead of user auth; see `.claude/rules/auth-model.md`'s "Inter-instance peer auth" section for the HMAC model itself.
 
@@ -41,7 +41,7 @@ With `MINOR_SESSIONS_ENABLED`, a minor signed in as themselves resolves to the *
 
 - **Deny by default.** A scoped request is refused 403 `SESSION_SCOPE_NOT_ALLOWED` unless the route sets `config.subject_scope_allowed: true`. `src/__tests__/subject_scope_routes.test.ts` pins the exact list; adding a route there means its reads and writes must go through `resolveCaller` / `assertCustody` or `subjectScopeCondition` (`services/authz/subject_scope.ts`) so they see only the child's profiles.
 - **Guardian code per write.** `registerRouteAccess` attaches `scoped_write_gate` to every allowlisted route except the two chooser routes, which set `identity_choice_allowed` to skip it; never set that flag elsewhere. In a child session an unsafe request, or a read asking to `reveal`, needs `x-guardian-otp` (428 `GUARDIAN_OTP_REQUIRED` first, 403 `GUARDIAN_OTP_INVALID` on a wrong code). The code is bound to the whole request (`canonicalJson` of params, query and body), so no input that changes what is written may come from outside params, query or body. Headers only as preconditions (`If-Match` on `PATCH /items/{id}` is not hashed).
-- **`request.user` is the guardian.** Never treat `request.user.id` as "the person using the app" in a scoped request: the account's name, contact, age and flags are the guardian's. `/auth/me` and `GET /accounts/{id}` leave those out for a child session.
+- **`request.user` is the guardian.** Never treat `request.user.id` as "the person using the app" in a scoped request: the account's name, contact, age and flags are the guardian's. `/auth/me` and `GET /users/{id}` leave those out for a child session.
 
 The full model, the chooser and the rollout rule are in `.claude/rules/auth-model.md`.
 
@@ -113,21 +113,39 @@ skip. The senders:
   picks email or the SMS `login_otp` template from the contact point. A
   refusal or transport failure raises `NO_OTP_PROVIDER` (503). Generation and
   verification stay in Signals.
+- **Handover at 18** (`notifications/notify_handover.ts`) sends one
+  `guardian.profiles_handed_over` event to the guardian's email and verified
+  phone with `childName`, `profileCount` and `teamName`, keyed per child row.
+  Best effort: a refusal or transport failure is logged, never raised.
+- **Named contact added** (`notifications/notify_contact_added.ts`, #1208) sends
+  one `profile.contact_added` event per new `profile_contact` link to the phone
+  or email the profile names, with `roleName`, `ctaUrl` and `teamName`, keyed per
+  link. Sent after the item create or edit commits (`POST /items`,
+  `PATCH /items/{id}`, `/admin/participant`); none for a profile with a
+  `subject_birth_year` or a retired one. Best effort.
 - **Welcome** (`notifications/welcome.ts`) sends one `user.welcome` event with
   every contact point the user has; NS's policy fans it out to the welcome
   email and the WhatsApp welcome. Its key is per user.
 
+## Users routes: `/users`, plus the deprecated `/accounts` name
+
+`POST /users`, `POST /users/search`, `GET /users/{user_id}` and `PATCH /users/{user_id}` (#1175) are the account resource. The same route plugins also serve `/accounts` with `legacy: true` (`accounts/_route_variant.ts`): same handlers, the older operation ids and response shapes, plus `Deprecation` and `Sunset` headers, until the aggregator portal and e2e move. `GET /users/{user_id}` returns the declared `domains`; the owner declares one with `PATCH /users/{user_id}` `{ domains: [d] }` (added, never removed; served domains only; an org caller is refused), which also tags the default aggregator (`services/accounts/declare_domain.ts`). `GET`/`POST /user/domains` stay, deprecated, for older UI builds.
+
 ## Action routes: `/actions`, plus the `/action/perform` alias
 
-`POST /actions` with an object answers `201` with the action or a problem, and with an array answers `200` with a result per entry. Status changes are `POST /actions/{action_id}/status` (one) and `POST /actions/status-changes` (array). They share `services/actions/perform_actions.ts` and `change_action_status.ts`. There is no `acting_as_user_id`: an org acts as the owner of a profile in its custody (`_action_access.ts`). The services keep their original error codes and `_action_problem.ts` maps them to the standard codes and statuses.
+`POST /actions` with an object answers `201` with the action or a problem, and with an array answers `200` with a result per entry. Status changes are `PATCH /actions/{action_id}` (one, optional `If-Match: "<version>"`) and `PATCH /actions` (array; entries `{action_id, status, remarks?, version?}`), in `patch_actions.ts` (#1178). The older `POST /actions/{action_id}/status` and `POST /actions/status-changes` (field `action_status`) stay, deprecated, until older Signals UI builds are gone; both pairs run the same handlers in `change_action_status.ts` with a different `entryShape`. Writes share `services/actions/perform_actions.ts` and `services/actions/change_action_status.ts`. There is no `acting_as_user_id`: an org acts as the owner of a profile in its custody (`_action_access.ts`). The services keep their original error codes and `_action_problem.ts` maps them to the standard codes and statuses.
 
-`POST /action/perform` (`perform_action.ts`) is a deprecated alias kept for the voice bot (#1060 decision 11). It takes a **single action object** (voice tools can only send an object), still accepts `acting_as_user_id`, answers the old `{results, summary}` envelope, and sends `Deprecation` and `Sunset` (`utils/deprecation.ts`). Every other old `/item/*` and `/action/*` route was removed in #1105, except `POST /item/custodian` and `POST /action/export`, which are not part of #1060.
+`POST /action/perform` (`perform_action.ts`) is a deprecated alias kept for the voice bot (#1060 decision 11). It takes a **single action object** (voice tools can only send an object), still accepts `acting_as_user_id`, answers the old `{results, summary}` envelope, and sends `Deprecation` and `Sunset` (`utils/deprecation.ts`). Every other old `/item/*` and `/action/*` route was removed in #1105, except `POST /action/export`, now deprecated in favour of `POST /actions/export` (#1178); the custodian move became `POST /items/{item_id}/custodian` (#1177).
+
+A person named on a profile (#1208, `services/authz/named_contact.ts`) acts on it as its owner does, through `assertCustody` and the owner action scope: they read, edit, pause, retire and export it (and delete it while a draft), and start and answer the actions on it, recorded as themselves (`created_by`; the action stays the owner's). The per-action consent row stays on the owner's record with the named contact as its actor; they never give or withdraw the owner's account or profile consent. Profiles with a `subject_birth_year`, retired profiles and child sessions never reach a profile this way.
 
 Reads are `GET /actions` and `GET /actions/{action_id}`. They build the row view (names, facets, `q`, distance, column fields) through `services/actions/action_view.ts`, and the contact reveal through `action_contact.ts`. An org reads the actions on the profiles in its custody (`action_scope.ts`), never through a minor's profile, and sees private names masked. The list pages by a keyset cursor (`action_cursor.ts`): every sort ends on `updated_at` then `action_id`, and `distance`, facets and `q` are applied in memory, cursor included. `reveal=contact` refuses with 500 when the audit row cannot be written.
 
 ## Test file placement
 
 Colocated `__tests__/` per directory is the norm (17+ such folders) — a test for `foo.ts` lives at `__tests__/foo.test.ts` next to it. `src/__tests__/` (top-level, 3 files) is the exception, reserved for tests that cut across multiple directories (e.g. `consent_config_serving.integration.test.ts`) rather than exercising one module. If your test exercises a single file/module, colocate it; only use the top-level folder when it genuinely doesn't belong to one directory.
+
+Unit tests may not open a network connection: `vitest.unit.setup.ts` refuses every one (a server the test starts itself excepted) and fails the test, naming the host and port. Mock the client instead. The shared Redis client (`db/secondary/redis`) is replaced there by one that connects only when a command is sent, so importing it is free but sending a command fails the test.
 
 `*.integration.test.ts` requires Postgres + Redis running (`docker compose up -d db redis` from repo root) and is excluded from the default `pnpm --filter api test` run — see root `CLAUDE.md`'s "Commands not covered in AGENTS.md" for the exact invocations.
 

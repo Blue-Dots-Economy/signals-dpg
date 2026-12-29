@@ -18,7 +18,6 @@ export * from './show_if';
 export * from './compare_code_units';
 export * from './admin/aggregator_upsert';
 export * from './admin/participant';
-export * from './admin/participant_decrypt';
 export * from './aggregator/dashboard';
 export * from './item_state_privacy';
 export * from './item_state_masking';

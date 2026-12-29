@@ -69,7 +69,9 @@ export const create_consent_records: FastifyPluginAsyncZod = async (fastify) => 
         403: ProblemOrLegacyResponse,
         404: ConsentProblemResponse,
         409: ConsentProblemResponse,
-        422: ConsentProblemResponse,
+        422: ConsentProblemResponse.describe(
+          'A rule failed. `consent_required`: an organisation records account consent after the holder withdrew it; only the holder can give it again.',
+        ),
         428: PreconditionRequiredResponse,
         500: ProblemOrLegacyResponse,
         503: ProblemOrLegacyResponse,

@@ -21,6 +21,7 @@ import {
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { performActions } from '@/services/actions/perform_actions';
+import { requestActor } from '@/utils/audit_actor';
 import { sendProblem } from '@/utils/problem';
 import { accountsErrorHandler } from '../accounts/_account_access';
 import { actorFromSource } from './_action_access';
@@ -60,7 +61,9 @@ export const create_actions: FastifyPluginAsyncZod = async (fastify) => {
         403: ProblemOrLegacyResponse,
         404: ActionProblemResponse,
         409: ActionProblemResponse,
-        422: ActionProblemResponse,
+        422: ActionProblemResponse.describe(
+          'An object body was refused. `consent_required`: the initiator consent acknowledgment is missing for a contact-sharing action, or the source owner withdrew platform terms or privacy consent. An array body reports this per entry.',
+        ),
         428: PreconditionRequiredResponse,
         429: ActionProblemResponse,
         500: ProblemOrLegacyResponse,
@@ -95,6 +98,7 @@ async function createHandler(request: CreateRequest, reply: FastifyReply, scope:
     channel: caller.kind === 'org' ? 'external' : 'self',
     log: request.log,
     guardianApproved: request.guardian_approved === true,
+    actor: requestActor(request),
   });
   if (outcome.requestError) {
     return sendProblem(request, reply, 400, outcome.requestError.code, outcome.requestError.message);

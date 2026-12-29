@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
  * POST /api/v1/admin/participant — WRITE-FAILURE paths.
  *
  * `participant.test.ts` covers the happy dispatch matrix (6 verdicts) and
- * `participant_group.test.ts` covers participant_read / participant_decrypt.
+ * `participant_group.test.ts` covers participant_read.
  * This file targets the branches neither exercises:
  *
  *    generic signUp failure → 500, updateExecutor failure → orphan cleanup

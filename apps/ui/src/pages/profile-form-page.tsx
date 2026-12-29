@@ -243,7 +243,7 @@ export function ProfileFormPage() {
     // A child session cannot read the account's roles; the served set applies.
     if (isEdit || !user || user.sessionScope) return;
     let cancelled = false;
-    getUserDomains()
+    getUserDomains(user.id)
       .then((d) => { if (!cancelled) setUserDomainsState(d); })
       .catch(() => { if (!cancelled) setUserDomainsState([]); });
     return () => { cancelled = true; };

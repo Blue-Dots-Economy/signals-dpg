@@ -47,6 +47,11 @@ vi.mock('@/middleware/peer_instance_guard', () => ({
   peer_instance_guard_strict: async () => {},
 }));
 
+// The route's public rate limit counts in Redis; keep it under the limit.
+vi.mock('@/utils/rate_window', () => ({
+  incrWithinWindow: vi.fn(async () => 1),
+}));
+
 vi.mock('@/config', () => ({
   apiConfig: {
     domain: BASE_URL,
@@ -109,7 +114,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
     buildActionEventPayload: vi.fn(() => ({})),
     validateActionEventPayload: vi.fn(),
     insertActionEvent: insertActionEventSpy,
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
   };
 });
 

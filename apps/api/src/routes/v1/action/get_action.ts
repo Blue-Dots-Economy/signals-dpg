@@ -14,7 +14,6 @@ import z, {
 import { db } from '@api/db/postgres/drizzle_config';
 import { pii_reveal_audit } from '@api/db/postgres/schema';
 import { assertCustody, resolveCaller, type Caller, type CustodyCheck } from '@/services/authz/caller';
-import { isSubjectProfile } from '@/services/authz/subject_scope';
 import { isMinorProfile } from '@/services/minor_profile';
 import { buildActionView, type ActionViewRow } from '@/services/actions/action_view';
 import { normalizeDates, resolveActionContact } from '@/services/actions/action_contact';
@@ -231,8 +230,8 @@ async function sendWithContact(
 
 /**
  * Whether the caller acts from one side of the action: an owner owns its
- * profile (a child session only a profile linked to the child); an org
- * holds it in custody and it is not a minor's.
+ * profile or is a named contact on it (a child session only a profile linked
+ * to the child); an org holds it in custody and it is not a minor's.
  */
 async function sideHeld(
   caller: Caller,
@@ -242,10 +241,8 @@ async function sideHeld(
 ): Promise<CustodyCheck> {
   if (caller.kind === 'owner') {
     const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
-    if (owner !== caller.account_id) return 'not_found';
-    if (caller.subject_identity_id === undefined) return 'ok';
     const itemId = side === 'source' ? action.source_item_id : action.target_item_id;
-    return (await isSubjectProfile(itemId, caller.subject_identity_id)) ? 'ok' : 'not_found';
+    return assertCustody(caller, { created_by: owner ?? '', custodian_org_id: null, item_id: itemId }, log);
   }
   const row = await sideItem(action, side);
   if (!row || isMinorProfile(row)) return 'not_found';
@@ -277,7 +274,7 @@ async function isMinorItem(action: ActionViewRow, side: 'source' | 'target'): Pr
 /**
  * The action's events. An org or service caller never gets the location
  * snapshots: no reveal on this route unlocks them, and a side may be a minor's
- * profile. Owners get them, as on `/event/fetch`.
+ * profile. Owners get them.
  */
 async function actionEvents(action: ActionViewRow, caller: Caller) {
   const rows = await db

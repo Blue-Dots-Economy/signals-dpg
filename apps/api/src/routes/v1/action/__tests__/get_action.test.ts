@@ -42,10 +42,13 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
 });
 
 const callerState = vi.hoisted(() => ({ caller: { kind: 'none' } as Caller | { kind: 'none' } }));
-vi.mock('@/services/authz/caller', () => ({
-  resolveCaller: () => callerState.caller,
-  assertCustody: vi.fn(),
-}));
+// The real rule decides for owners; org cases set their own answers.
+vi.mock('@/services/authz/caller', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/services/authz/caller')>();
+  return { resolveCaller: () => callerState.caller, assertCustody: vi.fn(real.assertCustody) };
+});
+vi.mock('@/services/authz/org_reach', () => ({ checkOrgReach: vi.fn() }));
+vi.mock('@/services/authz/named_contact', () => ({ namedContactReach: vi.fn(async () => 'not_found') }));
 vi.mock('@/services/actions/action_view', () => ({ buildActionView: vi.fn() }));
 vi.mock('@/services/actions/action_contact', () => ({
   resolveActionContact: vi.fn(),
@@ -167,6 +170,7 @@ const get = async (query = '', headers: Record<string, string> = {}) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(assertCustody).mockReset();
   dbState.queue = [];
   dbState.inserted = [];
   dbState.insertFails = false;
@@ -396,5 +400,19 @@ describe('GET /actions/{action_id}', () => {
     vi.mocked(isSubjectProfile).mockResolvedValueOnce(true);
     const shown = await get();
     expect(shown.statusCode).toBe(200);
+  });
+
+  it('shows a named contact an action on the profile they are named on, and hides it from anyone else', async () => {
+    const { namedContactReach } = await import('@/services/authz/named_contact');
+    callerState.caller = owner('acct-named');
+    dbState.queue = [[ACTION]];
+    const hidden = await get();
+    expect(hidden.statusCode).toBe(404);
+
+    vi.mocked(namedContactReach).mockImplementation(async (_account, itemId) => (itemId === TARGET_ID ? 'ok' : 'not_found'));
+    dbState.queue = [[ACTION]];
+    const shown = await get();
+    expect(shown.statusCode).toBe(200);
+    vi.mocked(namedContactReach).mockImplementation(async () => 'not_found');
   });
 });

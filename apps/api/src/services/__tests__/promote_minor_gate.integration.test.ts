@@ -50,6 +50,7 @@ import {
   generateMinimalItemState,
   resolveBindings,
 } from '../../routes/v1/__tests__/integration_helpers';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const can_run = Boolean(pg_url);
@@ -100,7 +101,7 @@ describeIf(
 
     afterAll(async () => {
       try {
-        await db.delete(consent_record).where(eq(consent_record.userId, minor_user_id));
+        await deleteConsentRecords(eq(consent_record.userId, minor_user_id));
         if (served_network && served_domain && served_item_type && item_id) {
           await db
             .delete(items)
@@ -114,7 +115,7 @@ describeIf(
             );
         }
         await deleteAccount(minor_user_id);
-        await db.delete(consent_record).where(eq(consent_record.userId, guardian_user_id));
+        await deleteConsentRecords(eq(consent_record.userId, guardian_user_id));
         if (guardian_item) {
           await db
             .delete(items)

@@ -1,3 +1,4 @@
+import type { FastifyBaseLogger } from 'fastify';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 /**
@@ -160,6 +161,8 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
                 {
                   ...(dbState.existingAction ?? {}),
                   ...values,
+                  // The SQL increment, as the database would answer it.
+                  version: 2,
                   action_id: (dbState.existingAction as { action_id: string })
                     .action_id,
                 },
@@ -194,7 +197,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
     buildActionEventPayload: vi.fn(() => ({})),
     validateActionEventPayload: vi.fn(),
     insertActionEvent: vi.fn(async () => undefined),
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
     fetchLocalItemSnapshot: vi.fn(async () => ({
       created_by: 'usr_agg_owned',
       item_id: 'target_item_1',
@@ -724,5 +726,61 @@ describe('changeActionStatuses (self party)', () => {
         expect.objectContaining({ channel: 'self' }),
       );
     });
+  });
+});
+
+describe('changeActionStatuses (PATCH /actions entries, #1178)', () => {
+  const log: FastifyBaseLogger = {
+    child: () => log,
+    level: 'info',
+    fatal: vi.fn(),
+    error: vi.fn(),
+    warn: vi.fn(),
+    info: vi.fn(),
+    debug: vi.fn(),
+    trace: vi.fn(),
+    silent: vi.fn(),
+  };
+  const run = async (entries: unknown[]) => {
+    const { changeActionStatuses } = await import('../change_action_status');
+    return changeActionStatuses(entries, {
+      resolveParty: async () => ({ ok: true, userId: 'usr_agg_owned' }),
+      channel: 'self',
+      actor: 'account:usr_agg_owned',
+      log,
+      entryShape: 'status',
+    });
+  };
+
+  beforeEach(() => {
+    dbState.userRows = [];
+    dbState.existingAction = { ...EXISTING_ACTION, version: 1 };
+    dbState.updates = [];
+    dbState.actionIdQueue = undefined;
+  });
+
+  it('takes the new status from `status` and answers the new version', async () => {
+    const outcome = await run([{ action_id: KNOWN_ACTION_ID, status: 'shortlisted', version: 1 }]);
+    expect(outcome.results?.[0]).toMatchObject({ status: 'success', action_status: 'shortlisted', version: 2 });
+    expect(dbState.updates[0]).toMatchObject({ action_status: 'shortlisted' });
+  });
+
+  it('fails only the entry whose version is stale', async () => {
+    const outcome = await run([
+      { action_id: KNOWN_ACTION_ID, status: 'shortlisted', version: 7 },
+      { action_id: KNOWN_ACTION_ID, status: 'shortlisted' },
+    ]);
+    expect(outcome.results?.[0]).toMatchObject({ status: 'error', error: 'ACTION_CONFLICT' });
+    expect(outcome.results?.[1]).toMatchObject({ status: 'success' });
+    expect(dbState.updates).toHaveLength(1);
+  });
+
+  it('refuses the older field name and unknown keys in this shape', async () => {
+    const outcome = await run([
+      { action_id: KNOWN_ACTION_ID, action_status: 'shortlisted' },
+      { action_id: KNOWN_ACTION_ID, status: 'shortlisted', acting_as_user_id: 'x' },
+    ]);
+    expect(outcome.results?.map((r) => r.status === 'error' && r.error)).toEqual(['INVALID_PAYLOAD', 'INVALID_PAYLOAD']);
+    expect(dbState.updates).toHaveLength(0);
   });
 });

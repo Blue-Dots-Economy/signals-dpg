@@ -146,7 +146,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
             if (dbState.updateFailWith) return Promise.reject(dbState.updateFailWith);
             dbState.updates.push(values);
             if (dbState.updateReturnsNoRow) return Promise.resolve([]);
-            return Promise.resolve([{ ...(dbState.baseRow ?? {}), ...values }]);
+            return Promise.resolve([{ ...(dbState.baseRow ?? {}), ...values, version: 2 }]);
           }),
         })),
       })),
@@ -181,7 +181,6 @@ vi.mock('@/utils/action_event_runtime', async () => {
     buildActionEventPayload: vi.fn(() => ({})),
     validateActionEventPayload: vi.fn(),
     insertActionEvent: vi.fn(async () => ({ event_id: 'evt_1' })),
-    mirrorActionEventToSourceInstance: vi.fn(() => undefined),
     fetchLocalItemSnapshot: vi.fn(async () => ({
       created_by: 'usr_snapshot_owner',
       item_id: 'target_item_1',

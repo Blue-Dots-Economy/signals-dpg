@@ -5,13 +5,7 @@ import {
   interactionInputOf,
   type NetworkConfigDocument,
 } from '@dpg/schemas';
-import {
-  counterpartyItemId,
-  facetsForDomain,
-  matchesActionSearch,
-  ownItemId,
-  stateMatchesFacets,
-} from '@/services/actions/owned_actions';
+import { facetsForDomain, matchesActionSearch, stateMatchesFacets } from '@/services/actions/owned_actions';
 import { privateNameShown } from '@/services/actions/visible_name';
 import { resolveAllowedFacetFilters } from '@/utils/facet_guard';
 import { resolveProfileColumns, valueAtPath, type ProfileColumn } from './columns';
@@ -89,6 +83,8 @@ export interface ExportItem {
 
 export interface BuildExportInput {
   userId: string;
+  /** Profiles the caller is a named contact on; their side counts as the caller's own. */
+  namedItemIds?: ReadonlySet<string>;
   currentInstanceUrl: string;
   /** Owner-scoped rows, in the order they should appear in the file. */
   rows: readonly ExportActionRow[];
@@ -226,18 +222,32 @@ const CONFIG_UNAVAILABLE = {
   message: 'A network configuration could not be loaded; try again shortly',
 } as const;
 
-/** The caller's own domain and the counterparty's owner / instance on a row. */
-function sidesOf(row: ExportActionRow, userId: string) {
-  return row.target_item_owner === userId
+/** Whether the caller holds this side's profile: owns it or is a named contact on it. */
+function holdsSide(input: BuildExportInput, owner: string | null, itemId: string): boolean {
+  return owner === input.userId || (input.namedItemIds?.has(itemId) ?? false);
+}
+
+/** Whether the caller's side of the row is the target (the request was received). */
+function holdsTarget(row: ExportActionRow, input: BuildExportInput): boolean {
+  return holdsSide(input, row.target_item_owner, row.target_item_id);
+}
+
+/** The caller's own domain and item, and the counterparty's on a row. */
+function sidesOf(row: ExportActionRow, input: BuildExportInput) {
+  return holdsTarget(row, input)
     ? {
         cpOwner: row.source_item_owner,
+        cpItemId: row.source_item_id,
         cpInstance: row.source_item_instance_url,
         ownDomain: row.target_item_domain,
+        ownItemId: row.target_item_id,
       }
     : {
         cpOwner: row.target_item_owner,
+        cpItemId: row.target_item_id,
         cpInstance: row.target_item_instance_url,
         ownDomain: row.source_item_domain,
+        ownItemId: row.source_item_id,
       };
 }
 
@@ -249,14 +259,13 @@ function collectCandidates(
   input: BuildExportInput,
   counts: ExportCounts
 ): { candidates: Candidate[]; eligible: number; configUnavailable: boolean } {
-  const { userId } = input;
   let eligible = 0;
   const candidates: Candidate[] = [];
   for (const row of input.rows) {
-    const { cpOwner, cpInstance, ownDomain } = sidesOf(row, userId);
+    const { cpOwner, cpItemId, cpInstance, ownDomain, ownItemId } = sidesOf(row, input);
 
     // Legacy two-domain accounts can own both sides; never export oneself.
-    if (cpOwner === userId) {
+    if (holdsSide(input, cpOwner, cpItemId)) {
       counts.skipped_self++;
       continue;
     }
@@ -274,7 +283,7 @@ function collectCandidates(
       counts.skipped_cross_instance++;
       continue;
     }
-    const counterparty = input.items.get(counterpartyItemId(row, userId));
+    const counterparty = input.items.get(cpItemId);
     if (!counterparty) {
       counts.skipped_missing++;
       continue;
@@ -282,7 +291,7 @@ function collectCandidates(
     candidates.push({
       row,
       counterparty,
-      own: input.items.get(ownItemId(row, userId)),
+      own: input.items.get(ownItemId),
       revealStatuses,
     });
   }
@@ -399,8 +408,7 @@ function buildRecord(
       action_type: row.action_type,
       action_status: row.action_status,
       item_id: cp.item_id,
-      item_owner:
-        row.target_item_owner === input.userId ? row.source_item_owner : row.target_item_owner,
+      item_owner: holdsTarget(row, input) ? row.source_item_owner : row.target_item_owner,
     });
   } else {
     counts.masked_count++;
@@ -410,7 +418,7 @@ function buildRecord(
     row.action_id,
     row.action_type,
     row.action_status,
-    row.target_item_owner === input.userId ? 'received' : 'initiated',
+    holdsTarget(row, input) ? 'received' : 'initiated',
     cp.item_id,
     cp.item_domain,
     cp.item_type,

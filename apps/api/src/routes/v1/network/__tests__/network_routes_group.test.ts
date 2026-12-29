@@ -30,7 +30,6 @@ const {
   buildActionEventPayload,
   validateActionEventPayload,
   insertActionEvent,
-  mirrorActionEventToSourceInstance,
   dispatchActionNotifications,
   pass,
 } = vi.hoisted(() => {
@@ -117,8 +116,6 @@ const {
     insertActionEvent: vi.fn(async (_db: any, _event: any) => ({
       event_id: 'e1',
     }) as Record<string, unknown> | null),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    mirrorActionEventToSourceInstance: vi.fn(async (..._a: any[]) => {}),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     dispatchActionNotifications: vi.fn(async (..._a: any[]) => {}),
   };
@@ -270,7 +267,6 @@ vi.mock('@/utils/action_event_runtime', () => ({
   buildActionEventPayload: pass(buildActionEventPayload),
   validateActionEventPayload: pass(validateActionEventPayload),
   insertActionEvent: pass(insertActionEvent),
-  mirrorActionEventToSourceInstance: pass(mirrorActionEventToSourceInstance),
 }));
 
 vi.mock('@/notifications/notify_actions', () => ({
@@ -661,7 +657,7 @@ describe('perform_network_action_handler — guards', () => {
 });
 
 describe('perform_network_action_handler — write path', () => {
-  it('201 inserts the action, event, mirror and notifications', async () => {
+  it('201 inserts the action, event and notifications', async () => {
     const reply = await call(perform_network_action_handler, {
       body: actionBody({
         performed_by_org_id: 'org-9',
@@ -710,10 +706,6 @@ describe('perform_network_action_handler — write path', () => {
       target_item_locations: liveTarget.item_locations,
       event_payload: { built: true },
     });
-    expect(mirrorActionEventToSourceInstance).toHaveBeenCalledWith(
-      stored,
-      log,
-    );
     expect(dispatchActionNotifications).toHaveBeenCalledTimes(1);
     const notif = dispatchActionNotifications.mock.calls[0][0] as {
       lifecycle: string;
@@ -845,7 +837,6 @@ describe('perform_network_action_handler — write path', () => {
     });
 
     expect(reply.statusCode).toBe(201);
-    expect(mirrorActionEventToSourceInstance).toHaveBeenCalledTimes(1);
     expect(dispatchActionNotifications).not.toHaveBeenCalled();
   });
 

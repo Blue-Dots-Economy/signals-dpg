@@ -58,6 +58,8 @@ vi.mock('@/services/auth/browser_session', async (importOriginal) => {
     rotateSession: (id: string, patch: Record<string, unknown>) => rotateSession(id, patch),
   };
 });
+// Handover at 18 has its own tests; here a child row never comes of age.
+vi.mock('@/services/auth/adult_handover', () => ({ handOverIfAdult: async () => ({ kind: 'none' }) }));
 vi.mock('@api/db/secondary/redis', () => ({ redis: {} }));
 
 // --- token check: the stored access token names its subject ---------------

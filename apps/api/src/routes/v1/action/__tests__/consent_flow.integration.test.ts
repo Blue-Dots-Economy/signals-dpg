@@ -32,6 +32,7 @@ import { deleteAccount } from '@/services/accounts/account_store';
 import { seedAccount } from '@/services/accounts/__tests__/seed_account';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { isolateSchemaCache } from '../../__tests__/isolated_schema_cache';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // No Keycloak here: the participant's realm identity is reported as created.
 vi.mock('@/services/auth/participant_identity', () => ({
@@ -342,9 +343,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
     const { organization, apikey } = authSchema;
     try {
       if (seeded_participant_ids.length > 0) {
-        await db
-          .delete(consentRecordTable)
-          .where(inArray(consentRecordTable.userId, seeded_participant_ids));
+        await deleteConsentRecords(inArray(consentRecordTable.userId, seeded_participant_ids));
         await db
           .delete(itemActionsTable)
           .where(

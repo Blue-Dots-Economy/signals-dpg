@@ -307,6 +307,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
       source_item_owner: 'usr_agg_owned',
       performed_by_org_id: null,
       performed_by_service_user_id: null,
+      created_by: 'service:svc-voice',
     });
   });
 

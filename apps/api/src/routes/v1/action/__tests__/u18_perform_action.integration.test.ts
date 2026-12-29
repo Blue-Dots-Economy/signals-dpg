@@ -47,6 +47,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { and, eq, inArray } from 'drizzle-orm';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // Guardian OTP send -> recorded, no real notifier. Mocked before app import.
 const { sentTo, sentOtps } = vi.hoisted(() => ({ sentTo: [] as unknown[], sentOtps: [] as string[] }));
@@ -401,9 +402,7 @@ describeIf(`U18 guardian action gate — POST /action/perform (${NETWORK}/${ACTI
           adult_ext_user_id,
         ]),
       );
-      await db
-        .delete(consentRecordTable)
-        .where(inArray(consentRecordTable.userId, seeded_user_ids));
+      await deleteConsentRecords(inArray(consentRecordTable.userId, seeded_user_ids));
       await db
         .delete(itemsTable)
         .where(

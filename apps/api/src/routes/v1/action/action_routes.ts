@@ -15,7 +15,7 @@ const action_routes: FastifyPluginAsyncZod = (fastify) => {
   fastify.addHook('preHandler', auth_middleware_if_enabled);
   fastify.addHook('preHandler', acting_org_preHandler_optional);
   fastify.register(perform_action);
-  fastify.register(export_actions);
+  fastify.register(export_actions, { legacy: true });
   // Plugins return a promise; nothing here awaits (routes register synchronously).
   return Promise.resolve();
 };

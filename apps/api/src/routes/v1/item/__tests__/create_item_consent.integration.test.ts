@@ -30,6 +30,7 @@ import {
 import { eq, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { generateMinimalItemState, resolveBindings } from '../../__tests__/integration_helpers';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 // Auth is stubbed: a header names the signed-in owner, so POST /items sees an
 // owner session without Keycloak. Consent recording is what this suite checks.
@@ -120,9 +121,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   afterAll(async () => {
     try {
       if (created_item_ids.length > 0) {
-        await db
-          .delete(consentRecordTable)
-          .where(eq(consentRecordTable.userId, test_user_id));
+        await deleteConsentRecords(eq(consentRecordTable.userId, test_user_id));
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.item_id, created_item_ids));

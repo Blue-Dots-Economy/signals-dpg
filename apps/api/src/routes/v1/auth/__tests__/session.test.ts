@@ -21,6 +21,8 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 // which reaches the session store and from there the redis client. Stubbed so
 // the routes can be exercised without a server; the real clearSessionCookie is
 // kept, since one of the assertions below is about the cookie it clears.
+// Handover at 18 has its own tests; here a child row never comes of age.
+vi.mock('@/services/auth/adult_handover', () => ({ handOverIfAdult: async () => ({ kind: 'none' }) }));
 vi.mock('@api/db/secondary/redis', () => ({ redis: {} }));
 const verifyKeycloakLogoutToken = vi.fn();
 vi.mock('@/utils/keycloak_token', () => ({

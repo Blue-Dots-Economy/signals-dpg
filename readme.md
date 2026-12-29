@@ -36,8 +36,8 @@ Main route groups:
 
 - `/api/v1/accounts`
 - `/api/v1/items` (plus `POST /api/v1/item/custodian`)
-- `/api/v1/actions` (plus `POST /api/v1/action/export` and the deprecated `POST /api/v1/action/perform`)
-- `/api/v1/event`
+- `/api/v1/actions` (plus the deprecated `POST /api/v1/action/perform` and `POST /api/v1/action/export`)
+- `/api/v1/event` (read only: `GET /api/v1/event/fetch`)
 - `/api/v1/network`
 - `/api/v1/match-score`
 - `/api/v1/consent-records` — user- and item-level consent records (terms/privacy, profile creation, per-action); `/api/v1/guardian-sign-offs` — a guardian's OTP-confirmed sign-off for a minor's profile
@@ -56,7 +56,6 @@ Important behavior:
 - `GET /api/v1/network/schemas` returns cached schemas known to the instance (now includes `consent_config` entries)
 - `POST /api/v1/network/refetch_schemas` refreshes schema cache
 - `GET`/`POST /api/v1/consent-records` reads and records consent; the accepted document **version is always derived server-side** from the loaded `consent.json`, never trusted from the client
-- `POST /api/v1/admin/participant/decrypt` returns decrypted participant profile `item_state` for owned items (aggregator scoped to items it onboarded; `network_service` scoped to its served networks)
 - `GET /api/v1/auth/config` returns `{ selfSignupAllowed, loginChannels }` derived from server env — the UI uses it to render the login/signup flow; server env stays the single source of truth
 - `POST /api/v1/support` submits an in-app contact-support message (requires an authenticated user); it emails `SUPPORT_EMAIL` via the notification service, and returns `503 SUPPORT_NOT_CONFIGURED` when the recipient or notification client is unset. It accepts optional `attachments` (base64 image/video/audio, server-side MIME allowlist + filename sanitisation, up to `SUPPORT_ATTACHMENT_MAX_FILES` files totalling `SUPPORT_ATTACHMENT_MAX_TOTAL_BYTES`), and is rate-limited per user (`429 SUPPORT_RATE_LIMITED`). `GET /api/v1/support/config` returns `{enabled, maxTotalBytes, maxFiles, allowedTypes, allowedExtensions}` so the form self-configures
 - `GET /api/v1/network/item/fetch` fans out to peer instances via the `*_local` peer routes (`item/count_local`, `item/fetch_local`), which require an HMAC instance token (see [Inter-instance peer auth](#inter-instance-peer-auth))
@@ -153,7 +152,7 @@ PEER_AUTH_MODE="permissive"      # permissive (default) | enforced
 SELF_SIGNUP_MODE="allowed"
 LOGIN_CHANNELS="phone,email"     # ordered subset of phone,email
 
-# Bulk engagement export (POST /action/export). Optional; defaults shown.
+# Bulk engagement export (POST /actions/export). Optional; defaults shown.
 # Max rows per export (above it: 413), IANA zone for export timestamps, and
 # exports one user may run per hour (above it: 429 EXPORT_RATE_LIMITED).
 # EXPORT_MAX_ROWS=10000
@@ -240,8 +239,7 @@ http://localhost:8025, and phone codes are logged by the Keycloak container
 ### 4. Set up the database (first time only)
 
 ```bash
-pnpm db:push:api           # apply the Drizzle schema (may prompt to confirm)
-pnpm db:init:api           # create partitioned items / actions / events tables
+pnpm db:init:api           # create the extensions, then run the deploy migrations
 pnpm db:seed:services:api  # service users: aggregator-dpg org, signals-search org + apikey (idempotent)
 ```
 
@@ -282,7 +280,7 @@ VITE_MAP_PROVIDER="leaflet"
 - `pnpm db:generate:api`
 - `pnpm db:migrate:api`
 - `pnpm db:push:api`
-- `pnpm db:init:api` — create partitioned items / actions / events tables
+- `pnpm db:init:api` — build the local database: extensions, then the deploy migrations
 - `pnpm db:seed:services:api` — seed the service users (aggregator-dpg org, signals-search org + apikey)
 - `pnpm db:seed:purple_dot:api` — seed purple_dot sample data
 - `pnpm db:backfill:consent:api` — one-off deploy backfill for the consent-gated discoverability change (#275); re-classifies existing profiles against the consent gate

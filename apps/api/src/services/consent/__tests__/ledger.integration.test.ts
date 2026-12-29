@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inArray } from 'drizzle-orm';
 import { isolateSchemaCache } from '@/routes/v1/__tests__/isolated_schema_cache';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 const cache = isolateSchemaCache('consent-ledger');
 const { db } = await import('@api/db/postgres/drizzle_config');
@@ -41,7 +42,7 @@ beforeAll(async () => {
 afterAll(async () => {
   // The push-built test database has no insert-only trigger, so cleanup can delete.
   if (accountIds.length > 0) {
-    await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+    await deleteConsentRecords(inArray(consent_record.userId, accountIds));
     await db.delete(users).where(inArray(users.id, accountIds));
   }
   cache.cleanup();

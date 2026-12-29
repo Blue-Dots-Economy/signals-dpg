@@ -38,7 +38,6 @@ import {
   fetchLocalItemSnapshot,
   insertActionEvent,
   isCurrentInstanceItem,
-  mirrorActionEventToSourceInstance,
   validateActionEventPayload,
 } from '@/utils/action_event_runtime';
 import { dispatchActionNotifications } from '@/notifications/notify_actions';
@@ -124,9 +123,9 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
 };
 
 /**
- * `created_by`/`updated_by` of an action stored for another instance. The
- * owner and performer ids in the body are kept in their own columns, not as
- * the writer.
+ * `created_by`/`updated_by` of an action stored for another instance whose
+ * body names no `created_by`. The owner and performer ids in the body are
+ * kept in their own columns, not as the writer.
  */
 const PEER_ACTOR = 'service:peer';
 
@@ -341,8 +340,8 @@ export const perform_network_action_handler = async (
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
-          created_by: PEER_ACTOR,
-          updated_by: PEER_ACTOR,
+          created_by: body.created_by ?? PEER_ACTOR,
+          updated_by: body.created_by ?? PEER_ACTOR,
         })
         .returning({
           action_id: item_actions.action_id,
@@ -391,7 +390,13 @@ export const perform_network_action_handler = async (
               },
             ],
             {
-              actor: `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
+              // The row stays the owner's (their profile, their action); its
+              // actor is who acknowledged it: on the owner channel the owner
+              // or a contact the profile names (signals-dpg#1208).
+              actor:
+                org === null && body.created_by?.startsWith('account:')
+                  ? body.created_by
+                  : `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
               onBehalfOrgId: org,
               channel: org === null ? 'self' : null,
             },
@@ -448,7 +453,6 @@ export const perform_network_action_handler = async (
   };
 
   const createdEvent = await insertActionEvent(db, storedEvent);
-  void mirrorActionEventToSourceInstance(storedEvent, request.log);
 
   // Fire-and-forget action emails for every owner side hosted locally. Guarded
   // on the non-null event insert so retries/duplicates don't re-notify.

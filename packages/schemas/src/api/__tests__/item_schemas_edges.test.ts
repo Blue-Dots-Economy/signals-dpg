@@ -118,10 +118,22 @@ describe('UpdateItemBodySchema', () => {
       'item_private_state',
       'lifecycle_status',
       'created_by',
+      // Columns the edit used to accept and ignore (signals-dpg#1149).
+      'item_schema_url',
+      'item_instance_url',
+      'not_a_column',
     ]) {
       const result = UpdateItemBodySchema.safeParse({ [key]: 'x' });
       expect(result.success, `${key} must be rejected`).toBe(false);
     }
+  });
+
+  it('rejects an editable field sent beside a non-editable one', () => {
+    const result = UpdateItemBodySchema.safeParse({
+      item_state: { full_name: 'Asha' },
+      item_schema_url: 'https://cfg.test/schema/profile_1.0',
+    });
+    expect(result.success).toBe(false);
   });
 
   it('accepts item_locations and rejects an out-of-range coordinate', () => {

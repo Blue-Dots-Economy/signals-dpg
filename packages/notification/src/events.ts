@@ -61,5 +61,11 @@ export function guardianEvent(kind: GuardianOtpKind | 'generic'): string {
   return `guardian.otp.${kind}`;
 }
 
+/** A minor's profiles moved from the guardian to the young adult's own account at 18 (#1110). Sent to the guardian. */
+export const GUARDIAN_HANDOVER = 'guardian.profiles_handed_over';
+
+/** A person was named on a profile (a hiring manager, a contact person) and may now sign in and work with it (#1208). Sent to that person. */
+export const PROFILE_CONTACT_ADDED = 'profile.contact_added';
+
 /** A support request submitted through the contact form. */
 export const SUPPORT_REQUEST = 'support.request';

@@ -27,6 +27,7 @@ import {
   resolveBindings,
   type ResolvedBinding,
 } from '../../__tests__/integration_helpers';
+import { deleteConsentRecords, withConsentLedgerUnlocked } from '@/services/consent/__tests__/consent_ledger_access';
 
 // Keycloak is outside this suite: the realm identity is stubbed so onboarding
 // reaches the database.
@@ -212,9 +213,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
         await db
           .delete(itemsTable)
           .where(inArray(itemsTable.created_by, onboarded_user_ids));
-        await db
-          .delete(consentTable)
-          .where(inArray(consentTable.userId, onboarded_user_ids));
+        await deleteConsentRecords(inArray(consentTable.userId, onboarded_user_ids));
         for (const id of onboarded_user_ids) await store.deleteAccount(id);
       }
       await db
@@ -533,10 +532,9 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     );
 
     // Rewrite this user's rows to a version the config cannot be serving.
-    await db
-      .update(consentTable)
-      .set({ documentVersion: -1 })
-      .where(eq(consentTable.userId, userId));
+    await withConsentLedgerUnlocked((tx) =>
+      tx.update(consentTable).set({ documentVersion: -1 }).where(eq(consentTable.userId, userId)),
+    );
 
     const afterRes = await app.inject({
       method: 'GET',

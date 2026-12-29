@@ -19,6 +19,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/auth/participant_identity')>()),
@@ -220,7 +221,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
     await app.register(guardian_sign_offs_routes, { prefix: '/api/v1/guardian-sign-offs' });
@@ -267,7 +268,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     if (accountIds.length > 0) {
       const owned = db.select({ id: items.item_id }).from(items).where(inArray(items.created_by, accountIds));
       await db.delete(profile_contact).where(inArray(profile_contact.itemId, owned));
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
       await db.delete(items).where(inArray(items.created_by, accountIds));
       await db.delete(user_identities).where(and(inArray(user_identities.userId, accountIds), eq(user_identities.role, 'child')));
     }
@@ -439,7 +440,7 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
 
   describe('accounts', () => {
     it("GET /accounts/{id} lists only this child's profiles", async () => {
-      const res = await inject('GET', `/api/v1/accounts/${guardianId}`, headersB);
+      const res = await inject('GET', `/api/v1/users/${guardianId}`, headersB);
       expect(res.statusCode, res.body).toBe(200);
       const held = (res.json().held_items as Array<{ item_id: string }>).map((h) => h.item_id);
       expect(held).toEqual([profileB]);
@@ -449,13 +450,13 @@ describeIf('child session scope (integration, minor session T5/T6)', () => {
     });
 
     it('the guardian still gets the account flags', async () => {
-      const res = await inject('GET', `/api/v1/accounts/${guardianId}`, guardianHeaders);
+      const res = await inject('GET', `/api/v1/users/${guardianId}`, guardianHeaders);
       expect(res.json()).toHaveProperty('terms_accepted');
       expect(res.json()).toHaveProperty('contact_verified');
     });
 
     it('scoped PATCH is 403', async () => {
-      const res = await inject('PATCH', `/api/v1/accounts/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
+      const res = await inject('PATCH', `/api/v1/users/${guardianId}`, { ...headersA, 'content-type': 'application/merge-patch+json' }, { age: 12 });
       expect(res.statusCode, res.body).toBe(403);
       expect(res.json().error).toBe('SESSION_SCOPE_NOT_ALLOWED');
     });

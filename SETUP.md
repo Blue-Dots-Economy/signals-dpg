@@ -115,12 +115,17 @@ on the same ports as Step 3.
 Run from the repo root, in order:
 
 ```bash
-pnpm db:push:api           # apply the Drizzle schema
-pnpm db:init:api           # apply partitioned items / actions / events tables
+pnpm db:init:api           # create the extensions, then run the deploy migrations
 pnpm db:seed:services:api  # create the service users (aggregator-dpg org, signals-search org + apikey)
 ```
 
-- `db:push` may **prompt to confirm** — accept to proceed.
+- `db:init:api` builds the database the way a deploy does (the same migration
+  runner, `apps/api/scripts/migrate.mjs`), so the custom migrations (for
+  example the consent ledger's insert-only trigger) are there too. It is safe
+  to re-run; it applies only the migrations not yet applied.
+- A database built earlier with `db:push:api` has no migration ledger. If
+  `db:init:api` refuses it, reset it: `docker compose down -v` then
+  `docker compose up -d db redis`, and run this step again.
 - The seed is **idempotent**. The signals-search apikey is random and printed
   **only on first mint** — unless `SIGNALS_SEARCH_API_KEY_HASH` (the key's
   SHA-256, base64url, no padding) is set, in which case that hash is stored. If

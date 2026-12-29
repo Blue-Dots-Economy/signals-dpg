@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { item_actions, items } from '@dpg/database';
 import z, {
   EXPORT_ACTION_IDS_MAX,
@@ -19,6 +19,7 @@ import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { isServiceCaller } from '@/utils/service_caller';
 import { incrWithinWindow, refundWithinWindow } from '@/utils/rate_window';
 import { buildOwnedActionsWhere, scopedItemIds } from '@/services/actions/owned_actions';
+import { namedContactProfileIds } from '@/services/authz/named_contact';
 import { visibleItemName } from '@/services/actions/visible_name';
 import {
   buildExport,
@@ -30,9 +31,10 @@ import { formatIsoInZone } from '@/services/action_export/time';
 import { memoizeNetworkConfigs } from '@/utils/network_config_memo';
 import { humanizeKey } from '@/services/action_export/columns';
 import { buildExportWorkbook, XLSX_CONTENT_TYPE } from '@/services/action_export/xlsx';
+import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
 
 /**
- * `POST /api/v1/action/export`: Excel file of the caller's engagement
+ * `POST /api/v1/actions/export` (and, deprecated, `POST /api/v1/action/export`): Excel file of the caller's engagement
  * counterparties, one counterparty type per file. Thin I/O shell around
  * `buildExport`, which owns the per-row export rules; this handler enforces
  * everything that needs I/O, so no rule depends on the UI:
@@ -59,11 +61,20 @@ const EXPORT_BODY_LIMIT = 64 * 1024 + EXPORT_ACTION_IDS_MAX * 40;
 // Keeps each pii_reveal_audit INSERT well under Postgres' 65535-parameter cap.
 const REVEAL_AUDIT_BATCH = 1000;
 
-export const export_actions: FastifyPluginAsyncZod = function (fastify) {
+// The older path, kept until Signals UI builds older than signals-dpg#1178 are gone.
+const deprecated = deprecatedRoute({
+  deprecatedAt: STANDARD_ROUTES_DEPRECATED_AT,
+  sunsetAt: STANDARD_ROUTES_SUNSET_AT,
+  successor: '/api/v1/actions/export',
+});
+
+export const export_actions: FastifyPluginAsyncZod<{ legacy?: boolean }> = function (fastify, options) {
+  const legacy = options.legacy === true;
   fastify.route({
     url: '/export',
     config: { rbac: { access: 'signed_in' } },
     method: 'POST',
+    ...(legacy ? { onRequest: deprecated } : {}),
     // Room for the largest selection the body schema allows
     // (EXPORT_ACTION_IDS_MAX UUIDs ≈ 39 bytes each in JSON) — above Fastify's
     // 1 MiB default, which would otherwise refuse it with a generic 413
@@ -71,7 +82,7 @@ export const export_actions: FastifyPluginAsyncZod = function (fastify) {
     bodyLimit: EXPORT_BODY_LIMIT,
     preHandler: auth_middleware_if_enabled,
     schema: {
-      tags: ['action'],
+      ...(legacy ? { tags: ['action'], deprecated: true } : { operationId: 'exportActions', tags: ['actions'], security: [{ sessionAuth: [] }] }),
       description:
         'Download the counterparty profiles of the caller’s engagements as an Excel workbook (.xlsx). ' +
         'Human session only. One counterparty type per file; only statuses the network ' +
@@ -184,15 +195,17 @@ function auditFilters<F extends { q?: string; action_ids?: string[] }>(filters: 
 
 /**
  * The caller's own profiles the export is scoped to: the given `item_ids`
- * (ownership is checked by the caller of this), otherwise every profile that
- * is not retired. Live ones first, then oldest — the first is the requester
+ * (ownership is checked by the caller of this), otherwise every profile they
+ * own or are a named contact on that is not retired. Live ones first, then oldest — the first is the requester
  * named in the audit line.
  */
-async function listRequesterProfiles(userId: string, itemIds: readonly string[]) {
+async function listRequesterProfiles(userId: string, itemIds: readonly string[], namedItemIds: readonly string[]) {
+  const held =
+    namedItemIds.length > 0 ? or(eq(items.created_by, userId), inArray(items.item_id, [...namedItemIds])) : eq(items.created_by, userId);
   const where =
     itemIds.length > 0
       ? inArray(items.item_id, [...itemIds])
-      : and(eq(items.created_by, userId), ne(items.lifecycle_status, 'retired'));
+      : and(held, ne(items.lifecycle_status, 'retired'));
   return db
     .select({
       item_id: items.item_id,
@@ -224,7 +237,7 @@ async function runExport(
 
   const scope = await resolveExportScope(request, userId);
   if (!scope.ok) return reply.code(scope.status).send(scope.body);
-  const { requester, requesterConfigs, statuses } = scope;
+  const { requester, requesterConfigs, statuses, namedItemIds } = scope;
 
   const rows = await db
     .select()
@@ -240,7 +253,7 @@ async function runExport(
         updated_to: filters.updated_to,
         counterparty_domain: filters.counterparty_domain,
         counterparty_item_type: filters.counterparty_item_type,
-      })
+      }, namedItemIds)
     )
     .orderBy(desc(item_actions.updated_at), desc(item_actions.created_at))
     .limit(maxRows + 1);
@@ -298,6 +311,7 @@ async function runExport(
 
   const result = buildExport({
     userId,
+    namedItemIds: new Set(namedItemIds),
     currentInstanceUrl: getCurrentApiBaseUrl(),
     rows,
     items: itemMap,
@@ -424,6 +438,8 @@ type ScopeResult =
       /** Configs of every network the caller's profiles are on. */
       requesterConfigs: Map<string, NetworkConfigDocument>;
       statuses: string[];
+      /** The profiles the caller is a named contact on (signals-dpg#1208). */
+      namedItemIds: string[];
     }
   | { ok: false; status: 400 | 403 | 500; body: Record<string, unknown> };
 
@@ -441,13 +457,23 @@ const NOT_ENABLED = {
 async function resolveExportScope(request: ExportRequest, userId: string): Promise<ScopeResult> {
   const { filters } = request.body;
   const scoped = scopedItemIds(filters);
+  let namedItemIds: string[];
+  try {
+    namedItemIds = await namedContactProfileIds(userId);
+  } catch (err) {
+    request.log.error({ err }, 'named-contact lookup failed for export');
+    return { ok: false, status: 500, body: { error: 'EXPORT_FAILED', message: 'Export failed; try again shortly' } };
+  }
   if (scoped.length > 0) {
     const owned = await db
       .select({ item_id: items.item_id, created_by: items.created_by })
       .from(items)
       .where(inArray(items.item_id, scoped));
-    const ownedIds = new Set(owned.filter((o) => o.created_by === userId).map((o) => o.item_id));
-    if (!scoped.every((id) => ownedIds.has(id))) {
+    const named = new Set(namedItemIds);
+    const heldIds = new Set(
+      owned.filter((o) => o.created_by === userId || named.has(o.item_id)).map((o) => o.item_id),
+    );
+    if (!scoped.every((id) => heldIds.has(id))) {
       return {
         ok: false,
         status: 403,
@@ -459,7 +485,7 @@ async function resolveExportScope(request: ExportRequest, userId: string): Promi
   // profiles on two networks gets each network's exportable statuses (the
   // union), and each row is still checked against its own interaction's rules
   // in buildExport — so no profile's rules are applied to another's rows.
-  const profiles = await listRequesterProfiles(userId, scoped);
+  const profiles = await listRequesterProfiles(userId, scoped, namedItemIds);
   const requester = profiles[0];
   if (!requester) return { ok: false, status: 403, body: NOT_ENABLED };
 
@@ -500,7 +526,7 @@ async function resolveExportScope(request: ExportRequest, userId: string): Promi
     };
   }
   const statuses = filters.action_status?.length ? filters.action_status : exportable;
-  return { ok: true, requester, requesterConfigs, statuses };
+  return { ok: true, requester, requesterConfigs, statuses, namedItemIds };
 }
 
 /**

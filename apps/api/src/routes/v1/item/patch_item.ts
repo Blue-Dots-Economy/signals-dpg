@@ -61,7 +61,9 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
         409: ProblemResponse,
         412: ProblemResponse,
         415: ProblemResponse,
-        422: ProblemWithErrors,
+        422: ProblemWithErrors.describe(
+          'A rule failed. `consent_required`: the owner withdrew platform terms or privacy consent on this network; it must be given again first.',
+        ),
         428: PreconditionRequiredResponse,
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,

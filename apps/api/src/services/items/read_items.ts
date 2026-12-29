@@ -16,11 +16,11 @@ import {
   type DomainContactContext,
 } from '@/utils/contact_fields';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
+import { namedContactRoles } from '@/services/authz/named_contact';
 import type { ItemReadRow } from './item_list_query';
 
 /**
- * Item reads with explicit reveal (signals-dpg#1060, I2/I3), and the decrypt
- * and reveal-audit helpers `/admin/participant/decrypt` shares with them.
+ * Item reads with explicit reveal (signals-dpg#1060, I2/I3).
  * Private fields leave the API only through `reveal`, and every reveal writes a
  * `pii_reveal_audit` row before the response is sent.
  */
@@ -160,6 +160,8 @@ export interface ReadOptions {
   fields: string[] | undefined;
   reveal: readonly ItemReveal[];
   include: ReadonlyArray<'verification' | 'consent' | 'total'>;
+  /** A signed-in caller's account: each row then says whether they own it or are a named contact on it. */
+  viewerAccountId?: string;
 }
 
 type VerificationRows = Map<string, { active?: VerificationRow; lastInvalid?: VerificationRow }>;
@@ -277,6 +279,15 @@ export async function buildItemReads(
   };
   const row: RowContext = { ...flags, opts, log, extras: await loadRowExtras(rows, flags) };
 
+  // `fields=` leaves the marker out unless it names `access`.
+  const viewer = opts.fields === undefined || opts.fields.includes('access') ? opts.viewerAccountId : undefined;
+  const namedRoles =
+    viewer === undefined
+      ? new Map<string, string[]>()
+      : await namedContactRoles(
+          viewer,
+          rows.filter((r) => r.created_by !== viewer).map((r) => r.item_id),
+        );
   const needsPrivate = flags.revealState || flags.revealContact;
   const data: ItemReadResponse[] = [];
   const revealed: RevealedItem[] = [];
@@ -286,7 +297,17 @@ export async function buildItemReads(
     const out = await buildRow(r, merged, row);
     if (merged) revealed.push({ itemId: r.item_id, ownerId: r.created_by });
     else if (needsPrivate) out.reveal_failed = true;
-    data.push(out);
+    data.push(viewer === undefined ? out : { ...out, ...accessOf(r, viewer, namedRoles) });
   }
   return { data, revealed };
+}
+
+function accessOf(
+  r: ItemReadRow,
+  viewer: string,
+  namedRoles: ReadonlyMap<string, string[]>,
+): Pick<ItemReadResponse, 'access' | 'named_contact_roles'> {
+  if (r.created_by === viewer) return { access: 'owner' };
+  const roles = namedRoles.get(r.item_id);
+  return roles ? { access: 'named_contact', named_contact_roles: roles } : {};
 }

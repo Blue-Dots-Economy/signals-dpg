@@ -1,5 +1,5 @@
 /**
- * #1097 — the accounts resource (`/api/v1/accounts`) against real Postgres and
+ * #1097 — the users resource (`/api/v1/users`, and the deprecated `/api/v1/accounts`) against real Postgres and
  * Redis, real token verification against a loopback JWKS, a loopback fake OPA,
  * and a real browser session for the owner. The Keycloak admin call that mints
  * a new participant's realm identity is stubbed.
@@ -16,6 +16,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
@@ -171,7 +172,7 @@ const asCoordinator = async (org: string): Promise<Caller> => ({
 });
 
 const send = (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Caller, payload?: Record<string, unknown>) =>
-  app.inject({ method, url: `/api/v1/accounts${url}`, headers, ...(payload === undefined ? {} : { payload }) });
+  app.inject({ method, url: `/api/v1/users${url}`, headers, ...(payload === undefined ? {} : { payload }) });
 
 const newPhone = () => `+9198${String(randomInt(10_000_000, 99_999_999))}`;
 
@@ -252,7 +253,8 @@ describeIf('accounts resource (integration, #1097)', () => {
     app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerRouteAccess(app);
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
+    await app.register(accounts_routes, { prefix: '/api/v1/accounts', legacy: true });
     await app.ready();
   });
 
@@ -262,14 +264,14 @@ describeIf('accounts resource (integration, #1097)', () => {
     await new Promise<void>((resolve) => opaServer.close(() => resolve()));
     if (accountIds.length > 0) {
       await db.delete(items).where(inArray(items.created_by, accountIds));
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
     await Promise.all(accountIds.map((id) => deleteAccount(id)));
     if (orgIds.length > 0) await db.delete(organization).where(inArray(organization.id, orgIds));
   });
 
-  describe('POST /accounts (A1)', () => {
+  describe('POST /users (A1)', () => {
     it('creates an account for an org caller: 201, Location, ids and status only', async () => {
       const body = createBody({
         age: 30,
@@ -282,7 +284,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(res.statusCode, res.body).toBe(201);
       const json = res.json();
       accountIds.push(json.account_id);
-      expect(res.headers.location).toBe(`/api/v1/accounts/${json.account_id}`);
+      expect(res.headers.location).toBe(`/api/v1/users/${json.account_id}`);
       expect(json).toEqual({
         account_id: json.account_id,
         created: true,
@@ -301,7 +303,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       const res = await send('POST', '', await asService(aggA), body);
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ account_id: id, created: false });
-      expect(res.headers.location).toBe(`/api/v1/accounts/${id}`);
+      expect(res.headers.location).toBe(`/api/v1/users/${id}`);
     });
 
     it('replays a stored response for the same Idempotency-Key', async () => {
@@ -314,7 +316,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(second.statusCode).toBe(201);
       expect(second.headers['idempotent-replayed']).toBe('true');
       expect(second.json().account_id).toBe(first.json().account_id);
-      expect(second.headers.location).toBe(`/api/v1/accounts/${first.json().account_id}`);
+      expect(second.headers.location).toBe(`/api/v1/users/${first.json().account_id}`);
       await db.delete(idempotency_key).where(eq(idempotency_key.key, `acc-key-${run}`));
     });
 
@@ -448,7 +450,7 @@ describeIf('accounts resource (integration, #1097)', () => {
     });
   });
 
-  describe('POST /accounts/search (A2)', () => {
+  describe('POST /users/search (A2)', () => {
     it('returns the account with only the profiles in the caller custody, ids and status only', async () => {
       const { id, body } = await createAccountVia(await asService(aggA));
       const itemA = await seedItem(id, aggA);
@@ -508,7 +510,7 @@ describeIf('accounts resource (integration, #1097)', () => {
     });
   });
 
-  describe('GET /accounts/{account_id} (A3)', () => {
+  describe('GET /users/{user_id} (A3)', () => {
     it("lets the owner read their own account, with every profile, and nobody else's", async () => {
       const ownerId = randomUUID();
       await seedAccount(ownerId, { accountType: 'participant' });
@@ -615,7 +617,7 @@ describeIf('accounts resource (integration, #1097)', () => {
     });
   });
 
-  describe('PATCH /accounts/{account_id} (A4)', () => {
+  describe('PATCH /users/{user_id} (A4)', () => {
     it('requires If-Match, refuses a stale one, and bumps the ETag', async () => {
       const { id } = await createAccountVia(await asService(aggA));
       const caller = await asService(aggA);
@@ -669,7 +671,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       const caller = await asService(aggA);
       const res = await app.inject({
         method: 'PATCH',
-        url: `/api/v1/accounts/${id}`,
+        url: `/api/v1/users/${id}`,
         headers: { ...caller, 'if-match': '"1"', 'content-type': 'application/merge-patch+json' },
         payload: JSON.stringify({ age: 34 }),
       });
@@ -699,7 +701,25 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect((await findAccountById(id))?.age).toBeNull();
     });
 
-    it("stores the owner's own under-18 age and ends the session, as POST /consent/u18/dob did", async () => {
+    it.skipIf(apiConfig.minor_sessions_enabled)(
+      "stores the owner's own under-18 age and ends the session, as POST /consent/u18/dob did",
+      async () => {
+        const ownerId = randomUUID();
+        await seedAccount(ownerId, { accountType: 'participant' });
+        accountIds.push(ownerId);
+        const session = await ownerSession(ownerId);
+        const res = await send('PATCH', `/${ownerId}`, { ...session, 'if-match': '"1"' }, { age: 15 });
+        expect(res.statusCode, res.body).toBe(422);
+        expect(res.json()).toMatchObject({ error: 'U18_NOT_ALLOWED', code: 'u18_not_allowed' });
+        expect((await findAccountById(ownerId))?.age).toBe(15);
+        expect(String(res.headers['set-cookie'])).toMatch(/sid=;/);
+        // A reload cannot put the minor back in: the session is gone.
+        expect((await send('GET', `/${ownerId}`, session)).statusCode).toBe(401);
+      },
+    );
+
+    // With minor sessions on, the session stays so the app can send the person to minor sign-up.
+    it.runIf(apiConfig.minor_sessions_enabled)("stores the owner's own under-18 age and keeps the session", async () => {
       const ownerId = randomUUID();
       await seedAccount(ownerId, { accountType: 'participant' });
       accountIds.push(ownerId);
@@ -708,9 +728,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(res.statusCode, res.body).toBe(422);
       expect(res.json()).toMatchObject({ error: 'U18_NOT_ALLOWED', code: 'u18_not_allowed' });
       expect((await findAccountById(ownerId))?.age).toBe(15);
-      expect(String(res.headers['set-cookie'])).toMatch(/sid=;/);
-      // A reload cannot put the minor back in: the session is gone.
-      expect((await send('GET', `/${ownerId}`, session)).statusCode).toBe(401);
+      expect(String(res.headers['set-cookie'])).not.toMatch(/sid=;/);
     });
 
     it("never turns an owner's recorded adult age into a minor's", async () => {
@@ -730,6 +748,69 @@ describeIf('accounts resource (integration, #1097)', () => {
       const res = await send('PATCH', `/${ownerId}`, { ...(await ownerSession(ownerId)), 'if-match': '"1"' }, { age: 25 });
       expect(res.statusCode, res.body).toBe(200);
       expect((await findAccountById(ownerId))?.age).toBe(25);
+    });
+
+    it('lets the owner declare a served domain, adds it once and tags the account', async () => {
+      const ownerId = randomUUID();
+      await seedAccount(ownerId, { accountType: 'participant' });
+      accountIds.push(ownerId);
+      const session = await ownerSession(ownerId);
+      const first = await send('PATCH', `/${ownerId}`, { ...session, 'if-match': '*' }, { domains: [domain] });
+      expect(first.statusCode, first.body).toBe(200);
+      const again = await send('PATCH', `/${ownerId}`, { ...session, 'if-match': '*' }, { domains: [domain] });
+      expect(again.statusCode, again.body).toBe(200);
+      expect((await findAccountById(ownerId))?.domains).toEqual([domain]);
+      const read = await send('GET', `/${ownerId}`, session);
+      expect(read.json().domains).toEqual([domain]);
+      expect(read.headers.etag).toBe(again.headers.etag);
+    });
+
+    it('refuses a domain this instance does not serve', async () => {
+      const ownerId = randomUUID();
+      await seedAccount(ownerId, { accountType: 'participant' });
+      accountIds.push(ownerId);
+      const res = await send('PATCH', `/${ownerId}`, { ...(await ownerSession(ownerId)), 'if-match': '*' }, { domains: ['not-served'] });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe('UNSERVED_DOMAIN');
+      expect((await findAccountById(ownerId))?.domains ?? []).toEqual([]);
+    });
+
+    it("refuses an org declaring the account's domains", async () => {
+      const { id } = await createAccountVia(await asService(aggA));
+      const before = (await findAccountById(id))?.domains;
+      const res = await send('PATCH', `/${id}`, { ...(await asService(aggA)), 'if-match': '*' }, { domains: [domain] });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('DOMAINS_OWNER_ONLY');
+      expect((await findAccountById(id))?.domains).toEqual(before);
+    });
+
+    it('refuses a body with neither age nor domains', async () => {
+      const { id } = await createAccountVia(await asService(aggA));
+      const res = await send('PATCH', `/${id}`, { ...(await asService(aggA)), 'if-match': '*' }, {});
+      expect(res.statusCode).toBe(400);
+    });
+  });
+
+  describe('/accounts (deprecated name of /users)', () => {
+    it('answers as /users does, with Deprecation and Sunset', async () => {
+      const caller = await asService(aggA);
+      const created = await app.inject({ method: 'POST', url: '/api/v1/accounts', headers: caller, payload: createBody() });
+      expect(created.statusCode, created.body).toBe(201);
+      const id: string = created.json().account_id;
+      accountIds.push(id);
+      expect(created.headers.location).toBe(`/api/v1/accounts/${id}`);
+      expect(created.headers.deprecation).toMatch(/^@\d+$/);
+      expect(created.headers.sunset).toBeDefined();
+
+      const legacy = await app.inject({ method: 'GET', url: `/api/v1/accounts/${id}`, headers: caller });
+      const current = await send('GET', `/${id}`, caller);
+      expect(legacy.statusCode).toBe(200);
+      // The older name keeps its response as it was, without `domains`.
+      const { domains, ...rest } = current.json();
+      expect(domains).toEqual([domain]);
+      expect(legacy.json()).toEqual(rest);
+      expect(legacy.headers.link).toContain('/api/v1/users');
+      expect(current.headers.deprecation).toBeUndefined();
     });
   });
 });

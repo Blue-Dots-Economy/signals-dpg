@@ -16,6 +16,16 @@ vi.mock('../subject_scope', () => ({
   isSubjectProfile: async (itemId: string, identityId: string) => subjectLinks.get(itemId) === identityId,
 }));
 
+// item id -> the account named on it, for the named-contact tests.
+const namedOn = new Map<string, string>();
+const namedContactReach = vi.fn(
+  async (accountId: string, itemId: string): Promise<'ok' | 'not_found' | 'unavailable'> =>
+    namedOn.get(itemId) === accountId ? 'ok' : 'not_found',
+);
+vi.mock('../named_contact', () => ({
+  namedContactReach: (accountId: string, itemId: string) => namedContactReach(accountId, itemId),
+}));
+
 import { assertCustody, callerChannel, resolveCaller, type Caller } from '../caller';
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as FastifyBaseLogger;
@@ -155,6 +165,33 @@ describe('assertCustody', () => {
   it('hides an item with no custodian from an aggregator', async () => {
     expect(await assertCustody(aggregator, { ...item, custodian_org_id: null }, log)).toBe('not_found');
     expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+});
+
+describe('assertCustody for a named contact', () => {
+  const named: Caller = { kind: 'owner', account_id: 'usr_named' };
+  const profile = { item_id: 'itm_job', custodian_org_id: null, created_by: 'usr_owner' };
+
+  it('lets the person named on a profile reach it', async () => {
+    namedOn.set('itm_job', 'usr_named');
+    expect(await assertCustody(named, profile, log)).toBe('ok');
+  });
+
+  it('hides a profile from someone not named on it', async () => {
+    namedOn.set('itm_job', 'usr_named');
+    expect(await assertCustody({ kind: 'owner', account_id: 'usr_stranger' }, profile, log)).toBe('not_found');
+  });
+
+  it('passes on an unavailable lookup', async () => {
+    namedContactReach.mockResolvedValueOnce('unavailable');
+    expect(await assertCustody(named, profile, log)).toBe('unavailable');
+  });
+
+  it('never reaches a record that names no item, nor through a child session', async () => {
+    namedOn.set('itm_job', 'usr_named');
+    expect(await assertCustody(named, { custodian_org_id: null, created_by: 'usr_owner' }, log)).toBe('not_found');
+    const child: Caller = { kind: 'owner', account_id: 'usr_named', subject_identity_id: 'idn_x' };
+    expect(await assertCustody(child, profile, log)).toBe('not_found');
   });
 });
 

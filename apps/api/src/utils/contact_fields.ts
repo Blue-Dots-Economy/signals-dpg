@@ -1,11 +1,7 @@
 /**
- * Resolvers for participant/decrypt's two independent concerns, both over the
- * decrypted merged state:
- *
- *  - `projectItemState` — a pure `item_state` projection for the `fields`
- *    param. No canonical mapping, no account read.
- *  - `resolveContact` — the canonical `contact` block: maps name/email/phone
- *    to the domain's field and falls back to the account row, with `source`.
+ * Resolver for an item read's canonical `contact` block over the decrypted
+ * merged state: `resolveContact` maps name/email/phone to the domain's field
+ * and falls back to the account row, with `source`.
  */
 
 export type CanonicalContact = 'name' | 'email' | 'phone';
@@ -40,13 +36,6 @@ export interface ContactResolution {
   source: 'item' | 'user' | null;
 }
 
-/** True when a value is present and non-empty (empty string / whitespace = absent). */
-function hasValue(v: unknown): boolean {
-  if (v === null || v === undefined) return false;
-  if (typeof v === 'string') return v.trim() !== '';
-  return true;
-}
-
 /** The item_state field name for a canonical concept in this domain. */
 function mappedField(ctx: DomainContactContext, f: CanonicalContact): string | undefined {
   const explicit = ctx.contactFields?.[f];
@@ -63,7 +52,7 @@ export interface DomainConfigForName {
 
 /**
  * The `name` fallback field: the item type's `display_name_field`, else the
- * domain's `card.title_field`. Used by the decrypt handler and
+ * domain's `card.title_field`. Used by the item reads and
  * `private_display_name`; the action view and metrics use `resolve_display_name`,
  * a different display_name_field-only rule.
  */
@@ -75,39 +64,6 @@ export function resolveNameFallbackField(
   if (typeof displayName === 'string') return displayName;
   const cardTitle = domainCfg?.card?.title_field;
   return typeof cardTitle === 'string' ? cardTitle : undefined;
-}
-
-/**
- * `true` => all three canonical fields; `undefined` => no contact block; an
- * array passes through as the subset.
- */
-export function normalizeContact(
-  contact: true | CanonicalContact[] | undefined,
-): CanonicalContact[] | undefined {
-  if (contact === true) return [...CANONICAL];
-  if (contact === undefined) return undefined;
-  return contact;
-}
-
-/**
- * Projection for the `fields` param: raw keys only, absent/empty values
- * omitted, nothing resolved beyond what is literally in the state.
- */
-export function projectItemState(
-  mergedState: Record<string, unknown>,
-  fields: string[],
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const f of fields) {
-    // Own keys only: an inherited key (e.g. `toString`) or a literal
-    // `__proto__` key must not read as a real field.
-    if (!Object.hasOwn(mergedState, f)) continue;
-    const v = mergedState[f];
-    if (!hasValue(v)) continue;
-    // `defineProperty` so a literal `__proto__` key cannot set the prototype.
-    Object.defineProperty(out, f, { value: v, writable: true, enumerable: true, configurable: true });
-  }
-  return out;
 }
 
 /**

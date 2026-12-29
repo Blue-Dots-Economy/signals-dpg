@@ -11,6 +11,7 @@ import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fas
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
   createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
@@ -251,7 +252,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     await app.register(cookie);
     registerRouteAccess(app);
     await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
-    await app.register(accounts_routes, { prefix: '/api/v1/accounts' });
+    await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
     await app.ready();
   });
@@ -263,7 +264,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     if (accountIds.length > 0) {
       await db.delete(items).where(inArray(items.created_by, accountIds));
       // The push-built test database has no insert-only trigger, so cleanup can delete.
-      await db.delete(consent_record).where(inArray(consent_record.userId, accountIds));
+      await deleteConsentRecords(inArray(consent_record.userId, accountIds));
     }
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
     await Promise.all(accountIds.map((id) => deleteAccount(id)));
@@ -645,15 +646,15 @@ describeIf('consent-records resource (integration, #1061)', () => {
       const person = await seedParticipant({ age: 30 });
       const headers = await ownerSession(person);
       await send('POST', '', headers, [terms(), privacy()]);
-      const plain = await send('GET', `/${person}`, headers, undefined, '/api/v1/accounts');
+      const plain = await send('GET', `/${person}`, headers, undefined, '/api/v1/users');
       expect(plain.statusCode, plain.body).toBe(200);
       expect(plain.json()).toMatchObject({ age_known: true, is_minor: false });
       expect(plain.json()).not.toHaveProperty('consent');
-      const withConsent = await send('GET', `/${person}?include=consent`, headers, undefined, '/api/v1/accounts');
+      const withConsent = await send('GET', `/${person}?include=consent`, headers, undefined, '/api/v1/users');
       const categories = (withConsent.json().consent as Array<{ category: string }>).map((c) => c.category).sort();
       expect(categories).toEqual(['platform_terms', 'privacy']);
       const unknown = await seedParticipant();
-      const noAge = await send('GET', `/${unknown}`, await ownerSession(unknown), undefined, '/api/v1/accounts');
+      const noAge = await send('GET', `/${unknown}`, await ownerSession(unknown), undefined, '/api/v1/users');
       expect(noAge.json()).toMatchObject({ age_known: false, is_minor: false });
     });
 

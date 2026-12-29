@@ -37,10 +37,11 @@ interface Described {
 
 async function describeActions(request: FastifyRequest, guardianId: string): Promise<Described[] | null> {
   const route = request.routeOptions?.url ?? '';
-  if (request.method !== 'POST' || !route.startsWith(ACTIONS_ROUTE)) return null;
+  const writes = request.method === 'POST' || request.method === 'PATCH';
+  if (!writes || !route.startsWith(ACTIONS_ROUTE)) return null;
   const body: unknown = request.body;
 
-  if (route === ACTIONS_ROUTE) {
+  if (request.method === 'POST' && route === ACTIONS_ROUTE) {
     const entries = Array.isArray(body) ? body : [body];
     const parsed = entries.map((e) => NewAction.safeParse(e));
     if (parsed.length === 0 || parsed.some((p) => !p.success)) return null;
@@ -115,7 +116,7 @@ export async function scopedWriteMessage(
 
 /** The action ids a status-change request names: the path one, or each body entry's. */
 function statusChangeIds(route: string, params: unknown, body: unknown): string[] {
-  if (route === `${ACTIONS_ROUTE}/:action_id/status`) {
+  if (route === `${ACTIONS_ROUTE}/:action_id/status` || route === `${ACTIONS_ROUTE}/:action_id`) {
     const p = ActionIdParams.safeParse(params);
     return p.success ? [p.data.action_id] : [];
   }

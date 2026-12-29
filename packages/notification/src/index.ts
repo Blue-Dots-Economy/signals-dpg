@@ -15,9 +15,11 @@ export { NotificationClient, type NotificationClientConfig } from './notificatio
 export {
   ACTION_CANCELLED_BY_RETIRE,
   ACTION_EVENT_SHAPES,
+  GUARDIAN_HANDOVER,
   GUARDIAN_OTP_KINDS,
   ITEM_EVENT,
   ITEM_ONBOARDED,
+  PROFILE_CONTACT_ADDED,
   SUPPORT_REQUEST,
   USER_WELCOME,
   actionEvent,

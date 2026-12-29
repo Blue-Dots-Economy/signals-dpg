@@ -93,7 +93,8 @@ export interface PerformActionResponse {
 
 /**
  * A status change (target user's response). `action_id` goes in the path of
- * `POST /actions/{action_id}/status`, and in each entry of `/actions/status-changes`.
+ * `PATCH /actions/{action_id}`, and in each entry of `PATCH /actions`; the
+ * new status is sent as `status`.
  */
 export interface UpdateActionStatusPayload {
   action_id: string;
@@ -108,6 +109,12 @@ export interface UpdateActionStatusResponse {
   action_status: string;
   update_count: number;
 }
+
+/** The request body of a status change: the API names the new status `status`. */
+const statusChange = ({ action_status, ...rest }: Omit<UpdateActionStatusPayload, 'action_id'>) => ({
+  ...rest,
+  status: action_status,
+});
 
 export interface FetchMyActionsQuery {
   action_id?: string;
@@ -327,7 +334,7 @@ export async function performAction(
 
 /**
  * Target user's response to an action (accept, reject, complete):
- * `POST /api/v1/actions/{action_id}/status`.
+ * `PATCH /api/v1/actions/{action_id}`.
  *
  * @param guardianOtp - Guardian OTP to resubmit with after
  *   `GUARDIAN_OTP_REQUIRED`. Sent as `guardian_otp`.
@@ -338,9 +345,9 @@ export async function updateActionStatus(
 ): Promise<UpdateActionStatusResponse> {
   const { action_id, ...change } = payload;
   return singleAction(
-    apiClient.post<UpdateActionStatusResponse>(
-      `/api/v1/actions/${encodeURIComponent(action_id)}/status`,
-      withGuardianOtp(change, guardianOtp),
+    apiClient.patch<UpdateActionStatusResponse>(
+      `/api/v1/actions/${encodeURIComponent(action_id)}`,
+      withGuardianOtp(statusChange(change), guardianOtp),
     ),
   );
 }
@@ -362,15 +369,17 @@ export async function performActionsBulk(
   );
 }
 
-/** Bulk status change (`POST /api/v1/actions/status-changes`): returns the whole result envelope. */
+/** Bulk status change (`PATCH /api/v1/actions`): returns the whole result envelope. */
 export async function updateActionStatusBulk(
   payloads: UpdateActionStatusPayload[],
   guardianOtp?: string,
 ): Promise<BulkEnvelope<UpdateActionStatusResponse>> {
   // One guardian OTP on every entry clears a minor's whole batch.
-  const body = payloads.map((payload) => withGuardianOtp(payload, guardianOtp));
+  const body = payloads.map(({ action_id, ...change }) =>
+    withGuardianOtp({ action_id, ...statusChange(change) }, guardianOtp),
+  );
   return postBulkEnvelope<UpdateActionStatusResponse>(
-    apiClient.post<BulkEnvelope<UpdateActionStatusResponse>>('/api/v1/actions/status-changes', body),
+    apiClient.patch<BulkEnvelope<UpdateActionStatusResponse>>('/api/v1/actions', body),
   );
 }
 

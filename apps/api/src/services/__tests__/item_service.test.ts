@@ -93,7 +93,7 @@ const { countWards } = vi.hoisted(() => ({ countWards: vi.fn(async (..._a: unkno
 vi.mock('@/services/minor_wards', () => ({ countWards: (...a: unknown[]) => countWards(...a) }));
 vi.mock('../items/profile_contacts.js', () => ({
   addSubjectContact: (...a: unknown[]) => addSubjectContact(...a),
-  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0 }),
+  syncProfileContacts: async () => ({ added: 0, removed: 0, orphansDeleted: 0, skipped: 0, addedLinks: [] }),
   removeProfileContacts: async () => ({ removed: 0, orphansDeleted: 0 }),
 }));
 
@@ -853,7 +853,7 @@ describe('createItemInternal — storage shape', () => {
     expect(values.item_private_state).toBe('enc:{"phone":"9990001111"}');
     expect(values.item_locations).toEqual([{ lat: 12.901, lng: 77.6, label: 'home' }]);
     expect(values.lifecycle_status).toBe('live');
-    expect(out).toEqual({ ...ROW, blockedByLiveLimit: false });
+    expect(out).toEqual({ ...ROW, blockedByLiveLimit: false, contactsAdded: [] });
   });
 
   it('stores an empty private blob (no encryption) when nothing is private', async () => {
@@ -1214,43 +1214,74 @@ const existingItem = {
 const updatedRow = { item_id: 'i1', lifecycle_status: 'draft' };
 
 describe('updateItemInternal — ownership scoping', () => {
+  const statusDraft = { op: 'eq', col: 'items.lifecycle_status', val: 'draft' };
+
   it('scopes a non-admin update on created_by as well as the item id', async () => {
     const { exec, queue, rec } = makeExec();
+    queue.push([existingItem]);
     queue.push([updatedRow]);
 
     await updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' });
 
-    expect(rec.updates[0].where).toEqual({
+    const ownership = {
       op: 'and',
       conds: [
         { op: 'eq', col: 'items.item_id', val: 'i1' },
         { op: 'eq', col: 'items.created_by', val: 'u1' },
       ],
-    });
+    };
+    expect(rec.selectWheres[0]).toEqual(ownership);
+    expect(rec.updates[0].where).toEqual({ op: 'and', conds: [ownership, statusDraft] });
   });
 
   it('scopes an admin update on the item id only', async () => {
     const { exec, queue, rec } = makeExec();
+    queue.push([existingItem]);
     queue.push([updatedRow]);
 
     await updateItemInternal(exec, 'i1', 'admin', true, {}, { actor: 'account:test' });
 
-    expect(rec.updates[0].where).toEqual({ op: 'eq', col: 'items.item_id', val: 'i1' });
+    expect(rec.updates[0].where).toEqual({
+      op: 'and',
+      conds: [{ op: 'eq', col: 'items.item_id', val: 'i1' }, statusDraft],
+    });
   });
 
-  it('only touches the row metadata when neither state nor locations are supplied', async () => {
+  it('only touches the row metadata when neither state nor locations are supplied, after reading the item', async () => {
     const { exec, queue, rec } = makeExec();
+    queue.push([existingItem]);
     queue.push([updatedRow]);
 
     const res = await updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' });
 
     expect(Object.keys(rec.updates[0].set)).toEqual(['updated_at', 'updated_by', 'version']);
     expect(rec.updates[0].set.updated_by).toBe('account:test');
-    expect(rec.selectWheres).toHaveLength(0); // no pre-read needed
+    expect(rec.selectWheres).toHaveLength(1);
     expect(res.row).toEqual(updatedRow);
   });
 
-  it('404 ITEM_NOT_FOUND_OR_FORBIDDEN when the update returns no row', async () => {
+  it('409 ITEM_RETIRED for a retired item even when the body changes no column (#1149)', async () => {
+    const { exec, queue, rec } = makeExec();
+    queue.push([{ ...existingItem, lifecycle_status: 'retired' }]);
+
+    await expect(updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' })).rejects.toMatchObject({
+      statusCode: 409,
+      errorCode: 'ITEM_RETIRED',
+    });
+    expect(rec.updates).toHaveLength(0);
+  });
+
+  it('409 ITEM_CHANGED when the item left the status it was read in before the write', async () => {
+    const { exec, queue } = makeExec();
+    queue.push([existingItem]);
+
+    await expect(updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' })).rejects.toMatchObject({
+      statusCode: 409,
+      errorCode: 'ITEM_CHANGED',
+    });
+  });
+
+  it('404 ITEM_NOT_FOUND_OR_FORBIDDEN when the pre-read of an empty edit finds nothing', async () => {
     const { exec } = makeExec();
 
     await expect(updateItemInternal(exec, 'i1', 'u1', false, {}, { actor: 'account:test' })).rejects.toMatchObject({
