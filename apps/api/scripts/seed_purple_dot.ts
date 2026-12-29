@@ -13,12 +13,10 @@
  *   pnpm e2e:actions
  *
  * Creates (when run via this fallback):
- *   - organization "purple_dot_aggregator" (type='aggregator')   [default mode only]
- *   - a service account for the aggregator (id derived from "purple_dot_seed")
- *   - member row linking that service account to the aggregator org (role='service')
+ *   - a service account for the seed (id derived from "purple_dot_seed")
  *   - one user per seeker / provider record (deterministic ids derived from
- *     mobile / contact_phone), each attributed to the aggregator org via
- *     onboardedByOrgId/onboardedVia='seed'/onboardedSourceId
+ *     mobile / contact_phone), each attributed to the org and coordinator via
+ *     onboardedByOrgId/onboardedByCoordinatorId/onboardedVia='seed'/onboardedSourceId
  *   - items (seeker + provider) with items.created_by pointing at the
  *     per-record user (not the shared service account).
  *
@@ -28,18 +26,13 @@
  * schema validation, and item_instance_url / item_schema_url construction.
  *
  * Invocation:
- *   # Default: creates / patches the seed aggregator org.
+ *   # Default: links the records to made-up organisation and coordinator ids.
  *   pnpm --filter api db:seed:purple_dot
  *   pnpm db:seed:purple_dot:api   # from repo root
  *
- *   # Link records to an org you've already registered via the Aggregator UI:
- *   pnpm db:seed:purple_dot:api -- --org-id org_abc123
- *   pnpm db:seed:purple_dot:api -- org_abc123   # positional shorthand
- *
- *   When --org-id is supplied the script does NOT create the org. It verifies
- *   the row exists (errors out if not) and patches `metadata.domains` only
- *   when missing — so the aggregator dashboard works without overwriting
- *   slug / name / type set by the Aggregator registration flow.
+ *   # Link records to an organisation and coordinator registered in the
+ *   # Aggregator UI (organisations.id and users.id in aggregator-dpg):
+ *   pnpm db:seed:purple_dot:api -- --org-id <uuid> --coordinator-id <uuid>
  *
  * Env overrides:
  *   PURPLE_DOT_NETWORK_JSON   path to network.json (default: examples/schemas/purple_dot/network.json)
@@ -62,7 +55,9 @@ import {
 import { createItemInternal } from '@/services/item_service';
 import { findAccountById } from '@/services/accounts/account_store';
 import { insertLocalUser } from '@/services/auth/user_writer';
+import type { Custodian } from '@/services/authz/profile_reach';
 import type { DbOrTx } from '@/services/db_types';
+import { isAccountId } from '@/utils/account_id';
 
 dotenv.config({ path: '../../.env' });
 
@@ -80,34 +75,34 @@ const log = Fastify().log;
 function stableUuid(key: string): string {
   const h = createHash('sha256').update(key).digest('hex');
   const variant = ((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(18, 20)}${h.slice(20, 24)}-${h.slice(24, 36)}`;
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(18, 20)}-${h.slice(24, 36)}`;
 }
 
 const SEED_USER_ID = stableUuid(SEED_USER_KEY);
 
-const DEFAULT_AGGREGATOR_ORG_ID = 'org_purple_dot_aggregator';
-const AGGREGATOR_ORG_SLUG = 'purple_dot_aggregator';
-const AGGREGATOR_ORG_NAME = 'Purple Dot Aggregator (seed)';
 const PARTICIPANT_EMAIL_DOMAIN = 'purple-dot-seed.dpg.local';
 
-/**
- * Optional CLI arg: `--org-id <id>`, `--org-id=<id>`, or a single positional
- * arg before any flags. When set, the script links seed records to this
- * pre-existing org instead of creating the default seed aggregator. The org
- * must already exist (typically created via the Aggregator UI registration).
- */
-function parseOrgIdArg(argv: string[]): string | null {
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--org-id' && i + 1 < argv.length) return argv[i + 1];
-    if (arg.startsWith('--org-id=')) return arg.slice('--org-id='.length);
-    if (i === 0 && !arg.startsWith('-')) return arg;
-  }
-  return null;
+/** `--<name> <uuid>` or `--<name>=<uuid>`; null when absent. */
+function parseIdArg(argv: string[], name: string): string | null {
+  const flag = `--${name}`;
+  const at = argv.findIndex((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  if (at === -1) return null;
+  const arg = argv[at] ?? '';
+  const value = arg === flag ? argv[at + 1] : arg.slice(flag.length + 1);
+  if (!value || !isAccountId(value)) throw new Error(`${flag} needs a uuid`);
+  return value;
 }
 
-const ORG_ID_OVERRIDE = parseOrgIdArg(process.argv.slice(2));
-const AGGREGATOR_ORG_ID = ORG_ID_OVERRIDE ?? DEFAULT_AGGREGATOR_ORG_ID;
+const ORG_ID_ARG = parseIdArg(process.argv.slice(2), 'org-id');
+const COORDINATOR_ID_ARG = parseIdArg(process.argv.slice(2), 'coordinator-id');
+if ((ORG_ID_ARG === null) !== (COORDINATOR_ID_ARG === null)) {
+  throw new Error('Pass --org-id and --coordinator-id together.');
+}
+// aggregator-dpg owns both records; Signals stores only their ids.
+const OWNER: Custodian = {
+  org_id: ORG_ID_ARG ?? stableUuid('purple_dot_aggregator'),
+  coordinator_id: COORDINATOR_ID_ARG ?? stableUuid('purple_dot_coordinator'),
+};
 
 const SCRIPT_DIR = fileURLToPath(new URL('.', import.meta.url));
 const DEFAULT_NETWORK_JSON = resolve(
@@ -713,94 +708,9 @@ async function ensureSeedUser(database: DbOrTx) {
   if (!written.ok) throw new Error(`seed service account: ${written.code}`);
 }
 
-// Same metadata shape as admin/aggregator/upsert.ts: the aggregator dashboard
-// 400s with NO_DOMAINS_CONFIGURED when org.metadata.domains is absent.
-const AGGREGATOR_METADATA = JSON.stringify({
-  external_id: 'purple_dot_aggregator_seed',
-  domains: ['seeker', 'provider'],
-});
-
-async function ensureAggregatorOrg(
-  database: DbOrTx,
-  organizationTable: typeof import('../db/postgres/schema/auth').organization
-) {
-  const [existing] = await database
-    .select({
-      id: organizationTable.id,
-      metadata: organizationTable.metadata,
-    })
-    .from(organizationTable)
-    .where(eq(organizationTable.id, AGGREGATOR_ORG_ID))
-    .limit(1);
-
-  if (!existing) {
-    if (ORG_ID_OVERRIDE) {
-      // User supplied an org_id that doesn't exist. Don't create it — the
-      // Aggregator registration flow owns org creation. Fail with a clear
-      // message instead of silently writing seed defaults onto someone
-      // else's id.
-      throw new Error(
-        `Organization "${AGGREGATOR_ORG_ID}" not found. Register the org in the Aggregator UI first, or omit the --org-id argument to use the default seed org.`
-      );
-    }
-    await database.insert(organizationTable).values({
-      id: AGGREGATOR_ORG_ID,
-      slug: AGGREGATOR_ORG_SLUG,
-      name: AGGREGATOR_ORG_NAME,
-      type: 'aggregator',
-      metadata: AGGREGATOR_METADATA,
-      createdAt: new Date(),
-    });
-    return;
-  }
-
-  // Existing row: overwrite metadata only when domains is missing/empty, so a
-  // customised blob is preserved. slug, name and type are never overwritten.
-  let needs_patch = !existing.metadata;
-  if (existing.metadata) {
-    try {
-      const parsed = JSON.parse(existing.metadata) as { domains?: unknown };
-      if (!Array.isArray(parsed.domains) || parsed.domains.length === 0) {
-        needs_patch = true;
-      }
-    } catch {
-      needs_patch = true;
-    }
-  }
-  if (needs_patch) {
-    await database
-      .update(organizationTable)
-      .set({ metadata: AGGREGATOR_METADATA })
-      .where(eq(organizationTable.id, AGGREGATOR_ORG_ID));
-    console.log(
-      `[seed:purple_dot] patched metadata.domains on existing aggregator org`
-    );
-  }
-}
-
-async function ensureMember(
-  database: DbOrTx,
-  memberTable: typeof import('../db/postgres/schema/auth').member,
-  userId: string,
-  orgId: string,
-  role: string
-) {
-  await database
-    .insert(memberTable)
-    .values({
-      id: `mem_${orgId}_${userId}`,
-      organizationId: orgId,
-      userId,
-      role,
-      createdAt: new Date(),
-    })
-    .onConflictDoNothing({ target: memberTable.id });
-}
-
 async function ensureRecordUser(
   database: DbOrTx,
-  identity: RecordIdentity,
-  orgId: string
+  identity: RecordIdentity
 ) {
   if (await findAccountById(identity.id, database)) return;
   const written = await insertLocalUser(
@@ -813,7 +723,8 @@ async function ensureRecordUser(
       phoneNumberVerified: false,
       actor: ACTOR,
       extra: {
-        onboardedByOrgId: orgId,
+        onboardedByOrgId: OWNER.org_id,
+        onboardedByCoordinatorId: OWNER.coordinator_id,
         onboardedVia: 'seed',
         onboardedSourceId: identity.phone,
         onboardedAt: new Date(),
@@ -836,8 +747,7 @@ const CONNECT_STATUS_CYCLE = [
 async function seedConnectActions(
   database: DbOrTx,
   itemsTable: typeof import('@dpg/database').items,
-  itemActionsTable: typeof import('@dpg/database').item_actions,
-  orgId: string
+  itemActionsTable: typeof import('@dpg/database').item_actions
 ): Promise<number> {
   const seekerItems = await database
     .select({ id: itemsTable.item_id })
@@ -880,7 +790,7 @@ async function seedConnectActions(
       target_item_type: ITEM_TYPE,
       target_item_id: provider.id,
       target_item_instance_url: INSTANCE_URL,
-      performed_by_org_id: orgId,
+      performed_by_org_id: OWNER.org_id,
       requirements_snapshot: {},
       created_by: ACTOR,
       updated_by: ACTOR,
@@ -895,14 +805,13 @@ async function insertDomainRecords(
   itemsTable: typeof import('@dpg/database').items,
   domain: 'seeker' | 'provider',
   itemSchema: Record<string, unknown>,
-  records: SeedRecord[],
-  orgId: string
+  records: SeedRecord[]
 ) {
   const schemaUrl = `${INSTANCE_URL}/api/v1/network/schema/${NETWORK}/${domain}/${ITEM_TYPE}`;
 
   for (const record of records) {
     const identity = recordIdentity(domain, record);
-    await ensureRecordUser(database, identity, orgId);
+    await ensureRecordUser(database, identity);
 
     // Route through the service so seeded items go through the same
     // mask + encrypt path as production writes.
@@ -918,6 +827,7 @@ async function insertDomainRecords(
             : [],
         created_by: identity.id,
         skip_profile_limit: true,
+        custodian: OWNER,
         actor: 'service:seed_purple_dot',
       });
     } catch (err) {
@@ -933,15 +843,9 @@ async function insertDomainRecords(
 }
 
 async function main() {
-  if (ORG_ID_OVERRIDE) {
-    console.log(
-      `[seed:purple_dot] targeting aggregator org "${ORG_ID_OVERRIDE}" (supplied via --org-id; org must already exist)`
-    );
-  } else {
-    console.log(
-      `[seed:purple_dot] targeting default seed aggregator org "${DEFAULT_AGGREGATOR_ORG_ID}" (will be created if missing)`
-    );
-  }
+  console.log(
+    `[seed:purple_dot] linking records to org ${OWNER.org_id}, coordinator ${OWNER.coordinator_id}${ORG_ID_ARG ? '' : ' (made-up ids)'}`
+  );
   console.log(`[seed:purple_dot] loading network config from ${NETWORK_JSON_PATH}`);
   const networkConfig = parseNetworkConfigDocument(
     JSON.parse(readFileSync(NETWORK_JSON_PATH, 'utf8'))
@@ -980,9 +884,6 @@ async function main() {
     items,
     item_actions,
   } = await import('@dpg/database');
-  const { organization, member } = await import(
-    '../db/postgres/schema/auth'
-  );
   const { Pool } = await import('pg');
   const { drizzle } = await import('drizzle-orm/node-postgres');
   const schema = await import('../db/postgres/schema/index');
@@ -994,14 +895,7 @@ async function main() {
   const pool = new Pool({ connectionString: pgUrl, ssl: false });
   const db = drizzle(pool, { schema });
 
-  // Org / seed user / member setup runs even when items already exist, so a
-  // re-run still applies the metadata.domains patch. All three are idempotent.
-  await ensureAggregatorOrg(db, organization);
   await ensureSeedUser(db);
-  await ensureMember(db, member, SEED_USER_ID, AGGREGATOR_ORG_ID, 'service');
-  console.log(
-    `[seed:purple_dot] aggregator org=${AGGREGATOR_ORG_ID}${ORG_ID_OVERRIDE ? ' (supplied via --org-id)' : ' (default seed org)'} service user=${SEED_USER_ID}`
-  );
 
   const existing = await db
     .select({ count: sql<number>`count(*)::int` })
@@ -1024,8 +918,7 @@ async function main() {
     items,
     'seeker',
     seekerSchema,
-    SEEKER_RECORDS,
-    AGGREGATOR_ORG_ID
+    SEEKER_RECORDS
   );
   console.log(
     `[seed:purple_dot] inserted ${SEEKER_RECORDS.length} seeker records + per-record users`
@@ -1036,8 +929,7 @@ async function main() {
     items,
     'provider',
     providerSchema,
-    PROVIDER_RECORDS,
-    AGGREGATOR_ORG_ID
+    PROVIDER_RECORDS
   );
   console.log(
     `[seed:purple_dot] inserted ${PROVIDER_RECORDS.length} provider records + per-record users`
@@ -1051,8 +943,7 @@ async function main() {
   const actionsInserted = await seedConnectActions(
     db,
     items,
-    item_actions,
-    AGGREGATOR_ORG_ID
+    item_actions
   );
   console.log(
     `[seed:purple_dot] inserted ${actionsInserted} ${CONNECT_ACTION_TYPE} actions across ${CONNECT_STATUS_CYCLE.length} statuses`

@@ -131,3 +131,9 @@ GET /api/v1/items/{item_id} added the optional property `verified_fields` to the
 POST /api/v1/network/item/discover added the optional property `items/items/verified_fields` to the response with the `200` status
 GET /api/v1/network/item/fetch added the optional property `items/items/verified_fields` to the response with the `200` status
 POST /api/v1/network/item/fetch_local added the optional property `items/items/verified_fields` to the response with the `200` status
+# Signals no longer keeps a copy of aggregator orgs: profiles store the aggregator's own organisation and coordinator ids (signals-dpg#1264). aggregator-dpg, the only caller, moves in the same release.
+POST /api/v1/admin/aggregator/upsert API path removed without deprecation
+# The custodian move names the coordinator as well as the org, both as aggregator ids (signals-dpg#1264). Only aggregator-dpg may call it, and it moves in the same release.
+POST /api/v1/items/{item_id}/custodian added the new required request property `coordinator_id`
+POST /api/v1/items/{item_id}/custodian added the pattern `^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$` to the request property `org_id`
+POST /api/v1/items/{item_id}/custodian the `org_id` request property `format` changed from `none` to `uuid`

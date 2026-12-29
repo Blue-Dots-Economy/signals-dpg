@@ -102,10 +102,15 @@ let narrowedOrg = '';
 let network = '';
 let domain = '';
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 // Org ids are bare uuids, as aggregator-dpg issues them; checkOrgReach refuses anything else.
 const seedOrg = async (slug: string, type: string, parent: string | null = null) => {
   const id = randomUUID();
   orgTree.set(id, { parent, type, ancestors: parent ? [parent, ...(orgTree.get(parent)?.ancestors ?? [])] : [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -122,9 +127,9 @@ const mint = (claims: Record<string, unknown>, aud: string[], sub = `kc-${run}`)
     .sign(privateKey);
 
 const serviceToken = (client: string) => mint({ azp: client }, ['account']);
-const coordinatorToken = (org: string) =>
+const coordinatorToken = (org: string, coordinator = COORDINATOR) =>
   mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
     ['aggregator-api', 'signals-api'],
   );
 
@@ -159,13 +164,15 @@ type Caller = Record<string, string>;
 const asService = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(SERVICE_CLIENT)}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
 const asNarrowed = async (): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(NARROWED_CLIENT)}`,
   'x-acting-org-id': narrowedOrg,
+  'x-acting-coordinator-id': COORDINATOR,
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
-  authorization: `Bearer ${await coordinatorToken(org)}`,
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
+  authorization: `Bearer ${await coordinatorToken(org, coordinator)}`,
 });
 
 const schemaCache = isolateSchemaCache('consent-records');
@@ -184,7 +191,7 @@ const seedParticipant = async (opts: { org?: string; age?: number } = {}) => {
   await seedAccount(id, {
     accountType: 'participant',
     account: {
-      ...(opts.org === undefined ? {} : { onboardedByOrgId: opts.org }),
+      ...(opts.org === undefined ? {} : { onboardedByOrgId: opts.org, onboardedByCoordinatorId: COORDINATOR }),
       ...(opts.age === undefined ? {} : { age: opts.age }),
     },
   });
@@ -209,6 +216,7 @@ const seedItem = async (
       item_private_state: '',
       created_by: accountId,
       custodian_org_id: opts.custodian ?? null,
+    custodian_coordinator_id: opts.custodian ? COORDINATOR : null,
       lifecycle_status: opts.lifecycle ?? 'paused',
       ...(opts.subjectBirthYear === undefined ? {} : { subject_birth_year: opts.subjectBirthYear }),
     })
@@ -635,6 +643,9 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(items_).not.toContain(elsewhere);
       expect((await send('GET', `?account_id=${person}&item_id=${elsewhere}`, caller)).statusCode).toBe(404);
       expect((await send('GET', '', caller)).statusCode).toBe(400);
+      // A colleague of the coordinator sees neither the person nor the profile.
+      const colleague = await asCoordinator(aggA, randomUUID());
+      expect((await send('GET', `?account_id=${person}`, colleague)).statusCode).toBe(404);
       // The other org holds the other profile, so it sees that one and not the first.
       const other = await send('GET', `?account_id=${person}&category=profile_creation`, await asService(aggB));
       expect((other.json().data as Array<{ item_id: string }>).map((r) => r.item_id)).toEqual([elsewhere]);

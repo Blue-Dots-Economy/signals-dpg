@@ -28,6 +28,7 @@ import { getNetworkConfigById } from '@/network_configs';
 import { notifyAddedContacts } from '@/notifications/notify_added_contacts';
 import { createNamedContactAccounts } from '@/services/items/named_contact_accounts';
 import { recordParticipantConsent, type RecordParticipantConsentArgs } from '@/services/participant_consent';
+import type { Custodian } from '@/services/authz/profile_reach';
 
 /** The body fields a profile create reads, read by `POST /items` and `/admin/participant`. */
 export type ProfileCreateBody = Omit<z.infer<typeof CreateItemBodySchema>, 'created_by'>;
@@ -238,8 +239,8 @@ export interface ProfileCreateInput<B> {
   ownerId: string;
   /** The account the profile_creation consent row is recorded against. */
   consentUserId: string;
-  /** The org that becomes the custodian; without one, the inherit rule applies. */
-  custodianOrgId?: string;
+  /** Who looks after the new profile; without one, the inherit rule applies. */
+  custodian?: Custodian;
   sourceId?: string;
   /**
    * How a `consent` block is recorded. `self` is the owner's own acceptance,
@@ -360,7 +361,7 @@ export async function createProfile<B>(
               subject_contact: body.subject_contact,
               ...(input.subjectIdentity === undefined ? {} : { subject_identity: input.subjectIdentity }),
             }),
-        ...(input.custodianOrgId === undefined ? {} : { acting_aggregator_org_id: input.custodianOrgId }),
+        ...(input.custodian === undefined ? {} : { custodian: input.custodian }),
         ...(input.sourceId === undefined ? {} : { source_id: input.sourceId }),
         actor,
         log: request.log,

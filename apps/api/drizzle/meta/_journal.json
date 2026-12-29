@@ -386,6 +386,20 @@
       "when": 1798112201387,
       "tag": "0054_item_verification_id_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798557214590,
+      "tag": "0055_org_coordinator_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798557215105,
+      "tag": "0056_items_custodian_coordinator",
+      "breakpoints": true
     }
   ]
 }

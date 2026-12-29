@@ -45,7 +45,8 @@ Confirm:
    - Email: `provider-agg@local.dev`
 
 After each registration, capture:
-- `org_id` (Signals' org id)
+- `org_id` (the organisation's id in the aggregator, `organisations.id`)
+- `coordinator_id` (the coordinator's id in the aggregator, `users.id`)
 - `slug` (URL-safe identifier)
 - `apikey` (Signals API key, issued during the approval handshake)
 
@@ -409,6 +410,7 @@ If the UI is showing stale numbers, force a recompute and inspect via curl:
 curl -s "$SIGNALS_API_URL/api/v1/aggregator/dashboard?refresh=true" \
   -H "x-api-key: $SEEKER_APIKEY" \
   -H "x-acting-org-id: $SEEKER_ORG_ID" \
+  -H "x-acting-coordinator-id: $SEEKER_COORDINATOR_ID" \
   | jq '.by_domain.seeker.rollup'
 ```
 

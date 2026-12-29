@@ -12,6 +12,8 @@ import { diffSigned, planSave, verifiedFields, type SavePlan } from './field_sta
 import { itemKeyMatch, itemSchemaProperties, settingsFor, type VerificationRow } from './records.js';
 import { loadCurrentRow, reviewUnchanged, writeVerification, type Signing } from './store.js';
 import { checkSignedRecord } from './signature.js';
+import type { CustodyCheck } from '@/services/authz/caller';
+import type { ProfileCustody } from '@/services/authz/profile_reach';
 
 export const SignedRecordSchema = z
   .object({
@@ -31,6 +33,8 @@ export type AttachInput = {
   /** `created_by`/`updated_by` identity of the caller. */
   actor: string;
   actingOrgId: string;
+  /** Whether the call reaches a profile with this custodian. */
+  reaches: (profile: ProfileCustody) => Promise<CustodyCheck>;
   itemId: string;
   source: 'individual' | 'bulk_upload';
   uploadId: string | null;
@@ -154,7 +158,8 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       domain: items.item_domain,
       itemType: items.item_type,
       lifecycle: items.lifecycle_status,
-      custodian: items.custodian_org_id,
+      custodian_org_id: items.custodian_org_id,
+      custodian_coordinator_id: items.custodian_coordinator_id,
       sourceId: items.source_id,
     })
     .from(items)
@@ -168,7 +173,9 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   if (!settings || !hashKey || !verificationConfig.did_host) {
     return fail(409, 'VERIFICATION_NOT_ENABLED', 'verification is not on for this profile type');
   }
-  if (item.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
+  const custody = await input.reaches(item);
+  if (custody === 'unavailable') return fail(503, 'PERMISSIONS_UNAVAILABLE', 'permissions could not be checked; try again shortly');
+  if (custody === 'not_found') return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
 
   const draftAllowed =
     removesOnly(input) || (input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.sourceId);
@@ -192,11 +199,12 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
 
   return db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status, custodian: items.custodian_org_id })
+      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status, orgId: items.custodian_org_id, coordinatorId: items.custodian_coordinator_id })
       .from(items)
       .where(itemKeyMatch(key))
       .for('update');
-    if (locked?.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
+    // Reach was checked before the lock: a move since then is refused.
+    if (locked?.orgId !== item.custodian_org_id || locked.coordinatorId !== item.custodian_coordinator_id) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
     if (!verifiableNow(locked.lifecycle, draftAllowed)) {
       return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
     }

@@ -2,7 +2,8 @@ import type { FastifyBaseLogger, FastifyError, FastifyReply, FastifyRequest } fr
 import type { AccountConsent } from '@dpg/schemas';
 import type { AccountRow } from '@/services/accounts/account_store';
 import { assertCustody, type Caller, type CustodyCheck } from '@/services/authz/caller';
-import { readHeldItems, type HeldItemScope } from '@/services/accounts/account_summary';
+import { readHeldItems, type CustodyFilter, type HeldItemScope } from '@/services/accounts/account_summary';
+import { isOnboardingAccount } from '@/services/accounts/onboarding_reach';
 import type { ComplianceEntry } from '@/services/participant_consent';
 import { sendProblem } from '@/utils/problem';
 import { resolveConsentVersion } from '@/services/consent_version';
@@ -52,9 +53,9 @@ export const isRefusal = (v: object): v is Refusal => 'status' in v && 'error' i
 export const isNetworkWide = (caller: OrgCaller): boolean =>
   caller.org_type === 'network_service' && caller.via === 'service';
 
-/** Whether the caller may write account state (age, account consent): the onboarding org. */
+/** Whether the caller may write account state: a network-wide service, or who onboarded the account. */
 export const isOnboardingOrg = (caller: OrgCaller, account: AccountRow): boolean =>
-  isNetworkWide(caller) || account.onboardedByOrgId === caller.org_id;
+  isNetworkWide(caller) || isOnboardingAccount(caller, account);
 
 export const PERMISSIONS_UNAVAILABLE: Refusal = {
   status: 503,
@@ -62,17 +63,15 @@ export const PERMISSIONS_UNAVAILABLE: Refusal = {
   message: 'The org tree could not be read; try again.',
 };
 
-/**
- * Custody through the org tree for an org caller (`assertCustody`, so reach,
- * not equality), memoised per custodian org for the request it is built for.
- */
-export function custodyFilter(caller: OrgCaller, log: FastifyBaseLogger): (custodianOrgId: string | null) => Promise<CustodyCheck> {
-  const memo = new Map<string | null, Promise<CustodyCheck>>();
-  return (custodianOrgId) => {
-    let check = memo.get(custodianOrgId);
+/** `assertCustody` for an org caller, memoised per custodian for the request it is built for. */
+export function custodyFilter(caller: OrgCaller, log: FastifyBaseLogger): CustodyFilter {
+  const memo = new Map<string, Promise<CustodyCheck>>();
+  return ({ custodian_org_id, custodian_coordinator_id }) => {
+    const key = `${custodian_org_id}:${custodian_coordinator_id}`;
+    let check = memo.get(key);
     if (check === undefined) {
-      check = assertCustody(caller, { custodian_org_id: custodianOrgId, created_by: '' }, log);
-      memo.set(custodianOrgId, check);
+      check = assertCustody(caller, { custodian_org_id, custodian_coordinator_id, created_by: '' }, log);
+      memo.set(key, check);
     }
     return check;
   };

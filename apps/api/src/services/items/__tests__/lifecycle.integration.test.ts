@@ -125,8 +125,9 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   };
   const ts = Date.now();
 
+  const COORDINATOR = randomUUID();
   const agg_a = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -134,7 +135,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
   };
 
   const agg_b = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -226,20 +227,6 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
 
     await db.insert(organization).values([
       {
-        id: agg_a.org_id,
-        slug: agg_a.slug,
-        name: `${agg_a.slug} (lifecycle aggregator A)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
-        id: agg_b.org_id,
-        slug: agg_b.slug,
-        name: `${agg_b.slug} (lifecycle aggregator B)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
         id: ns.org_id,
         slug: ns.slug,
         name: `${ns.slug} (lifecycle network_service)`,
@@ -249,20 +236,6 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     ]);
 
     await db.insert(member).values([
-      {
-        id: agg_a.member_id,
-        organizationId: agg_a.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
-      {
-        id: agg_b.member_id,
-        organizationId: agg_b.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
       {
         id: ns.member_id,
         organizationId: ns.org_id,
@@ -356,6 +329,7 @@ describeIf(`lifecycle integration${can_run ? '' : ` — ${skip_reason}`}`, () =>
     return {
       'x-api-key': org.raw_key,
       'x-acting-org-id': org.org_id,
+      ...(org === ns ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
       'content-type': 'application/json',
     };
   }

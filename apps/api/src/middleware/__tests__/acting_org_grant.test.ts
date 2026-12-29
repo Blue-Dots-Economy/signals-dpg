@@ -39,7 +39,7 @@ vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
 
 const { acting_org_preHandler } = await import('../acting_org.js');
 
-const ORG = 'org_bbmp';
+const ORG = '0b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a01';
 const OTHER_ORG = 'org_someone_else';
 
 const setMode = (mode: 'header' | 'claim_preferred' | 'claim_required') => {
@@ -69,9 +69,9 @@ const makeRequest = (opts: { header?: string; grant?: string[]; forwarded?: bool
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
   }) as unknown as FastifyRequest;
 
-/** Queue an existing, allowed org plus a membership row so the happy path completes. */
+/** Queue an allowed org (an aggregator has no row) plus a membership row so the happy path completes. */
 const queueResolvableOrg = (type = 'aggregator') => {
-  selectResults.push([{ id: ORG, type }], [{ id: 'mem_1' }]);
+  selectResults.push(type === 'aggregator' ? [] : [{ id: ORG, type }], [{ id: 'mem_1' }]);
 };
 
 const errorOf = (reply: { send: ReturnType<typeof vi.fn> }) =>
@@ -318,10 +318,10 @@ describe('forwarded coordinator token (#1054) — the org comes from the token i
     expect(req.acting_org).toBeUndefined();
   });
 
-  it('still runs the org checks: an unknown org is refused', async () => {
+  it('still runs the org checks: an org id that is neither known nor a uuid is refused', async () => {
     setMode('header');
     selectResults.push([]);
-    const req = makeRequest({ grant: [ORG], forwarded: true });
+    const req = makeRequest({ grant: ['org_gone'], forwarded: true });
     const reply = makeReply();
 
     await acting_org_preHandler(req, reply);

@@ -128,7 +128,7 @@ skip. The senders:
   `subject_birth_year` or a retired one. Best effort. Before it is sent, a named
   contact with no account gets one (`services/items/named_contact_accounts.ts`,
   #1240): the local account on that contact (`onboarded_via = 'named_contact'`,
-  created by the profile owner, owner org = the profile's custodian), then the
+  created by the profile owner, owner org and coordinator = the profile's custodian), then the
   Keycloak identity. No consent is recorded, so the person accepts the terms at
   first sign-in, as a bulk-uploaded person does. If Keycloak refuses, the local
   account is deleted again and the link stays; the profile write never fails.

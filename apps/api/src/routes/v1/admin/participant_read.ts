@@ -13,8 +13,9 @@ import z, {
   type ParticipantComplianceKey,
 } from '@dpg/schemas';
 import {
-  custodianScopeFor,
-  holdsAnyProfileOf,
+  participantCaller,
+  participantReach,
+  holdsProfileOf,
   readItemsForUser,
   servedNetworks,
 } from './_participant_items.js';
@@ -22,6 +23,7 @@ import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/acco
 import { resolveConsentVersion } from '@/services/consent_version';
 import { isMinor } from '@/services/minor';
 import { parseKnownPhone } from '@/services/phone';
+import { isOnboardingAccount } from '@/services/accounts/onboarding_reach';
 
 /**
  * GET /api/v1/admin/participant
@@ -109,11 +111,18 @@ export const participant_read_handler = async (
   // User exists — check ownership rules. An aggregator sees the account if it
   // onboarded it or is the custodian of one of its profiles, and then only the
   // profiles it is the custodian of; `network_service` reads everything.
-  const custodianOrgId = custodianScopeFor(acting_org);
+  const caller = participantCaller(request);
+  const reach = await participantReach(caller, existing.id, request.log);
+  if (reach === 'unavailable') {
+    return reply.code(503).send({
+      error: 'PERMISSIONS_UNAVAILABLE',
+      message: 'Permissions could not be checked; try again shortly.',
+    });
+  }
   const disclose =
-    custodianOrgId === undefined ||
-    existing.onboardedByOrgId === custodianOrgId ||
-    (await holdsAnyProfileOf(existing.id, custodianOrgId));
+    acting_org.org_type !== 'aggregator' ||
+    (caller !== undefined && isOnboardingAccount(caller, existing)) ||
+    (await holdsProfileOf(existing.id, reach.where));
 
   if (!disclose) {
     // An aggregator with no claim on this user — no consent disclosure.
@@ -156,7 +165,7 @@ export const participant_read_handler = async (
   const itemsList = await readItemsForUser(existing.id, {
     statuses: request.query.lifecycle_status?.split(','),
     limit: request.query.limit,
-    custodianOrgId,
+    reach: reach.where,
   });
   const consentedItemIds = await readProfileConsentedItemIds(
     itemsList.map((i) => i.item_id),

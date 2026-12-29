@@ -47,7 +47,7 @@ export const consent_record = pgTable(
     variant: text('variant'), // adult | u18; null on rows written before #1061
     actorAccountId: uuid('actor_account_id').references(() => users.id),
     actorClientId: text('actor_client_id'),
-    onBehalfOrgId: text('on_behalf_org_id').references(() => organization.id),
+    onBehalfOrgId: text('on_behalf_org_id'),
     channel: text('channel'),
     idempotencyKey: text('idempotency_key'),
   },

@@ -4,10 +4,8 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { organization, member } from '../../db/postgres/schema/auth.js';
 import { authConfig } from '@/config';
 import { ACTING_ORG_WILDCARD } from '@/utils/keycloak_token';
+import { isAccountId } from '@/utils/account_id';
 import { callerChannel } from '@/services/authz/caller_channel';
-
-const ALLOWED_ORG_TYPES = ['aggregator', 'network_service'] as const;
-type AllowedOrgType = (typeof ALLOWED_ORG_TYPES)[number];
 
 const get_header_value = (raw: string | string[] | undefined): string | undefined => {
   if (raw === undefined) return undefined;
@@ -22,8 +20,8 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
  * Reads `x-acting-org-id` (or, under claim enforcement, a single-org grant) and
  * the authenticated `request.user`. Checks the org is inside the token grant
  * when `ACTING_ORG_SOURCE` enforces it or the caller is a forwarded user
- * token (`request.forwarded_user`, #1054), exists, has an assertable type
- * (`aggregator` | `network_service`), and that the user is a member of some
+ * token (`request.forwarded_user`, #1054), is a `network_service` org known here
+ * or an aggregator-dpg org id, and that the user is a member of some
  * org. On success attaches `request.acting_org`; otherwise sends an error
  * reply. It does not check which users the org may reach; routes do that.
  * Design: docs/architecture/api-middleware-acting-org-scope.md.
@@ -114,9 +112,11 @@ export const acting_org_preHandler = async (
     .from(organization)
     .where(eq(organization.id, acting_org_id))
     .limit(1);
-  const org_row = org_rows[0];
-
-  if (!org_row) {
+  // `organization` holds the network_service orgs only. aggregator-dpg owns its
+  // orgs, so any other uuid is one of those, whether or not it exists: an
+  // unknown id matches no profile.
+  const org_type_raw = org_rows[0]?.type ?? (isAccountId(acting_org_id) ? 'aggregator' : undefined);
+  if (org_type_raw === undefined) {
     reply.code(404).send({
       error: 'ACTING_ORG_NOT_FOUND',
       message: `org ${acting_org_id} does not exist`,
@@ -124,16 +124,11 @@ export const acting_org_preHandler = async (
     return;
   }
 
-  const org_type_raw = org_row.type;
   // A forwarded coordinator and a narrowed service client act only for an
   // aggregator; network-admin powers through either wait for a decision (#1054).
   const aggregator_only = forwarded || callerChannel(request) === 'narrowed';
-  if (
-    org_type_raw === null ||
-    org_type_raw === undefined ||
-    !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw) ||
-    (aggregator_only && org_type_raw !== 'aggregator')
-  ) {
+  const org_type = org_rows.length > 0 ? 'network_service' : 'aggregator';
+  if (org_type_raw !== org_type || (aggregator_only && org_type !== 'aggregator')) {
     reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',
       message: `org type ${org_type_raw} cannot be asserted as acting org`,
@@ -158,8 +153,8 @@ export const acting_org_preHandler = async (
   }
 
   request.acting_org = {
-    org_id: org_row.id,
-    org_type: org_type_raw as AllowedOrgType,
+    org_id: acting_org_id,
+    org_type,
     service_user_id,
   };
 };

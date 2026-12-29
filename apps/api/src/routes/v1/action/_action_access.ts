@@ -16,7 +16,7 @@ const UNAVAILABLE = () =>
 
 async function ownership(key: ItemKey) {
   const [row] = await db
-    .select({ created_by: items.created_by, custodian_org_id: items.custodian_org_id })
+    .select({ created_by: items.created_by, custodian_org_id: items.custodian_org_id, custodian_coordinator_id: items.custodian_coordinator_id })
     .from(items)
     .where(
       and(
@@ -69,7 +69,7 @@ export function actionAccess(caller: Caller, log: FastifyBaseLogger) {
       // The owner, a named contact on the profile, or (child session) only a
       // profile linked to the child: the one rule in `assertCustody`.
       const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
-      const item = { created_by: owner ?? '', custodian_org_id: null, item_id: sideKey(action, side).item_id };
+      const item = { created_by: owner ?? '', custodian_org_id: null, custodian_coordinator_id: null, item_id: sideKey(action, side).item_id };
       return assertCustody(caller, item, log);
     }
     const row = await ownership(sideKey(action, side));

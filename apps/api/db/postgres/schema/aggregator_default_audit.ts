@@ -1,6 +1,9 @@
 import { pgTable, text, timestamp, uuid, index } from 'drizzle-orm/pg-core';
 
 /**
+ * History only since #1264: the default aggregator is now `DEFAULT_AGGREGATORS`
+ * config, so nothing writes new rows.
+ *
  * Append-only audit of default-aggregator changes. Written by the
  * `organization_default_aggregator_audit` trigger (migration 0014), one row per
  * binding gained or lost. No updates or deletes are wired up.

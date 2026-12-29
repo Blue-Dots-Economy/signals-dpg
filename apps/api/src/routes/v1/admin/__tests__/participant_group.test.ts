@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 
+const COORDINATOR = vi.hoisted(() => '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01');
 const {
   rowQueue,
   queries,
@@ -142,6 +143,7 @@ vi.mock('drizzle-orm', () => ({
   eq: (a: unknown, b: unknown) => ({ op: 'eq', a, b }),
   inArray: (a: unknown, b: unknown) => ({ op: 'inArray', a, b }),
   desc: (col: unknown) => ({ op: 'desc', col }),
+  sql: (strings: TemplateStringsArray) => ({ op: 'sql', a: strings.join('') }),
   isNull: (a: unknown) => ({ op: 'isNull', a }),
   lt: (a: unknown, b: unknown) => ({ op: 'lt', a, b }),
 }));
@@ -159,6 +161,7 @@ vi.mock('@dpg/database', () => ({
     item_private_state: 'items.item_private_state',
     created_by: 'items.created_by',
     custodian_org_id: 'items.custodian_org_id',
+    custodian_coordinator_id: 'items.custodian_coordinator_id',
     subject_birth_year: 'items.subject_birth_year',
     created_at: 'items.created_at',
     updated_at: 'items.updated_at',
@@ -173,7 +176,7 @@ vi.mock('@/services/accounts/account_store', () => {
   const lookup = (by: 'email' | 'phone') => async (value: string) => {
     accountState.lookups.push({ by, value });
     const [row] = (await nextRows()) as Array<Record<string, unknown>>;
-    return row ? { age: null, ...row } : null;
+    return row ? { age: null, onboardedByCoordinatorId: COORDINATOR, ...row } : null;
   };
   return {
     findAccountByEmail: vi.fn(lookup('email')),
@@ -207,7 +210,8 @@ vi.mock('@dpg/schemas', () => ({
   GetParticipantResponse: {},
 }));
 
-vi.mock('@/config', () => ({ apiConfig: configState }));
+vi.mock('@/config', () => ({ apiConfig: configState, authConfig: { service_narrowed_client_ids: [] } }));
+vi.mock('@/services/authz/org_reach', () => ({ ORG_NOT_IN_TREE: 'x', checkOrgReach: vi.fn() }));
 
 // `@dpg/schemas` is stubbed above, so the phone reader runs the real parser
 // directly, with India as the default country (as `parseKnownPhone` does).
@@ -284,15 +288,22 @@ function makeReply(): FakeReply {
 
 const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
 
+/** A service token naming the coordinator, as aggregator-dpg sends. */
+const SERVICE_CALL = {
+  user: { id: 'svc' },
+  service_client_id: 'aggregator-dpg',
+  headers: { 'x-acting-coordinator-id': COORDINATOR },
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function call(handler: any, req: Record<string, unknown>) {
   const reply = makeReply();
-  return handler({ log, ...req }, reply).then(() => reply);
+  return handler({ log, ...SERVICE_CALL, ...req }, reply).then(() => reply);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function callRaw(handler: any, req: Record<string, unknown>): Promise<unknown> {
-  return handler({ log, ...req }, makeReply());
+  return handler({ log, ...SERVICE_CALL, ...req }, makeReply());
 }
 
 interface Cond {
@@ -845,7 +856,13 @@ describe('participant_read_handler — item + consent projection', () => {
             { op: 'lt', a: 'items.subject_birth_year', b: new Date().getUTCFullYear() - 18 },
           ],
         },
-        { op: 'eq', a: 'items.custodian_org_id', b: AGG.org_id },
+        {
+          op: 'and',
+          args: [
+            { op: 'eq', a: 'items.custodian_org_id', b: AGG.org_id },
+            { op: 'eq', a: 'items.custodian_coordinator_id', b: COORDINATOR },
+          ],
+        },
       ],
     });
   });

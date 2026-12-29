@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProfileCustody } from '@/services/authz/profile_reach';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
 const PROPERTIES = { name: { type: 'string' }, email: { type: 'string', format: 'email' } };
@@ -93,14 +94,15 @@ function signedRecord(overrides: Record<string, unknown> = {}) {
 }
 
 function itemRow(overrides: Record<string, unknown> = {}) {
-  return { network: 'blue_dot', domain: 'seeker', itemType: 'profile_1.0', lifecycle: 'live', custodian: 'org-1', sourceId: null, ...overrides };
+  return { network: 'blue_dot', domain: 'seeker', itemType: 'profile_1.0', lifecycle: 'live', custodian_org_id: 'org-1', custodian_coordinator_id: 'c-1', sourceId: null, ...overrides };
 }
 
-const locked = (lifecycle = 'live', custodian = 'org-1') => [{ itemState: PROFILE, itemPrivateState: null, lifecycle, custodian }];
+const locked = (lifecycle = 'live', orgId = 'org-1', coordinatorId = 'c-1') => [{ itemState: PROFILE, itemPrivateState: null, lifecycle, orgId, coordinatorId }];
 
 const input = (overrides: Record<string, unknown> = {}) => ({
   actor: 'account:test',
   actingOrgId: 'org-1',
+  reaches: async (p: ProfileCustody) => (p.custodian_org_id === 'org-1' ? ('ok' as const) : ('not_found' as const)),
   itemId: ITEM_ID,
   source: 'individual' as const,
   uploadId: null,
@@ -145,7 +147,7 @@ describe('attachVerification', () => {
   it('404s when the profile is not on this instance, or another organisation looks after it', async () => {
     state.selects = [[]];
     expect(await attachVerification(input())).toMatchObject({ ok: false, status: 404, error: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
-    state.selects = [[itemRow({ custodian: 'org-2' })]];
+    state.selects = [[itemRow({ custodian_org_id: 'org-2' })]];
     expect(await attachVerification(input())).toMatchObject({ ok: false, status: 404 });
   });
 

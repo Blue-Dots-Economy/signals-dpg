@@ -152,7 +152,7 @@ const view = {
 };
 
 const owner = (account_id: string): Caller => ({ kind: 'owner', account_id });
-const org: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service' };
+const org: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service', scope: { kind: 'org' } };
 
 async function buildApp() {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();

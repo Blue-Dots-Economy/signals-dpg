@@ -8,6 +8,7 @@ import {
   ProblemOrLegacyResponse,
 } from '@dpg/schemas';
 import { assertCustody, resolveCaller, type Caller } from '@/services/authz/caller';
+import type { ProfileCustody } from '@/services/authz/profile_reach';
 import { guardianCodeApproves } from '@/services/authz/scoped_write_gate';
 import { planSignOff, writeSignOff, type SignOffPlan } from '@/services/consent/guardian_sign_off';
 import type { ConsentRefusal } from '@/services/consent/create_consent_record';
@@ -68,7 +69,7 @@ export const create_guardian_sign_off: FastifyPluginAsyncZod = async (fastify) =
 };
 
 /** The owner's reach: their own profiles; a child session only the child's. */
-const reachOf = (caller: Caller, request: FastifyRequest) => (item: { custodian_org_id: string | null; created_by: string; item_id: string }) =>
+const reachOf = (caller: Caller, request: FastifyRequest) => (item: ProfileCustody & { created_by: string; item_id: string }) =>
   assertCustody(caller, item, request.log);
 
 /** A child session's sign-off is checked in full before the guardian code is sent. */

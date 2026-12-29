@@ -23,11 +23,12 @@ const {
 const { readHeldItems } = await import('@/services/accounts/account_summary');
 const { assertCustody } = await import('@/services/authz/caller');
 
-const aggregator = { kind: 'org', org_id: 'org-a', org_type: 'aggregator', via: 'forwarded' } as const;
-const networkService = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'service' } as const;
-const narrowedNs = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'narrowed' } as const;
+const aggregator = { kind: 'org', org_id: 'org-a', org_type: 'aggregator', via: 'forwarded', scope: { kind: 'coordinator', coordinator_id: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01' } } as const;
+const owner = { ...aggregator, scope: { kind: 'org' } } as const;
+const networkService = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'service', scope: { kind: 'missing' } } as const;
+const narrowedNs = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'narrowed', scope: { kind: 'missing' } } as const;
 const account = (over: Record<string, unknown> = {}) =>
-  ({ id: 'acc-1', accountType: 'participant', onboardedByOrgId: 'org-a', version: 3, ...over }) as never;
+  ({ id: 'acc-1', accountType: 'participant', onboardedByOrgId: 'org-a', onboardedByCoordinatorId: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01', version: 3, ...over }) as never;
 const log = { warn: vi.fn() } as never;
 
 describe('requireOrgCaller', () => {
@@ -42,29 +43,35 @@ describe('onboarding org', () => {
   it('treats the onboarding org, or a network-wide caller, as the account owner org', () => {
     expect(isOnboardingOrg(aggregator, account())).toBe(true);
     expect(isOnboardingOrg(aggregator, account({ onboardedByOrgId: 'org-b' }))).toBe(false);
+    const colleagues = account({ onboardedByCoordinatorId: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c02' });
+    expect(isOnboardingOrg(aggregator, colleagues)).toBe(false);
+    expect(isOnboardingOrg(owner, colleagues)).toBe(true);
+    expect(isOnboardingOrg({ ...aggregator, scope: { kind: 'missing' } }, account())).toBe(false);
     expect(isOnboardingOrg(networkService, account({ onboardedByOrgId: 'org-b' }))).toBe(true);
     expect(isOnboardingOrg(narrowedNs, account({ onboardedByOrgId: 'org-b' }))).toBe(false);
   });
 });
 
 describe('custodyFilter', () => {
-  it('asks the access layer once per custodian org within one request', async () => {
+  it('asks the access layer once per custodian within one request', async () => {
     vi.mocked(assertCustody).mockClear();
     const filter = custodyFilter(aggregator, log);
-    expect(await filter('org-x')).toBe('ok');
-    expect(await filter('org-x')).toBe('ok');
-    await filter(null);
-    expect(assertCustody).toHaveBeenCalledTimes(2);
-    expect(assertCustody).toHaveBeenCalledWith(aggregator, { custodian_org_id: 'org-x', created_by: '' }, log);
+    const first = { custodian_org_id: 'org-x', custodian_coordinator_id: 'c-1' };
+    expect(await filter(first)).toBe('ok');
+    expect(await filter({ ...first })).toBe('ok');
+    await filter({ ...first, custodian_coordinator_id: 'c-2' });
+    await filter({ custodian_org_id: null, custodian_coordinator_id: null });
+    expect(assertCustody).toHaveBeenCalledTimes(3);
+    expect(assertCustody).toHaveBeenCalledWith(aggregator, { ...first, created_by: '' }, log);
   });
 });
 
 describe('accountAccess', () => {
   it('lets the owner see only their own participant account, with minor profiles', async () => {
-    const owner = accountAccess({ kind: 'owner', account_id: 'acc-1' }, log);
-    expect(owner.scope).toEqual({ includeMinorProfiles: true });
-    expect(await owner.canSee(account())).toBe(true);
-    expect(await owner.canSee(account({ accountType: 'service' }))).toBe(false);
+    const self = accountAccess({ kind: 'owner', account_id: 'acc-1' }, log);
+    expect(self.scope).toEqual({ includeMinorProfiles: true });
+    expect(await self.canSee(account())).toBe(true);
+    expect(await self.canSee(account({ accountType: 'service' }))).toBe(false);
     expect(await accountAccess({ kind: 'owner', account_id: 'acc-2' }, log).canSee(account())).toBe(false);
   });
 

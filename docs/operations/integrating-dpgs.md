@@ -17,7 +17,8 @@ headers:
 | Header | Purpose |
 |---|---|
 | `x-api-key: <key>` | Identifies the calling DPG (`aggregator-dpg` or `voice-dpg`). The shared `auth_middleware` (`apps/api/plugins/auth/auth_middleware.ts`) resolves the key to its owning user and populates `request.user`. |
-| `x-acting-org-id: <org_id>` | Identifies the org the call is acting on behalf of. The `acting_org_preHandler` (`apps/api/src/middleware/acting_org.ts`) validates it and populates `request.acting_org`. |
+| `x-acting-org-id: <org_id>` | Identifies the org the call is acting on behalf of: your own `network_service` org, or an aggregator's `organisations.id` from aggregator-dpg. The `acting_org_preHandler` (`apps/api/src/middleware/acting_org.ts`) validates it and populates `request.acting_org`. |
+| `x-acting-coordinator-id: <uuid>` | Needed when a service client acts for an aggregator: the coordinator (aggregator-dpg `users.id`) the call is for. See [Which profiles a call reaches](#which-profiles-a-call-reaches). |
 
 The mental model: **the apikey says who the messenger is; the header says
 who they are speaking for.** A single key serves many aggregators because
@@ -77,11 +78,10 @@ curl -X POST "$KEYCLOAK_URL/realms/bluedots/protocol/openid-connect/token" \
 Then call signals exactly as before, swapping the credential header:
 
 ```bash
-curl -X POST http://localhost:2742/api/v1/admin/aggregator/upsert \
+curl 'http://localhost:2742/api/v1/admin/participant?email=asha@example.com' \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
-  -H 'x-acting-org-id: <aggregator-dpg network_service org id>' \
-  -H 'Content-Type: application/json' \
-  -d '{ "external_id": "agg_bbmp_001", "name": "BBMP", "slug": "bbmp" }'
+  -H 'x-acting-org-id: <organisation uuid>' \
+  -H 'x-acting-coordinator-id: <coordinator uuid>'
 ```
 
 Cache and reuse the token until shortly before `expires_in`; do not fetch one
@@ -160,7 +160,7 @@ taking it on trust.
 `acting_org_preHandler` today validates that the asserted org exists and is an
 allowed type, and that the caller is a member of *some* org. It never checks
 membership of the **asserted** org. Since the org reads of participant profiles
-scope decrypted participant PII by `items.custodian_org_id == acting_org.org_id`,
+scope decrypted participant PII by the acting org and coordinator,
 a caller asserting another aggregator's org id reads that aggregator's
 participants. That has been held together by the trusted-intermediary model; a
 bearer token lets signals verify it instead, because a claim cannot be forged by
@@ -306,13 +306,13 @@ two values in this model:
 - `network_service` — the integrating DPGs themselves (`aggregator-dpg`, the
   Raya voice bot). Their service users are members of these orgs. Created by
   the seed script locally, and by `provision_service_users.sql` in production.
-- `aggregator` — every aggregator that has registered with aggregator-dpg,
-  mirrored into Signals via `POST /api/v1/admin/aggregator/upsert`.
+- `aggregator` — rows copied from aggregator-dpg before signals-dpg#1264. They
+  are no longer written or read, and an acting-org id naming one is refused with
+  `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
-The `acting_org` preHandler accepts both as valid `x-acting-org-id` targets.
-Individual routes can narrow further — e.g.
-`POST /api/v1/admin/aggregator/upsert` rejects with
-`403 NOT_NETWORK_SERVICE` if the acting org's type is not `network_service`.
+An aggregator has no row in Signals. Its acting-org id is aggregator-dpg's
+`organisations.id`, and Signals does not check that the id exists: an unknown one
+simply matches no profile.
 
 > **A third value, `voice`, was retired by #518.** It reached exactly as far as
 > `network_service` — the ownership check runs only for `aggregator`, so every
@@ -380,39 +380,23 @@ The minted apikeys print to stdout **on the first run only** — capture them
 then. If you lose a key, the recovery path is to delete the corresponding
 `apikey` row and re-run the seed.
 
-## Aggregator mirroring
+## Which profiles a call reaches
 
-When aggregator-dpg onboards a new aggregator (say, BBMP), it mirrors that
-record into Signals so other Signals-aware components can resolve the
-aggregator by org id:
+Every profile stores the aggregator organisation and the coordinator that look
+after it, as aggregator-dpg ids (`items.custodian_org_id` and
+`items.custodian_coordinator_id`). A call made for an aggregator reaches:
 
-```bash
-curl -X POST http://localhost:2742/api/v1/admin/aggregator/upsert \
-  -H 'x-api-key: <aggregator-dpg apikey from the seed>' \
-  -H 'x-acting-org-id: <aggregator-dpg network_service org id>' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "external_id": "agg_bbmp_001",
-    "name": "BBMP",
-    "slug": "bbmp"
-  }'
-# -> { "org_id": "org_<uuid>", "created": true }
-```
+| Caller | Reaches |
+|---|---|
+| Coordinator's forwarded token (`user_id` claim) | That coordinator's own profiles in the token's org |
+| Org owner's forwarded token (no `user_id`; role `org_admin` or `network_admin`) | Every profile of the org and of the orgs below it |
+| Service client, with `x-acting-coordinator-id` | That coordinator's own profiles in the acting org |
+| Service client acting for an aggregator, naming no coordinator | None. Creating, the dashboard and the export answer `400 COORDINATOR_REQUIRED` |
+| Service client acting for its own `network_service` org | Every profile in the served networks |
 
-Idempotency: the lookup key is `slug`. A second call with the same `slug`
-updates `name`, `logo_url`, and `metadata` on the existing row and returns
-`created: false`. `external_id` is opaque to Signals — it is stored inside
-`organization.metadata` for cross-system traceability rather than as its
-own column.
-
-After this call, BBMP exists in Signals' `organization` table with
-`type='aggregator'`. Subsequent admin-scope calls from aggregator-dpg can
-assert `x-acting-org-id: <BBMP's org_id>` and routes will know they are
-operating on BBMP's behalf.
-
-Request and response shapes live in
-`packages/schemas/src/admin/aggregator_upsert.ts`
-(`AggregatorUpsertRequest`, `AggregatorUpsertResponse`).
+The header is ignored on a forwarded token, so it cannot widen one. Connections
+and their events follow the profile. The token's role must also hold the route's
+capability.
 
 ## Upserting a participant (tier-aware)
 
@@ -423,12 +407,12 @@ use to create or update participants. The behavior splits by the
 | Tier                   | acting_org.org_type | Onboard new user | Read existing user's items                                     | Update item    | Insert additional item |
 |------------------------|---------------------|------------------|----------------------------------------------------------------|----------------|------------------------|
 | Ecosystem manager      | network_service     | yes              | yes (full list, served-domain scoped)                          | yes (`item_id`)| yes (omit `item_id`)   |
-| Aggregator             | aggregator          | yes              | yes — but **only own users** (cross-aggregator returns `items:[]`) | no             | no                     |
+| Aggregator             | aggregator          | yes              | yes — but **only the coordinator's own users** (anyone else's returns `items:[]`) | no             | no                     |
 
 There is no third tier. The voice bot acts at the ecosystem-manager tier,
 because its org is a `network_service` (#518 retired the `voice` type that used
 to sit here as "future"). When a voice instance is instead delegated to an
-aggregator, it simply asserts that aggregator's `x-acting-org-id` and picks up
+aggregator, it asserts that aggregator's `x-acting-org-id` and a coordinator, and picks up
 the aggregator row above — no code change and no extra type needed, which is
 the whole reason the third type was never required.
 
@@ -575,7 +559,7 @@ or every entry was `false`/unrecognised).
   those statuses (**additive, #927**; any of `draft`, `live`, `paused`,
   comma-separated). Omitted, every item comes back as before, retired included.
   A user who owns no item in the requested statuses gets `items: []` with the
-  real `compliance` values; a user owned by another aggregator gets
+  real `compliance` values; a user owned by another coordinator gets
   `items: []` with every flag `false`, so do not read an empty filtered list as
   "owned elsewhere". An unknown value (or `retired`) is a `400`.
 - `GET /admin/participant?limit=20` returns only the newest 20 items, after any
@@ -633,26 +617,23 @@ The old endpoint is removed. Callers update:
 ## Aggregator dashboard — multi-domain by_domain shape
 
 `GET /api/v1/aggregator/dashboard` returns a per-domain rollup + paginated
-items. Auth: aggregator-typed acting_org; the `org.metadata.domains`
-array must be populated via `/admin/aggregator/upsert` before this endpoint
-returns data.
+items. Auth: an aggregator acting org. A coordinator gets their own profiles, the
+org's owner the whole org's; a service call that names no coordinator gets
+`400 COORDINATOR_REQUIRED`.
 
 ### Setup contract
 
-- The aggregator-dpg caller upserts the aggregator with `domains: ['seeker',
-  'provider']` (or the subset relevant to their flow). Persisted under
-  `organization.metadata.domains`.
-- An empty `domains` array → 400 `NO_DOMAINS_CONFIGURED` on the dashboard.
-- `GET /dashboard?domain=seeker` narrows the response to one domain block.
-  The `?domain=` value must be in the configured set; else 400
-  `DOMAIN_NOT_CONFIGURED`.
+- The response has one block per domain this instance serves for the network.
+- `GET /dashboard?domain=seeker` narrows the response to one domain block. The
+  value must be a served domain; else 400 `DOMAIN_NOT_CONFIGURED`.
 
 ### Endpoint
 
 ```bash
 curl -X GET 'http://localhost:2742/api/v1/aggregator/dashboard?page=1&limit=50&status=at_risk' \
   -H 'x-api-key: <aggregator-dpg apikey>' \
-  -H 'x-acting-org-id: <BBMP org_id>'
+  -H 'x-acting-org-id: <organisation uuid>' \
+  -H 'x-acting-coordinator-id: <coordinator uuid>'
 ```
 
 ### Response shape
@@ -736,7 +717,7 @@ curl -X GET 'http://localhost:2742/api/v1/aggregator/dashboard?page=1&limit=50&s
 `name` is always non-null — the recompute resolves it from `display_name_field`
 on the item schema (see below) and falls back to `item_id` if no field is
 declared or the value is empty. `item_id`, `owner_user_id`, and
-`onboarded_by_org_id` are intentionally absent from the row — they are implicit
+`onboarded_by_org_id` / `onboarded_by_coordinator_id` are intentionally absent from the row — they are implicit
 from the acting org context.
 
 ### `?refresh=true` — force recompute
@@ -910,10 +891,6 @@ CSV format notes:
 - Standard RFC 4180 escaping: commas, quotes, newlines inside a value wrap the cell in double-quotes; embedded `"` doubles to `""`.
 - Filename suggested via `content-disposition: attachment; filename="items_<org_id>_<YYYY-MM-DD>.csv"`.
 
-### Per-aggregator schema override (advanced)
-
-The recompute reads the JSON Schema for `profile_1.0` to score completion + derive `missing_<field>` tags. By default it uses the first network/domain binding configured in `SERVED_DOMAINS`. Aggregators whose items live on a different network can override by setting `organization.metadata = '{"network": "...", "domain": "..."}'` (stored as JSON-stringified text). The aggregator-mirror endpoint (`/api/v1/admin/aggregator/upsert`) accepts a `metadata` field for this purpose.
-
 ### Follow-ups (not in pilot)
 
 - **Async export + blob storage**: switch when sync export crosses ~2 min wall time, ~200k rows, or concurrent-export contention. Today's streaming is fine for current scale.
@@ -931,8 +908,8 @@ every `/api/v1/admin/*` route. Its checks (in order):
 |---|---|---|---|
 | `x-acting-org-id` header missing or blank | 400 | `MISSING_ACTING_ORG` | header not sent or empty after trim |
 | `request.user` not set | 401 | `UNAUTHENTICATED` | apikey auth did not run (no `x-api-key`) |
-| `acting_org_id` does not match any `organization` row | 404 | `ACTING_ORG_NOT_FOUND` | unknown org id |
-| Org exists but `organization.type` is null/unknown/retired | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | type is not `aggregator` or `network_service` — includes the `voice` type retired by #518 |
+| `acting_org_id` is neither an `organization` row nor a uuid | 404 | `ACTING_ORG_NOT_FOUND` | unknown org id. A uuid with no row is taken as an aggregator's |
+| Row exists but its type is not `network_service` | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | an old copied `aggregator` row (send aggregator-dpg's own id instead), or a null or retired type |
 | Caller's service user is not a member of any org | 403 | `SERVICE_USER_NOT_REGISTERED` | no `member` row for `request.user.id` |
 
 On success the preHandler attaches:
@@ -973,8 +950,6 @@ The intended path when this is picked up:
 This is safe to defer because:
 
 - Apikeys are only minted by the seed script (operator-controlled).
-- `aggregator` orgs are only created via the `network_service`-gated upsert
-  endpoint.
 - The blast radius of a leaked service apikey is "can act for any
   aggregator on this instance", which an operator already needs to assume
   as part of treating the key as a secret.
@@ -990,8 +965,8 @@ custody and there is no `acting_as_user_id` (signals-dpg#1060).
 Two `acting_org.org_type` values may use `acting_as_user_id` on the alias:
 
 - **`aggregator`** — scoped to profiles that aggregator is the custodian of:
-  the `source_item` must belong to `acting_as_user_id` and have
-  `items.custodian_org_id === acting_org.org_id`. The check is per profile, so
+  the `source_item` must belong to `acting_as_user_id` and be one the call
+  [reaches](#which-profiles-a-call-reaches). The check is per profile, so
   after a custodian move (`POST /api/v1/items/{item_id}/custodian`) the old aggregator can
   no longer act from that profile. For counsellor-driven applications, future
   delegation models, etc.
@@ -1084,10 +1059,11 @@ answer `Deprecation` and `Sunset` headers. Move to the `PATCH` routes (#1178).
 
 ## Moving a profile to another custodian (`POST /api/v1/items/{item_id}/custodian`)
 
-Every profile has one custodian org (`items.custodian_org_id`). At creation it is
-the org that onboarded the person. aggregator-dpg moves **one profile** to another
-aggregator with this route; it decides which org may receive it (Signals holds no
-org tree).
+Every profile has one custodian: an organisation and a coordinator in it
+(`items.custodian_org_id`, `items.custodian_coordinator_id`). At creation it is
+whoever onboarded the person. aggregator-dpg moves **one profile** to another
+coordinator, in the same org or another, with this route; it decides who may
+receive it, and Signals does not check that the ids exist.
 
 **Who may call.** Only a service principal listed in Signals'
 `CUSTODIAN_MOVE_CLIENT_IDS` (set it to `aggregator-dpg`; empty refuses every
@@ -1095,10 +1071,10 @@ caller), acting for an `aggregator` org (`x-acting-org-id`). The principal is th
 Keycloak client id of a service token, or, for an `x-api-key`, the slug of the
 service org that owns the key. The acting org need not be the current custodian.
 
-**Request.** The profile's id is in the path; the body names the org that takes it:
+**Request.** The profile's id is in the path; the body names who takes it:
 
 ```json
-{ "org_id": "org_..." }
+{ "org_id": "<organisation uuid>", "coordinator_id": "<coordinator uuid>" }
 ```
 
 **Responses.** `200 { item_id, from_org_id, to_org_id, changed }`. Moving to the
@@ -1112,7 +1088,6 @@ like every other Signals error:
 | 403 | `SERVICE_CALLER_REQUIRED` | Caller not in the allowlist, or acting org is not an aggregator |
 | 404 | `ITEM_NOT_FOUND` | No profile with this id, or one in a network/domain this instance does not serve |
 | 409 | `ITEM_RETIRED` | The profile is retired |
-| 422 | `TARGET_ORG_NOT_FOUND` | `org_id` is not an aggregator org known to this instance |
 | 500 | `INTERNAL_ERROR` | Unexpected failure; nothing was changed |
 
 Authentication and acting-org failures (401, 403, 404, 503) come from the shared
@@ -1121,7 +1096,7 @@ middleware as `application/json` `{ code?, error, message }`, as on every other 
 **What moves, and what stays.**
 
 - Only the named profile moves. The person's other profiles keep their custodians.
-- The account stays with the org that onboarded the person: age, user-level consent
+- The account stays with the coordinator that onboarded the person: age, user-level consent
   (`user_terms`, `user_privacy`), adding new profiles, and whether
   `GET /api/v1/admin/participant` acknowledges the person.
 - After a move, access is per profile. The new custodian can decrypt, read, update
@@ -1140,7 +1115,8 @@ middleware as `application/json` `{ code?, error, message }`, as on every other 
 The voice bot uses its own apikey from the seed (org slug `raya-voice-bot`) and
 asserts `x-acting-org-id` set to either:
 
-- the aggregator org id when voice is hosted per-aggregator
+- the aggregator's organisation id, with `x-acting-coordinator-id`, when voice is
+  hosted per-aggregator
   (e.g. BBMP runs its own voice instance for itself); or
 - its own `network_service` org when voice is network-hosted with no
   aggregator behind it. Before #518 this was described as an org with
@@ -1149,14 +1125,13 @@ asserts `x-acting-org-id` set to either:
 
 The Signals-side handler logic does not change — the voice bot and an
 aggregator are interchangeable consumers from Signals' point of view. Routes that
-need to discriminate (like the aggregator upsert) do so via
+need to discriminate do so via
 `request.acting_org.org_type`.
 
 ## Related plans
 
 - [Plan 1 — aggregator service auth](../superpowers/plans/2026-05-21-aggregator-service-auth.md) —
-  this plan: auth model, `acting_org` preHandler, seed script, and the
-  `/admin/aggregator/upsert` endpoint.
+  auth model, `acting_org` preHandler and seed script.
 - [Plan 2 — participant onboarding attribution](../superpowers/plans/2026-05-21-participant-onboarding-attribution.md) —
   next up: `POST /api/v1/admin/onboard_participant` for aggregator-dpg /
   voice-dpg to onboard participants, attributed back to the acting org.

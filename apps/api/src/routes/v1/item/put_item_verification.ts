@@ -8,6 +8,7 @@ import { sendProblem } from '@/utils/problem';
 import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { checkProfileReach, coordinatorScope } from '@/services/authz/profile_reach';
 
 export const VerificationFields = z.object({
   source: z.enum(['individual', 'bulk_upload']),
@@ -68,6 +69,7 @@ export async function storeVerification(
   const outcome = await attachVerification({
     actor: requestActor(request),
     actingOrgId: acting.org_id,
+    reaches: (profile) => checkProfileReach({ org_id: acting.org_id, scope: coordinatorScope(request) }, profile, request.log),
     itemId,
     source: body.source,
     uploadId: body.upload_id ?? null,

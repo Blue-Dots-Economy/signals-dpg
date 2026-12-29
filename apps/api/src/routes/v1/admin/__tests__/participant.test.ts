@@ -29,6 +29,7 @@ const mockAuthConfig = vi.hoisted(() => ({
   keycloak_enabled: true,
   phone_countries: ['IN'],
   voice_client_ids: ['voice-bot'],
+  service_narrowed_client_ids: [],
 }));
 const servicePrincipal = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => servicePrincipal.value }));
@@ -42,6 +43,9 @@ vi.mock('@/config', () => ({
       { network: 'blue_dot', domain: 'seeker' },
       { network: 'blue_dot', domain: 'provider' },
     ],
+    get default_aggregators() {
+      return dbState.defaultConfigured ? new Map([['blue_dot/seeker', DEFAULT_OWNER]]) : new Map();
+    },
     network_config_source: 'local',
     network_config_local_file: '',
     network_config_urls: [],
@@ -142,6 +146,13 @@ vi.mock('@dpg/schemas', async (importOriginal) => {
   };
 });
 
+/** The coordinator every aggregator call names unless a test says otherwise. */
+const COORDINATOR = vi.hoisted(() => '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01');
+const DEFAULT_OWNER = vi.hoisted(() => ({
+  org_id: '11111111-1111-4111-8111-1111111111d0',
+  coordinator_id: '11111111-1111-4111-8111-1111111111d1',
+}));
+
 // --- shared mock state ---
 type ItemRow = {
   item_id: string;
@@ -162,6 +173,7 @@ const dbState: {
     email: string | null;
     phoneNumber: string | null;
     onboardedByOrgId: string | null;
+    onboardedByCoordinatorId?: string | null;
     age?: number | null;
   }>;
   itemsByUser: Map<string, ItemRow[]>;
@@ -188,12 +200,8 @@ const dbState: {
   subjectAccount: Record<string, unknown> | null;
   /** Accounts deleted (the orphan-cleanup path). */
   userDeletes: number;
-  /**
-   * Orgs claiming the binding in the SS-3 default-aggregator lookup (#640).
-   * Empty = no default configured for this instance, which is the launch state
-   * and what every pre-existing test in this file expects.
-   */
-  defaultAggregatorRows: Array<{ id: string }>;
+  /** Whether `DEFAULT_AGGREGATORS` names one for blue_dot/seeker. */
+  defaultConfigured: boolean;
 } = {
   existingUserRows: [],
   itemsByUser: new Map(),
@@ -206,7 +214,7 @@ const dbState: {
   userInserts: [],
   identityCalls: [],
   identityResult: { ok: true },
-  defaultAggregatorRows: [],
+  defaultConfigured: false,
   createAccountFailure: null,
   subjectAccount: null,
   userDeletes: 0,
@@ -216,7 +224,7 @@ const dbState: {
 vi.mock('@/services/accounts/account_store', () => {
   const found = () => {
     const row = dbState.existingUserRows[0];
-    return Promise.resolve(row ? { age: null, ...row } : null);
+    return Promise.resolve(row ? { age: null, onboardedByCoordinatorId: COORDINATOR, ...row } : null);
   };
   return {
     findAccountByEmail: vi.fn(found),
@@ -306,6 +314,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
                   // A profile's custodian starts as its owner's onboarding org (#1045).
                   custodian_org_id:
                     dbState.existingUserRows.find((u) => u.id === owner)?.onboardedByOrgId ?? null,
+                  custodian_coordinator_id: COORDINATOR,
                   item_network: seeded?.item_network ?? 'blue_dot',
                   item_domain: seeded?.item_domain ?? 'seeker',
                   item_type: seeded?.item_type ?? 'profile_1.0',
@@ -373,9 +382,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
       select,
       update,
       transaction,
-      // Raw-SQL path. Used by the SS-3 default-aggregator lookup (#640);
-      // `defaultAggregatorRows` decides whether a default is configured.
-      execute: vi.fn(() => Promise.resolve({ rows: dbState.defaultAggregatorRows })),
+      execute: vi.fn(async () => ({ rows: [] })),
     },
   };
 });
@@ -495,6 +502,7 @@ const buildApp = async (
   acting?: {
     org_id?: string;
     org_type?: 'aggregator' | 'network_service';
+    coordinator?: string | null;
   } | null,
 ): Promise<FastifyInstance> => {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();
@@ -504,6 +512,8 @@ const buildApp = async (
     // Production auth always sets the caller; the route records it as the audit actor.
     req.service_client_id = 'test-client';
     if (acting !== null) {
+      const coordinator = acting?.coordinator === undefined ? COORDINATOR : acting.coordinator;
+      if (coordinator !== null) req.headers['x-acting-coordinator-id'] = coordinator;
       (req as unknown as { acting_org: unknown }).acting_org = {
         org_id: acting?.org_id ?? 'org_agg_1',
         org_type: acting?.org_type ?? 'aggregator',
@@ -537,7 +547,7 @@ const resetDbState = () => {
     dbState.createAccountFailure = null;
     dbState.subjectAccount = null;
     dbState.userDeletes = 0;
-    dbState.defaultAggregatorRows = [];
+    dbState.defaultConfigured = false;
     lastQueriedUserId = null;
     lastQueriedItemId = null;
     vi.mocked(publishItemEvent).mockClear();
@@ -1122,7 +1132,7 @@ describe('POST /admin/participant', () => {
     // participant is tagged to the nominated default aggregator rather than to
     // the network org (whose verification queue nobody would open).
     dbState.signUpUserId = 'usr_voice_default';
-    dbState.defaultAggregatorRows = [{ id: 'org_default_agg' }];
+    dbState.defaultConfigured = true;
     const app = await buildApp({ org_id: 'org_ns_1', org_type: 'network_service' });
     const res = await app.inject({
       method: 'POST',
@@ -1140,7 +1150,8 @@ describe('POST /admin/participant', () => {
     expect(dbState.userInserts.length + dbState.updates.length).toBeGreaterThan(0);
     const written = (dbState.updates[0]?.set ?? dbState.userInserts[0]) as Record<string, unknown>;
     expect(written).toMatchObject({
-      onboardedByOrgId: 'org_default_agg',
+      onboardedByOrgId: DEFAULT_OWNER.org_id,
+      onboardedByCoordinatorId: DEFAULT_OWNER.coordinator_id,
       onboardedByDefault: true,
       onboardedVia: 'voice',
     });
@@ -1151,7 +1162,7 @@ describe('POST /admin/participant', () => {
     // account-only onboard (no profile yet) still resolves its binding's
     // default and is tagged at account creation rather than deferred.
     dbState.signUpUserId = 'usr_voice_account_only';
-    dbState.defaultAggregatorRows = [{ id: 'org_default_agg' }];
+    dbState.defaultConfigured = true;
     const app = await buildApp({ org_id: 'org_ns_1', org_type: 'network_service' });
     const res = await app.inject({
       method: 'POST',
@@ -1160,11 +1171,12 @@ describe('POST /admin/participant', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(dbState.userInserts[0]).toMatchObject({
-      onboardedByOrgId: 'org_default_agg',
+      onboardedByOrgId: DEFAULT_OWNER.org_id,
+      onboardedByCoordinatorId: DEFAULT_OWNER.coordinator_id,
       onboardedByDefault: true,
     });
     expect(res.json()).toMatchObject({
-      onboarded_by_org_id: 'org_default_agg',
+      onboarded_by_org_id: DEFAULT_OWNER.org_id,
       onboarded_by_default: true,
     });
   });
@@ -1176,7 +1188,7 @@ describe('POST /admin/participant', () => {
     // it would be handed to the SEEKER aggregator — wrong org gets decrypt
     // rights, with a 200 and no trace.
     dbState.signUpUserId = 'usr_no_domain';
-    dbState.defaultAggregatorRows = [{ id: 'org_default_agg' }];
+    dbState.defaultConfigured = true;
     const app = await buildApp({ org_id: 'org_ns_1', org_type: 'network_service' });
     const res = await app.inject({
       method: 'POST',
@@ -1221,6 +1233,25 @@ describe('POST /admin/participant', () => {
       onboardedByDefault: false,
       onboardedVia: 'bulk',
     });
+  });
+
+  it('an aggregator create that names no coordinator is refused and creates nothing', async () => {
+    const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator', coordinator: null });
+    const res = await app.inject({ method: 'POST', url: '/participant', payload: baseBody({ phone_number: VALID_PHONE }) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('COORDINATOR_REQUIRED');
+    expect(dbState.userInserts).toHaveLength(0);
+  });
+
+  it("a colleague's participant answers owned_elsewhere to another coordinator of the org", async () => {
+    dbState.existingUserRows = [
+      { id: 'usr_colleague', email: VALID_EMAIL, phoneNumber: null, onboardedByOrgId: 'org_agg_1' },
+    ];
+    const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator', coordinator: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c02' });
+    const res = await app.inject({ method: 'POST', url: '/participant', payload: baseBody({ email: VALID_EMAIL }) });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ owned_elsewhere: true, items: [] });
+    expect(dbState.updates).toHaveLength(0);
   });
 
   it('network_service + existing user + valid item_id → 200 owned_elsewhere:false, item updated', async () => {

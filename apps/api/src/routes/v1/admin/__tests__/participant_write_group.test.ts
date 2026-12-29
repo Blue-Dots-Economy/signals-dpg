@@ -33,6 +33,7 @@ const { state } = vi.hoisted(() => ({
       email: string | null;
       phoneNumber: string | null;
       onboardedByOrgId: string | null;
+      onboardedByCoordinatorId?: string | null;
       age: number | null;
     }>,
     itemsRows: [] as Array<Record<string, unknown>>,
@@ -63,6 +64,7 @@ vi.mock('@/config', () => ({
   apiConfig: {
     domain: 'http://source.local',
     port: 3000,
+    default_aggregators: new Map(),
     get served_domains() {
       return state.servedDomains;
     },
@@ -74,6 +76,7 @@ vi.mock('@/config', () => ({
   },
   authConfig: {
     voice_client_ids: [],
+    service_narrowed_client_ids: [],
     secret: 'test-secret',
     middleware_enabled: false,
     url: 'http://source.local/api/auth',
@@ -129,6 +132,7 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
                         {
                           created_by: state.itemOwner,
                           custodian_org_id: 'org_agg_1',
+                          custodian_coordinator_id: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01',
                           item_network: 'blue_dot',
                           item_domain: 'seeker',
                           item_type: 'profile_1.0',
@@ -334,6 +338,7 @@ const run = async (opts: {
     // Production auth always sets both; the route records the caller as the audit actor.
     user: { id: 'svc-user-1' },
     service_client_id: 'test-client',
+    headers: { 'x-acting-coordinator-id': '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01' },
   } as unknown as HandlerRequest;
 
   await participant_handler(request, reply as unknown as HandlerReply);
@@ -345,6 +350,7 @@ const EXISTING_USER = {
   email: 'demo@example.com',
   phoneNumber: null,
   onboardedByOrgId: 'org_agg_1',
+  onboardedByCoordinatorId: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01',
   age: null as number | null,
 };
 

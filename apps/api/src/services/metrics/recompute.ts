@@ -47,6 +47,7 @@ interface AggregatedRow extends Record<string, unknown> {
   lifecycle_status: string;
   owner_user_id: string;
   onboarded_by_org_id: string | null;
+  onboarded_by_coordinator_id: string | null;
   onboarded_via: string | null;
   item_state: Record<string, unknown> | null;
   profile_created_at: Date | string | null;
@@ -254,6 +255,7 @@ const recomputeLocked = async (
       i.lifecycle_status   AS lifecycle_status,
       i.created_by         AS owner_user_id,
       i.custodian_org_id   AS onboarded_by_org_id,
+      i.custodian_coordinator_id AS onboarded_by_coordinator_id,
       u.onboarded_via      AS onboarded_via,
       i.item_state         AS item_state,
       i.created_at         AS profile_created_at,
@@ -341,6 +343,7 @@ const recomputeLocked = async (
       lifecycleStatus: r.lifecycle_status,
       ownerUserId: r.owner_user_id,
       onboardedByOrgId: r.onboarded_by_org_id,
+      onboardedByCoordinatorId: r.onboarded_by_coordinator_id,
       onboardedVia: r.onboarded_via,
       displayName,
       profileStatus,
@@ -386,6 +389,7 @@ const flush = async (
         lifecycleStatus: sql`excluded.lifecycle_status`,
         ownerUserId: sql`excluded.owner_user_id`,
         onboardedByOrgId: sql`excluded.onboarded_by_org_id`,
+        onboardedByCoordinatorId: sql`excluded.onboarded_by_coordinator_id`,
         onboardedVia: sql`excluded.onboarded_via`,
         displayName: sql`excluded.display_name`,
         profileStatus: sql`excluded.profile_status`,
