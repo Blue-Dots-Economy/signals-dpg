@@ -833,4 +833,118 @@ describe('refreshConsumedSchemas', () => {
 
     expect(fetchedUrls).toEqual([]);
   });
+
+  describe('a refresh reaches the copies lookups read (v1 -> v2)', () => {
+    const domainSchemas = (cfg: NetworkConfigDocument, domain: string, itemType: string) =>
+      (cfg as unknown as { domains: Array<{ id: string; item_schemas: Record<string, unknown> }> })
+        .domains.find((d) => d.id === domain)?.item_schemas[itemType] as Record<string, unknown>;
+
+    beforeEach(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      getDomainItemSchemaMock.mockImplementation((cfg: any, domain: string, itemType: string) =>
+        domainSchemas(cfg, domain, itemType)
+      );
+    });
+
+    it('serves the new network schema after a refresh', async () => {
+      const v1 = makeNetworkConfig({
+        domains: [{ id: 'student', item_schemas: { 'profile_1.0': { version: 'v1' } } }],
+      });
+      const v2 = makeNetworkConfig({
+        domains: [{ id: 'student', item_schemas: { 'profile_1.0': { version: 'v2' } } }],
+      });
+      const schemaUrl = buildNetworkItemSchemaUrl({
+        networkConfig: v1,
+        domain: 'student',
+        itemType: 'profile_1.0',
+      }) as string;
+      const lookup = () =>
+        getOrFetchSchemaByUrl({ schemaUrl, network: 'yellow_dot', domain: 'student', itemType: 'profile_1.0' });
+
+      refreshNetworkConfigs.mockResolvedValue([v1]);
+      getNetworkConfigs.mockResolvedValue([v1]);
+      await refreshConsumedSchemas(log);
+      expect(await lookup()).toEqual({ version: 'v1' });
+
+      refreshNetworkConfigs.mockResolvedValue([v2]);
+      getNetworkConfigs.mockResolvedValue([v2]);
+      await refreshConsumedSchemas(log);
+      expect(await lookup()).toEqual({ version: 'v2' });
+    });
+
+    it('serves the new instance custom schema after a refresh, by kind and by URL alone', async () => {
+      let version = 'v1';
+      getSchemaMock.mockImplementation(() => ({ version }));
+      refreshNetworkConfigs.mockResolvedValue([
+        makeNetworkConfig({
+          instances: [
+            {
+              domain_id: 'student',
+              instance_url: 'https://yellow.example.com',
+              custom_item_schema_urls: { 'profile_1.0': 'https://s/custom.json' },
+            },
+          ],
+        }),
+      ]);
+      const byKind = () =>
+        getOrFetchSchemaByUrl({
+          schemaUrl: 'https://s/custom.json',
+          network: 'yellow_dot',
+          domain: 'student',
+          itemType: 'profile_1.0',
+          instanceUrl: 'https://yellow.example.com',
+          kind: 'instance_custom_item_schema',
+        });
+      // How the item read/update/lifecycle paths look it up: the stored URL and provenance only.
+      const byUrl = () =>
+        getOrFetchSchemaByUrl({
+          schemaUrl: 'https://s/custom.json',
+          network: 'yellow_dot',
+          domain: 'student',
+          itemType: 'profile_1.0',
+        });
+
+      await refreshConsumedSchemas(log);
+      fetchedUrls.length = 0;
+      expect(await byKind()).toEqual({ version: 'v1' });
+      expect(fetchedUrls).toEqual([]);
+      expect(await byUrl()).toEqual({ version: 'v1' });
+
+      version = 'v2';
+      await refreshConsumedSchemas(log);
+      expect(await byKind()).toEqual({ version: 'v2' });
+      expect(await byUrl()).toEqual({ version: 'v2' });
+    });
+  });
+
+  it('skips and logs a broken instance custom schema, and still caches the others', async () => {
+    getSchemaMock.mockImplementation((url: string) =>
+      url === 'https://s/broken.json'
+        ? Promise.reject(new SyntaxError('Unexpected token < in JSON'))
+        : { fetched_from: url }
+    );
+    refreshNetworkConfigs.mockResolvedValue([
+      makeNetworkConfig({
+        instances: [
+          {
+            domain_id: 'student',
+            instance_url: 'https://yellow.example.com',
+            custom_item_schema_urls: {
+              'profile_1.0': 'https://s/broken.json',
+              'profile_2.0': 'https://s/good.json',
+            },
+          },
+        ],
+      }),
+    ]);
+
+    const result = await refreshConsumedSchemas(log);
+
+    expect(result.some((entry) => entry.schema_url === 'https://s/good.json')).toBe(true);
+    expect(result.some((entry) => entry.schema_url === 'https://s/broken.json')).toBe(false);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ schema_url: 'https://s/broken.json' }),
+      expect.any(String)
+    );
+  });
 });
