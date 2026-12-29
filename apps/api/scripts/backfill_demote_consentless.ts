@@ -37,6 +37,9 @@ async function main() {
     UPDATE items
     SET lifecycle_status = 'draft', updated_at = now()
     WHERE lifecycle_status = 'live'
+      -- Copies from other exchanges (owner: the system user) carry their home
+      -- exchange's status and have no consent rows here.
+      AND created_by <> 'system'
       AND item_id NOT IN (
         SELECT item_id FROM consent_record
         WHERE level = 'item'

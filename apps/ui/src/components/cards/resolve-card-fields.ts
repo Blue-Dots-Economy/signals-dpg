@@ -16,6 +16,8 @@ export interface CardRow {
   /** Field is flagged `"x-uri": true` in network.json — render as a hyperlink. */
   isUri: boolean;
   isEmpty: boolean;
+  /** The field's schema, so an object value is shown with its parts' titles. */
+  schema?: RJSFSchema;
 }
 
 export interface ResolvedCard {
@@ -54,9 +56,21 @@ export function humaniseFieldKey(key: string): string {
     .replaceAll(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** Human-readable value for a card row (arrays joined, booleans Yes/No). */
-export function formatCardValue(value: unknown, type?: string): string {
+/** Human-readable value for a card row (arrays joined, booleans Yes/No,
+ *  objects as "Part: value" pairs titled from the field's schema). */
+export function formatCardValue(value: unknown, type?: string, schema?: RJSFSchema): string {
   if (isEmptyValue(value)) return '—';
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const parts = schemaProperties(schema);
+    const shown = Object.entries(value as Record<string, unknown>)
+      .filter(([, part]) => !isEmptyValue(part))
+      .map(([key, part]) => {
+        const partSchema = parts[key];
+        const label = partSchema?.title ?? humaniseFieldKey(key);
+        return `${label}: ${formatCardValue(part, partSchema?.type as string | undefined, partSchema)}`;
+      });
+    return shown.length > 0 ? shown.join(' · ') : '—';
+  }
   if (Array.isArray(value)) {
     return value
       .map((item) => {
@@ -125,6 +139,7 @@ function makeRow(
     type: prop?.type as string | undefined,
     isUri: isUriField(prop),
     isEmpty: isEmptyValue(value),
+    schema: prop,
   };
 }
 

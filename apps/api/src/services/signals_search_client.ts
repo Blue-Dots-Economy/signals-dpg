@@ -3,7 +3,10 @@ import z, { type DiscoverSort } from '@dpg/schemas';
 import { signalsSearchConfig } from '@/config';
 
 /**
- * Client for the signals-search `/v1/search` service, used by the discover BFF.
+ * Client for signals-search `/v2/discover`, used by the discover BFF. It returns
+ * this exchange's records and, when the Blue Dots exchange layer is on, copies
+ * of other exchanges' records, stored under the id of the exchange that holds
+ * them (`item_network`) and owned by `system`.
  * Tests mock this module or `fetch`; signals-search cannot run locally.
  *
  * The request is a Beckn-style `context`/`message` envelope with at most one
@@ -70,6 +73,12 @@ export interface SearchSignalsInput {
    */
   orderingLat?: number;
   orderingLng?: number;
+  /**
+   * Which records to return when the exchange layer is on (sent as
+   * `intent.exchangeScope`): `all` (signals-search's default), `local` this
+   * network's own only, `other` copies of other exchanges' records only.
+   */
+  exchangeScope?: 'all' | 'local' | 'other';
 }
 
 const SignalsSearchFilterClauseSchema = z.object({
@@ -140,6 +149,7 @@ const SignalsSearchRequestSchema = z.object({
       // intent; on `message` two different sorts would share a cache entry.
       sort: z.enum(['relevance', 'newest', 'nearest']).optional(),
       orderingCenter: SignalsSearchOrderingCenterSchema.optional(),
+      exchangeScope: z.enum(['all', 'local', 'other']).optional(),
       verified: z.boolean().optional(),
     }),
     pagination: z.object({
@@ -190,6 +200,9 @@ const SignalsSearchResponseSchema = z.object({
       // signals-search deployments omit it; the BFF then assumes the sort it
       // requested.
       sort_applied: z.enum(['relevance', 'newest', 'nearest']).optional(),
+      // Exchange layer on: this network's records and copies, both counted.
+      totalLocal: z.number().optional(),
+      totalOther: z.number().optional(),
     }),
   }),
 });
@@ -202,11 +215,14 @@ export interface SearchSignalsResult {
     offset: number;
     /** Absent from signals-search versions without sort support. */
     sort_applied?: DiscoverSort;
+    /** Present when the exchange layer is on: both parts counted. */
+    totalLocal?: number;
+    totalOther?: number;
   };
 }
 
 /**
- * Thrown by `searchSignals` for a non-2xx `/v1/search` response. Carries the
+ * Thrown by `searchSignals` for a non-2xx `/v2/discover` response. Carries the
  * upstream HTTP `status` and `error` code (e.g. `'ANCHOR_NOT_FOUND'` for an
  * unindexed anchor) so the discover BFF can retry without the anchor.
  */
@@ -285,7 +301,7 @@ function buildOrderingCenter(input: SearchSignalsInput) {
 }
 
 /**
- * Builds the `/v1/search` request body. Exported so envelope construction is
+ * Builds the `/v2/discover` request body. Exported so envelope construction is
  * testable without mocking `fetch`.
  */
 export function buildSignalsSearchRequest(
@@ -311,6 +327,7 @@ export function buildSignalsSearchRequest(
         ...(input.anchorItemId ? { item: { id: input.anchorItemId } } : {}),
         ...(input.sort ? { sort: input.sort } : {}),
         ...(orderingCenter ? { orderingCenter } : {}),
+        ...(input.exchangeScope ? { exchangeScope: input.exchangeScope } : {}),
         ...(input.verified ? { verified: true } : {}),
       },
       pagination: {
@@ -322,7 +339,7 @@ export function buildSignalsSearchRequest(
 }
 
 /**
- * Calls signals-search `/v1/search`. Throws on missing config, a non-2xx
+ * Calls signals-search `/v2/discover`. Throws on missing config, a non-2xx
  * response (`SignalsSearchError`), a timeout, or an invalid response body;
  * the discover BFF catches these and falls back to the native item fetch.
  */
@@ -336,7 +353,7 @@ export async function searchSignals(
   }
 
   const requestBody = buildSignalsSearchRequest(input);
-  const target = new URL('/v1/search', signalsSearchConfig.url);
+  const target = new URL('/v2/discover', signalsSearchConfig.url);
 
   const response = await fetch(target, {
     method: 'POST',
@@ -353,7 +370,7 @@ export async function searchSignals(
       | { error?: string; message?: string }
       | null;
     const searchError = new SignalsSearchError(
-      `signals-search /v1/search error ${response.status}: ${
+      `signals-search /v2/discover error ${response.status}: ${
         errorBody?.message ?? response.statusText
       }`
     );

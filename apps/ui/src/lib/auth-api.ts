@@ -191,6 +191,17 @@ export interface AuthConfigResponse {
   keycloak?: KeycloakPublicConfig | null;
   /** False: a minor sends or accepts one request at a time (#917). Absent on older APIs. */
   minorBulkActionsEnabled?: boolean;
+  /**
+   * The network whose browse includes other Blue Dots exchanges' records, or
+   * null without the exchange layer; the Source filter shows for it only.
+   * Absent on older APIs.
+   */
+  exchangeNetworkId?: string | null;
+  /**
+   * Domains of that network this instance does not serve: their records are
+   * copies from other exchanges only. Absent on older APIs.
+   */
+  exchangeOnlyDomains?: string[];
 }
 
 export interface SignupResponse {
