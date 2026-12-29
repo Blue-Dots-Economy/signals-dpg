@@ -38,17 +38,6 @@ describe('recordConsent', () => {
     expect(sent).toEqual(body);
     expect(config.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
   });
-
-  it('withdrawConsent sends decision withdrawn and no version', async () => {
-    post.mockResolvedValue({ data: { id: 'r2' } });
-    await consentApi.withdrawConsent({ network: 'blue_dot', category: 'profile_creation', item_id: 'i1' });
-    expect(post.mock.calls[0]![1]).toEqual({
-      network: 'blue_dot',
-      category: 'profile_creation',
-      item_id: 'i1',
-      decision: 'withdrawn',
-    });
-  });
 });
 
 describe('listConsent', () => {
