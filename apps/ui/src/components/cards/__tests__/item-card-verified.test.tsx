@@ -12,3 +12,19 @@ describe('ItemCard Verified tag', () => {
     expect(screen.queryByText('verification.status_verified')).toBeNull();
   });
 });
+
+describe('ItemCard per-detail ticks', () => {
+  const schema = { type: 'object' as const, properties: { name: { type: 'string' as const, title: 'Name' }, city: { type: 'string' as const, title: 'City' } } };
+  const cardConfig = { title_field: 'name', default_fields: ['name', 'city'] };
+
+  it('ticks only the shown details that are verified', () => {
+    render(<ItemCard schema={schema} cardConfig={cardConfig} data={{ name: 'Asha', city: 'Dharwad' }} verifiedFields={['city', 'phone']} />);
+    expect(screen.getAllByTitle('verification.status_verified')).toHaveLength(1);
+    expect(screen.getByText('Dharwad').closest('span')?.querySelector('[title="verification.status_verified"]')).not.toBeNull();
+  });
+
+  it('shows no tick when the list is missing', () => {
+    render(<ItemCard schema={schema} cardConfig={cardConfig} data={{ name: 'Asha', city: 'Dharwad' }} />);
+    expect(screen.queryByTitle('verification.status_verified')).toBeNull();
+  });
+});

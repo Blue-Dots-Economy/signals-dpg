@@ -39,6 +39,7 @@ import {
   CLUSTER_ZOOM_ANIM_MS,
   ClusterBubble,
   PinContent,
+  useVerifiedLabels,
   resolvePopupZIndex,
 } from './marker-shared';
 
@@ -88,6 +89,7 @@ const ClusterMarker = React.memo(function ClusterMarker({
 }: Readonly<ClusterMarkerProps>) {
   const [markerRef, markerEl] = useAdvancedMarkerRef();
   const position = React.useMemo(() => ({ lat: item.lat, lng: item.lng }), [item.lat, item.lng]);
+  const verifiedLabels = useVerifiedLabels();
   const { group, hovered, handlers } = useClusterBubble({ item, primary, onZoomTo, onSpotClick, isSpotOpen, onSpotClose });
   return (
     <>
@@ -99,7 +101,13 @@ const ClusterMarker = React.memo(function ClusterMarker({
         {...handlers}
       >
         {/* AdvancedMarker anchors content bottom-centre; shift down so the bubble is centred on the point. */}
-        <ClusterBubble count={item.count} breakdown={item.breakdown} primary={primary} offsetY="50%" />
+        <ClusterBubble
+          count={item.count}
+          verified={item.verified}
+          verifiedLabel={verifiedLabels.cluster(item.verified)}
+          breakdown={item.breakdown}
+          primary={primary} offsetY="50%"
+        />
       </AdvancedMarker>
       {group && isSpotOpen && markerEl && (
         <InfoWindow anchor={markerEl} onCloseClick={onSpotClose} headerDisabled zIndex={resolvePopupZIndex()}>
@@ -168,6 +176,7 @@ const PointMarker = React.memo(function PointMarker({
 
   const DomainIcon = resolveIcon ? resolveIcon(marker) : getIconForDomain(marker.domain);
   const markerImage = resolveMarkerImage?.(marker) ?? null;
+  const verifiedLabels = useVerifiedLabels();
 
   const position = React.useMemo(() => ({ lat: marker.lat, lng: marker.lng }), [marker.lat, marker.lng]);
 
@@ -193,7 +202,7 @@ const PointMarker = React.memo(function PointMarker({
          * a string or DOM element, and a React icon node silently renders
          * nothing.
          */}
-        <PinContent icon={DomainIcon} image={markerImage} />
+        <PinContent icon={DomainIcon} image={markerImage} verifiedLabel={marker.verified ? verifiedLabels.pin : undefined} />
       </AdvancedMarker>
       {isActive &&
         (isMobile

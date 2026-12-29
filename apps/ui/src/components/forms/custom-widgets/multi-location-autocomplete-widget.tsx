@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorId, type WidgetProps } from '@rjsf/utils';
+import { ariaDescribedByIds, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
@@ -59,7 +59,7 @@ interface RowComboboxProps {
   value: string;
   disabled: boolean;
   hasError: boolean;
-  errorDescribedBy?: string;
+  describedById: string;
   suggestions: GeoSuggestion[];
   open: boolean;
   onInput: (next: string) => void;
@@ -77,7 +77,7 @@ function RowCombobox({
   value,
   disabled,
   hasError,
-  errorDescribedBy,
+  describedById,
   suggestions,
   open,
   onInput,
@@ -112,7 +112,8 @@ function RowCombobox({
         aria-controls={listboxId}
         aria-autocomplete="list"
         aria-activedescendant={activeDescendantId}
-        {...(hasError ? { 'aria-invalid': true, 'aria-describedby': errorDescribedBy } : {})}
+        aria-describedby={describedById}
+        {...(hasError ? { 'aria-invalid': true } : {})}
         className={cn(hasError && 'border-destructive')}
         onChange={(e) => onInput(e.target.value)}
         onKeyDown={onKeyDown}
@@ -370,7 +371,7 @@ export function MultiLocationAutocompleteWidget({
               value={row.name}
               disabled={isDisabled}
               hasError={Boolean(rawErrors && rawErrors.length > 0)}
-              errorDescribedBy={errorId(id)}
+              describedById={ariaDescribedByIds(id)}
               suggestions={search.suggestions}
               open={search.open}
               onInput={(next) => handleInput(index, next)}

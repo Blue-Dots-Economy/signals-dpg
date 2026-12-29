@@ -306,7 +306,7 @@ export function PhoneInput({
         disabled={disabled}
         onBlur={leave}
         aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? describedBy : undefined}
+        aria-describedby={describedBy}
         className="min-w-0 flex-1 bg-transparent px-3 text-sm outline-none disabled:opacity-60"
       />
     </div>

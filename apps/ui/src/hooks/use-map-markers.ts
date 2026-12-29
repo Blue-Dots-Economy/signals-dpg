@@ -97,7 +97,7 @@ interface HeldBboxState {
  *
  * `filters` are facet filters (`item_state.*`) and `search` is the top-bar
  * free-text query, sent as `q` (matches public `item_state` fields within the
- * viewport). Both are part of the query key.
+ * viewport). `verified` keeps only Verified profiles. All are part of the query key.
  */
 export function useMapMarkers(
   network: DotNetworkSchema | null,
@@ -105,6 +105,7 @@ export function useMapMarkers(
   viewport: MapViewport | null,
   filters: Record<string, unknown> = {},
   search: string = '',
+  verified: boolean = false,
 ): UseMapMarkersResult {
   const q = search.trim();
   const active = network && viewport ? domains : [];
@@ -203,6 +204,7 @@ export function useMapMarkers(
             filters: domainFilters,
             satisfiable: routed.satisfiable,
             q,
+            verified,
             limit,
           }
         : {
@@ -212,6 +214,7 @@ export function useMapMarkers(
             filters: domainFilters,
             satisfiable: routed.satisfiable,
             q,
+            verified,
             limit,
           };
       return {
@@ -238,6 +241,7 @@ export function useMapMarkers(
                   }),
               ...(Object.keys(domainFilters).length > 0 ? { item_state: domainFilters } : {}),
               ...(q ? { q } : {}),
+              ...(verified ? { verified } : {}),
               limit,
               cache_ttl_seconds: MAP_CACHE_TTL_SECONDS,
             },
@@ -257,7 +261,7 @@ export function useMapMarkers(
   const dataList = results.map((r, i) => {
     const domainId = active[i].id;
     const routed = facetRouting.get(domainId) ?? { filters: {}, satisfiable: true };
-    const search = JSON.stringify([routed.filters, q, routed.satisfiable]);
+    const search = JSON.stringify([routed.filters, q, routed.satisfiable, verified]);
     if (r.data) {
       lastDataRef.current.set(domainId, { search, data: r.data });
       return r.data;

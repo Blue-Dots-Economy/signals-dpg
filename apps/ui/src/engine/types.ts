@@ -183,6 +183,8 @@ export interface MapMarker {
   geocodedFrom?: string;
   /** The item's domain (e.g. "seeker"); picks the marker icon. */
   domain?: string;
+  /** The profile is Verified; the pin shows a tick. */
+  verified?: boolean;
 }
 
 /** A bubble that zooming in can never split, as opened by a click. */

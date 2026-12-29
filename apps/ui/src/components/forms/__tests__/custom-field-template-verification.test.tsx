@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { FieldTemplateProps } from '@rjsf/utils';
+import { ariaDescribedByIds, type FieldTemplateProps } from '@rjsf/utils';
 import CustomFieldTemplate from '../custom-field-template';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -11,7 +11,7 @@ function renderField(id: string, formData: unknown, formContext: unknown = { ver
   const props = {
     id,
     label: id,
-    children: <input aria-label={id} />,
+    children: <input aria-label={id} aria-describedby={ariaDescribedByIds(id)} />,
     displayLabel: true,
     rawErrors: [],
     schema: { type: 'string' },
@@ -45,6 +45,15 @@ describe('CustomFieldTemplate verification', () => {
     expect(screen.queryByText('verification.status_verified')).toBeNull();
   });
 
+  it('does not say a required change will show Pending when the profile already shows Pending', () => {
+    const ctx = { verification: { requiredFields: ['name'], verifiedValues: VERIFIED_VALUES, profilePending: true } };
+    const required = renderField('root_name', 'Gangamma', ctx);
+    expect(required.container.querySelector('output')).toBeNull();
+    required.unmount();
+    const optional = renderField('root_email', 'new@x.in', ctx);
+    expect(optional.container.querySelector('output')?.textContent).toBe('verification.edit_warning_optional');
+  });
+
   it('warns with the optional copy when an optional verified field changes', () => {
     const { container } = renderField('root_email', 'new@x.in');
     expect(container.querySelector('output')?.textContent).toBe('verification.edit_warning_optional');
@@ -65,5 +74,15 @@ describe('CustomFieldTemplate verification', () => {
     fresh.unmount();
     const nested = renderField('address_city', 'Mumbai');
     expect(nested.container.querySelector('output')).toBeNull();
+  });
+
+  it('says a ticked detail the participant changed is waiting for the coordinator', () => {
+    const ctx = { verification: { requiredFields: ['phone'], verifiedValues: {}, pendingRecheck: ['phone'] } };
+    renderField('root_phone', '+919900122334', ctx);
+    expect(screen.getByText('verification.recheck_note')).toBeTruthy();
+    expect(screen.getByLabelText('root_phone')).toHaveAccessibleDescription('verification.recheck_note');
+    expect(screen.queryByText('verification.status_verified')).toBeNull();
+    renderField('root_email', 'g@x.in', ctx);
+    expect(screen.getAllByText('verification.recheck_note')).toHaveLength(1);
   });
 });
