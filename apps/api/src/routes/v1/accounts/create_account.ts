@@ -12,7 +12,8 @@ import { db } from '@api/db/postgres/drizzle_config';
 import type { AccountRow } from '@/services/accounts/account_store';
 import { readAccountSummary } from '@/services/accounts/account_summary';
 import {
-  findAccountByContact,
+  IDENTITY_MISMATCH,
+  matchAccountByContact,
   notifyAggregatorInit,
   resolveOnboardingOwnerOrg,
   signUpAndOnboardUser,
@@ -144,9 +145,10 @@ async function createAccountHandler(
   const consentFailure = await checkConsents(body.consents, body.network);
   if (consentFailure) return sendRefusal(request, reply, consentFailure);
 
-  const existing = await findAccountByContact(contact.email_norm, contact.phone_norm);
-  const outcome = existing
-    ? await findExisting(request, org, existing)
+  const match = await matchAccountByContact(contact.email_norm, contact.phone_norm);
+  if (match.kind === 'mismatch') return sendRefusal(request, reply, IDENTITY_MISMATCH);
+  const outcome = match.account
+    ? await findExisting(request, org, match.account)
     : await createNew(request, org, contact);
   if (isRefusal(outcome)) return sendRefusal(request, reply, outcome);
 
@@ -290,8 +292,9 @@ async function createNew(
     // A concurrent create for the same contact won the unique index: answer as
     // found. A conflict with no local account is another identity's contact.
     if (result.statusCode === 409) {
-      const raced = await findAccountByContact(contact.email_norm, contact.phone_norm);
-      if (raced) return findExisting(request, org, raced);
+      const raced = await matchAccountByContact(contact.email_norm, contact.phone_norm);
+      if (raced.kind === 'mismatch') return IDENTITY_MISMATCH;
+      if (raced.account) return findExisting(request, org, raced.account);
     }
     return signUpRefusal(result);
   }

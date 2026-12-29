@@ -369,6 +369,25 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(await findAccountByPhone(phone)).toBeNull();
     });
 
+    it('answers 409 IDENTITY_MISMATCH when the email and phone belong to two different accounts, and writes nothing', async () => {
+      const email = `acc-mismatch-${run}@example.org`;
+      const { id: emailOwner } = await createAccountVia(await asService(aggA), { email, age: 30 });
+      await seedItem(emailOwner, aggA);
+      const { id: phoneOwner, body: phoneBody } = await createAccountVia(await asService(aggA));
+
+      const res = await send(
+        'POST',
+        '',
+        await asService(aggA),
+        createBody({ email, phone_number: phoneBody.phone_number, age: 41 }),
+      );
+
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json().error).toBe('IDENTITY_MISMATCH');
+      expect((await findAccountById(emailOwner))?.age).toBe(30);
+      expect((await findAccountById(phoneOwner))?.age ?? null).toBeNull();
+    });
+
     it('lets a narrowed QR client create an account for its aggregator', async () => {
       const { id } = await createAccountVia(await asNarrowed());
       const row = await findAccountById(id);
