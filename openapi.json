@@ -3006,8 +3006,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "array",
-                "items": {}
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {}
+                  },
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": {}
+                  }
+                ]
               }
             }
           }
