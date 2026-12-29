@@ -16,6 +16,7 @@ vi.mock('@/config', () => ({
     peer_fetch_timeout_ms: 10000,
   },
   getCurrentApiBaseUrl: () => 'http://localhost:3000',
+  signalsSearchConfig: { exchange_network_id: '', exchange_actions_enabled: false },
   instance: { INSTANCE_NAME: 'test', INSTANCE_ENV: 'development' },
 }));
 
@@ -41,7 +42,7 @@ vi.mock('@/network_configs', () => ({
   })),
 }));
 
-import { apiConfig } from '@/config';
+import { apiConfig, signalsSearchConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
 import {
   buildActionEventPayload,
@@ -636,6 +637,7 @@ describe('fetchLocalItemSnapshot', () => {
 describe('mirrorActionEventToSourceInstance', () => {
   const makeLog = () => ({
     error: vi.fn((_obj: unknown, _msg?: string) => {}),
+    debug: vi.fn((_obj: unknown, _msg?: string) => {}),
   });
   const asLog = (log: ReturnType<typeof makeLog>) =>
     log as unknown as Parameters<typeof mirrorActionEventToSourceInstance>[1];
@@ -748,6 +750,68 @@ describe('mirrorActionEventToSourceInstance', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(log.error).toHaveBeenCalledTimes(1);
     expect(log.error.mock.calls[0][1]).toMatch(/possible SSRF/i);
+  });
+
+  describe('source item on another exchange', () => {
+    const otherExchangeEvent = () =>
+      makeEvent({
+        source_item: {
+          ...remoteRef,
+          item_network: 'other-exchange.example',
+          item_instance_url: 'https://other-exchange.example',
+        },
+        target_item: localRef,
+      });
+    const exchange = (on: boolean) =>
+      Object.assign(signalsSearchConfig, {
+        exchange_network_id: on ? 'this-exchange.example' : '',
+        exchange_actions_enabled: on,
+      });
+    afterEach(() => exchange(false));
+
+    it('skips quietly (debug, no error, no fetch) when exchange actions are on and the config does not name the source network', async () => {
+      exchange(true);
+      vi.mocked(getNetworkConfigById).mockResolvedValueOnce({ id: 'n', actions: {}, instances: [] } as never);
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      const log = makeLog();
+
+      await mirrorActionEventToSourceInstance(otherExchangeEvent(), asLog(log));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+      expect(log.debug).toHaveBeenCalledTimes(1);
+    });
+
+    it('still logs the SSRF error for an unregistered URL when exchange actions are off', async () => {
+      exchange(false);
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      const log = makeLog();
+
+      await mirrorActionEventToSourceInstance(otherExchangeEvent(), asLog(log));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(log.debug).not.toHaveBeenCalled();
+      expect(log.error).toHaveBeenCalledTimes(1);
+    });
+
+    it('still logs the SSRF error when the config names the source network', async () => {
+      exchange(true);
+      vi.mocked(getNetworkConfigById).mockResolvedValueOnce({ id: 'n', actions: {}, instances: [] } as never);
+      vi.stubGlobal('fetch', vi.fn());
+      const log = makeLog();
+      const event = makeEvent({
+        source_item: { ...remoteRef, item_network: 'n', item_instance_url: 'http://169.254.169.254' },
+        target_item: localRef,
+      });
+
+      await mirrorActionEventToSourceInstance(event, asLog(log));
+
+      expect(log.debug).not.toHaveBeenCalled();
+      expect(log.error).toHaveBeenCalledTimes(1);
+      expect(log.error.mock.calls[0][1]).toMatch(/possible SSRF/i);
+    });
   });
 
   it('refuses to mirror (no fetch) when the origin matches but the source domain is not the one registered for that instance', async () => {
