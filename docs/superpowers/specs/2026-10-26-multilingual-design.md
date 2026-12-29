@@ -1,7 +1,8 @@
 # Multilingual Signals — Design
 
 **Date:** 2026-10-26
-**Status:** Draft, awaiting review
+**Status:** Draft, reviewed 2026-10-27 (channel contract added)
+**Companions:** product brief and technical solution in the "Multilingual Signals" Google Doc (two tabs)
 **Repos touched:** Signals-DPG (primary), signals-search, notification-service, keycloak-otp-authenticator, bluedots-allusecase-schemas, bluedots-schema-tools plugin (`schema-from-sheet`)
 
 ## 1. Problem
@@ -24,6 +25,9 @@ Product wants a native experience in **Hindi, Marathi, Kannada, Telugu, Odia and
 | R4 | The experience is native in the user's language across the app. |
 | R5 | The embedding model is pluggable per deployment; the design must not assume it is multilingual (BGE-M3 is one option). |
 | R6 | Proper nouns (names, addresses) are not translated. |
+| R7 | Profiles keep changing; the localized view always reflects the latest item version. |
+| R8 | No per-request manual (ops) work. |
+| R9 | Storage and the read/write API serve **any channel in any language** (Signals UI, aggregator portal, bulk upload, voice agent, notifications, future channels). Adding a channel or language later needs no change to stored data. |
 
 ## 3. Key decision: vocabularies, not machine translation
 
@@ -177,8 +181,18 @@ The `schema-from-sheet` plugin is extended to write the locale files and vocabul
 
 - Nullable `user.preferred_language` (Drizzle migration).
 - Set via `PATCH /api/v1/user/me`, validated against `languages.supported`, and returned in the session payload.
-- Null means: browser language, then `en`.
 - A stored value that a deployment no longer supports is treated as `en`.
+
+**Language resolution** (API and UI, highest first):
+1. explicit per-request language (`?lang=`, or a channel's session language such as a voice call's current language);
+2. `user.preferred_language`;
+3. `Accept-Language` / browser language;
+4. `en`.
+
+- The language is chosen per request, so a session-only override (e.g. a mid-call voice switch) needs no server state and never writes the account.
+- The UI switcher, used while signed in, writes `preferred_language`.
+- On first sign-in with a null preference, the UI writes its current language.
+- Today the UI detector order is `querystring → localStorage → navigator` (`apps/ui/src/i18n/index.ts`). P1 inserts the account step; `localStorage` remains for signed-out use only.
 
 ### 6.2 Vocabulary values
 
@@ -192,6 +206,19 @@ On write, a value that matches the concept-ID pattern must name a concept in tha
 Existing consumers (aggregator, voice agent, search filters) keep seeing strings, and existing free-text data is already valid as unmatched terms.
 
 ## 7. API and rendering
+
+### 7.0 Channel contract
+
+Every channel uses the same rules (R9):
+
+| Concern | Contract |
+|---|---|
+| Storage | `item_state` holds enum codes, concept IDs, unmatched terms and verbatim text. No per-language copies. |
+| Read | The caller names a language per request; the response adds `display`; `item_state` is unchanged. |
+| Write | Codes or concept IDs. For vocabulary fields, a label or alias in any supported language or script is mapped when unique (§8.3). |
+| Events | `item.*` events and `/v1/notify` carry codes plus the recipient `locale`; consumers resolve labels via `packages/i18n` or the API. |
+
+v1 converts the Signals UI and email. Other channels adopt later with no storage or API change (§17).
 
 ### 7.1 Label lookup
 
@@ -248,6 +275,7 @@ A full NCO-sized vocabulary is well under 100k entries.
 - For paths with no widget (aggregator bulk-create, voice agent): a free-text value is stored as a concept ID **only** if its normalized form exactly matches the aliases of **exactly one** concept.
 - Ambiguous matches and everything else are stored as entered.
 - Deterministic; no caller changes.
+- **Enum fields** still require the code in v1. The matcher already indexes enum labels in every language, so accepting a label later (bulk upload, voice) is a validation switch, not a data change.
 
 ### 8.4 Unmatched-term tracking
 
@@ -386,6 +414,10 @@ P1 and P2 can run in parallel; P4 and P5 can run in parallel after P3.
 2. **Vocabularies for other networks:** which vocabularies do purple_dot (services) and orange_dot (product categories) need, and who defines them?
 3. **Structuring discoverable prose:** does product want to convert purple/orange discoverable prose into structured or vocabulary fields (preferred), or plan for the `translate` mode?
 4. **Collapsing enum + `*Other` pairs** into single vocabulary fields (schema change, product decision).
+5. **Aggregator registration forms** (`[org]/[slug]`, the QR target): reuse the Signals forms instead of a second copy? Separate issue; affects whether aggregator needs its own `localizeSchema`.
+6. **Bulk upload** serves both full-profile import and bare-account creation for outbound voice campaigns. Split account-only vs profile import first; this decides where a `preferred_language` column lives and which cells need matcher mapping.
+7. **Voice mid-call language switch:** persist to `preferred_language`, or session-only (optionally after a confirm prompt)?
+8. **Voice STT/TTS per deployment:** support several call languages per deployment?
 
 ## 16. Out of scope
 
@@ -394,3 +426,16 @@ P1 and P2 can run in parallel; P4 and P5 can run in parallel after P3.
 - LGD place codes.
 - Per-language SMS/WhatsApp templates.
 - An author-editable translation view.
+- Channel adoption beyond the Signals UI and email (§17).
+
+## 17. Channel adoption (not in v1)
+
+Recorded for later design. None of these needs a change to §6 or §7.
+
+| Channel | Current state (verified in code, 2026-10-27) | Adoption work | Open question |
+|---|---|---|---|
+| Aggregator public registration (`[org]/[slug]`, QR target) | Separate Next.js RJSF forms from the same schemas. `next-intl` switcher limited to `en,kn,hi` (`apps/web/src/i18n/config.ts` `SUPPORTED_LOCALES`). Choice kept only in the `NEXT_LOCALE` cookie. Hand-off to the Signals UI (`SignalsSignInCta.tsx`, `PublicRegistrationView.tsx`) passes no language. | Preferred: reuse the Signals forms. Interim: languages from the network's `languages` block; `?lang=` on hand-off; send `preferred_language` with onboard. | §15 Q5 |
+| Aggregator dashboard | English `network.json` labels. | Request `display` in the coordinator's language. | — |
+| Bulk upload (`apps/worker/src/jobs/bulk-row-process.ts`) | Enum cells must equal the code (Ajv `ENUM` row errors). Headers are field names (title headers are a TODO in `xlsx-template`). Templates English; XLSX "Allowed values" tab uses schema titles. No language column. | Matcher mapping before validation; optional `preferred_language` column; localized template labels. | §15 Q6 |
+| Voice agent (ai-diffusion-dpg) | Raya STT/TTS language fixed per deployment (`stt_language`/`tts_language`, default `hi`). Conversation language resolves profile → session → detected → default and locks on turn 1 (`agent_core/src/orchestrator.py`). Mid-call switch via `language_switch_request`, session-scoped, limited to `supported_languages`. No read/write of Signals `preferred_language`. Enums are spoken through Hindi phrases in prompt config. | Seed session language from `preferred_language`; speak `display` labels; send labels or concept IDs on `save_profile`. | §15 Q7, Q8 |
+| SMS / WhatsApp | `en` templates only. | None planned. | — |
