@@ -1,5 +1,6 @@
 import z, {
   DiscoverItemsBodySchema,
+  DiscoverResponseItemSchema,
   DiscoverResponseSchema,
   type DiscoverSort,
 } from '@dpg/schemas';
@@ -244,6 +245,26 @@ function mapSignalsSearchItemToDiscoverItem(item: SignalsSearchItem) {
   };
 }
 
+/**
+ * Leaves out a record the response cannot carry (an id, URL or location
+ * another exchange sent malformed), so one bad copy never fails the list.
+ */
+function keepFitting<T extends { item_id: string; item_network: string }>(
+  items: T[],
+  log: DiscoverItemsRequest['log']
+): T[] {
+  return items.filter((item) => {
+    const checked = DiscoverResponseItemSchema.safeParse(item);
+    if (!checked.success) {
+      log.warn(
+        { itemId: item.item_id, itemNetwork: item.item_network, issues: checked.error.issues },
+        'record left out of discover: it does not fit the response'
+      );
+    }
+    return checked.success;
+  });
+}
+
 type NativeFetchResult = Awaited<ReturnType<typeof fetchItemsAcrossInstances>>;
 type NativeItem = NativeFetchResult['items'][number];
 
@@ -306,8 +327,11 @@ const discover_items_handler = async (
       request.log.warn({ err }, 'API key could not be checked; discover returns own records only');
       return true;
     });
-    const ownOnly = <T extends { item_network: string }>(items: T[]): T[] =>
-      adapterCaller ? items.filter((item) => item.item_network === body.item_network) : items;
+    const ownOnly = <T extends { item_id: string; item_network: string }>(items: T[]): T[] =>
+      keepFitting(
+        adapterCaller ? items.filter((item) => item.item_network === body.item_network) : items,
+        request.log
+      );
 
     // An exchange-only domain holds no records of this exchange, so the
     // Adapter, which may only receive this exchange's own records, gets none.
@@ -451,9 +475,11 @@ const discover_items_handler = async (
               }
             : undefined,
       };
-      // An exchange-only domain reads this instance's copies only: no local
-      // records of its own and no fan-out to other instances of the network.
-      const nativeResult = exchangeOnly
+      // Copies only (an exchange-only domain, or `exchange_scope: other`) are
+      // read from this instance alone: other instances of the network return
+      // their own records, never copies. No copies here (not the exchange's
+      // network) is an empty page.
+      const nativeResult = scope === 'other'
         ? exchangeCopies
           ? await fetchLocalItems(nativeFilters, request.log)
           : { meta: { total: 0, limit: body.limit, offset: body.offset }, items: [] }

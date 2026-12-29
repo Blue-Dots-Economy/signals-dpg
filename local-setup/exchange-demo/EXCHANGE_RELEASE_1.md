@@ -187,10 +187,11 @@ Each of these also clears the cached `/v2/discover` pages.
 |---|---|
 | Discover | signals-dpg calls signals-search `/v2/discover` with its own key: own records and copies, same filters, sorts and paging |
 | Without search | `SIGNALS_SEARCH_URL` empty or search failing: signals-dpg reads Postgres (`meta.source: native_fallback`), copies included when `EXCHANGE_NETWORK_ID` is the browsed network |
-| Source filter | `exchange_scope`: `all` (default), `local`, `other`. Portal: Filters → Source, kept in the URL as `?source=` |
-| Map | Own markers, then copies, as one list paged by `limit` and `offset`; `total` counts both |
+| Source filter | `exchange_scope`: `all` (default), `local`, `other`. Portal: Filters → Source, kept in the URL as `?source=`. Without search, `other` reads this instance's copies only |
+| Map | Own markers, then copies, as one list paged by `limit` and `offset`; `total` counts both. Copies are read from Postgres with the same filters and `q` as own markers, only when `EXCHANGE_NETWORK_ID` is the browsed network |
 | Opening a copy | `GET /api/v1/network/item/fetch` with the copy's own `item_network` returns a live, unexpired copy |
 | Exchange-only domain | A domain of the exchange network this instance does not serve (`SERVED_DOMAINS`): browsable as copies only; writes rejected. Listed in `GET /api/v1/auth/config` as `exchangeOnlyDomains` |
+| Malformed copy | A copy whose id, URL or location the response cannot carry is left out of the list and the map, with a warning in the log |
 | Read-only | Lifecycle changes and edits to a copy return 404, also for an admin. The portal shows a globe icon with "from <exchange id>" and no actions |
 | Exchange Adapter as caller | Gets this exchange's own records only, never copies. If its key cannot be checked, the request answers without copies |
 

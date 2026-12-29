@@ -15,23 +15,9 @@ import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
 import { getNetworkConfigById, getNetworkConfigs } from '@/network_configs';
 import { fetchMarkersAcrossInstances } from '@/utils/inter_instance_fetch';
 import { peer_instance_guard } from '@/middleware/peer_instance_guard';
-import {
-  resolveAllowedFacetFilters,
-  resolveTextSearchFields,
-} from '@/utils/facet_guard';
-import { apiConfig, signalsSearchConfig } from '@/config';
-import {
-  searchSignals,
-  type FacetValue,
-  type SearchSignalsInput,
-} from '@/services/signals_search_client';
+import { resolveTextSearchFields } from '@/utils/facet_guard';
+import { apiConfig } from '@/config';
 
-// signals-search answers at most this many records per call, so one page of
-// markers holds at most this many copies, from signals-search or from this
-// instance's copies alike. The total still counts every copy.
-const EXCHANGE_COPY_MARKER_LIMIT = 100;
-
-type MarkersQuery = z.infer<typeof MarkersQuerySchema>;
 type MarkerResponse = z.infer<typeof MarkerResponseSchema>;
 type NetworkConfig = Awaited<ReturnType<typeof getNetworkConfigById>>;
 
@@ -128,8 +114,8 @@ const fetch_network_markers_handler = async (
       return await replyForUnservedDomain(reply, item_network, item_domain);
     }
 
-    // Other exchanges' records come from signals-search /v2/discover,
-    // alongside this network's own markers. `exchange_scope` keeps
+    // Other exchanges' records are this instance's copies, read with the same
+    // filters as own markers. `exchange_scope` keeps
     // own markers only (`local`) or copies only (`other`).
     // An exchange-only domain shows copies only: no own markers and no
     // fan-out to other instances of the network.
@@ -144,7 +130,7 @@ const fetch_network_markers_handler = async (
         ? Promise.resolve(NO_COPIES)
         : fetchExchangeCopyMarkers(request, networkConfig, {
             offset: copyOffset,
-            limit: Math.min(Math.max(slots, 1), EXCHANGE_COPY_MARKER_LIMIT),
+            limit: Math.max(slots, 1),
           });
     // From offset 0 the copies start at 0 whatever the own total, so both
     // are read at once. fetchExchangeCopyMarkers never rejects.
@@ -239,91 +225,63 @@ const NO_COPIES: CopyPage = { markers: [], total: 0 };
 type CopyWindow = { offset: number; limit: number };
 
 /** A copy marker carries what its popup shows; it is stored under the id of
- *  the exchange that holds it. */
-function toCopyMarkers(records: CopyRecord[], network: string): MarkerResponse[] {
+ *  the exchange that holds it. A copy the marker response cannot carry (an id,
+ *  URL or location another exchange sent malformed) is left out, so it never
+ *  fails the whole map. */
+function toCopyMarkers(
+  records: CopyRecord[],
+  network: string,
+  log: FetchMarkersAggregateRequest['log']
+): MarkerResponse[] {
   return records
     .filter((item) => item.item_network !== network && item.item_locations.length > 0)
-    .map((item) => ({
-      item_id: item.item_id,
-      item_domain: item.item_domain,
-      item_instance_url: item.item_instance_url,
-      item_locations: item.item_locations,
-      item_type: item.item_type,
-      item_state: item.item_state,
-      item_network: item.item_network,
-    }));
+    .flatMap((item) => {
+      const marker = MarkerResponseSchema.safeParse({
+        item_id: item.item_id,
+        item_domain: item.item_domain,
+        item_instance_url: item.item_instance_url,
+        item_locations: item.item_locations,
+        item_type: item.item_type,
+        item_state: item.item_state,
+        item_network: item.item_network,
+      });
+      if (marker.success) return [marker.data];
+      log.warn(
+        { itemId: item.item_id, itemNetwork: item.item_network, issues: marker.error.issues },
+        'copy left off the map: it does not fit the marker response'
+      );
+      return [];
+    });
 }
 
 /**
- * Other exchanges' records in the map's area, with what their popup shows:
- * from signals-search /v2/discover, or, when signals-search is not configured
- * or fails, from this instance's own copies by the same rule (EXCHANGE_NETWORK_ID).
- * Empty when the request cannot be expressed as a discover (no item type, or a
- * filter on one record or instance), or when neither source has copies: the
- * map then shows this network's own markers only. Never rejects: copies are
- * optional, so any failure here leaves the map with its own markers.
+ * This instance's copies of other exchanges' records in the map's area, with
+ * the same filters and `q` as own markers. Only for the exchange's network
+ * (EXCHANGE_NETWORK_ID): other networks hold no copies. Empty when the request
+ * cannot be expressed as a copy read (no item type, or a filter on one record
+ * or instance). Never rejects: copies are optional, so any failure here leaves
+ * the map with its own markers.
  */
 async function fetchExchangeCopyMarkers(
   request: FetchMarkersAggregateRequest,
   networkConfig: NetworkConfig,
   window: CopyWindow
 ): Promise<CopyPage> {
-  try {
-    return await readExchangeCopyMarkers(request, networkConfig, window);
-  } catch (err) {
-    request.log.warn(
-      { err, itemNetwork: request.query.item_network, itemDomain: request.query.item_domain },
-      'other exchanges\' records for the map could not be read; own markers only'
-    );
-    return NO_COPIES;
-  }
-}
-
-async function readExchangeCopyMarkers(
-  request: FetchMarkersAggregateRequest,
-  networkConfig: NetworkConfig,
-  window: CopyWindow
-): Promise<CopyPage> {
   const query = request.query;
-  if (!query.item_type || query.item_id || query.item_instance_url || query.item_schema_url) {
-    return NO_COPIES;
-  }
-  // The Exchange Adapter gets this exchange's own records only.
-  if (await isExchangeAdapterCaller(request)) {
-    return NO_COPIES;
-  }
-  if (signalsSearchConfig.url && signalsSearchConfig.api_key) {
-    try {
-      const input = buildCopySearchInput(query, query.item_type, networkConfig, window);
-      const result = await searchSignals(input);
-      return { markers: toCopyMarkers(result.items, query.item_network), total: result.meta.total };
-    } catch (err) {
-      request.log.warn(
-        { err, itemNetwork: query.item_network, itemDomain: query.item_domain },
-        'signals-search discover failed; other exchanges\' records for the map read from this instance'
-      );
+  try {
+    if (!query.item_type || query.item_id || query.item_instance_url || query.item_schema_url) {
+      return NO_COPIES;
     }
-  }
-  return fetchLocalCopyMarkers(request, networkConfig, query.item_type, window);
-}
-
-/** This instance's copies of other exchanges' records in the map's area. */
-async function fetchLocalCopyMarkers(
-  request: FetchMarkersAggregateRequest,
-  networkConfig: NetworkConfig,
-  itemType: string,
-  window: CopyWindow
-): Promise<CopyPage> {
-  const query = request.query;
-  const exchangeCopies = await exchangeCopiesFor(query.item_network, { only: true });
-  if (!exchangeCopies) return NO_COPIES;
-  try {
+    const exchangeCopies = await exchangeCopiesFor(query.item_network, { only: true });
+    if (!exchangeCopies) return NO_COPIES;
+    // The Exchange Adapter gets this exchange's own records only.
+    if (await isExchangeAdapterCaller(request)) return NO_COPIES;
     const result = await fetchLocalItems(
       {
         exchange_copies: exchangeCopies,
         item_network: query.item_network,
         item_domain: query.item_domain,
-        item_type: itemType,
+        item_type: query.item_type,
         item_state: query.item_state,
         item_latitude: query.item_latitude,
         item_longitude: query.item_longitude,
@@ -336,62 +294,22 @@ async function fetchLocalCopyMarkers(
         offset: window.offset,
         lifecycle_filter: 'live_only',
         text_search: query.q
-          ? { q: query.q, fields: resolveTextSearchFields(networkConfig, query.item_domain, itemType) }
+          ? { q: query.q, fields: resolveTextSearchFields(networkConfig, query.item_domain, query.item_type) }
           : undefined,
       },
       request.log
     );
     return {
-      markers: toCopyMarkers(result.items as CopyRecord[], query.item_network),
+      markers: toCopyMarkers(result.items as CopyRecord[], query.item_network, request.log),
       total: result.meta.total,
     };
   } catch (err) {
     request.log.warn(
       { err, itemNetwork: query.item_network, itemDomain: query.item_domain },
-      'Other exchanges\' records not added to the map: reading this instance\'s copies failed'
+      'other exchanges\' records not added to the map: reading this instance\'s copies failed'
     );
     return NO_COPIES;
   }
-}
-
-function buildCopySearchInput(
-  query: MarkersQuery,
-  itemType: string,
-  networkConfig: NetworkConfig,
-  window: CopyWindow
-): SearchSignalsInput {
-  const selections = Object.entries(query.item_state ?? {}).flatMap(([field, value]) => {
-    const values = (Array.isArray(value) ? value : [value]).filter(
-      (entry): entry is FacetValue =>
-        typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean'
-    );
-    return values.length > 0 ? [{ field, values }] : [];
-  });
-  const hasBbox = query.min_lat !== undefined;
-  const hasCenter = query.item_latitude !== undefined && query.item_longitude !== undefined;
-  const hasRadius = hasCenter && query.radius_meters !== undefined;
-
-  return {
-    network: query.item_network,
-    domain: query.item_domain,
-    itemType,
-    ...(query.q ? { q: query.q } : {}),
-    filters: resolveAllowedFacetFilters(networkConfig, query.item_domain, itemType, selections),
-    ...(hasBbox
-      ? { minLat: query.min_lat, minLng: query.min_lng, maxLat: query.max_lat, maxLng: query.max_lng }
-      : {}),
-    // A centre with a radius filters; a centre alone only orders, as for own markers.
-    ...(hasRadius
-      ? { lat: query.item_latitude, lng: query.item_longitude, distanceMeters: query.radius_meters }
-      : {}),
-    ...(hasCenter && !hasRadius
-      ? { orderingLat: query.item_latitude, orderingLng: query.item_longitude }
-      : {}),
-    // Copies only: own records come from this instance's own markers.
-    exchangeScope: 'other' as const,
-    limit: window.limit,
-    offset: window.offset,
-  };
 }
 
 const fetch_local_markers_handler = async (
