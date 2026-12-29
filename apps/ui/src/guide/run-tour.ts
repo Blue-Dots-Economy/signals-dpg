@@ -2,6 +2,7 @@ import { driver, type DriveStep, type Driver } from 'driver.js';
 import 'driver.js/dist/driver.css';
 import './guide.css';
 import type { GuideTour } from './tours';
+import { driverLabels, stepText } from './tour-text';
 
 /**
  * Plays a tour on the live page with Driver.js. SPIKE.
@@ -93,7 +94,7 @@ export async function runTour(tour: GuideTour): Promise<void> {
     }
     await waitForAnyAnchor(tour);
 
-    const steps: DriveStep[] = tour.steps.flatMap((s) => {
+    const steps: DriveStep[] = tour.steps.flatMap((s, index) => {
       const element = firstVisible(s.element);
       if (s.element && !element && !s.keep) return [];
       return [
@@ -102,7 +103,7 @@ export async function runTour(tour: GuideTour): Promise<void> {
           // have rendered since the tour started (the bell, a profile's
           // status), and it is the better target.
           element: element ? () => (pick(firstVisible(s.element) ?? element) ?? pick(element))! : undefined,
-          popover: { title: s.title, description: s.description },
+          popover: stepText(tour, index),
         },
       ];
     });
@@ -112,6 +113,7 @@ export async function runTour(tour: GuideTour): Promise<void> {
     active = driver({
       steps,
       showProgress: true,
+      ...driverLabels(),
       allowClose: true,
       // A deeper veil on a dark page, so the lit element stands out.
       overlayOpacity: dark ? 0.75 : 0.55,

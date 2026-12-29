@@ -81,6 +81,17 @@ describe('VITE_ENABLED_LANGUAGES precedence (i18n)', () => {
     expect(kn?.name).toBe('ಕನ್ನಡ');
   });
 
+  it('offers mr, te and or, each in its own script, only when listed', async () => {
+    setRuntimeConfig({ VITE_ENABLED_LANGUAGES: 'en,mr,te,or' });
+    const { getAvailableLanguages } = await import('@/i18n');
+    expect(getAvailableLanguages()).toEqual([
+      { code: 'en', name: 'English' },
+      { code: 'mr', name: 'मराठी' },
+      { code: 'te', name: 'తెలుగు' },
+      { code: 'or', name: 'ଓଡ଼ିଆ' },
+    ]);
+  });
+
   it('ignores an enabled code with no locale file', async () => {
     setRuntimeConfig({ VITE_ENABLED_LANGUAGES: 'en,hi,fr' });
     const { getAvailableLanguages } = await import('@/i18n');

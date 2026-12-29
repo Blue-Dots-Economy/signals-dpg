@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import type { MapMarker, MapProviderProps, OpenSpotGroup } from '@/engine/types';
 import { useThemeMode } from '@/theme/mode-provider';
@@ -188,6 +189,7 @@ export function MobilePopupOverlay({
   onClose,
   onMarkerClick,
 }: Readonly<{ marker: MapMarker; onClose: () => void; onMarkerClick?: (id: string) => void }>) {
+  const { t } = useTranslation();
   return createPortal(
     // `open` without showModal(): the backdrop button below gives the dimming and tap-to-close.
     <dialog
@@ -195,7 +197,7 @@ export function MobilePopupOverlay({
       aria-modal="true"
       className="fixed inset-0 z-[2000] m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-transparent p-3"
     >
-      <button type="button" aria-label="Close" className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <button type="button" aria-label={t('common.close')} className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div className="relative">
         <PopupBody marker={marker} onViewDetails={onMarkerClick} />
       </div>

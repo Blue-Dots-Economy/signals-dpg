@@ -330,7 +330,7 @@ describe('SchemaForm placeholder derivation', () => {
     const { container } = render(<SchemaForm schema={schema} onSubmit={vi.fn()} />);
     // Radix Select dropdowns are unreliable to open in a test DOM; assert the
     // user-visible placeholder on the closed trigger instead.
-    expect(container).toHaveTextContent('Select...');
+    expect(container).toHaveTextContent('Select…');
   });
 
   it('keeps a property literally NAMED "placeholder" as a real field', () => {

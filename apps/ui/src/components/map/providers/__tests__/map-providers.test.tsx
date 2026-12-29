@@ -148,7 +148,12 @@ vi.mock('react-leaflet', async () => {
     return map;
   };
 
-  return { MapContainer, TileLayer, Marker, Popup, useMap: () => host().map, useMapEvents };
+  const ZoomControl = (props: Record<string, unknown>) => {
+    rec('ZoomControl', props);
+    return null;
+  };
+
+  return { MapContainer, TileLayer, Marker, Popup, ZoomControl, useMap: () => host().map, useMapEvents };
 });
 
 vi.mock('@vis.gl/react-google-maps', async () => {

@@ -17,6 +17,7 @@ import { changedProfileFields, hasProfileChanges } from '@/lib/profile-changes';
 import type { DotNetworkSchema } from '@/engine/types';
 import { RoleCard } from '@/components/cards/role-card';
 import { useNetworkTheme } from '@/theme/theme-provider';
+import { useHeroCopy } from '@/theme/use-hero-copy';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { ConsentCheckbox } from '@/components/actions/consent-checkbox';
 import { useAuth } from '@/contexts/auth-context';
@@ -88,7 +89,8 @@ export function ProfileFormPage() {
   const [searchParams] = useSearchParams();
   const { user, signOut } = useAuth();
   const queryClient = useQueryClient();
-  const { theme, brand } = useNetworkTheme();
+  const { brand } = useNetworkTheme();
+  const heroCopy = useHeroCopy();
   const { config: consentConfig, isLoading: consentLoading } = useConsentConfig();
   // Shared profile_creation consent flow: a consent record for the owner's
   // own profile, a guardian sign-off (with the guardian code) for a child's.
@@ -783,10 +785,10 @@ export function ProfileFormPage() {
         <div className="mx-auto max-w-[1040px] pb-24">
           <div className="mb-6">
             <p className="mb-2 inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">
-              {theme.portalLabel}
+              {heroCopy.portalLabel}
             </p>
             <p className="text-muted-foreground mt-1">{t('profile.choose_role')}</p>
-            <p className="text-sm text-muted-foreground/80 mt-2">{theme.subline}</p>
+            <p className="text-sm text-muted-foreground/80 mt-2">{heroCopy.subline}</p>
           </div>
           <div data-tour="role-picker" className="grid gap-4 sm:grid-cols-2">
             {selectableDomains.map((domain, idx) => {
@@ -915,7 +917,7 @@ export function ProfileFormPage() {
             </div>
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50">
-                {theme.portalLabel}
+                {heroCopy.portalLabel}
               </p>
               <h1 className="text-xl font-bold text-white leading-tight truncate">
                 {isEdit ? t('profile.edit_role_heading', { role: roleLabel }) : t('profile.create_role_heading', { role: roleLabel })}

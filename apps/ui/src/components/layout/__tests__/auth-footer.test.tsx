@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthFooter } from '@/components/layout/auth-footer';
+import i18n from '@/i18n';
+import hi from '@/i18n/locales/hi.json';
 
 vi.mock('@/theme/theme-provider', async () => {
   const { resolveTheme } = await import('@/theme/network-themes');
@@ -31,5 +33,21 @@ describe('<AuthFooter />', () => {
     );
     expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/legal#terms');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it("shows the sentence and invite line in the user's language, links intact", async () => {
+    await i18n.changeLanguage('hi');
+    try {
+      render(
+        <MemoryRouter>
+          <AuthFooter />
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole('link', { name: hi['consent.tab_privacy'] })).toHaveAttribute('href', '/legal#privacy');
+      expect(screen.getByText(hi['hero.blue_dot.invite_line'])).toBeInTheDocument();
+      expect(screen.queryByText(/By continuing/)).not.toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 });

@@ -256,6 +256,7 @@ function resolveLocalRef(schema: RJSFSchema, ref: string): RJSFSchema | undefine
 function generateUiSchema(
   schema: RJSFSchema,
   mode: 'full' | 'compact',
+  selectPlaceholder: string,
   submitButtonText?: string
 ): UiSchema {
   const uiSchema: Record<string, unknown> = {};
@@ -303,7 +304,7 @@ function generateUiSchema(
     }
 
     if (typed.enum && typed.type === 'string') {
-      uiSchema[key] = { 'ui:placeholder': 'Select...' };
+      uiSchema[key] = { 'ui:placeholder': selectPlaceholder };
     }
 
     // Array-of-enums renders as one multi-select (FancyMultiSelect) instead of
@@ -318,7 +319,7 @@ function generateUiSchema(
         uiSchema[key] = {
           ...(uiSchema[key] as object),
           'ui:widget': 'select',
-          'ui:placeholder': 'Select...',
+          'ui:placeholder': selectPlaceholder,
         };
       }
     }
@@ -576,12 +577,13 @@ export function SchemaForm({
     [schema, hiddenKey],
   );
 
+  const selectPlaceholder = t('form.select_placeholder');
   const uiSchema = React.useMemo(() => {
-    const ui = generateUiSchema(resolved.schema, mode, hideSubmit ? undefined : submitButtonText);
+    const ui = generateUiSchema(resolved.schema, mode, selectPlaceholder, hideSubmit ? undefined : submitButtonText);
     if (hideSubmit) ui['ui:submitButtonOptions'] = { norender: true };
     return ui;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [schema, hiddenKey, mode, hideSubmit, submitButtonText]);
+  }, [schema, hiddenKey, mode, hideSubmit, submitButtonText, selectPlaceholder]);
 
   const uriFieldKeys = React.useMemo(() => new Set(collectUriFieldKeys(baseSchema)), [baseSchema]);
 

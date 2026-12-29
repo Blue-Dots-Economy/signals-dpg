@@ -14,6 +14,7 @@ import {
 import { useAuth } from '@/contexts/auth-context';
 import { hasSeenTour, isTourRunning, markTourSeen, runTour } from './run-tour';
 import { TOURS, findTour, type GuideTour } from './tours';
+import { tourTitle } from './tour-text';
 
 /**
  * Top-bar "?" menu: lists the tours for this page first, then the rest.
@@ -133,7 +134,7 @@ function TourItem({ tour, onSelect }: Readonly<{ tour: GuideTour; onSelect: (t: 
   return (
     <DropdownMenuItem data-tour-item={tour.id} onSelect={() => onSelect(tour)}>
       <PlayCircle className="h-4 w-4" />
-      {tour.title}
+      {tourTitle(tour)}
     </DropdownMenuItem>
   );
 }
