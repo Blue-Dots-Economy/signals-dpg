@@ -42,7 +42,7 @@ import {
   resolve_service_participant,
 } from './_resolve_service_participant.js';
 
-const BulkUpdateActionStatusBodySchema = z.array(z.unknown());
+const BulkUpdateActionStatusBodySchema = z.union([z.array(z.unknown()), z.looseObject({})]);
 
 /**
  * Thrown inside the status-update transaction when the accept-consent row
@@ -151,10 +151,11 @@ async function buildBulkGuardianAcceptGate(
  * on `item_actions` are populated only at create-time (by `/action/perform`).
  */
 export const update_action_status_handler = async (
-  request: FastifyRequest<{ Body: unknown[] }>,
+  request: FastifyRequest<{ Body: unknown[] | Record<string, unknown> }>,
   reply: FastifyReply,
 ) => {
   const callerId = request.user.id;
+  const items = Array.isArray(request.body) ? request.body : [request.body];
 
   // Only a genuine batch (>1 row) within the bulk limit uses the one-OTP-per-
   // batch accept gate; a single update keeps the per-item gate untouched, and an
@@ -162,9 +163,9 @@ export const update_action_status_handler = async (
   // Fail-safe: if the pre-pass errors, fall back to the per-item gate (still
   // fail-closed) rather than failing the whole request.
   let batchGate: Map<number, GateResult> | undefined;
-  if (request.body.length > 1 && request.body.length <= apiConfig.bulk_max_items && !request.acting_org) {
+  if (items.length > 1 && items.length <= apiConfig.bulk_max_items && !request.acting_org) {
     try {
-      batchGate = await buildBulkGuardianAcceptGate(request.body, callerId);
+      batchGate = await buildBulkGuardianAcceptGate(items, callerId);
     } catch (err) {
       request.log.error(
         { err },
@@ -175,7 +176,7 @@ export const update_action_status_handler = async (
   }
 
   const outcome = await runBulk(
-    request.body,
+    items,
     async (raw, index) => {
       const parsed = UpdateActionStatusBodySchema.safeParse(raw);
       if (!parsed.success) {
