@@ -319,6 +319,41 @@ describe('POST /api/v1/action/update-status (bulk, self-acted only)', () => {
     expect(dbState.updates[0]).toMatchObject({ action_status: 'shortlisted' });
   });
 
+  it('200 when the body is a single object instead of a list', async () => {
+    const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
+      method: 'POST',
+      url: '/update-status',
+      payload: VALID_BODY,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().summary).toEqual({ total: 1, succeeded: 1, failed: 0 });
+    expect(res.json().results[0]).toMatchObject({ index: 0, status: 'success', action_id: KNOWN_ACTION_ID });
+    expect(dbState.updates).toHaveLength(1);
+  });
+
+  it('a single object goes through the same checks as a list item', async () => {
+    dbState.existingAction = { ...EXISTING_ACTION, target_item_owner: 'usr_other_provider' };
+    const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
+      method: 'POST',
+      url: '/update-status',
+      payload: VALID_BODY,
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().results[0]).toMatchObject({ error: 'NOT_TARGET_ITEM_OWNER' });
+    expect(dbState.updates).toHaveLength(0);
+  });
+
+  it('400 when the body is neither an object nor a list', async () => {
+    const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
+      method: 'POST',
+      url: '/update-status',
+      headers: { 'content-type': 'application/json' },
+      payload: '"accepted"',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(dbState.updates).toHaveLength(0);
+  });
+
   it('UPDATE does NOT write performed_by_org_id or performed_by_service_user_id', async () => {
     const res = await buildApp(undefined, { id: 'usr_agg_owned' }).inject({
       method: 'POST',
