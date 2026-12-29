@@ -117,16 +117,6 @@ CASES.set(
     'realtime',
   ),
 );
-// Sent to the guardian when a young adult's profiles move to their own account at 18 (#1110).
-CASES.set(
-  'guardian.handover',
-  plainCase(
-    'guardian.handover',
-    { childName: 'text', profileCount: 'text', teamName: 'text' },
-    'best_effort',
-    'other',
-  ),
-);
 // Sent to a person newly named on a profile (a hiring manager), who may now sign in and work with it (#1208).
 CASES.set('profile.contact_added', ctaCase('profile.contact_added', { roleName: 'text' }));
 CASES.set('otp.generic', plainCase('otp.generic', { otp: 'text' }, 'critical', 'realtime'));
