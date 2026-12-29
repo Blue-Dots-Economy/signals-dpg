@@ -96,7 +96,7 @@ function itemRow(overrides: Record<string, unknown> = {}) {
   return { network: 'blue_dot', domain: 'seeker', itemType: 'profile_1.0', lifecycle: 'live', custodian: 'org-1', sourceId: null, ...overrides };
 }
 
-const locked = (lifecycle = 'live') => [{ itemState: PROFILE, itemPrivateState: null, lifecycle }];
+const locked = (lifecycle = 'live', custodian = 'org-1') => [{ itemState: PROFILE, itemPrivateState: null, lifecycle, custodian }];
 
 const input = (overrides: Record<string, unknown> = {}) => ({
   actor: 'account:test',
@@ -164,6 +164,13 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()], []];
     state.txSelects = [locked('paused')];
     expect(await attachVerification(input())).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+  });
+
+  it('404s when the profile moved to another organisation before the lock, and writes nothing', async () => {
+    state.selects = [[itemRow()], []];
+    state.txSelects = [locked('live', 'org-2')];
+    expect(await attachVerification(input())).toMatchObject({ ok: false, status: 404, error: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
+    expect(state.writes).toHaveLength(0);
   });
 
   it('400s when the record names another profile, or its id belongs to another profile', async () => {

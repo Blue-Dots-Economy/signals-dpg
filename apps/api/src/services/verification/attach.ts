@@ -187,11 +187,12 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
 
   return db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status })
+      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status, custodian: items.custodian_org_id })
       .from(items)
       .where(itemKeyMatch(key))
       .for('update');
-    if (!locked || !verifiableNow(locked.lifecycle, draftFromUpload)) {
+    if (locked?.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
+    if (!verifiableNow(locked.lifecycle, draftFromUpload)) {
       return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
     }
     const { mergedState } = decryptItemPrivate({ item_state: locked.itemState, item_private_state: locked.itemPrivateState });

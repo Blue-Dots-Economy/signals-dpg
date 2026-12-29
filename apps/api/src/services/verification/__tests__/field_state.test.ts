@@ -162,6 +162,17 @@ describe('planEdit', () => {
     expect(hiddenOnly).toMatchObject({ dirty: true, requiredLost: false });
   });
 
+  it('reads an entry with no valid flag, as a rollback to v1 writes, as standing', () => {
+    const v1 = { name: { ...CURRENT.name, verified_by: 'org-0', verified_at: NOW }, email: { ...CURRENT.email, verified_by: 'org-0', verified_at: NOW } };
+    expect(fieldStates({ fields: FIELDS, hidden: none, filled: new Set(['name', 'email']), attributes: v1 })).toMatchObject({
+      name: { state: 'verified' },
+      email: { state: 'verified' },
+    });
+    const plan = planEdit({ attributes: v1, touched: new Set(['name']), hidden: none, filled: new Set(['name', 'email']), hashOf });
+    expect(plan).toMatchObject({ dirty: true, requiredLost: true });
+    expect(plan.attributes.name?.valid).toBe(false);
+  });
+
   it('leaves an untouched or same-value entry alone', () => {
     const plan = planEdit({ attributes: ticked('name'), touched: new Set(['name']), hidden: none, filled: new Set(['name']), hashOf: () => 'h-name' });
     expect(plan).toMatchObject({ dirty: false, requiredLost: false });

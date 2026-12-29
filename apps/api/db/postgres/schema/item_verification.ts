@@ -6,7 +6,7 @@ import { uuidv7 } from '../uuidv7';
 export type VerifiedAttribute = { hash: string; required: boolean };
 
 /** One field's stored state: its signed entry plus whether the value still stands and who ticked it when. */
-export type FieldEntry = VerifiedAttribute & { valid: boolean; verified_by: string; verified_at: string };
+export type FieldEntry = VerifiedAttribute & { valid?: boolean; verified_by: string; verified_at: string };
 
 /** A profile's verification: one `pending` or `active` row per profile; its foreign key to `items` is in custom migration 0053. */
 export const item_verification = pgTable(

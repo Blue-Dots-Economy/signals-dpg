@@ -22,8 +22,13 @@ export type SavePlan =
 
 export type EditPlan = { attributes: Attributes; dirty: boolean; requiredLost: boolean };
 
+/** Whether an entry still stands; one with no `valid` flag was written by v1 and stands. */
+function stands(entry: FieldEntry): boolean {
+  return entry.valid !== false;
+}
+
 function stateOf(entry: FieldEntry | undefined, filled: boolean): FieldState {
-  if (entry) return entry.valid ? 'verified' : 'check_again';
+  if (entry) return stands(entry) ? 'verified' : 'check_again';
   return filled ? 'not_checked' : 'not_added';
 }
 
@@ -56,7 +61,10 @@ export function reviewFields(states: FieldStates): string[] {
 /** Names of the fields whose entry still stands, sorted. */
 export function verifiedFields(attributes: Attributes): string[] {
   return Object.keys(attributes)
-    .filter((field) => attributes[field]?.valid === true)
+    .filter((field) => {
+      const entry = attributes[field];
+      return entry !== undefined && stands(entry);
+    })
     .sort(compareCodeUnits);
 }
 
@@ -125,7 +133,7 @@ export function planSave(input: {
   }
   for (const [field, hash] of Object.entries(verify)) {
     const entry = next[field];
-    if (entry?.valid && entry.hash === hash) continue;
+    if (entry && stands(entry) && entry.hash === hash) continue;
     next[field] = { hash, required: input.current[field]?.required ?? false, valid: true, verified_by: input.actingOrgId, verified_at: input.now };
     dirty = true;
   }
@@ -168,10 +176,10 @@ export function planEdit(input: {
     }
     if (touched && !input.filled.has(field)) {
       dirty = true;
-      requiredLost ||= entry.valid && entry.required;
+      requiredLost ||= stands(entry) && entry.required;
       continue;
     }
-    if (touched && entry.valid && input.hashOf(field) !== entry.hash) {
+    if (touched && stands(entry) && input.hashOf(field) !== entry.hash) {
       next[field] = { ...entry, valid: false };
       dirty = true;
       requiredLost ||= entry.required;
