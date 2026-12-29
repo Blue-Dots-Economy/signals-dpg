@@ -251,7 +251,8 @@ the React Query caches (browse/my-items/markers) and the client schema cache
 construction. The `resolvedNetwork(networkId, apiBaseUrl)` key already carries
 the API base URL. There is no switcher today, so no busting is wired yet.
 
-**Deferred — active profile id (caching-spec §8):** once relevance ranking
-(§9, cross-repo P6) lands, add `activeProfileId` to `browseItems` and `markers`
-keys because ranking results differ per profile. Not in keys today; placeholder
-is in code comments at `queryKeys.browseItems` and `queryKeys.markers`.
+**Active profile id (caching-spec §8):** in discover mode the `browseItems`
+key carries `anchorItemId`, the viewer's selected own profile, so switching
+profiles refetches. It is not in the `markers` key: the map does not call
+discover. Add it there when relevance-ranked map pins are built. See the
+comments at `queryKeys.browseItems` and `queryKeys.markers`.
