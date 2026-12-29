@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { format } from 'date-fns';
 import { CalendarIcon } from 'lucide-react';
-import { errorId, type WidgetProps } from '@rjsf/utils';
+import { ariaDescribedByIds, type WidgetProps } from '@rjsf/utils';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import {
@@ -39,7 +39,8 @@ export function DatePickerWidget({
             id={id}
             variant="outline"
             disabled={disabled || readonly}
-            {...(invalid ? { 'aria-invalid': true, 'aria-describedby': errorId(id) } : {})}
+            aria-describedby={ariaDescribedByIds(id)}
+            {...(invalid ? { 'aria-invalid': true } : {})}
             className={cn(
               'w-full justify-start text-left font-normal',
               !dateValue && 'text-muted-foreground',

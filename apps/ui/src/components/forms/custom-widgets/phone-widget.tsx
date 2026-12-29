@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { errorId, type WidgetProps } from '@rjsf/utils';
+import { ariaDescribedByIds, type WidgetProps } from '@rjsf/utils';
 import { PhoneInput, joinPhone, phoneValueMode, splitPhone } from '@/components/auth/phone-input';
 
 /** The stored value in this widget's own layout, or `undefined` when it already is. */
@@ -30,7 +30,7 @@ export function PhoneWidget({ id, value, onChange, onBlur, disabled, readonly, r
       onBlur={() => onBlur(id, current)}
       disabled={Boolean(disabled || readonly)}
       invalid={invalid}
-      {...(invalid ? { describedBy: errorId(id) } : {})}
+      describedBy={ariaDescribedByIds(id)}
       {...(placeholder ? { placeholder } : {})}
     />
   );

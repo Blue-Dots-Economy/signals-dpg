@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { EnabledVerificationSettings } from '@dpg/schemas/feature_config';
 import { createApiClient } from '@/lib/api-client';
@@ -37,13 +38,24 @@ async function fetchFeatureConfig(networkId: string): Promise<unknown> {
   return response.data.find((e: SchemaEntry) => e.kind === 'config' && e.network === networkId)?.schema ?? null;
 }
 
-/** A domain's verification settings from `config.json` (API 7), or `null` when verification is off. */
-export function useVerificationSettings(networkId: string, domain: string | undefined): EnabledVerificationSettings | null {
+function useFeatureConfig(networkId: string): unknown {
   const { data } = useQuery({
     queryKey: queryKeys.featureConfig(networkId),
     queryFn: () => fetchFeatureConfig(networkId),
     enabled: Boolean(networkId),
     staleTime: 5 * 60 * 1000,
   });
-  return domain ? readVerification(data ?? null, domain) : null;
+  return data ?? null;
+}
+
+/** A domain's verification settings from `config.json` (API 7), or `null` when verification is off. */
+export function useVerificationSettings(networkId: string, domain: string | undefined): EnabledVerificationSettings | null {
+  const config = useFeatureConfig(networkId);
+  return domain ? readVerification(config, domain) : null;
+}
+
+/** Of `domains`, the ones that use verification. */
+export function useVerifyingDomains(networkId: string, domains: readonly string[]): string[] {
+  const config = useFeatureConfig(networkId);
+  return React.useMemo(() => domains.filter((domain) => readVerification(config, domain) !== null), [config, domains]);
 }

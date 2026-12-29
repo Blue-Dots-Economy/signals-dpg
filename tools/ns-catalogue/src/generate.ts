@@ -1,7 +1,6 @@
 import {
   ACTION_CANCELLED_BY_RETIRE,
   ACTION_EVENT_SHAPES,
-  GUARDIAN_HANDOVER,
   PROFILE_CONTACT_ADDED,
   GUARDIAN_OTP_KINDS,
   type GuardianOtpKind,
@@ -326,7 +325,6 @@ function buildPolicies(input: CatalogueInput, warnings: string[]): NsPolicyEntry
     policies.push(otpPolicy(guardianEvent(kind), emailKey, sms.get(smsCase) ?? SMS_OTP_TEMPLATE_KEY));
   }
   policies.push(otpPolicy(guardianEvent('generic'), 'otp.generic', SMS_OTP_TEMPLATE_KEY));
-  policies.push(emailPolicy(null, GUARDIAN_HANDOVER, 'guardian.handover', sms));
   policies.push(emailPolicy(null, PROFILE_CONTACT_ADDED, 'profile.contact_added', sms));
   policies.push(emailPolicy(null, SUPPORT_REQUEST, 'support.request', sms));
   return policies;

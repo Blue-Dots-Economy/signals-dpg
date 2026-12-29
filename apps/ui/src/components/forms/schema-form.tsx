@@ -115,6 +115,12 @@ interface SchemaFormProps {
    * this identity changes, so an inline literal discards edits every render.
    */
   formData?: Record<string, unknown>;
+  /**
+   * Suggested values for empty top-level fields. Must be referentially stable.
+   * When it changes, suggestions the user left as they were are taken back and
+   * everything else they entered stays.
+   */
+  prefill?: Record<string, string>;
   onSubmit: (data: Record<string, unknown>) => void;
   onError?: (errors: unknown[]) => void;
   mode?: 'full' | 'compact';
@@ -533,6 +539,7 @@ function UniqueFieldErrorTemplate(props: FieldErrorProps) {
 export function SchemaForm({
   schema,
   formData,
+  prefill,
   onSubmit,
   onError,
   mode = 'full',
@@ -562,6 +569,21 @@ export function SchemaForm({
   React.useEffect(() => {
     setData(resolveVisibleSchema(baseSchema, formData ?? {}).formData);
   }, [baseSchema, formData]);
+
+  // After the re-seed above, so a schema or formData change is filled again.
+  const appliedPrefillRef = React.useRef<Record<string, string>>({});
+  React.useEffect(() => {
+    const applied = appliedPrefillRef.current;
+    const suggested = prefill ?? {};
+    appliedPrefillRef.current = suggested;
+    if (Object.keys(applied).length === 0 && Object.keys(suggested).length === 0) return;
+    setData((prev) => {
+      const kept = Object.entries(prev).filter(
+        ([field, value]) => value !== undefined && !(field in applied && applied[field] === value),
+      );
+      return resolveVisibleSchema(baseSchema, { ...suggested, ...Object.fromEntries(kept) }).formData;
+    });
+  }, [baseSchema, formData, prefill]);
 
   const resolved = resolveVisibleSchema(baseSchema, data);
   // The schema and uiSchema are memoized on the visible set; a new identity

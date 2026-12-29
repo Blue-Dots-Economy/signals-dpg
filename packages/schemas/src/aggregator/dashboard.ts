@@ -9,7 +9,7 @@ const LifecycleEnum = z.enum(['draft', 'live', 'paused', 'retired']);
  *
  * page, limit  — offset pagination over item_metrics.
  * domain       — narrows the response to one of org.metadata.domains.
- * status       — filter item rows by profile_status.
+ * status       — comma-separated profile_status values; rows matching any of them.
  * lifecycle    — comma-separated lifecycle_status values; default 'live,draft'.
  * q            — accepted but currently ignored.
  * refresh      — force recompute, bypass TTL, blocking advisory lock.
@@ -18,12 +18,19 @@ export const DashboardRequestQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(500).default(50),
   domain: z.string().min(1).optional(),
-  status: StatusEnum.optional(),
+  status: z
+    .string()
+    .transform((v) => v.split(',').map((t) => t.trim()))
+    .pipe(z.array(StatusEnum).refine((list) => new Set(list).size === list.length, 'a status is listed twice'))
+    .optional()
+    .describe("Comma-separated profile_status values (new, active, at_risk, inactive), e.g. 'new,active'. Rows matching any of them."),
   lifecycle: z.string().min(1).optional()
     .describe("Comma-separated lifecycle_status values, e.g. 'live,draft'. Default: live,draft."),
   q: z.string().min(1).max(200).optional(),
   refresh: z.enum(['true', 'false']).transform((v) => v === 'true').optional().default(false),
   verification: z.enum(['all', 'needs_review', 'verified']).optional().default('all'),
+  joined_on_from: z.iso.date().optional().describe('Profiles created on or after this date (YYYY-MM-DD, India time).'),
+  joined_on_to: z.iso.date().optional().describe('Profiles created on or before this date (YYYY-MM-DD, India time).'),
 });
 
 export const ItemRollup = z.object({
@@ -82,10 +89,15 @@ export const ItemRow = z.object({
     .object({
       status: z.enum(['pending', 'verified', 'not_applicable']),
       can_verify: z.boolean(),
-      changed_fields: z.array(z.string()),
-      fields_to_check_again: z.array(z.string()),
+      can_revoke: z.boolean().describe('Ticks on this profile can be removed now, including on a draft.'),
+      changed_fields: z.array(z.string()).meta({ deprecated: true }),
+      fields_to_check_again: z.array(z.string()).meta({ deprecated: true }),
       verified_at: z.string().nullable(),
       verified_by: z.string().nullable(),
+      verified_fields: z.array(z.string()).describe('Names of the ticked details.'),
+      required_verified: z.number().int().describe('Required details ticked.'),
+      has_check_again: z.boolean().describe('A ticked detail was edited and waits for a check.'),
+      needs_review: z.boolean().describe('The coordinator has a detail to check.'),
     })
     .optional(),
 });

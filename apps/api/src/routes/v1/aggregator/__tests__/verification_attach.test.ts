@@ -23,6 +23,9 @@ const SUCCESS = {
   verified_at: '2026-12-09T10:00:00.000Z',
   verified_by: 'org-1',
   superseded_record_id: null,
+  signed: true,
+  verified_fields: ['name'],
+  version: 2,
 };
 
 async function buildApp(orgType: 'aggregator' | 'network_service' | null = 'aggregator') {
@@ -64,7 +67,7 @@ describe('POST /item/verification/attach', () => {
   });
 
   it('201s on a new record, passes the acting organisation and sweeps the fetch cache', async () => {
-    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body({ source: 'bulk_upload', upload_id: 'u1' }) });
     expect(res.statusCode).toBe(201);
@@ -78,30 +81,52 @@ describe('POST /item/verification/attach', () => {
   });
 
   it('200s on a repeated attach without sweeping, and still answers when the sweep fails', async () => {
-    vi.mocked(attachVerification).mockResolvedValueOnce({ ok: true, created: false, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    vi.mocked(attachVerification).mockResolvedValueOnce({ ok: true, created: false, changed: false, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
     const app = await buildApp();
     const repeat = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body() });
     expect(repeat.statusCode).toBe(200);
     expect(invalidateItemFetchCache).not.toHaveBeenCalled();
 
-    vi.mocked(attachVerification).mockResolvedValueOnce({ ok: true, created: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    vi.mocked(attachVerification).mockResolvedValueOnce({ ok: true, created: true, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
     vi.mocked(invalidateItemFetchCache).mockRejectedValueOnce(new Error('redis down'));
     const created = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body() });
     expect(created.statusCode).toBe(201);
   });
 
-  it('passes a refusal through with its status and changed fields', async () => {
+  it('passes the ticks and revokes to the service, with no signed record', async () => {
     vi.mocked(attachVerification).mockResolvedValue({
-      ok: false,
-      status: 409,
-      error: 'DETAILS_CHANGED',
-      message: 'the profile changed after it was signed',
-      changed_fields: ['name'],
+      ok: true,
+      created: true,
+      changed: true,
+      network: 'blue_dot',
+      domain: 'seeker',
+      body: { ...SUCCESS, status: 'pending', signed: false },
     });
     const app = await buildApp();
-    const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body() });
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toEqual({ error: 'DETAILS_CHANGED', message: 'the profile changed after it was signed', changed_fields: ['name'] });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/item/verification/attach',
+      payload: { item_id: ITEM_ID, source: 'individual', verify: { name: 'h1' }, revoke: ['phone'] },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ status: 'pending', signed: false, verified_fields: ['name'], version: 2 });
+    expect(attachVerification).toHaveBeenCalledWith(
+      expect.objectContaining({ verify: { name: 'h1' }, revoke: ['phone'], signedRecord: null }),
+    );
+  });
+
+  it('keeps changed_fields on a 422 for a tick with no value', async () => {
+    vi.mocked(attachVerification).mockResolvedValue({
+      ok: false,
+      status: 422,
+      error: 'MISSING_VALUE',
+      message: 'a field to verify has no value',
+      changed_fields: ['dob'],
+    });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: '/item/verification/attach', payload: body({ verify: { dob: 'h' } }) });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toEqual({ error: 'MISSING_VALUE', message: 'a field to verify has no value', changed_fields: ['dob'] });
   });
 
   describe('Idempotency-Key', () => {
@@ -109,7 +134,7 @@ describe('POST /item/verification/attach', () => {
     beforeEach(() => vi.mocked(findStoredResponse).mockResolvedValue({ kind: 'none' }));
 
     it('passes a key scoped to the caller org and route to the service', async () => {
-      vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+      vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
       const app = await buildApp();
       const res = await app.inject({ method: 'POST', url, payload: body(), headers: { 'idempotency-key': 'k1' } });
       expect(res.statusCode).toBe(201);

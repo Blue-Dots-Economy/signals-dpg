@@ -1,5 +1,5 @@
 import z from 'zod';
-import { ItemResponseSchema } from './item_schemas';
+import { NetworkItemResponseSchema } from './item_schemas';
 
 /**
  * Public `/network/item/discover` BFF. Ranks via signals-search `/v1/search`,
@@ -122,7 +122,7 @@ export const DiscoverItemsBodySchema = DiscoverItemsBodyBase.refine(
 // nullable item_instance_url/item_schema_url/created_by), so those fields are
 // widened. `z.coerce.date()` accepts the strings and serializes back to the
 // same ISO format as a native row.
-export const DiscoverResponseItemSchema = ItemResponseSchema.extend({
+export const DiscoverResponseItemSchema = NetworkItemResponseSchema.extend({
   item_instance_url: z.string().nullable(),
   item_schema_url: z.string().nullable(),
   created_by: z.string().nullable(),

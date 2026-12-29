@@ -141,14 +141,14 @@ describeIf(
       return `/api/v1/network/item/markers?${params.toString()}`;
     }
 
-    it('slim payload: only item_id/item_domain/item_instance_url/item_locations, no item_state', async () => {
+    it('slim payload: only item_id/item_domain/item_instance_url/item_locations/verification_status, no item_state', async () => {
       const res = await app.inject({ method: 'GET', url: query({ radius_meters: 1000 }) });
       expect(res.statusCode).toBe(200);
       const body = res.json() as { markers: Array<Record<string, unknown>> };
       expect(body.markers.length).toBeGreaterThan(0);
       for (const marker of body.markers) {
         expect(Object.keys(marker).sort()).toEqual(
-          ['item_domain', 'item_id', 'item_instance_url', 'item_locations'].sort(),
+          ['item_domain', 'item_id', 'item_instance_url', 'item_locations', 'verification_status'].sort(),
         );
         expect(marker).not.toHaveProperty('item_state');
       }

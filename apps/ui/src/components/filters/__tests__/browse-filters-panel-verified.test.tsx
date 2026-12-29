@@ -17,14 +17,14 @@ function renderPanel(viewMode: 'list' | 'map', verifiedOnly?: { selected: boolea
 }
 
 describe('BrowseFiltersPanel — Verified only', () => {
-  it('renders nothing on the map, where the filter does not apply', () => {
-    const { container } = renderPanel('map', { selected: false, onChange: vi.fn() });
+  it('renders nothing when the filter is not offered', () => {
+    const { container } = renderPanel('map');
     expect(container.firstChild).toBeNull();
   });
 
-  it('offers the Verified only chip in the list view even without enum fields', async () => {
+  it.each(['list', 'map'] as const)('offers the Verified only chip in the %s view even without enum fields', async (viewMode) => {
     const onChange = vi.fn();
-    renderPanel('list', { selected: false, onChange });
+    renderPanel(viewMode, { selected: false, onChange });
     await userEvent.click(screen.getByRole('button', { name: /filters/i }));
     await userEvent.click(screen.getByRole('button', { name: /verified only/i }));
     expect(onChange).toHaveBeenCalledWith(true);

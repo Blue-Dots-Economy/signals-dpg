@@ -119,7 +119,7 @@ export function BrowseFiltersPanel({
   );
 
   const showEnumGroups = enumFilterFields.length > 0;
-  const showVerified = viewMode === 'list' && verifiedOnly !== undefined;
+  const showVerified = verifiedOnly !== undefined;
 
   const enumActiveCount = Object.values(selectedFields).reduce(
     (sum, vals) => sum + vals.length,

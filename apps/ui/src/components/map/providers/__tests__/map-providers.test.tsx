@@ -689,6 +689,17 @@ describe('LeafletMapProvider', () => {
     expect(anchor.y).toBe(17);
   });
 
+  it('marks a cluster "✓ N" when some of it is Verified, a plain tick when all of it is, and nothing when none is', () => {
+    const some = String(createClusterDivIcon(5, [], COLOURS, { count: 2, label: '2 verified' }).options.html);
+    expect(some).toContain('aria-label="2 verified"');
+    expect(some).toContain('pointer-events:none');
+    expect(some).toMatch(/>2<\/span><\/span>/);
+    const all = String(createClusterDivIcon(3, [], COLOURS, { count: 3, label: '3 verified' }).options.html);
+    expect(all).toContain('aria-label="3 verified"');
+    expect(all).not.toMatch(/>3<\/span>/);
+    expect(String(createClusterDivIcon(3, [], COLOURS, { count: 0, label: '0 verified' }).options.html)).not.toContain('aria-label');
+  });
+
   it('shows no badge row for a single-domain cluster', () => {
     const icon = createClusterDivIcon(3, [{ domain: 'seeker', count: 3 }], COLOURS);
 

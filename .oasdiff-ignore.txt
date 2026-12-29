@@ -8,6 +8,23 @@ POST /api/v1/consent/u18/signup/guardian API path removed without deprecation
 POST /api/v1/consent/u18/signup/guardian/verify API path removed without deprecation
 GET /api/v1/consent/u18/status removed the required property `guardianContactType` from the response with the `200` status
 GET /api/v1/consent/u18/status removed the required property `guardianVerified` from the response with the `200` status
+# Profile verification v2 (signals-dpg#1182): the PUT and attach responses only add the status value `pending` and the fields signed/verified_fields/version, which the API standard treats as not breaking (tolerant reader); aggregator-dpg, the only caller, moves to v2 in the same release.
+PUT /api/v1/items/{item_id}/verification added the new `pending` enum value to the `status` response property for the response status `200`
+PUT /api/v1/items/{item_id}/verification added the new `pending` enum value to the `status` response property for the response status `201`
+PUT /api/v1/items/{item_id}/verification added the required property `signed` to the response with the `200` status
+PUT /api/v1/items/{item_id}/verification added the required property `signed` to the response with the `201` status
+PUT /api/v1/items/{item_id}/verification added the required property `verified_fields` to the response with the `200` status
+PUT /api/v1/items/{item_id}/verification added the required property `verified_fields` to the response with the `201` status
+PUT /api/v1/items/{item_id}/verification added the required property `version` to the response with the `200` status
+PUT /api/v1/items/{item_id}/verification added the required property `version` to the response with the `201` status
+POST /api/v1/aggregator/item/verification/attach added the new `pending` enum value to the `status` response property for the response status `200`
+POST /api/v1/aggregator/item/verification/attach added the new `pending` enum value to the `status` response property for the response status `201`
+POST /api/v1/aggregator/item/verification/attach added the required property `signed` to the response with the `200` status
+POST /api/v1/aggregator/item/verification/attach added the required property `signed` to the response with the `201` status
+POST /api/v1/aggregator/item/verification/attach added the required property `verified_fields` to the response with the `200` status
+POST /api/v1/aggregator/item/verification/attach added the required property `verified_fields` to the response with the `201` status
+POST /api/v1/aggregator/item/verification/attach added the required property `version` to the response with the `200` status
+POST /api/v1/aggregator/item/verification/attach added the required property `version` to the response with the `201` status
 # Intended changes for the minor's own session on the guardian's account (signals-dpg#1111).
 # A child's own session does not see the guardian's account flags, so they are absent for that caller only.
 GET /api/v1/accounts/{account_id} the response property `contact_verified` became optional for the status `200`
@@ -93,3 +110,24 @@ PATCH /api/v1/items/{item_id} removed the request property `item_schema_url`
 # Additive: a create or edit lists the named-contact roles given no access because their phone and email belong to two accounts (signals-dpg#1240). Optional; absent when there are none.
 POST /api/v1/items added the optional property `contacts_to_check` to the response with the `201` status
 PATCH /api/v1/items/{item_id} added the optional property `contacts_to_check` to the response with the `200` status
+# Profile verification v2 (signals-dpg#1182): additive response fields and the pending status; aggregator-dpg and apps/ui ship with the change, problem details keep error/message.
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/can_revoke` to the response with the `200` status
+GET /api/v1/network/item/markers added the required property `markers/items/verification_status` to the response with the `200` status
+POST /api/v1/network/item/markers_local added the required property `markers/items/verification_status` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/has_check_again` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/needs_review` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/required_verified` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/verified_fields` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/current` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/fields` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/needs_review` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/pending_recheck` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verified_fields` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/current` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/fields` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/needs_review` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/pending_recheck` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verified_fields` to the response with the `200` status
+POST /api/v1/network/item/discover added the optional property `items/items/verified_fields` to the response with the `200` status
+GET /api/v1/network/item/fetch added the optional property `items/items/verified_fields` to the response with the `200` status
+POST /api/v1/network/item/fetch_local added the optional property `items/items/verified_fields` to the response with the `200` status

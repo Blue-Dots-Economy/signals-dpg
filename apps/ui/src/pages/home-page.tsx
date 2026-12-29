@@ -956,16 +956,34 @@ function BrowseHomePage() {
     [mapSelectedFields],
   );
 
+  const verifiedFilterDomains = React.useMemo(() => {
+    if (viewMode !== 'list') return mapDomains.map((d) => d.id);
+    return selectedDomain ? [selectedDomain] : [];
+  }, [viewMode, selectedDomain, mapDomains]);
+  const verifiedOnly = useVerifiedOnlyFilter({
+    networkId: network?.id,
+    domains: verifiedFilterDomains,
+    searchParams,
+    setSearchParams,
+  });
+  const verifiedOnlySelected = verifiedOnly.selected;
+  // Verified only hides the domains that do not use verification, since none of their profiles can be verified.
+  const markerDomains = React.useMemo(
+    () => (verifiedOnlySelected ? mapDomains.filter((d) => verifiedOnly.verifyingDomains.includes(d.id)) : mapDomains),
+    [verifiedOnlySelected, mapDomains, verifiedOnly.verifyingDomains],
+  );
+
   // Design: docs/architecture/ui-home-browse.md
   // The map fetches slim viewport markers per selected domain (empty selection
   // = all visible) and clusters them; free-text `search` and the facets are
   // applied server-side.
   const mapMarkers = useMapMarkers(
     network,
-    browseReady ? mapDomains : NO_DOMAINS,
+    browseReady ? markerDomains : NO_DOMAINS,
     mapViewport,
     activeFieldFilters,
     search,
+    verifiedOnlySelected,
   );
 
   // Per-target-domain profile anchor: `anchorItemIdForTarget` consults the
@@ -986,12 +1004,13 @@ function BrowseHomePage() {
   // its own feed, so these requests run on the map only.
   const browseTotals = useBrowseTotals(
     network,
-    mapDomains,
+    markerDomains,
     activeFieldFilters,
     search,
     viewMode === 'map' && browseReady,
     // The list's anchor too, or a typed query does not narrow this count.
     anchorFor,
+    verifiedOnlySelected,
   );
 
 
@@ -1009,6 +1028,7 @@ function BrowseHomePage() {
         .map((m) => ({
           id: m.item_id,
           domain: m.item_domain,
+          verified: m.verification_status === 'verified',
           data: { item_locations: m.item_locations },
         })),
     [mapMarkers.markers, ownMapItemIds],
@@ -1052,14 +1072,6 @@ function BrowseHomePage() {
     () => deriveBrowseParams({ search, activeFieldFilters, area: resolvedArea, sort }),
     [search, activeFieldFilters, resolvedArea, sort],
   );
-  const verifiedOnly = useVerifiedOnlyFilter({
-    networkId: network?.id,
-    domain: selectedDomain,
-    isListView: viewMode === 'list',
-    searchParams,
-    setSearchParams,
-  });
-  const verifiedOnlySelected = verifiedOnly.selected;
   // The ordering centre only; it never filters.
   const browseLocation = browseCoords;
   // Discover params shared by the list paths. `anchorItemId` is not shared:
@@ -1416,7 +1428,8 @@ function BrowseHomePage() {
   const handleClearFacetsOnly = React.useCallback(() => {
     setSearch('');
     handleMapFieldsChange({});
-  }, [setSearch, handleMapFieldsChange]);
+    verifiedOnly.control?.onChange(false);
+  }, [setSearch, handleMapFieldsChange, verifiedOnly.control]);
 
   // Only the domains this viewer can browse; a non-interacting domain is not
   // rendered at all (a permanently disabled button reads as broken).
@@ -1870,6 +1883,7 @@ function BrowseHomePage() {
       selectedFields={mapSelectedFields}
       onFieldsChange={handleMapFieldsChange}
       viewMode={viewMode}
+      verifiedOnly={verifiedOnly.control}
     />
   );
 

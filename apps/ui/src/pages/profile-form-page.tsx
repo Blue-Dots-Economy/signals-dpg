@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { OctagonX } from 'lucide-react';
 import type { RJSFSchema } from '@rjsf/utils';
+import { humaniseFieldKey } from '@/components/cards/resolve-card-fields';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { SchemaForm } from '@/components/forms/schema-form';
@@ -27,7 +28,8 @@ import { useEditItem } from '@/hooks/use-edit-item';
 import { useVerificationSettings } from '@/hooks/use-verification-settings';
 import {
   buildVerificationFormContext,
-  PendingVerificationNote,
+  VerificationBanner,
+  focusFormField,
   ProfileVerificationPill,
 } from '@/components/verification/profile-verification';
 import { queryKeys } from '@/lib/query-keys';
@@ -39,6 +41,7 @@ import { OwnBirthYearField } from '@/components/forms/own-birth-year-field';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
 import { getAccountAge } from '@/lib/account-api';
+import { accountPrefill } from '@/lib/account-prefill';
 import { takePendingChildBirthYear } from '@/lib/pending-child-profile';
 import {
   ProfileSubjectFields,
@@ -359,6 +362,22 @@ export function ProfileFormPage() {
   );
   const childSelected = subjectChoiceShown && subject.kind === 'child';
   const childBirthYear = childSelected && subject.kind === 'child' ? subject.birthYear : undefined;
+
+  // A new profile starts with the account's own details as its contact. A
+  // child's profile does not: the account is the parent's.
+  const prefillAccount = !isEdit && !childSession && !childSelected;
+  const { name: accountName = '', phoneNumber: accountPhone = null, email: accountEmail = null } = user ?? {};
+  const prefill = React.useMemo(
+    () =>
+      prefillAccount
+        ? accountPrefill(
+            domains.find((d) => d.id === selectedDomain),
+            profileSchema,
+            { name: accountName, phoneNumber: accountPhone, email: accountEmail },
+          )
+        : undefined,
+    [prefillAccount, domains, selectedDomain, profileSchema, accountName, accountPhone, accountEmail],
+  );
 
   // The account's stored age, read when a child's profile is chosen.
   React.useEffect(() => {
@@ -933,7 +952,12 @@ export function ProfileFormPage() {
         {/* Form card, flush to the hero strip. */}
         <Card className="rounded-t-none border-t-0 shadow-lg">
           <CardContent className="pt-6">
-            <PendingVerificationNote verification={ownVerification} />
+            <VerificationBanner
+              verification={ownVerification}
+              requiredFields={verificationSettings?.fields.required ?? []}
+              labelOf={(field) => schemaFieldTitle(profileSchema, field)}
+              onGoToField={focusFormField}
+            />
             {/* "Why complete your profile" prompt: per-domain from network.json,
                 with a generic i18n fallback. */}
             {showCompletionPrompt && selectedDomain && (
@@ -993,6 +1017,7 @@ export function ProfileFormPage() {
                 serverErrors={serverFieldErrors}
                 disabled={isSubmitting}
                 formData={initialData ?? undefined}
+                prefill={prefill}
                 hideSubmit
                 onValidityChange={(valid, detail) => {
                   setFormValid(valid);
@@ -1026,4 +1051,9 @@ export function ProfileFormPage() {
       </div>
     </PageShell>
   );
+}
+
+function schemaFieldTitle(schema: RJSFSchema | null, field: string): string {
+  const prop = schema?.properties?.[field];
+  return typeof prop === 'object' && typeof prop.title === 'string' ? prop.title : humaniseFieldKey(field);
 }

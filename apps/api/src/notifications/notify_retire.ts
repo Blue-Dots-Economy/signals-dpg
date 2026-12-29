@@ -3,7 +3,7 @@ import { ACTION_CANCELLED_BY_RETIRE } from '@dpg/notification';
 
 import type { RetireCancelledCounterparty } from '@/services/items/retire_connections';
 import { resolveNotifierConfig } from './notify_actions';
-import { resolveOwnerEmail } from './resolve_owner';
+import { resolveOwnerEmail, resolveProfileContacts } from './resolve_owner';
 import { sendBestEffort } from './send_event';
 
 /**
@@ -11,7 +11,8 @@ import { sendBestEffort } from './send_event';
  *
  * Called from the lifecycle route AFTER the retire transaction commits, with
  * the counterparties whose open connections `cancelItemConnections` ended. For
- * each, resolves the (local) owner email and sends one
+ * each, resolves the emails of the people named on the counterparty's profile,
+ * else its (local) owner's, and sends one
  * `action.cancelled_by_retire` event, with the counterparty's own domain, to
  * the notification service. Reuses the action-notifier config and the
  * owner-email lookup.
@@ -43,8 +44,13 @@ export async function dispatchRetireCancelNotifications(
   await Promise.all(
     unique.map(async (cp) => {
       try {
-        const email = await resolveOwnerEmail(cp.ownerUserId);
-        if (!email) return;
+        const named = await resolveProfileContacts(cp.itemId);
+        const recipients = named.flatMap(({ contactId, email }) => (email ? [{ id: contactId, email }] : []));
+        if (recipients.length === 0) {
+          const email = await resolveOwnerEmail(cp.ownerUserId);
+          if (!email) return;
+          recipients.push({ id: cp.ownerUserId, email });
+        }
 
         // The counterparty's own domain — this mail goes to THEM, so it links
         // to their portal, not the retiring owner's (#569). A missing URL would
@@ -58,19 +64,21 @@ export async function dispatchRetireCancelNotifications(
           return;
         }
 
-        await sendBestEffort(
-          config.send,
-          {
-            event_type: ACTION_CANCELLED_BY_RETIRE,
-            domain: cp.domain,
-            to: { email },
-            variables: { ctaUrl, teamName: config.teamName },
-            priority: 'normal',
-            idempotency_key: `retire_cancel:${cp.actionId}:${cp.ownerUserId}`,
-          },
-          (message, meta) => log.warn(meta, message),
-          { actionId: cp.actionId },
-        );
+        for (const { id, email } of recipients) {
+          await sendBestEffort(
+            config.send,
+            {
+              event_type: ACTION_CANCELLED_BY_RETIRE,
+              domain: cp.domain,
+              to: { email },
+              variables: { ctaUrl, teamName: config.teamName },
+              priority: 'normal',
+              idempotency_key: `retire_cancel:${cp.actionId}:${id}`,
+            },
+            (message, meta) => log.warn(meta, message),
+            { actionId: cp.actionId },
+          );
+        }
       } catch (err) {
         log.warn(
           { err, actionId: cp.actionId },

@@ -53,6 +53,8 @@ export function useBrowseTotals(
    * candidate set.
    */
   anchorFor?: (domain: string) => string | undefined,
+  /** Count only Verified profiles. */
+  verified: boolean = false,
 ): UseBrowseTotalsResult {
   const q = search.trim();
   const active = network && enabled ? domains : [];
@@ -86,7 +88,7 @@ export function useBrowseTotals(
   const results = useQueries({
     queries: routed.flatMap(({ domain, itemType, anchor, filters: domainFilters, satisfiable }) => {
       // `anchor` is in the key because it changes what a typed query matches.
-      const keyBase = { filters: domainFilters, q, satisfiable, anchor: anchor ?? null };
+      const keyBase = { filters: domainFilters, q, satisfiable, anchor: anchor ?? null, verified };
       return [
         {
           queryKey: queryKeys.browseTotals(network!.id, domain.id, { ...keyBase, kind: 'all' }),
@@ -103,6 +105,7 @@ export function useBrowseTotals(
                 ...(q ? { q } : {}),
                 // Absent when the interaction matrix forbids it.
                 ...(anchor ? { anchor_item_id: anchor } : {}),
+                ...(verified ? { verified } : {}),
                 ...(Object.keys(domainFilters).length > 0
                   ? {
                       filters: Object.entries(domainFilters).map(([field, values]) => ({
@@ -135,6 +138,7 @@ export function useBrowseTotals(
                 ...GLOBAL_BBOX,
                 limit: 1,
                 ...(q ? { q } : {}),
+                ...(verified ? { verified } : {}),
                 ...(Object.keys(domainFilters).length > 0 ? { item_state: domainFilters } : {}),
               },
               signal,
