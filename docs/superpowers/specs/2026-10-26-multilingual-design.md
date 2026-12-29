@@ -1,9 +1,9 @@
 # Multilingual Signals — Design
 
 **Date:** 2026-10-26
-**Status:** Draft, reviewed 2026-10-27 (channel contract added)
+**Status:** Draft, reviewed 2026-10-27 (channel contract added); re-checked against `feature` 2026-12-29 (§18)
 **Companions:** product brief and technical solution in the "Multilingual Signals" Google Doc (two tabs)
-**Repos touched:** Signals-DPG (primary), signals-search, notification-service, keycloak-otp-authenticator, bluedots-allusecase-schemas, bluedots-schema-tools plugin (`schema-from-sheet`)
+**Repos touched:** Signals-DPG (primary), signals-search, notification-service, keycloak-otp-authenticator, bluedots-schemas, bluedots-schema-tools plugin (`schema-from-sheet`)
 
 ## 1. Problem
 
@@ -91,7 +91,7 @@ examples/schemas/blue_dot/
   vocabularies/job_role.json
 ```
 
-`ns-catalogue.json` (notification templates, now with per-locale rows, §10) stays where Plan F2 put it: per network directory in bluedots-allusecase-schemas.
+`ns-catalogue.json` (notification templates, now with per-locale rows, §10) stays where Plan F2 put it: per network directory in bluedots-schemas.
 
 ### 5.1 Language declaration
 
@@ -179,13 +179,16 @@ The `schema-from-sheet` plugin is extended to write the locale files and vocabul
 
 ### 6.1 User preference
 
-- Nullable `user.preferred_language` (Drizzle migration).
-- Set via `PATCH /api/v1/user/me`, validated against `languages.supported`, and returned in the session payload.
+- Nullable `users.preferred_language` (Drizzle migration, with a `COMMENT ON`; see `.claude/rules/table-design.md`). It belongs to the account, not to `contact`.
+- Set via `PATCH /api/v1/users/{user_id}`, validated against `languages.supported`, and returned by `GET /api/v1/users/{user_id}` and `GET /api/v1/auth/me`.
+  - `PatchAccountBody` is strict and accepts only `age` or `domains` today, so the field must be added.
+  - `If-Match` is required, so the UI needs the account's current ETag before writing.
+- **Child sessions** (a child using the guardian's sign-in) cannot call this route. Until §15 Q9 is answered, a child session keeps its language in the browser and never changes the guardian's.
 - A stored value that a deployment no longer supports is treated as `en`.
 
 **Language resolution** (API and UI, highest first):
 1. explicit per-request language (`?lang=`, or a channel's session language such as a voice call's current language);
-2. `user.preferred_language`;
+2. `users.preferred_language`;
 3. `Accept-Language` / browser language;
 4. `en`.
 
@@ -214,7 +217,7 @@ Every channel uses the same rules (R9):
 | Concern | Contract |
 |---|---|
 | Storage | `item_state` holds enum codes, concept IDs, unmatched terms and verbatim text. No per-language copies. |
-| Read | The caller names a language per request; the response adds `display`; `item_state` is unchanged. |
+| Read | The caller names a language per request and asks for `include=display`; the response adds `display`; `item_state` is unchanged. |
 | Write | Codes or concept IDs. For vocabulary fields, a label or alias in any supported language or script is mapped when unique (§8.3). |
 | Events | `item.*` events and `/v1/notify` carry codes plus the recipient `locale`; consumers resolve labels via `packages/i18n` or the API. |
 
@@ -230,11 +233,12 @@ One lookup package, `packages/i18n`, used by the API and the UI:
 ### 7.2 API
 
 - `item_state` is always codes and raw values.
-- With `?lang=` or `Accept-Language`, item responses add a `display` object: labels resolved for `enum` and `vocabulary` fields only, e.g. `{"educationCategory": "आईटीआई", "role": "बिजली मिस्त्री"}`. Verbatim fields are omitted (their display value is the raw value).
-- New read-only, ETag-cached endpoints:
-  - `GET /api/v1/network/locales/:lang`
-  - `GET /api/v1/network/vocabularies/:id?lang=` — IDs and labels only
-  - `GET /api/v1/network/vocabularies/:id/suggest?q=&lang=` (§8)
+- `GET /items` and `GET /items/{item_id}` accept `include=display`, following their existing `include=` convention. The language comes from §6.1. The response then adds a `display` object: labels resolved for `enum` and `vocabulary` fields only, e.g. `{"educationCategory": "आईटीआई", "role": "बिजली मिस्त्री"}`. Verbatim fields are omitted (their display value is the raw value). `display` never carries a masked or private value that the caller did not reveal.
+- New read-only, ETag-cached endpoints. The paths are **proposed** (§15 Q10): they sit outside `/network`, whose item and action routes the Exchange will replace.
+  - `GET /api/v1/locales/{lang}`
+  - `GET /api/v1/vocabularies/{vocabulary_id}?lang=` — IDs and labels only
+  - `GET /api/v1/vocabularies/{vocabulary_id}/suggest?q=&lang=` (§8)
+- New routes follow the shared API standard, which CI checks.
 - Aggregator-dpg and the voice agent use `display` rather than their own label lookup.
 
 ### 7.3 UI
@@ -279,23 +283,23 @@ A full NCO-sized vocabulary is well under 100k entries.
 
 ### 8.4 Unmatched-term tracking
 
-Table `vocabulary_unmatched`:
+Each unmatched value emits an **event**, not a table row. The table rules (`.claude/rules/table-design.md` §1) send counts over time to the event pipeline.
 
-| Column | Notes |
+| Event field | Notes |
 |---|---|
-| `vocabulary_id`, `normalized_term` | primary key |
-| `sample_raw` | one example of the raw input |
+| `vocabulary_id`, `normalized_term` | what is counted |
+| `sample_raw` | the raw input |
 | `script` | detected script |
-| `occurrence_count`, `first_seen`, `last_seen` | |
-| `status` | `open` / `mapped` / `rejected` |
 
-- **No item or user IDs**, so exports cannot link a term to a person.
-- Updated on item write, in the same code path as automatic mapping.
-- **A failed counter update never fails the item write.** It is logged and counted in `vocabulary_unmatched_write_failures_total`.
+- **No item, account or contact IDs**, so the counts cannot link a term to a person.
+- Emitted on item write, in the same code path as automatic mapping.
+- **A failed emit never fails the item write.** It is logged and counted.
+- Counting, first and last seen, and the open / mapped / rejected decision live with the consumer. An approved vocabulary change (§8.5) is itself the record that a term was mapped.
+- **Depends on** the outbox (#1024) and the event pipeline. Until both exist, P3 can ship without counting: unmatched terms are still stored, and a query over `items` can list them.
 
 ### 8.5 Curation (periodic batch, never per request)
 
-1. A CLI command or admin endpoint exports unmatched terms above a count threshold.
+1. A CLI command exports unmatched terms above a count threshold, from the event counts or, before those exist, from a query over `items`.
 2. The plugin proposes, per term: an alias for an existing concept, a new concept (six labels machine-filled, marked pending), or rejection.
 3. A person approves the vocabulary PR (§5.6 checks apply).
 4. On deploy, a **re-mapping job** moves items whose unmatched values now match exactly one concept, through the system update path (§11).
@@ -335,7 +339,7 @@ A free-text query is run through the §8.1 matcher: the **longest multi-word mat
 
 No machine translation, so query latency is unchanged.
 
-**Matcher parity:** the matcher exists in both Signals-DPG and signals-search. Both test against one shared fixture file (input → expected concepts) in bluedots-allusecase-schemas.
+**Matcher parity:** the matcher exists in both Signals-DPG and signals-search. Both test against one shared fixture file (input → expected concepts) in bluedots-schemas.
 
 ### 9.4 Results
 
@@ -353,9 +357,9 @@ No machine translation, so query latency is unchanged.
 Email copy is moving to NS template rows, so `messages.<lang>.properties` is **not** introduced. NS already supports languages: templates are keyed `(network, channel, template_key, locale)`, `/v1/notify` accepts `locale`, and `resolveTemplate` walks a locale chain ending at `NS_DEFAULT_LOCALE`.
 
 1. **Per-locale templates** are rows seeded from `ns-catalogue.json`, which the plugin / `tools/ns-catalogue` generator extends with `hi`, `mr`, `kn`, `te` and `or` entries. The catalogue check (F2-8) is extended so every locale variant of a template has the same variable set.
-2. **Signals sends the recipient's `preferred_language`** as `locale` (not the actor's).
+2. **Signals sends the recipient's `preferred_language`** as `locale` (not the actor's). A recipient with no account (a guardian or named contact known only by `contact`) has no saved language: see §15 Q12. Until that is answered they get `en`.
 3. **Signals translates label variables** (enum values, concept IDs) into the recipient's language with `packages/i18n` before sending. Verbatim values pass through.
-4. **New `fallback_variables`** on `/v1/notify`: the same variables in `en`. When the chosen template's locale differs from the requested one, NS renders with `fallback_variables`. If they are absent, NS renders with `variables` (today's behaviour) and increments a metric.
+4. **New `fallback_variables`** on `/v1/notify`: the same variables in `en`. When the chosen template's locale differs from the requested one, NS renders with `fallback_variables`. If they are absent, NS renders with `variables` (today's behaviour) and increments a metric. `/v1/notify` rejects unknown fields, so NS must be deployed before Signals sends this one. The field also joins the idempotency fingerprint.
 5. **SMS and WhatsApp are English-only** (no per-language DLT or Meta templates). The locale chain falls back to `en`, rendered with `fallback_variables`. This is the documented exception to R4.
 6. **Keycloak login OTP:** the plugin passes Keycloak's UI locale (`ui_locales` / `kc_locale`, set by the Signals language picker) as `locale`.
 7. **Copy corrections** go through the NS admin API (the catalogue seeds absent rows only, per F1). New locales seed from git; corrected translations follow the admin and export flow.
@@ -363,8 +367,10 @@ Email copy is moving to NS template rows, so `messages.<lang>.properties` is **n
 ## 11. Backfill
 
 - A one-time job maps existing free-text values in vocabulary fields to concepts by exact normalized alias match, unique concept only. Fuzzy matches are never applied automatically.
-- Writes use a **system update path** that creates a new item version **without emitting `item.updated`**, so no notifications fire. The re-mapping job (§8.5) reuses it.
-- Leftovers stay as unmatched terms and enter `vocabulary_unmatched`.
+- Writes use a **system update path** that creates a new item version **without sending the `item.updated` notification**. The re-mapping job (§8.5) reuses it.
+- The system update path still publishes the item change that signals-search indexes; only the owner notification is skipped.
+- **Verified profiles:** verification signs a hash of each field's value. Replacing "Electrician" with `job_role:electrician` changes that hash, so the field would show as changed and need checking again. Before the backfill or the re-mapping job touches a deployment with verification enabled, settle §15 Q11.
+- Leftovers stay as unmatched terms and are counted (§8.4).
 
 ## 12. Error handling
 
@@ -374,7 +380,7 @@ Email copy is moving to NS template rows, so `messages.<lang>.properties` is **n
 | Unknown concept ID (vocabulary version skew) | same fallback; counted |
 | Invalid vocabulary or locale file | startup fails in Signals-DPG and signals-search (CI should catch it first) |
 | Write with a non-existent concept ID | `400 VALIDATION_ERROR` naming the field path |
-| Unmatched-counter update fails | item write succeeds; logged and counted |
+| Unmatched-term event fails to emit | item write succeeds; logged and counted |
 | `preferred_language` no longer supported | treated as `en` |
 | NS falls back to `en` without `fallback_variables` | render with `variables`; counted |
 
@@ -399,8 +405,8 @@ Email copy is moving to NS template rows, so `messages.<lang>.properties` is **n
 | Plan | Scope | Repos | Depends on |
 |---|---|---|---|
 | **P1 Preference and labels** | `preferred_language`; `mr`/`te`/`or` UI locales; `languages` block; locale files; `localizeSchema`; §5.6 CI; plugin writes locale files | Signals-DPG, plugin, schemas | — |
-| **P2 Notifications** | §10 items 1–6 | Signals-DPG, NS, keycloak-otp-authenticator, schemas | NS F2/F3 merged |
-| **P3 Vocabulary core** | `x-i18n`/vocabulary format; write validation and automatic mapping; suggest; widget; `display`; `vocabulary_unmatched` | Signals-DPG | P1 |
+| **P2 Notifications** | §10 items 1–6 | Signals-DPG, NS, keycloak-otp-authenticator, schemas | P1 (`preferred_language`). The NS redesign it needed has merged |
+| **P3 Vocabulary core** | `x-i18n`/vocabulary format; write validation and automatic mapping; suggest; widget; `display`; unmatched-term events (§8.4) | Signals-DPG | P1; counting also needs #1024 |
 | **P4 Search** | §9 | signals-search, Signals-DPG (DDL), schemas | P3 |
 | **P5 Backfill and curation** | §8.5, §11 | Signals-DPG, plugin | P3 |
 
@@ -418,6 +424,10 @@ P1 and P2 can run in parallel; P4 and P5 can run in parallel after P3.
 6. **Bulk upload** serves both full-profile import and bare-account creation for outbound voice campaigns. Split account-only vs profile import first; this decides where a `preferred_language` column lives and which cells need matcher mapping.
 7. **Voice mid-call language switch:** persist to `preferred_language`, or session-only (optionally after a confirm prompt)?
 8. **Voice STT/TTS per deployment:** support several call languages per deployment?
+9. **Child sessions:** is the saved language the child's or the guardian's? A child's would need its own place, such as the child's row in `user_identities`.
+10. **Paths for locale and vocabulary endpoints:** confirm `/api/v1/locales` and `/api/v1/vocabularies` (§7.2) with the API standard owners.
+11. **Verified profiles and mapping:** when a typed value is mapped to a concept, does verification stay valid (treat both as the same value), or is the field checked again?
+12. **Recipients without an account:** which language do guardians and named contacts get: English, the deployment's default, or the language of the person who added them?
 
 ## 16. Out of scope
 
@@ -439,3 +449,19 @@ Recorded for later design. None of these needs a change to §6 or §7.
 | Bulk upload (`apps/worker/src/jobs/bulk-row-process.ts`) | Enum cells must equal the code (Ajv `ENUM` row errors). Headers are field names (title headers are a TODO in `xlsx-template`). Templates English; XLSX "Allowed values" tab uses schema titles. No language column. | Matcher mapping before validation; optional `preferred_language` column; localized template labels. | §15 Q6 |
 | Voice agent (ai-diffusion-dpg) | Raya STT/TTS language fixed per deployment (`stt_language`/`tts_language`, default `hi`). Conversation language resolves profile → session → detected → default and locks on turn 1 (`agent_core/src/orchestrator.py`). Mid-call switch via `language_switch_request`, session-scoped, limited to `supported_languages`. No read/write of Signals `preferred_language`. Enums are spoken through Hindi phrases in prompt config. | Seed session language from `preferred_language`; speak `display` labels; send labels or concept IDs on `save_profile`. | §15 Q7, Q8 |
 | SMS / WhatsApp | `en` templates only. | None planned. | — |
+
+## 18. Re-check against the current code (2026-12-29)
+
+The account, item and consent APIs were rebuilt after this design was written. The key decision (§3), field modes (§4) and files (§5) stand. Changed here:
+
+| Section | Change | Reason |
+|---|---|---|
+| §6.1 | `users.preferred_language`, set through `PATCH /users/{user_id}` | The `user` table and `/user/me` are gone; accounts are in `users`, phone and email in `contact` |
+| §6.1, §15 Q9 | Child sessions | New since the design |
+| §7.2 | `include=display` | The new `/items` routes use `include=` for optional parts |
+| §7.2, §15 Q10 | Endpoints outside `/network` | The Exchange replaces the `/network` item and action routes |
+| §8.4 | Events instead of a `vocabulary_unmatched` table | Table rules send counts over time to the event pipeline |
+| §10 | Rollout order for `fallback_variables`; recipients without an account | `/v1/notify` is strict; guardians and named contacts can now be messaged |
+| §11, §15 Q11 | Effect on verified profiles | Verification now signs field values |
+
+The §17 facts were re-checked only in part: the aggregator's language list and the per-deployment voice languages appear unchanged. The bulk upload row was not re-checked, and the worker now onboards rows through the standard Signals APIs.
