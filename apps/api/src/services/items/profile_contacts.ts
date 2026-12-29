@@ -27,8 +27,8 @@ export interface PlannedContactLink {
   email?: string;
 }
 
-/** A link a sync created: the row id, and the normalised value it was named by. */
-export type AddedContactLink = PlannedContactLink & { linkId: string };
+/** A link a sync created: the row id, its contact, and the normalised value it was named by. */
+export type AddedContactLink = PlannedContactLink & { linkId: string; contactId: string };
 
 const emailSchema = z.email();
 
@@ -198,7 +198,7 @@ export async function syncProfileContacts(
       .returning({ id: profile_contact.id, contactId: profile_contact.contactId, role: profile_contact.role });
     for (const row of inserted) {
       const planned = wanted.get(linkKey(row.contactId, row.role));
-      if (planned) addedLinks.push({ ...planned.link, linkId: row.id });
+      if (planned) addedLinks.push({ ...planned.link, contactId: row.contactId, linkId: row.id });
     }
   }
 

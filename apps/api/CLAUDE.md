@@ -122,7 +122,13 @@ skip. The senders:
   or email the profile names, with `roleName`, `ctaUrl` and `teamName`, keyed per
   link. Sent after the item create or edit commits (`POST /items`,
   `PATCH /items/{id}`, `/admin/participant`); none for a profile with a
-  `subject_birth_year` or a retired one. Best effort.
+  `subject_birth_year` or a retired one. Best effort. Before it is sent, a named
+  contact with no account gets one (`services/items/named_contact_accounts.ts`,
+  #1240): the local account on that contact (`onboarded_via = 'named_contact'`,
+  created by the profile owner, owner org = the profile's custodian), then the
+  Keycloak identity. No consent is recorded, so the person accepts the terms at
+  first sign-in, as a bulk-uploaded person does. If Keycloak refuses, the local
+  account is deleted again and the link stays; the profile write never fails.
 - **Welcome** (`notifications/welcome.ts`) sends one `user.welcome` event with
   every contact point the user has; NS's policy fans it out to the welcome
   email and the WhatsApp welcome. Its key is per user.

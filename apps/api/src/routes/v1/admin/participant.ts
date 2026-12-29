@@ -48,6 +48,7 @@ import {
 import { parseKnownPhone, parseMobilePhone } from '@/services/phone';
 import type { AddedContactLink } from '@/services/items/profile_contacts';
 import { notifyAddedContacts } from '@/notifications/notify_added_contacts';
+import { createNamedContactAccounts } from '@/services/items/named_contact_accounts';
 
 export { DOMAIN_REQUIRED_FOR_DEFAULT };
 
@@ -597,10 +598,9 @@ async function handleUpdateItem(
       (err) => request.log.warn({ err }, 'cache invalidation after participant update failed'),
     );
   }
-  notifyAddedContacts(
-    { itemId: item_id, network: namedItem.item_network, domain: namedItem.item_domain, contacts: contactsAdded },
-    request.log,
-  );
+  const named = { itemId: item_id, network: namedItem.item_network, domain: namedItem.item_domain, contacts: contactsAdded };
+  await createNamedContactAccounts(named, request.log);
+  notifyAddedContacts(named, request.log);
 
   return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit);
 }
@@ -688,7 +688,9 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
     request.log,
   );
   if (insertedItemId) {
-    notifyAddedContacts({ itemId: insertedItemId, network, domain, contacts: insertedContacts }, request.log);
+    const named = { itemId: insertedItemId, network, domain, contacts: insertedContacts };
+    await createNamedContactAccounts(named, request.log);
+    notifyAddedContacts(named, request.log);
   }
 
   return existingUserOk(ctx, existing.id, consent_recorded, blockedByLiveLimit);
@@ -781,7 +783,9 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
       { item_network: network, item_domain: domain, item_type, item_id: onboarded_item_id, op: 'upsert' },
       request.log,
     );
-    notifyAddedContacts({ itemId: onboarded_item_id, network, domain, contacts: onboardedContacts }, request.log);
+    const named = { itemId: onboarded_item_id, network, domain, contacts: onboardedContacts };
+    await createNamedContactAccounts(named, request.log);
+    notifyAddedContacts(named, request.log);
   }
 
   notifyAggregatorInit({

@@ -23,8 +23,8 @@ const notice = {
   network: 'blue_dot',
   domain: 'provider',
   contacts: [
-    { role: 'hiring_manager', phone: '+919876543210', linkId: 'link-1' },
-    { role: 'contact_person', email: 'hm@example.com', linkId: 'link-2' },
+    { role: 'hiring_manager', phone: '+919876543210', contactId: 'c-1', linkId: 'link-1' },
+    { role: 'contact_person', email: 'hm@example.com', contactId: 'c-2', linkId: 'link-2' },
   ],
 };
 
