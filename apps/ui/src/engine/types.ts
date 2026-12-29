@@ -1,6 +1,6 @@
 import type { RJSFSchema } from '@rjsf/utils';
 import type { LucideIcon } from 'lucide-react';
-import type { GoLiveGate } from '@dpg/schemas';
+import type { GoLiveGate, NamedContact } from '@dpg/schemas';
 
 export interface DotProfileSchema {
   info: string;
@@ -83,6 +83,10 @@ export interface DotNetworkDomain {
    * guardian consent flow instead of the adult consent gate.
    */
   guardian_consent_required?: boolean;
+  /** The profile fields holding the contact's name, email and phone. */
+  contact_fields?: { name?: string; email?: string; phone?: string };
+  /** People a profile names who can sign in and work with it, and the fields holding their details. */
+  named_contacts?: NamedContact[];
   /**
    * Go-live gate tokens (network.json `go_live_required`). When present without
    * `consent_required`, the UI skips the Terms/Privacy gate at signup for this

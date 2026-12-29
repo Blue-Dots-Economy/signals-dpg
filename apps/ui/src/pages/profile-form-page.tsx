@@ -40,6 +40,7 @@ import { OwnBirthYearField } from '@/components/forms/own-birth-year-field';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
 import { getAccountAge } from '@/lib/account-api';
+import { accountPrefill } from '@/lib/account-prefill';
 import { takePendingChildBirthYear } from '@/lib/pending-child-profile';
 import {
   ProfileSubjectFields,
@@ -359,6 +360,22 @@ export function ProfileFormPage() {
   );
   const childSelected = subjectChoiceShown && subject.kind === 'child';
   const childBirthYear = childSelected && subject.kind === 'child' ? subject.birthYear : undefined;
+
+  // A new profile starts with the account's own details as its contact. A
+  // child's profile does not: the account is the parent's.
+  const prefillAccount = !isEdit && !childSession && !childSelected;
+  const { name: accountName = '', phoneNumber: accountPhone = null, email: accountEmail = null } = user ?? {};
+  const prefill = React.useMemo(
+    () =>
+      prefillAccount
+        ? accountPrefill(
+            domains.find((d) => d.id === selectedDomain),
+            profileSchema,
+            { name: accountName, phoneNumber: accountPhone, email: accountEmail },
+          )
+        : undefined,
+    [prefillAccount, domains, selectedDomain, profileSchema, accountName, accountPhone, accountEmail],
+  );
 
   // The account's stored age, read when a child's profile is chosen.
   React.useEffect(() => {
@@ -998,6 +1015,7 @@ export function ProfileFormPage() {
                 serverErrors={serverFieldErrors}
                 disabled={isSubmitting}
                 formData={initialData ?? undefined}
+                prefill={prefill}
                 hideSubmit
                 onValidityChange={(valid, detail) => {
                   setFormValid(valid);
