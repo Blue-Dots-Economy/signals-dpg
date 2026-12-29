@@ -143,12 +143,11 @@ MAP=$F2 MT nurse
 
 **Check:** `diff` shows the `$types` line (and the header comment), then `fits the target schema`, with `"natureOfJob":"Apprenticeship"`.
 
-Set the new file in A's aggregator console. A uses a new file name immediately, so
-no restart is needed. In http://localhost:4100/console/exchange (sign in as
+Paste the new text in A's aggregator console. Each save is a new file that A reads
+at once, so no restart is needed. In http://localhost:4100/console/exchange (sign in as
 `netadmin@exchange-a.local`, `EXCHANGE_DEMO_RUNBOOK.md` step 6.2):
-Exchange B **Open** → **Change mappings** → **Mapping file**:
-`https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml` →
-**Save mappings**. Then sync:
+Exchange B **Open** → **Data flow** → **Edit**; replace the **Mapping** text with
+the text of `job_posting_2.0_v2.yaml`, **Check**, **Save mappings**. Then sync:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'
@@ -156,17 +155,16 @@ sleep 10; docker logs exchange-a-adapter 2>&1 | grep "exchange synced" | tail -3
 ```
 
 **Check:**
-- The console shows "Mappings saved." and the `_v2` file under **Mappings**.
+- The console shows "Mappings saved.", and **Data flow** shows a new mapping file whose **View** has the `APPRENTICESHIP` line.
 - The sync call answers `202`. A `409` means a sync is already running; try again a few seconds later.
 - One of the log lines ends `accepted=1 … deleted=0 rejected=0 skipped=0`. With the 5-second sync of `EXCHANGE_DEMO_RUNBOOK.md` step 5.4, the automatic sync may apply it before yours, which then shows `unchanged`.
 - A's portal (http://localhost:5173, Providers) lists **Nurse, Mysuru Hospital** with **Nature of Job: Apprenticeship**, marked with the globe icon.
 
 ## 6. Put the mapping back
 
-Set the original file again, so the next demo starts with the rejection again:
-in A's aggregator console, **Change mappings** → **Mapping file**:
-`https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` →
-**Save mappings**. Then sync:
+Set the original text again, so the next demo starts with the rejection again:
+in A's aggregator console, **Data flow** → **Edit** → paste the text of
+`job_posting_2.0.yaml` → **Save mappings**. Then sync:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' -d '{"exchangeId":"exchange-b.local"}'

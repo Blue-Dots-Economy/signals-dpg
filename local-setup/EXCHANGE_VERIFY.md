@@ -2,7 +2,9 @@
 
 Checks the exchange layer between two local Blue Dots stacks: the handshake,
 signed messages, suspend, re-admit and remove (R1.2), records shared across
-exchanges through signals-search (R1.3), and the sync job that copies them (R1.4).
+exchanges through signals-search (R1.3), the sync job that copies them (R1.4),
+and actions with consent, status, contact and encryption between exchanges
+(R2.1–R2.5, steps 32–45).
 
 | Stack | Compose project | Exchange | Front door |
 |---|---|---|---|
@@ -13,8 +15,8 @@ exchanges through signals-search (R1.3), and the sync job that copies them (R1.4
 sequenceDiagram
   participant A as Exchange A
   participant B as Exchange B
-  Note over A: 2–3. register, publish
-  Note over B: 2–3. register, publish
+  Note over A: 2–3. exchange-init: register, publish
+  Note over B: 2–3. exchange-init: register, publish
   A->>B: 5–6. verify, admit B
   B->>A: 5–6. verify, admit A
   A->>B: 8. signed discover
@@ -28,7 +30,7 @@ sequenceDiagram
 | Both stacks running | `LOCAL_SETUP.md` §8.1 |
 | For steps 12–16: signals-search on both stacks, the `exchange-adapter` Keycloak client on both stacks, Keycloak and Mailpit on A | `LOCAL_SETUP.md` §8.4, Adapter token |
 | For steps 17–21: the above, and `EXCHANGE_ADAPTER_CLIENT_SECRET` in `.env` | `LOCAL_SETUP.md` §8.4, Sync |
-| For steps 32–37: the above, `EXCHANGE_ACTIONS_ENABLED=true` for signals-api, and each stack's web app on its API front | Steps 32–33 |
+| For steps 32–45: the above, `EXCHANGE_ACTIONS_ENABLED=true` for signals-api, and each stack's web app on its API front | Steps 32–33 |
 
 Run every command from `signals-dpg/local-setup`, in one terminal: the
 shortcuts in step 1 exist only in the shell that defines them.
@@ -53,12 +55,13 @@ HB() { B run --rm exchange-handshake "$@"; }
 ```
 
 Defining them runs nothing. `"$@"` is replaced by the words after the shortcut,
-so always call them with a command: `HA register`, not `HA`.
+so always call them with a command: `HA list`, not `HA`.
 
 | Command | What it does |
 |---|---|
-| `register` | Adds this exchange to its own registry: its id, its public signing key (from Vault) and one schema row per item schema signals serves |
-| `publish` | Signs and writes what the front door serves: descriptor, public keys, schema list and the schemas |
+| `init` | Run by the `exchange-init` container at first start: `register`, then `publish` once (steps 2 and 3) |
+| `register` | Recovery only. Adds this exchange to its own registry: its id, its public signing key (from Vault) and one schema row per item schema signals serves |
+| `publish` | Recovery, or a republish (also the **Publish** button of the aggregator console). Signs and writes what the front door serves: descriptor, public keys, schema list and the schemas |
 | `verify` | Fetches the other exchange's documents and checks them; changes nothing |
 | `admit` | Approves the other exchange in this registry, one direction per run |
 | `list` | Shows the exchanges this registry trusts |
@@ -71,56 +74,38 @@ Every command prints one JSON line with its `result`, and appends it to
 
 Each step below shows the shortcut and the same command in full.
 
-## 2. Register each exchange
+## 2. Registered at first start
 
-Adds each exchange's own entry and schema rows to its own registry.
-
-```bash
-HA register
-HB register
-```
-
-In full:
+Nothing to run. The `exchange-init` container of each stack registers its
+exchange (its entry, public keys and one schema row per item schema signals
+serves) when the stack first starts, then exits. It waits for the registry and
+for signals-api, and is retried on failure.
 
 ```bash
-docker compose -f docker-compose.exchange.yml run --rm exchange-handshake register
-docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake register
+docker logs exchange-a-init
+docker logs exchange-b-init
 ```
 
-Expected (A; B shows `exchange-b.local`):
+Expected on the first start (A; B shows `exchange-b.local`):
 
 ```
 registered exchange-a.local
   signing key id 1-<uuid>
   bluedots:blue_dot.provider.job_posting_1.0: https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
   bluedots:blue_dot.seeker.profile_1.0: https://exchange-a.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml
-{"time": "…", "command": "register", "exchangeId": "exchange-a.local", "result": "ok"}
 ```
 
-Running it again prints `exchange-a.local is already registered` and adds nothing.
+On a later start the log shows `exchange-a.local is already registered` and
+`… already present` lines. `HA register` by hand does the same and adds
+nothing; it is for recovery only.
 
-## 3. Publish each exchange
+## 3. Published at first start
 
-Signs each exchange's descriptor with its Vault key and writes the files its
-front door serves.
-
-```bash
-HA publish
-HB publish
-```
-
-In full:
-
-```bash
-docker compose -f docker-compose.exchange.yml run --rm exchange-handshake publish
-docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml run --rm exchange-handshake publish
-```
-
-Expected (A):
+The same container then signs each exchange's descriptor with its Vault key and
+writes the files its front door serves, once, with projection TTL
+`EXCHANGE_PROJECTION_TTL` (default 7200). Same logs:
 
 ```
-  schema https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
-  schema https://exchange-a.local/schemas/blue_dot/seeker/profile_1.0/attributes.yaml
 exchange-a.local: descriptor written at revision 1
   descriptor  /srv/pub/.well-known/exchange
   keys        /srv/pub/.well-known/jwks.json
@@ -128,7 +113,13 @@ exchange-a.local: descriptor written at revision 1
   key         1-<uuid>
 ```
 
-Each run raises the revision by one.
+On a later start: `exchange-a.local is already published at revision 1; nothing
+to do`, so a restart never raises the revision. Each log ends with a JSON line
+whose `command` is `init` and `result` is `ok`.
+
+To publish again (a schema added, another TTL): **Publish** in the aggregator
+console (**Exchange** → **This exchange**), or `HA publish` / `HB publish`. Each
+raises the revision by one.
 
 ## 4. Look at what an exchange publishes (optional)
 
@@ -312,8 +303,11 @@ In full, replace `HB` with
 
 ## 10. Record a schema mapping (optional)
 
-Both stacks serve the same signals schemas, so no mapping is needed here. To
-record one, place a JSONata mapping file (`jsonmapper` format) in
+Both stacks serve the same signals schemas, so no mapping is needed here. The
+normal route is the aggregator console: **Exchange** → **Connect**, where the
+mapping is written in the editor, checked and tested, and saved on the front door
+as a new file (`exchange-adapter/docs/exchange/OPERATOR-CONSOLE.md`). The
+Release 1 route below is for recovery. To record one by hand, place a JSONata mapping file (`jsonmapper` format) in
 `exchange-adapter/deploy/exchange/mappings/exchange-a.local/`, then admit B as a
 source again with `--map <B's schema> <A's schema> <mapping file URL>`:
 
@@ -778,6 +772,12 @@ The posting stores masks (`R***`, `987***`) in place of its hiring contact, and 
 
 ## 30. Admit the 2.0 pack: first without a mapping, then with one
 
+This step uses the Release 1 commands. In the aggregator console the same is
+**Connect** → **Check** → tick the pack → **Our schema** → paste the mapping
+(the repository file below is the example) → **Test on a sample record**
+(`job_posting_2.0_v2.sample.json` beside it, when A does not copy the pack yet)
+→ **Send request**; B approves in **Requests**.
+
 ```bash
 P2=https://exchange-b.local/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml
 A1=https://exchange-a.local/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml
@@ -929,11 +929,139 @@ With a seeker profile on B and a live posting on A copied to B, apply from B's
 portal (http://localhost:3000) to A's posting. The same checks as step 34 with
 A and B swapped (`sqlA` and `sqlB` exchanged, Mailpit http://localhost:8025).
 
+## 38. Settings for consent and contacts
+
+| Need | Where |
+|---|---|
+| Steps 32–34 done; A holds copies of B's postings | Above |
+| A test contact on B's posting, and one on A's seeker profile | Step 29 note (B); the seeker's own email and phone on A's profile |
+| A's seeker and B's posting owner can sign in | `test-seeker-1@example.in` on A (Mailpit 8025); `test-provider-1-b@example.in` on B (Mailpit 8026) |
+| Consent text for `apply` and `connect` | `exchange_initiate` and `exchange_accept` in `examples/schemas/blue_dot/consent.json` (current version 3, with a notice) |
+
+```bash
+sqlA "SELECT action_id, action_status, update_count FROM item_actions WHERE partition_network = 'exchange-b.local'"
+sqlB "SELECT action_id, action_status, update_count FROM item_actions WHERE source_item_network = 'exchange-a.local'"
+```
+
+## 39. Apply with the exchange notice
+
+| Step | Action | Expected |
+|---|---|---|
+| 1 | On A, as the seeker, apply to one of B's postings | The dialog shows the notice "Sharing your details with another Blue Dots exchange", with `exchange-b.local` filled in |
+| 2 | Look at the tick box before reading | Locked until the notice is scrolled to the end |
+| 3 | Scroll to the end, tick, apply | Success; the row in My actions shows B's status (`created`) |
+
+```bash
+sqlA "SELECT action_stage, document_version, metadata->>'exchange' AS exchange FROM consent_record WHERE action_id IN (SELECT action_id FROM item_actions WHERE partition_network = 'exchange-b.local') ORDER BY created_at DESC LIMIT 1"
+sqlB "SELECT count(*) FROM consent_record WHERE action_id IN (SELECT action_id FROM item_actions WHERE source_item_network = 'exchange-a.local')"
+```
+
+| Check | Expected |
+|---|---|
+| A's consent row | `action_stage` `exchange_initiate`, `document_version` `3`, `exchange` `exchange-b.local` |
+| B's consent rows for it | `0`: consent is recorded on A only, and no `initiate` row is written in addition |
+
+## 40. Accept on B, with consent and contacts on both sides
+
+| Step | Action | Expected |
+|---|---|---|
+| 1 | On B, as the posting's owner, open My actions → Received. The row carries the tag `from exchange-a.local` | Row `created`; no contact of A's seeker |
+| 2 | Row menu → **Accept** | The dialog shows the exchange notice for B, locked until read; accept is refused without the tick (`CONSENT_REQUIRED`) |
+| 3 | Read, tick, confirm | Row `accepted` on B |
+| 4 | On A, after a few seconds, reload My actions | The copy row shows `accepted`; **View profile** shows B's contact (name, email, phone) |
+| 5 | On B, row menu | A's seeker contact is shown |
+
+```bash
+sqlB "SELECT action_stage, document_version, metadata->>'exchange' AS exchange FROM consent_record WHERE action_id IN (SELECT action_id FROM item_actions WHERE source_item_network = 'exchange-a.local') ORDER BY created_at DESC LIMIT 1"
+sqlA "SELECT count(*) FROM consent_record WHERE action_stage = 'exchange_accept'"
+sqlA "SELECT left(event_payload->>'exchange_contact', 3) FROM action_events WHERE event_payload ? 'exchange_contact' ORDER BY created_at DESC LIMIT 1"
+sqlB "SELECT left(event_payload->>'exchange_contact', 3) FROM action_events WHERE event_payload ? 'exchange_contact' ORDER BY created_at DESC LIMIT 1"
+```
+
+| Check | Expected |
+|---|---|
+| B's consent row | `exchange_accept`, `exchange` `exchange-a.local` |
+| A's `exchange_accept` rows | `0` (A has no such row; it only holds `exchange_initiate`) |
+| `exchange_contact` on each side | `v1` followed by `:`: encrypted at rest (AES-256-GCM, never plain text). The query shows the first 3 characters |
+| Contact before acceptance | Not on either side: with the row `created`, contact details answer `PII_NOT_REVEALED` |
+
+## 41. Reject (no contact)
+
+Apply to a second posting of B, then on B choose **Reject**, read the notice, tick, confirm.
+
+| Check | Expected |
+|---|---|
+| B | Row `rejected`; one more `exchange_accept` row (a reject needs consent too) |
+| A | Copy row `rejected`; no **View profile** |
+| Contacts | Neither side stored one for this action |
+
+## 42. Withdraw before an answer
+
+Apply to a third posting. Before B answers, on A: row menu → **Withdraw**, confirm.
+
+| Check | Expected |
+|---|---|
+| A | Copy row `cancelled` after B's `on_cancel` |
+| B | Row `cancelled`; `update_count` `0` |
+| Logs | `docker logs exchange-b-adapter 2>&1 \| grep cancel` shows the receiver call |
+
+## 43. Withdraw after an answer is refused
+
+A withdraw is refused once B has answered (`RECEIVER_ALREADY_ACTED`). Once A holds B's answer, the app hides **Withdraw** and A's API refuses it itself. To see B's refusal, make A miss B's answer for a moment:
+
+| Step | Action |
+|---|---|
+| 1 | Apply to a posting; `docker stop exchange-a-adapter` |
+| 2 | On B, accept the row (consent). B's answer to A is not delivered and is queued |
+| 3 | `docker start exchange-a-adapter`, and within about 30 seconds, before the first retry, on A: row menu → **Withdraw** (A still shows the old status) |
+
+Expected: refused `RECEIVER_ALREADY_ACTED` ("Cannot cancel; the receiver has already responded to this request."); A's row is not changed; B's row stays `accepted`. Shortly after, the retry delivers B's answer and A's row shows `accepted`. The window is short; repeat from step 1 if the retry came first (A then refuses at once).
+
+## 44. A is down when B accepts (retry)
+
+| Step | Action | Expected |
+|---|---|---|
+| 1 | Apply to a posting; `docker stop exchange-a-adapter` | |
+| 2 | On B, accept (consent) | B's row `accepted` at once; the owner's answer stands |
+| 3 | `docker logs exchange-b-adapter 2>&1 \| grep on_status` | A warning that the `on_status` was not delivered |
+| 3a | `docker exec signals-b-redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ZCARD exchange:actions:retry'` (A: `signals-redis`) | `1` or more: the queued `on_status`. `HLEN exchange:actions:retry:jobs` gives the same count. The payload is encrypted, so a job shows only its kind, peer and action id |
+| 4 | `docker start exchange-a-adapter`; wait about a minute | A's copy row becomes `accepted` with B's contact; then A sends its seeker's contact to B (`update`) |
+
+The first retry is after 30 s, then waits double up to 1 hour, for 24 hours; the same `action_id` and `update_count` go out each time, so B applies it once. Messages given up after 24 hours are logged as `… not delivered after 24h0m0s; given up`.
+
+## 45. Confirm that only ciphertext crosses
+
+The receiving Adapter logs each message it receives at `info` (module `exchangeReceiver`): a line with `"url":"/exchange/v1/receiver/confirm"` (also `on_status`, `update`, `cancel`) and a `body` field holding the whole message. In that body `context` is in clear and `message.action` is the encrypted envelope. The front door (nginx) logs requests, not bodies. After steps 39–44:
+
+```bash
+# The envelope B received from A: alg and kid, no readable fields
+docker logs exchange-b-adapter 2>&1 | grep '/exchange/v1/receiver/confirm' | tail -1 | grep -o 'action[^,]*HPKE[^,]*'
+# A received on_status from B the same way
+docker logs exchange-a-adapter 2>&1 | grep '/exchange/v1/receiver/on_status' | tail -1 | grep -o 'action[^,]*HPKE[^,]*'
+```
+
+The body is a JSON string inside the log line, so its quotes are escaped (`\"alg\":\"HPKE-X25519-SHA256-AES256GCM\"`); adapt the `grep -o` pattern if your log format differs. Then, with the test contacts of step 29 and the seeker's own, check that none of them appears in any log:
+
+```bash
+for c in exchange-a-adapter exchange-b-adapter exchange-a-edge exchange-b-edge; do
+  echo "$c: $(docker logs $c 2>&1 | grep -c -e 'ravi.textiles@example.in' -e '+919876500001')"
+done
+docker logs exchange-b-edge 2>&1 | grep -E 'POST /(confirm|on_status|update|cancel)'
+```
+
+| Check | Expected |
+|---|---|
+| Envelope in the receiver logs | `action…HPKE-X25519-SHA256-AES256GCM` for both calls; no contact, name or posting field readable inside `message.action` |
+| Contact values in the four logs | `0` each |
+| Front door B log | Lines for `POST /confirm`, `/update` and `/cancel` with status 200 (A's calls); A's front door shows `/on_status`. Messages did cross, and the logs hold no contact |
+
+What crosses is each action message's `context` in clear and its `message.action` as `{"alg": "HPKE-X25519-SHA256-AES256GCM", "kid", "enc", "ct"}`. Both exchanges publish the key it is encrypted to: `curl -sk https://localhost:8443/.well-known/jwks.json` (B: 8444) lists a key with `"use": "enc"`, `"crv": "X25519"`. A message to an exchange that publishes no such key is not sent (`EXCHANGE_NOT_ADMITTED`); one that does not decrypt is refused `ENCRYPTION_FAILED`. To see the bytes themselves, capture the plain hop between a front door and its Adapter (port 8081 on the Adapter's container) with a packet tool of your choice; this was not run when these steps were written.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `error: the following arguments are required: command` | Shortcut called without a command, or its body run on its own | Define the shortcuts (step 1), then call one with a command: `HA register` |
+| `error: the following arguments are required: command` | Shortcut called without a command, or its body run on its own | Define the shortcuts (step 1), then call one with a command: `HA list` |
 | `command not found: HA` or `B` | New terminal: shortcuts exist only in the shell that defined them | Define them again (step 1) |
 | `reaching the registry … Connection refused` | Registry still starting | Wait about a minute |
 | `run.sh: exchange-b-adapter is not running` | Stack B not running | `LOCAL_SETUP.md` §8.1 |

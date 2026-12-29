@@ -7,6 +7,7 @@ from the handshake to discover. What the setup is and why: `EXCHANGE_DEMO_OVERVI
 > Updated 2026-12-16: local runs without embedding servers, and A serving job postings too. Steps 6, 8 and 9 were re-run in this mode.
 > Updated 2026-12-17: steps 1 to 5 run from an empty Linux (amd64) machine; the fixes it needed are in steps 1.2, 3 and 5.1 and in Troubleshooting.
 > Updated 2026-12-23: the whole handshake, publishing included, goes through each exchange's aggregator-dpg console (R2.10). Steps 6.1 and 6.2 were run this way; the console steps after them follow the same screens.
+> Updated 2026-12-29: no manual register or publish (the `exchange-init` container does it at first start), and mappings are written and tested in the console editor, with no file or URL placed by hand (steps 6.3 to 6.6).
 
 **Local runs use no embedding servers.** The two embedding servers need about 3 GB of memory each, and on a laptop they slow every step of the demo. In this mode both portals read records straight from Postgres: lists and the map work, typed search matches text, and results are newest first. Only "most relevant" ordering is not available. The exchange itself (handshake, sync, copies) does not use embeddings. Steps 1.4 and 5.3 set this up.
 
@@ -250,7 +251,7 @@ By default A syncs from B every 15 minutes and the portals cache lists for 5 min
 | `cacheTTL` of the registry (agreements and keys) | same | `60s` | `5s` |
 | `minimum_cache_ttl_seconds` of each domain (list and map cache) | `schemas/network.a.json`, `schemas/network.b.json` | `300` | `5` |
 
-Then `docker restart exchange-a-adapter exchange-b-adapter signals-api signals-b-api`. A change on B then shows on A in about 10 seconds; reload the portal page, which keeps a list or map it has shown for 90 seconds. A mapping file is cached for an hour whatever the settings: after changing one, `docker restart exchange-a-adapter`.
+Then `docker restart exchange-a-adapter exchange-b-adapter signals-api signals-b-api`. A change on B then shows on A in about 10 seconds; reload the portal page, which keeps a list or map it has shown for 90 seconds. A mapping saved in the console is a new file and is read at once.
 
 ## 6. Handshake
 
@@ -283,16 +284,23 @@ To stop them: the same `up` commands with `stop aggregator-web aggregator-api`.
 **Existing user — Sign in**, enter the email, **Continue**, then type the
 6-digit code. Open **Exchange** in the menu.
 
-**Check:** **Exchange** says "No other exchange is connected. Use Connect to add one.", and **This exchange** shows Not registered.
+**Check:** **Exchange** says "No other exchange is connected. Use Connect to add one.", and **This exchange** shows Published, revision 1 (step 6.3).
 
-### 6.3 Publish each exchange
+### 6.3 Each exchange is published at first start
 
-In each aggregator console: **Exchange** → **This exchange** → **Projection TTL
-(seconds)** `3600` → **Publish**, confirm. The first publish also registers the
-exchange. Always publish with the same projection TTL (how long the other
-exchange keeps a copy, in seconds).
+Nothing to run. The `exchange-init` container of each stack registered and
+published its exchange (revision 1, projection TTL 7200) when the stack started,
+and does nothing on later starts.
 
-**Check:** **State** shows Published, revision 1, with a key fingerprint. **Connect** is enabled.
+```bash
+docker logs exchange-a-init      # B: exchange-b-init
+```
+
+**Check:** the log shows `descriptor written at revision 1` (a later start shows
+`already published at revision 1; nothing to do`). In each aggregator console,
+**Exchange** → **This exchange** shows Published, revision 1, with a key
+fingerprint and **Packs offered**, and **Connect** is enabled. To publish again
+after a schema change, use **Publish** there.
 
 ### 6.4 Check what each exchange offers
 
@@ -306,33 +314,27 @@ curl -sk https://localhost:8444/.well-known/schema-packs.json     # B
 | A | `…/schemas/blue_dot/provider/job_posting_1.0/attributes.yaml` and `…/schemas/blue_dot/seeker/profile_1.0/attributes.yaml` (A serves both domains) |
 | B | `…/schemas/blue_dot/provider/job_posting_2.0/attributes.yaml` only |
 
-### 6.5 Prepare the mapping and host it on A
+### 6.5 The mapping
 
 A has no `job_posting_2.0` schema of its own, so it needs a mapping from B's
-`job_posting_2.0` to its `job_posting_1.0`. This mapping is already available in
-the repository at the location below, and can be reused as it is.
+`job_posting_2.0` to its `job_posting_1.0`. It is written, checked and tested in
+A's console in step 6.6; nothing is placed on disk or hosted by hand. The
+repository has the mapping to paste as the example:
 
-1. **Generate the mapping file** from the two schemas: B's `job_posting_2.0` in `local-setup/schemas/network.b.json` and A's `job_posting_1.0` in `local-setup/schemas/network.a.json`. Use the existing file as the format reference: a YAML file with a `required` check and a JSONata `response` transform.
-2. **Add it to A's mapping location**, one folder per source exchange:
+```
+<parent>/exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml
+```
 
-   ```
-   <parent>/exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml
-   ```
+Open it and copy its text. To write one from scratch, use the two schemas
+(B's `job_posting_2.0` in `local-setup/schemas/network.b.json`, A's
+`job_posting_1.0` in `local-setup/schemas/network.a.json`) and this file as the
+format reference: YAML with a `required` check and a JSONata `response`
+transform.
 
-   No restart is needed: A's front door serves this folder as it is, so a new file is served once saved.
-3. **Check it is served:**
-
-   ```bash
-   curl -sk https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml | head -5
-   ```
-
-   **Check:** the first lines of the file. A 404 means a wrong folder or file name.
-
-Connecting does not fetch the mapping, so a wrong URL is only seen at the first sync. Step 3 catches it before that.
-
-To change a mapping already used by a sync: save it under a new file name and
-set that URL in A's aggregator console (**Change mappings**). Saved under the same name, A
-keeps the previous version for up to an hour unless you `docker restart exchange-a-adapter`.
+For **Test on a sample record** before B approves, A has no live record yet, so
+the console asks for one. Copy the text of
+`deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0_v2.sample.json`
+(one record in B's `job_posting_2.0`).
 
 ### 6.6 A connects to B
 
@@ -346,15 +348,24 @@ network admin reads from B's published keys:
 curl -sk https://localhost:8444/.well-known/jwks.json | python3 -c 'import json,sys,base64,hashlib; x=json.load(sys.stdin)["keys"][0]["x"]; print(hashlib.sha256(base64.urlsafe_b64decode(x+"="*(-len(x)%4))).hexdigest())'
 ```
 
-Tick the pack and **Send request**.
+Tick the pack. Under **Where each pack goes**, the page says "No matching
+schema here: choose one of ours and add a mapping", and **Send request** stays
+disabled.
 
-**Check (refused):** `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target`.
+Set **Our schema** to `blue_dot/provider/job_posting_1.0`. The **Mapping** editor
+opens: paste the text of `job_posting_2.0.yaml` (step 6.5).
 
-Set **Our schema** to `blue_dot/provider/job_posting_1.0` and **Mapping file**
-to `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml`,
-then **Send request**.
+| Button | Expected |
+|---|---|
+| **Check** | "The mapping checks (YAML)." |
+| **Test on a sample record** | "No live record is available for this pack. Paste one record of the other exchange (JSON) and test again." Paste the sample record, **Test with this sample**: **Output (our schema)** shows `role`, `positions`, `natureOfJob`, and "Our schema finds no errors in the output." |
 
-**Check (sent):** **Requests** lists `exchange-b.local`, Sent, Pending, Delivered.
+Then **Send request**. The mapping is saved on A's front door as a new file,
+`mappings/exchange-b.local/job_posting_2.0-<UTC time>.yaml`, and the request
+records it.
+
+**Check (sent):** **Requests** lists `exchange-b.local`, Sent, Pending, Delivered,
+with **Edit mappings** and **Withdraw** while it is pending.
 
 ### 6.7 B approves
 
@@ -373,7 +384,7 @@ Click **Approve**.
 | A | Exchange B, Active, we copy `blue_dot/provider/job_posting_2.0`, it copies None |
 | B | Exchange A, Active, we copy None, it copies `blue_dot/provider/job_posting_2.0` |
 
-**Open** on A's Exchange B shows the mapping, and **History** shows `connect` by
+**Open** on A's Exchange B shows the summary tiles and, under **Data flow**, the mapping (**View** shows its text, **Edit** changes it), and **History** shows `connect` by
 `netadmin@exchange-a.local` and `accepted received` by `exchange-b.local (message)`.
 
 ## 7. Test data on B
@@ -481,7 +492,7 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 1. Show the two portals side by side: A (http://localhost:5173) for job seekers, B (http://localhost:3000) for employers.
 2. On B, open the job postings list: three postings, in B's own schema.
 3. Show B's schema and A's schema (`schemas/network.b.json`, `schemas/network.a.json`): the same kind of record, different field names and values. Use the table in `EXCHANGE_DEMO_OVERVIEW.md`.
-4. Show the mapping file (https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml) and explain that A's operator writes it.
+4. Show the mapping in A's console (**Exchange** → Exchange B **Open** → **Data flow** → **View**) and explain that A's operator wrote, checked and tested it in the editor.
 5. Show **Exchange** in both aggregator consoles: A copies B's job postings, approved by B's network admin. **Open** → **History** shows who did what.
 6. Run the sync (step 8) and show the log line: two postings accepted, one rejected because it does not fit A's schema.
 7. On A, open the Providers tab: B's postings in A's format, with the globe icon. Hover it: "from exchange-b.local".
@@ -496,7 +507,7 @@ Slides: `EXCHANGE_DEMO_SLIDES.html`. Links, commands and expected results for ea
 | Remove the test postings from B | `sqlB "DELETE FROM items WHERE item_id::text LIKE '19000000-0000-4000-8000-%'"` |
 | Stop B (data kept) | `B down` |
 | Stop A (data kept) | `docker compose -f docker-compose.exchange.yml down` |
-| Start again | Steps 3, 4 and the `up` commands of 5.3. Vault keeps keys in memory: after its container is recreated, repeat step 6. |
+| Start again | Steps 3, 4 and the `up` commands of 5.3. Vault keeps keys in memory: after its container is recreated, repeat step 6 (`exchange-init` publishes again only on a registry and volumes it finds empty; see 11.1). |
 | Remove everything, including data | `B down -v` and `docker compose -f docker-compose.exchange.yml down -v` |
 
 ### 11.1 Back to before the handshake
@@ -518,8 +529,12 @@ for v in signals-dpg_exchange-well-known signals-dpg-b_exchange-well-known; do
 done
 docker start exchange-a-registry exchange-b-registry
 until [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:8094/health)$(curl -s -o /dev/null -w '%{http_code}' localhost:8095/health)" = 200200 ]; do sleep 3; done
+docker start -a exchange-a-init
+docker start -a exchange-b-init
 docker start exchange-a-adapter exchange-b-adapter
 ```
+
+`exchange-init` registers and publishes each exchange again (revision 1), as at first start.
 
 **Check:**
 
@@ -537,7 +552,7 @@ If **Remove** shows an error about the purge, the copies are still on A: see Tro
 | A portal list empty, though the rows are in the database | The API still calls the search service, which has no index without embeddings | `SIGNALS_SEARCH_URL=` (empty) in `.env.search`, then recreate `signals-api` (step 5.3) |
 | The map misses copies or new records, the list shows them | The search index has rows from an earlier run with the worker, so the map filters through it | `sqlA "DELETE FROM item_search"` (B: `sqlB`); the map then reads each record's own location |
 | **Remove** or **Suspend** shows `purge of … returned …` or `did not answer as signals-search does` | A's signals-search is down, or refuses the Adapter's key (`EXCHANGE_SIGNALS_SEARCH_API_KEY`) | Fix it (steps 1.2, 5.3). Then delete the copies with `HA purge --network-id exchange-b.local` (B: `HB purge --network-id exchange-a.local`); the script needs `EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env`, or it calls the stub |
-| A changed mapping is not used | The Adapter keeps a mapping file for an hour | `docker restart exchange-a-adapter`, or save it under a new file name and set that URL in A's aggregator console (**Change mappings**) |
+| A changed mapping is not used | The change was not saved | In A's console, Exchange B **Open** → **Edit** → **Save mappings**. Each save is a new file, read at once; no restart |
 | Running with embeddings instead | Needs 12 GB for Docker | Set `SIGNALS_SEARCH_URL=http://signals-search-api:3100` in `.env.search`; start `tei-embeddings` (B: `signals-b-tei-embeddings`) and wait for `Ready`, then the workers; recreate `signals-api`. An embedding server that keeps restarting (`docker inspect <name> -f '{{.RestartCount}}'` grows) means too little memory |
 | `https://exchange-a.local/…` does not open in the browser | `exchange-a.local` is a name inside Docker only | Use https://localhost:8443/… (B: 8444) |
 | Browser warns about the certificate | The front doors use a local certificate | Continue past the warning |
@@ -545,8 +560,9 @@ If **Remove** shows an error about the purge, the copies are still on A: see Tro
 | `FORBIDDEN_CALLER` from search | `EXCHANGE_ADAPTER_USER_ID` is not that stack's `exchange-adapter` user | Redo step 5.2; recreate search |
 | `apikey: (existing …)` in step 5.1 | The stack was seeded before, with another key | `sqlA "DELETE FROM apikey WHERE user_id = (SELECT id FROM \"user\" WHERE email = 'exchange-adapter-svc@signals.local')"` (B: `sqlB`), then repeat 5.1 |
 | **Approve** or the answer on A fails: "is the one we hold, with different contents" | The other exchange's documents changed without a new revision (published with the Release 1 script) | Its network admin **Publish**es again in the console, which always takes the next revision |
-| **Send request** refused: "has no item schema … name a mapping target" | Expected without a mapping (step 6.6) | Host the mapping (6.5), then set **Our schema** and **Mapping file** (6.6) |
-| Mapping URL returns 404 | The file is not in `mappings/exchange-a.local/exchange-b.local/`, or its name differs from the URL in the console | Move or rename it; no restart needed |
+| **Send request** disabled, or refused with "has no item schema … name a mapping target" | No **Our schema** chosen for the pack (step 6.6) | Choose **Our schema** and paste the mapping |
+| **Send request** refused: "The mapping does not check" | The pasted mapping has errors | Fix the lines listed, **Check** again |
+| Not published after the first start: **Connect** disabled | `exchange-init` has not finished or failed | `docker logs exchange-a-init` (B: `exchange-b-init`); fix the cause, `docker start -a exchange-a-init`, or **Publish** in **This exchange** |
 | The sync copies nothing, log shows `not served` or `502` | The agreement names a schema the other exchange no longer serves | **Publish** both again (6.3), **Remove** in both consoles, then connect and approve again (6.6, 6.7) |
 | `pull access denied` for signals-search | The local image is arm64 and compose asks for amd64 | `SEARCH_PLATFORM=linux/arm64` in `.env` |
 | A or B still runs the published images | Image variables missing from `.env` | Step 1.2, then recreate with `--force-recreate` |

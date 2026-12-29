@@ -92,7 +92,7 @@ Compare the same posting (**Tailor, Mysuru Textiles**) in B's portal (http://loc
 |---|---|
 | **Each portal uses its own card layout** | A's card shows **Government Job**; B's card does not show **Sector** |
 | **Where a posting comes from** | On A, the card has a globe icon; hovering it shows **from exchange-b.local**. On B, the same posting has no icon (it is B's own). |
-| **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `APPRENTICESHIP` is left out of the mapping on purpose, so A rejects it. Setting `job_posting_2.0_v2.yaml` in A's console (**Change mappings**) fixes it |
+| **A posting that cannot be converted is not copied** | **Nurse** is on B but **not on A**: its employment type `APPRENTICESHIP` is left out of the mapping on purpose, so A rejects it. Pasting `job_posting_2.0_v2.yaml` in A's console (**Data flow** → **Edit**) fixes it |
 | **Copies are read-only** | On A, the copied postings have no Apply or other actions |
 | **Filter by source** | On A, Filters → Source picks **This exchange**, **Other exchanges** or both for job postings |
 
@@ -100,20 +100,19 @@ Compare the same posting (**Tailor, Mysuru Textiles**) in B's portal (http://loc
 
 | Item | Value |
 |---|---|
-| File | `exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml` |
-| Address used by A's Adapter (inside Docker) | `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` |
-| Address from your machine | https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml (the browser warns about the local certificate; continue) |
-| Written by | The operator of the instance that receives the copies (A) |
+| Example in the repository | `exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml`: its text is pasted in the console |
+| Where it lives once saved | On A's front door, as a new file `mappings/exchange-b.local/job_posting_2.0-<UTC time>.yaml`; **Data flow** → **View** shows it |
+| Written by | The operator of the instance that receives the copies (A), in the console's mapping editor |
 | Language | JSONata expressions inside YAML |
 
 ### When it is used
 
 | Stage | What happens to the mapping |
 |---|---|
-| Writing | A's operator compares B's published schema with A's own and writes the file into A's mappings folder. A's front door serves that folder. |
-| Dry run (optional) | `go run ./cmd/maptest -mapping <file> -record <record.json> -schema <A's schema.json>` from the exchange-adapter folder runs it on a sample record and checks the result against A's schema |
-| Agreement (A's request, approved by B) | Records which mapping applies to which schema. The file is not run here. |
-| Every sync | A's Adapter downloads it (then keeps it in a cache), and runs it on each of B's postings |
+| Writing | A's operator compares B's published schema with A's own and writes the mapping in the console editor (paste or type, JSON or YAML) |
+| Check and Test | **Check** compiles it; **Test on a sample record** runs it on one record and checks the result against A's schema. The command-line `maptest` does the same from the exchange-adapter folder |
+| Agreement (A's request, approved by B) | The mapping is saved on A's front door and the request records which mapping applies to which schema. B never sees it and does not run it |
+| Every sync | A's Adapter reads the saved file and runs it on each of B's postings. A changed mapping is a new file, read at once |
 
 ### The file
 

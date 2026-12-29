@@ -66,7 +66,7 @@ SQL()  { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POS
 |---|---|---|
 | Both Adapters up | Tab A: `curl -s localhost:8092/health`; tab B: `curl -s localhost:8093/health` | `"status":"ok"` twice |
 | No agreements yet | **Exchange** in each aggregator console | "No other exchange is connected. Use Connect to add one.": the demo starts with the handshake |
-| Nothing published yet | `curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8443/.well-known/exchange` (and 8444) | `404` |
+| Both exchanges published at first start | `docker logs exchange-a-init` (B: `exchange-b-init`) and `curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8443/.well-known/exchange` (and 8444) | The log shows `descriptor written at revision 1` (or `already published at revision 1`); `200` |
 | A's job postings | http://localhost:5173/?view=list&domain=provider | A's own 3: Agarwal Data Services 3, Test Data Services, Test Data Services 2 |
 | B's job postings | http://localhost:3000/?view=list&domain=provider | B's 4: Tailor, Driver, Nurse (Mysuru Hospital), Nurse (Test Company 1) |
 | A's job seekers | http://localhost:5173/?view=list&domain=seeker | 1 profile: Asha Kumari |
@@ -91,8 +91,8 @@ SQL()  { docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POS
 
 | What | Link |
 |---|---|
-| The mapping file, as A serves it (the browser downloads it) | https://localhost:8443/mappings/exchange-b.local/job_posting_2.0.yaml |
-| In the repository | `exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml` |
+| The mapping, as pasted in A's console (step 7 of the handshake) | `exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0.yaml` |
+| After it is saved: A's console | **Exchange** → Exchange B **Open** → **Data flow** → **View** |
 
 | B (`job_posting_2.0`) | A (`job_posting_1.0`) | Conversion | On screen |
 |---|---|---|---|
@@ -119,21 +119,23 @@ table). Run each step where shown, in this order.
 
 | # | Where | Do | Expected |
 |---|---|---|---|
-| 1 | A's aggregator console | Sign in, **Exchange** | **This exchange**: Not registered; **Connect** disabled: "Publish this exchange before you connect to another one." |
-| 2 | A's aggregator console | **Projection TTL (seconds)** `7200` → **Publish**, confirm | Published, revision 1; a key fingerprint; **Packs offered** `job_posting_1.0`, `profile_1.0` |
-| 3 | B's aggregator console | Sign in, **Exchange** | **This exchange**: Not registered |
-| 4 | B's aggregator console | **Projection TTL (seconds)** `7200` → **Publish**, confirm | Published, revision 1; **Packs offered** `job_posting_2.0` |
-| 5 | A's aggregator console | **Connect** → `exchange-b.local` → **Check** | Exchange B, status Active, its key fingerprint, one pack: `blue_dot/provider/job_posting_2.0` |
-| 6 | A's aggregator console | Tick the pack → **Send request** | Refused: `… this exchange's network has no item schema blue_dot/provider/job_posting_2.0; name a mapping target` |
-| 7 | A's aggregator console | **Our schema**: `blue_dot/provider/job_posting_1.0`; **Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Send request** | **Requests** lists `exchange-b.local`, Sent, Pending, Delivered |
+| 1 | A's aggregator console | Sign in, **Exchange** | **This exchange**: Published, revision 1 (done at first start by `exchange-init`); a key fingerprint; **Packs offered** `job_posting_1.0`, `profile_1.0`; **Connect** enabled |
+| 2 | B's aggregator console | Sign in, **Exchange** | **This exchange**: Published, revision 1; **Packs offered** `job_posting_2.0` |
+| 3 | A's aggregator console | **Connect** → `exchange-b.local` → **Check** | Exchange B, status Active, its key fingerprint, one pack: `blue_dot/provider/job_posting_2.0` |
+| 4 | A's aggregator console | Tick the pack | "No matching schema here: choose one of ours and add a mapping"; **Send request** disabled |
+| 5 | A's aggregator console | **Our schema**: `blue_dot/provider/job_posting_1.0`; paste the text of `job_posting_2.0.yaml` into **Mapping** → **Check** | "The mapping checks (YAML)." |
+| 6 | A's aggregator console | **Test on a sample record**; paste the text of `job_posting_2.0_v2.sample.json` → **Test with this sample** | **Output (our schema)** in A's field names; "Our schema finds no errors in the output." |
+| 7 | A's aggregator console | **Send request** | **Requests** lists `exchange-b.local`, Sent, Pending, Delivered |
 | 8 | B's aggregator console | **Requests** → **Approve** | **Waiting for your approval**: from `exchange-a.local`, asks for `blue_dot/provider/job_posting_2.0`; after Approve: Received, Granted |
 | 9 | Both aggregator consoles | **Exchange** | A: Exchange B Active, we copy `job_posting_2.0`; B: Exchange A Active, it copies `job_posting_2.0` |
 
+No registering, publishing, file placing or URL entry, and no restart.
+
 | Step | What it does |
 |---|---|
-| Publish | Registers the exchange the first time (its public signing key in its own registry), then signs and publishes its identity, keys and the schemas it offers |
+| `exchange-init` | At first start: registers the exchange (its public keys in its own registry), then signs and publishes its identity, keys and the schemas it offers. **Publish** in the console does it again |
 | Check | Fetches the other exchange's signed documents and verifies the signature |
-| Send request | A asks B for its job postings, with the mapping to A's schema; signed by A |
+| Send request | A asks B for its job postings, with the mapping to A's schema (saved on A's front door); signed by A |
 | Approve | B lets A copy them and tells A; nothing flows before this |
 
 | Show | Link or place |
@@ -198,7 +200,7 @@ A change on B shows on A within about 10 seconds: sync every 5 seconds, then A's
 | Sync from B | Every 5 s | `exchange-adapter/deploy/exchange/config/exchange-a.yaml`: `federationRefreshSeconds`, `catalogIntervalSeconds` |
 | Adapter's registry cache (agreements, keys) | 5 s | Same file: `cacheTTL` |
 | List and map cache on A and B | 5 s | `local-setup/schemas/network.a.json`, `network.b.json`: `minimum_cache_ttl_seconds` |
-| Mapping file cache | 1 hour (not configurable) | A new file name is used immediately (stage 6); after changing a file in place: `RA` in tab A |
+| Mapping | Read at once | Each save in the console is a new file (stage 6); no restart |
 
 ### What A stored
 
@@ -235,16 +237,16 @@ curl -s -X POST localhost:2742/api/v1/network/item/discover -H 'Content-Type: ap
 
 ## Stage 6: Fix the mapping and apply it again
 
-Nurse, Mysuru Hospital was rejected: its employment type `APPRENTICESHIP` is valid on B, but the mapping leaves it out. `job_posting_2.0_v2.yaml` is the same mapping with `APPRENTICESHIP` added. A uses a new file name immediately, so no restart is needed.
+Nurse, Mysuru Hospital was rejected: its employment type `APPRENTICESHIP` is valid on B, but the mapping leaves it out. `job_posting_2.0_v2.yaml` is the same mapping with `APPRENTICESHIP` added. Each save in the console is a new file that A reads at once, so no restart is needed.
 
 | What | Link |
 |---|---|
-| The fixed mapping, as A serves it (the browser downloads it) | https://localhost:8443/mappings/exchange-b.local/job_posting_2.0_v2.yaml |
+| The fixed mapping, to paste | `exchange-adapter/deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0_v2.yaml` |
 | The difference (the `$types` line and the header comment) | In the exchange-adapter folder: `diff deploy/exchange/mappings/exchange-a.local/exchange-b.local/job_posting_2.0{,_v2}.yaml` |
 
-In A's aggregator console: **Exchange** → Exchange B **Open** → **Change mappings** →
-**Mapping file**: `https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0_v2.yaml`
-→ **Save mappings**. Then in tab A:
+In A's aggregator console: **Exchange** → Exchange B **Open** → **Data flow** →
+**Edit** (or **Change mappings**). Replace the **Mapping** text with the text of
+`job_posting_2.0_v2.yaml`, **Check**, **Save mappings**. Then in tab A:
 
 ```bash
 SYNC; sleep 10; LOG 3
@@ -252,7 +254,7 @@ SYNC; sleep 10; LOG 3
 
 | Check | Expected |
 |---|---|
-| Console | "Mappings saved."; **Mappings** shows `…/job_posting_2.0_v2.yaml`; **History** shows `mappings` by `netadmin@exchange-a.local` |
+| Console | "Mappings saved."; **Data flow** shows a new mapping file (`job_posting_2.0-<time>.yaml`), and **View** shows the `APPRENTICESHIP` line; **History** shows Mappings changed by `netadmin@exchange-a.local` |
 | `LOG 3` | One line with `accepted=1 … rejected=0` (the automatic 5-second sync may apply it before `SYNC`, which then shows `unchanged`) |
 | A's list | Nurse, Mysuru Hospital with Nature of Job: Apprenticeship and the globe icon |
 
@@ -268,8 +270,8 @@ SYNC; sleep 10; LOG 1          # deleted=1: A removes its copy too
 ```
 
 Put the original mapping back, so the next demo starts with the rejection again.
-In A's aggregator console: **Change mappings** → **Mapping file**:
-`https://exchange-a.local/mappings/exchange-b.local/job_posting_2.0.yaml` → **Save mappings**.
+In A's aggregator console: **Data flow** → **Edit** → paste the text of
+`job_posting_2.0.yaml` → **Save mappings**.
 Then in tab A:
 
 ```bash
@@ -286,3 +288,4 @@ To start the next demo from before the handshake instead: runbook step 11.1.
 | No sign-in code in Mailpit | Use B's Mailpit (8026), not A's (8025); refresh |
 | A's list or map doesn't show a change | Check `LOG` shows it was accepted; reload the page (the portal keeps a shown list for 90 seconds) |
 | An Adapter fails to start after a Docker restart | Vault lost its keys: repeat the handshake (runbook step 6) |
+| **Connect** disabled, **This exchange** not published | `exchange-init` has not finished: `docker logs exchange-a-init`; or **Publish** in the console |
