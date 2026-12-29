@@ -113,10 +113,6 @@ skip. The senders:
   picks email or the SMS `login_otp` template from the contact point. A
   refusal or transport failure raises `NO_OTP_PROVIDER` (503). Generation and
   verification stay in Signals.
-- **Handover at 18** (`notifications/notify_handover.ts`) sends one
-  `guardian.profiles_handed_over` event to the guardian's email and verified
-  phone with `childName`, `profileCount` and `teamName`, keyed per child row.
-  Best effort: a refusal or transport failure is logged, never raised.
 - **Who gets an action event** (`resolveProfileContacts` in `resolve_owner.ts`,
   #1249): the people named on the recipient's profile, once each, instead of
   its owner. The owner is told when nobody is named, and also when no named
