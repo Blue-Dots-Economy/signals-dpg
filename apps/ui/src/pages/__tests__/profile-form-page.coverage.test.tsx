@@ -157,6 +157,7 @@ vi.mock('@/components/layout/page-shell', () => ({
 // SchemaForm → a real <form id> so the action-bar's `type=submit
 // form=profile-form` button submits, plus explicit validity controls so the
 // invalid branch of the action bar is reachable.
+let submittedData: Record<string, unknown> = { 'Full Name': 'Asha' };
 vi.mock('@/components/forms/schema-form', () => ({
   SchemaForm: (p: {
     id?: string;
@@ -175,7 +176,7 @@ vi.mock('@/components/forms/schema-form', () => ({
         data-prefill={p.prefill && JSON.stringify(p.prefill)}
         onSubmit={(e) => {
           e.preventDefault();
-          p.onSubmit({ 'Full Name': 'Asha' });
+          p.onSubmit(submittedData);
         }}
       >
         <button type="button" data-testid="form-invalid" onClick={() => p.onValidityChange?.(false)}>
@@ -734,6 +735,7 @@ describe("ProfileFormPage — a child's profile is signed off after it is create
     getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
     getU18StatusMock.mockResolvedValue({ ageKnown: true, isMinor: false });
+    submittedData = { 'Full Name': 'Asha' };
     // The child's year parked at sign-up opens the form on "My child".
     sessionStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
   });
@@ -783,15 +785,18 @@ describe("ProfileFormPage — a child's profile is signed off after it is create
     ).toBeInTheDocument();
   });
 
-  it("sends the child's own contact when one is given", async () => {
+  it("asks for no contact of its own: the child's contact is the profile's", async () => {
+    useNetwork(buildNetwork([{ ...GATED_SEEKER, contact_fields: { email: 'mail' } }]));
+    submittedData = { 'Full Name': 'Asha', mail: 'kid@example.org' };
     await renderPage();
     await screen.findByRole('radio', { name: /my child/i });
-    await ui().type(screen.getByLabelText(/child's email/i), 'kid@example.org');
+    expect(screen.queryByLabelText(/child's (phone|email)/i)).toBeNull();
     await tickConsent();
     await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
     expect(createItemMock.mock.calls[0][0]).toMatchObject({
+      item_state: { mail: 'kid@example.org' },
       subject_birth_year: CHILD_YEAR,
       subject_contact: { email: 'kid@example.org' },
     });
