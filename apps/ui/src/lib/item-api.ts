@@ -13,7 +13,7 @@ export interface CreateItemPayload {
   consent?: { category: 'profile_creation'; version: number; brand?: string | null };
   /** A child's profile held by the signed-in parent or guardian: the child's birth year. */
   subject_birth_year?: number;
-  /** The child's own phone or email, optional; needs `subject_birth_year`. */
+  /** The phone or email the child signs in with, optional; needs `subject_birth_year`. */
   subject_contact?: { phone?: string; email?: string };
 }
 
