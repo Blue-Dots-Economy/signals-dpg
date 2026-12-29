@@ -163,6 +163,7 @@ vi.mock('@/components/forms/schema-form', () => ({
     onSubmit: (data: Record<string, unknown>) => void;
     onValidityChange?: (v: boolean) => void;
     serverErrors?: Record<string, string>;
+    prefill?: Record<string, string>;
   }) => {
     React.useEffect(() => {
       p.onValidityChange?.(true);
@@ -171,6 +172,7 @@ vi.mock('@/components/forms/schema-form', () => ({
       <form
         id={p.id}
         data-testid="schema-form"
+        data-prefill={p.prefill && JSON.stringify(p.prefill)}
         onSubmit={(e) => {
           e.preventDefault();
           p.onSubmit({ 'Full Name': 'Asha' });
@@ -909,5 +911,39 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
 
     expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
     expect(createItemMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileFormPage — the contact starts as the account holder (#1249)', () => {
+  const CONTACT_SEEKER: DotNetworkDomain = { ...GATED_SEEKER, contact_fields: { name: 'Full Name' } };
+  const suggested = () => screen.getByTestId('schema-form').getAttribute('data-prefill');
+
+  beforeEach(() => {
+    useNetwork(buildNetwork([CONTACT_SEEKER]));
+    consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
+  });
+
+  it("suggests the account's details for \"Me\" and takes them back for a child", async () => {
+    await renderPage();
+    await screen.findByRole('radio', { name: /my child/i });
+    expect(suggested()).toBe(JSON.stringify({ 'Full Name': 'Asha' }));
+
+    await ui().click(screen.getByRole('radio', { name: /my child/i }));
+    expect(suggested()).toBeNull();
+  });
+
+  it("suggests nothing in a child's own session", async () => {
+    sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
+    await renderPage();
+    await screen.findByTestId('schema-form');
+    expect(suggested()).toBeNull();
+  });
+
+  it('suggests nothing when editing a saved profile', async () => {
+    paramsMock = { id: 'item-1' };
+    editItemResult = { data: liveItem(), isSuccess: true, isError: false, error: null };
+    await renderPage('/profile/item-1');
+    await screen.findByTestId('schema-form');
+    expect(suggested()).toBeNull();
   });
 });
