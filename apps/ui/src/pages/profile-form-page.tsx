@@ -56,6 +56,7 @@ import {
   type CreateItemPayload,
   type UpdateItemPayload,
   type EditableItem,
+  type Item,
 } from '@/lib/item-api';
 import { parseLocationFields, buildLocationQueries } from '@dpg/schemas/location_fields';
 import { getGeoProvider } from '@/lib/geo/provider';
@@ -431,6 +432,15 @@ export function ProfileFormPage() {
     if (network) void queryClient.invalidateQueries({ queryKey: queryKeys.myItems(network.id) });
   }, [network, queryClient]);
 
+  // The save worked, but a person the profile names got no access to it.
+  const warnContactsToCheck = (saved: Item) => {
+    if (!saved.contacts_to_check?.length) return;
+    toast.warning(t('profile.toast_check_contact'), {
+      description: t('profile.toast_check_contact_desc'),
+      duration: 10_000,
+    });
+  };
+
   // Network-level instance URL and schema URL for the selected domain.
   const handleSubmit = async (data: Record<string, unknown>) => {
     if (!selectedDomain || !network) return;
@@ -519,6 +529,7 @@ export function ProfileFormPage() {
         }
 
         const updated = await updateItem(existingItem.item_id, updatePayload, existingItem.etag);
+        warnContactsToCheck(updated);
         // Bust the by-id caches for this item, or re-opening the editor within
         // the own-data stale window seeds the form from the pre-edit copy and
         // the seed-once guard pins it. removeQueries for editItem (nothing
@@ -594,6 +605,7 @@ export function ProfileFormPage() {
         }
 
         const created = await createItem(createPayload);
+        warnContactsToCheck(created);
         // Make the new profile the active one so home selects it and the
         // discover list anchors to it.
         setStoredActiveProfileId(network.id, created.item_id);

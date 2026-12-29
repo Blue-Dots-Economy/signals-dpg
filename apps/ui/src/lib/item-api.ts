@@ -76,6 +76,8 @@ export interface Item {
   access?: 'owner' | 'named_contact';
   /** With `access: 'named_contact'`: the roles the profile names the caller in. */
   named_contact_roles?: string[];
+  /** Create and edit answers only: named-contact roles given no access, as their phone and email do not match one person. */
+  contacts_to_check?: string[];
   // Set only on discover BFF items: the cosine relevance score, rescaled by
   // `fetchDiscover` from the wire's ~0-1 to 0-100 (see `toPercentScale`).
   // `distanceMeters` mirrors the discover response shape and is unused.

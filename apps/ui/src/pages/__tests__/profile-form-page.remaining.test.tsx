@@ -139,7 +139,7 @@ const acceptMock = vi.fn((_args: unknown): Promise<void> => Promise.resolve());
 const setActiveProfileMock = vi.fn((_networkId: string, _profileId: string): void => undefined);
 const suggestMock = vi.fn((_query: string): Promise<GeoSuggestion[]> => Promise.resolve([]));
 const createItemMock = vi.fn(
-  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string; lifecycle_status?: string }> =>
+  (_payload: CreateItemPayload): Promise<{ item_id: string; item_type: string; lifecycle_status?: string; contacts_to_check?: string[] }> =>
     Promise.resolve({ item_id: 'new-1', item_type: 'profile_1.0' }),
 );
 const updateItemMock = vi.fn(
@@ -421,6 +421,21 @@ describe('ProfileFormPage submit-time geocoding', () => {
     expect(screen.queryByText('Profile created!')).toBeNull();
   });
 
+  it("asks the owner to check a contact whose phone and email do not match one person, and still saves", async () => {
+    createItemMock.mockResolvedValueOnce({
+      item_id: 'new-1',
+      item_type: 'profile_1.0',
+      lifecycle_status: 'live',
+      contacts_to_check: ['hiring_manager'],
+    });
+    await renderPage();
+
+    await submitForm(/create profile/i);
+
+    expect(await screen.findByText('Check this phone and email')).toBeInTheDocument();
+    expect(screen.getByText('Profile created!')).toBeInTheDocument();
+  });
+
   it('geocodes every entry of a multi-value address and drops the entries with no match', async () => {
     useNetwork(buildNetwork([seekerDomain(MULTI_ADDRESS_SCHEMA)]));
     formSubmitData = { 'Full Name': 'Asha', Address: ['Pune', 'Nowheresville'] };
@@ -590,6 +605,16 @@ describe('ProfileFormPage successful live edit', () => {
 
     expect(await screen.findByText('Saved as draft')).toBeInTheDocument();
     expect(screen.queryByText('Profile updated!')).toBeNull();
+  });
+
+  it('asks the owner to check a contact on an edit', async () => {
+    updateItemMock.mockResolvedValueOnce({ ...liveItem('live'), contacts_to_check: ['hiring_manager'] });
+    await renderPage('/profile/item-1');
+
+    await submitForm(/^update$/i);
+
+    expect(await screen.findByText('Check this phone and email')).toBeInTheDocument();
+    expect(screen.getByText('Profile updated!')).toBeInTheDocument();
   });
 
   it('on 412 reloads the profile, says it changed elsewhere, keeps the input and saves on the new version', async () => {
