@@ -57,7 +57,7 @@ const seedOwner = async (onboardedByOrgId?: string): Promise<string> => {
   await seedAccount(id, { accountType: 'participant' });
   accountIds.push(id);
   if (onboardedByOrgId) {
-    await updateAccount(id, { onboardedByOrgId, onboardedByCoordinatorId: COORDINATOR }, 'service:integration-test');
+    await updateAccount(id, { onboardedByOrgId }, 'service:integration-test');
   }
   return id;
 };

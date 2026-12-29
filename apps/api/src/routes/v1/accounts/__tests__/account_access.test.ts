@@ -28,7 +28,7 @@ const owner = { ...aggregator, scope: { kind: 'org' } } as const;
 const networkService = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'service', scope: { kind: 'missing' } } as const;
 const narrowedNs = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'narrowed', scope: { kind: 'missing' } } as const;
 const account = (over: Record<string, unknown> = {}) =>
-  ({ id: 'acc-1', accountType: 'participant', onboardedByOrgId: 'org-a', onboardedByCoordinatorId: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01', version: 3, ...over }) as never;
+  ({ id: 'acc-1', accountType: 'participant', onboardedByOrgId: 'org-a', version: 3, ...over }) as never;
 const log = { warn: vi.fn() } as never;
 
 describe('requireOrgCaller', () => {
@@ -43,9 +43,7 @@ describe('onboarding org', () => {
   it('treats the onboarding org, or a network-wide caller, as the account owner org', () => {
     expect(isOnboardingOrg(aggregator, account())).toBe(true);
     expect(isOnboardingOrg(aggregator, account({ onboardedByOrgId: 'org-b' }))).toBe(false);
-    const colleagues = account({ onboardedByCoordinatorId: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c02' });
-    expect(isOnboardingOrg(aggregator, colleagues)).toBe(false);
-    expect(isOnboardingOrg(owner, colleagues)).toBe(true);
+    expect(isOnboardingOrg(owner, account())).toBe(true);
     expect(isOnboardingOrg({ ...aggregator, scope: { kind: 'missing' } }, account())).toBe(false);
     expect(isOnboardingOrg(networkService, account({ onboardedByOrgId: 'org-b' }))).toBe(true);
     expect(isOnboardingOrg(narrowedNs, account({ onboardedByOrgId: 'org-b' }))).toBe(false);

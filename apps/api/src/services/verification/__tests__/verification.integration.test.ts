@@ -288,7 +288,7 @@ describeIf('profile verification (real database)', () => {
   const tick = (verify: string[], revoke: string[] = [], record: Record<string, unknown> | null = null) =>
     attachVerification({
       actor: 'account:test',
-      actingOrgId: org.org_id, reaches: async () => 'ok',
+      verifiedBy: org.org_id, reaches: async () => 'ok',
       itemId,
       source: 'individual',
       uploadId: null,
@@ -369,7 +369,7 @@ describeIf('profile verification (real database)', () => {
   it('a replay of the stored record answers 200 without a write, and a second current row is refused', async () => {
     const row = await current();
     if (!row?.signedRecord) throw new Error('no signed row');
-    expect(await attachVerification({ actor: 'account:test', actingOrgId: org.org_id, reaches: async () => 'ok', itemId, source: 'individual', uploadId: null, signedRecord: row.signedRecord })).toMatchObject({ ok: true, created: false });
+    expect(await attachVerification({ actor: 'account:test', verifiedBy: org.org_id, reaches: async () => 'ok', itemId, source: 'individual', uploadId: null, signedRecord: row.signedRecord })).toMatchObject({ ok: true, created: false });
     expect((await current())?.version).toBe(row.version);
     await expect(db.insert(item_verification).values({ ...row, id: randomUUID(), recordId: `urn:uuid:${randomUUID()}` })).rejects.toThrow();
   });
@@ -400,7 +400,7 @@ describeIf('profile verification (real database)', () => {
     expect(row?.attributes[optionalField]?.valid).toBe(true);
     expect(await verifiedFieldsOnItem()).toEqual([optionalField]);
     if (!stale) throw new Error('no record before the edit');
-    expect(await attachVerification({ actor: 'account:test', actingOrgId: org.org_id, reaches: async () => 'ok', itemId, source: 'individual', uploadId: null, signedRecord: stale })).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+    expect(await attachVerification({ actor: 'account:test', verifiedBy: org.org_id, reaches: async () => 'ok', itemId, source: 'individual', uploadId: null, signedRecord: stale })).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
   });
 
   it('revoking a required field of a Verified profile makes it pending', async () => {

@@ -33,7 +33,6 @@ const { state } = vi.hoisted(() => ({
       email: string | null;
       phoneNumber: string | null;
       onboardedByOrgId: string | null;
-      onboardedByCoordinatorId?: string | null;
       age: number | null;
     }>,
     itemsRows: [] as Array<Record<string, unknown>>,
@@ -350,7 +349,6 @@ const EXISTING_USER = {
   email: 'demo@example.com',
   phoneNumber: null,
   onboardedByOrgId: 'org_agg_1',
-  onboardedByCoordinatorId: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01',
   age: null as number | null,
 };
 

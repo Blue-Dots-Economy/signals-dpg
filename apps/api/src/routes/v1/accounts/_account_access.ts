@@ -53,7 +53,7 @@ export const isRefusal = (v: object): v is Refusal => 'status' in v && 'error' i
 export const isNetworkWide = (caller: OrgCaller): boolean =>
   caller.org_type === 'network_service' && caller.via === 'service';
 
-/** Whether the caller may write account state: a network-wide service, or who onboarded the account. */
+/** Whether the caller may write account state: a network-wide service, or the org that onboarded the account. */
 export const isOnboardingOrg = (caller: OrgCaller, account: AccountRow): boolean =>
   isNetworkWide(caller) || isOnboardingAccount(caller, account);
 

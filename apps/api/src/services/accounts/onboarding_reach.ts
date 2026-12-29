@@ -2,15 +2,13 @@ import type { CoordinatorScope } from '@/services/authz/profile_reach';
 import type { AccountRow } from './account_store';
 
 /**
- * Whether an org call brought this person in, so it may write their account
- * state (age, account consent): the coordinator that onboarded them, or that
- * org's owner.
+ * Whether the caller's org brought this person in, so it may read the
+ * account and write its state (age, account consent). A call that names no
+ * coordinator and is not an owner's reaches nothing.
  */
 export function isOnboardingAccount(
   caller: { org_id: string; scope: CoordinatorScope },
-  account: Pick<AccountRow, 'onboardedByOrgId' | 'onboardedByCoordinatorId'>,
+  account: Pick<AccountRow, 'onboardedByOrgId'>,
 ): boolean {
-  if (account.onboardedByOrgId !== caller.org_id) return false;
-  const { scope } = caller;
-  return scope.kind === 'org' || (scope.kind === 'coordinator' && account.onboardedByCoordinatorId === scope.coordinator_id);
+  return caller.scope.kind !== 'missing' && account.onboardedByOrgId === caller.org_id;
 }

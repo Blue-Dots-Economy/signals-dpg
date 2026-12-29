@@ -191,7 +191,7 @@ const seedParticipant = async (opts: { org?: string; age?: number } = {}) => {
   await seedAccount(id, {
     accountType: 'participant',
     account: {
-      ...(opts.org === undefined ? {} : { onboardedByOrgId: opts.org, onboardedByCoordinatorId: COORDINATOR }),
+      ...(opts.org === undefined ? {} : { onboardedByOrgId: opts.org }),
       ...(opts.age === undefined ? {} : { age: opts.age }),
     },
   });
@@ -643,9 +643,10 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(items_).not.toContain(elsewhere);
       expect((await send('GET', `?account_id=${person}&item_id=${elsewhere}`, caller)).statusCode).toBe(404);
       expect((await send('GET', '', caller)).statusCode).toBe(400);
-      // A colleague of the coordinator sees neither the person nor the profile.
-      const colleague = await asCoordinator(aggA, randomUUID());
-      expect((await send('GET', `?account_id=${person}`, colleague)).statusCode).toBe(404);
+      // A colleague of the coordinator sees the account rows but no profile's.
+      const colleague = await send('GET', `?account_id=${person}`, await asCoordinator(aggA, randomUUID()));
+      expect(colleague.statusCode, colleague.body).toBe(200);
+      expect((colleague.json().data as Array<{ item_id: string | null }>).every((r) => r.item_id === null)).toBe(true);
       // The other org holds the other profile, so it sees that one and not the first.
       const other = await send('GET', `?account_id=${person}&category=profile_creation`, await asService(aggB));
       expect((other.json().data as Array<{ item_id: string }>).map((r) => r.item_id)).toEqual([elsewhere]);

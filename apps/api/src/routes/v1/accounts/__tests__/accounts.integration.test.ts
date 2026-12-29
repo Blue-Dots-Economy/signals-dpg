@@ -351,7 +351,7 @@ describeIf('accounts resource (integration, #1097)', () => {
 
     it('refuses an existing under-18 account to its onboarding org with 422 U18_NOT_ALLOWED', async () => {
       const minorId = randomUUID();
-      await seedAccount(minorId, { accountType: 'participant', account: { age: 15, onboardedByOrgId: aggA, onboardedByCoordinatorId: COORDINATOR } });
+      await seedAccount(minorId, { accountType: 'participant', account: { age: 15, onboardedByOrgId: aggA } });
       accountIds.push(minorId);
       const res = await send('POST', '', await asService(aggA), {
         ...createBody({ email: `seed-${minorId}@signals.local` }),
@@ -556,12 +556,13 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(held.json().held_items).toHaveLength(1);
     });
 
-    it('hides an account and its profile from a colleague of its coordinator; the org owner sees both', async () => {
+    it('shows a colleague of its coordinator the account but not its profile; the org owner sees both', async () => {
       const { id } = await createAccountVia(await asCoordinator(aggA));
       const itemId = await seedItem(id, aggA);
       const colleague = await asCoordinator(aggA, randomUUID());
-      expect((await send('GET', `/${id}`, colleague)).statusCode).toBe(404);
-      expect((await send('PATCH', `/${id}`, { ...colleague, 'if-match': '"1"' }, { age: 40 })).statusCode).toBe(404);
+      const seen = await send('GET', `/${id}`, colleague);
+      expect(seen.statusCode, seen.body).toBe(200);
+      expect(seen.json().held_items).toEqual([]);
       const owner = await send('GET', `/${id}`, await asOrgOwner(aggA));
       expect(owner.statusCode, owner.body).toBe(200);
       expect(owner.json().held_items.map((i: { item_id: string }) => i.item_id)).toEqual([itemId]);
@@ -606,7 +607,7 @@ describeIf('accounts resource (integration, #1097)', () => {
 
     it("never shows an org a minor's profile on the guardian's account; the guardian sees it", async () => {
       const guardianId = randomUUID();
-      await seedAccount(guardianId, { accountType: 'participant', account: { age: 40, onboardedByOrgId: aggA, onboardedByCoordinatorId: COORDINATOR } });
+      await seedAccount(guardianId, { accountType: 'participant', account: { age: 40, onboardedByOrgId: aggA } });
       accountIds.push(guardianId);
       const adultItem = await seedItem(guardianId, aggA);
       const minorItem = await seedItem(guardianId, aggA, new Date().getUTCFullYear() - 10);
@@ -637,7 +638,7 @@ describeIf('accounts resource (integration, #1097)', () => {
 
     it('does not show an org the guardian account through a minor profile alone', async () => {
       const guardianId = randomUUID();
-      await seedAccount(guardianId, { accountType: 'participant', account: { age: 40, onboardedByOrgId: aggA, onboardedByCoordinatorId: COORDINATOR } });
+      await seedAccount(guardianId, { accountType: 'participant', account: { age: 40, onboardedByOrgId: aggA } });
       accountIds.push(guardianId);
       await seedItem(guardianId, aggB, new Date().getUTCFullYear() - 10);
       expect((await send('GET', `/${guardianId}`, await asService(aggB))).statusCode).toBe(404);

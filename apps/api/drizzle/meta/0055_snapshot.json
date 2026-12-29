@@ -1,5 +1,5 @@
 {
-  "id": "1ca84130-7a0a-4665-80e2-8e61896175ed",
+  "id": "6651df29-f38d-4b2f-a7ea-fbdfa80c40ef",
   "prevId": "78f43690-9db9-4cb3-bf27-d1d548e154fa",
   "version": "7",
   "dialect": "postgresql",
@@ -1234,12 +1234,6 @@
         "onboarded_by_org_id": {
           "name": "onboarded_by_org_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "onboarded_by_coordinator_id": {
-          "name": "onboarded_by_coordinator_id",
-          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },

@@ -1096,7 +1096,7 @@ middleware as `application/json` `{ code?, error, message }`, as on every other 
 **What moves, and what stays.**
 
 - Only the named profile moves. The person's other profiles keep their custodians.
-- The account stays with the coordinator that onboarded the person: age, user-level consent
+- The account stays with the org that onboarded the person: age, user-level consent
   (`user_terms`, `user_privacy`), adding new profiles, and whether
   `GET /api/v1/admin/participant` acknowledges the person.
 - After a move, access is per profile. The new custodian can decrypt, read, update

@@ -16,7 +16,7 @@
  *   - a service account for the seed (id derived from "purple_dot_seed")
  *   - one user per seeker / provider record (deterministic ids derived from
  *     mobile / contact_phone), each attributed to the org and coordinator via
- *     onboardedByOrgId/onboardedByCoordinatorId/onboardedVia='seed'/onboardedSourceId
+ *     onboardedByOrgId/onboardedVia='seed'/onboardedSourceId
  *   - items (seeker + provider) with items.created_by pointing at the
  *     per-record user (not the shared service account).
  *
@@ -724,7 +724,6 @@ async function ensureRecordUser(
       actor: ACTOR,
       extra: {
         onboardedByOrgId: OWNER.org_id,
-        onboardedByCoordinatorId: OWNER.coordinator_id,
         onboardedVia: 'seed',
         onboardedSourceId: identity.phone,
         onboardedAt: new Date(),

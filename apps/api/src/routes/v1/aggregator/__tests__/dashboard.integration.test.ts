@@ -378,7 +378,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
     // recompute (which filters by u.onboarded_by_org_id) sees them.
     const all_seeded = [...seeker_user_ids, ...provider_user_ids];
     await Promise.all(
-      all_seeded.map((id) => updateAccount(id, { onboardedByOrgId: agg.org_id, onboardedByCoordinatorId: COORDINATOR }, 'service:integration-test')),
+      all_seeded.map((id) => updateAccount(id, { onboardedByOrgId: agg.org_id }, 'service:integration-test')),
     );
     // The dashboard recompute attributes profiles by items.custodian_org_id,
     // so hand the seeded profiles to the aggregator as well.

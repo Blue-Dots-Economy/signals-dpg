@@ -23,7 +23,7 @@ function ticked(...fields: Array<keyof typeof CURRENT>): Attributes {
 }
 
 function save(attributes: Attributes, verify?: Record<string, string>, revoke?: string[], current: Record<string, { hash: string; required: boolean }> = CURRENT) {
-  return planSave({ fields: FIELDS, hidden: none, current, attributes, verify, revoke, actingOrgId: 'org-1', now: NOW });
+  return planSave({ fields: FIELDS, hidden: none, current, attributes, verify, revoke, verifiedBy: 'org-1', now: NOW });
 }
 
 function ok(plan: ReturnType<typeof planSave>) {

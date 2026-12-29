@@ -8,5 +8,4 @@ CREATE INDEX IF NOT EXISTS "items_custodian_coordinator_idx" ON "items" ("custod
 COMMENT ON COLUMN "items"."custodian_org_id" IS 'The aggregator-dpg organisation (organisations.id) that looks after this profile; null when none does.';--> statement-breakpoint
 COMMENT ON COLUMN "items"."custodian_coordinator_id" IS 'The aggregator-dpg coordinator (users.id) that looks after this profile; null when none does.';
 --> statement-breakpoint
-COMMENT ON COLUMN "users"."onboarded_by_coordinator_id" IS 'The aggregator-dpg coordinator (users.id) that brought this person in; null when none did.';--> statement-breakpoint
 COMMENT ON COLUMN "item_metrics"."onboarded_by_coordinator_id" IS 'The profile''s custodian_coordinator_id when these metrics were computed.';

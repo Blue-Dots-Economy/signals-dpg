@@ -176,7 +176,7 @@ vi.mock('@/services/accounts/account_store', () => {
   const lookup = (by: 'email' | 'phone') => async (value: string) => {
     accountState.lookups.push({ by, value });
     const [row] = (await nextRows()) as Array<Record<string, unknown>>;
-    return row ? { age: null, onboardedByCoordinatorId: COORDINATOR, ...row } : null;
+    return row ? { age: null, ...row } : null;
   };
   return {
     findAccountByEmail: vi.fn(lookup('email')),

@@ -59,7 +59,6 @@ export async function tagUserWithDefaultAggregator(
     WITH tagged AS (
     UPDATE users
        SET onboarded_by_org_id = ${fallback.org_id},
-           onboarded_by_coordinator_id = ${fallback.coordinator_id}::uuid,
            onboarded_by_default = true,
            onboarded_via = coalesce(onboarded_via, 'self'),
            onboarded_at  = coalesce(onboarded_at, now()),
@@ -68,11 +67,11 @@ export async function tagUserWithDefaultAggregator(
            updated_by    = ${actor}
      WHERE id = ${userId}
        AND onboarded_by_org_id IS NULL
-    RETURNING id, onboarded_by_org_id, onboarded_by_coordinator_id),
+    RETURNING id, onboarded_by_org_id),
     custodian AS (
       UPDATE items i
          SET custodian_org_id = t.onboarded_by_org_id,
-             custodian_coordinator_id = t.onboarded_by_coordinator_id,
+             custodian_coordinator_id = ${fallback.coordinator_id}::uuid,
              updated_at = now(),
              updated_by = ${actor},
              version = i.version + 1

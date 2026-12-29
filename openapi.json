@@ -6401,7 +6401,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,
@@ -6472,7 +6473,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,
@@ -17926,7 +17928,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,
@@ -17997,7 +18000,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,

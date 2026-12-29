@@ -77,7 +77,6 @@ async function createAccountForContact(
       actor: `account:${profile.ownerId}`,
       extra: {
         onboardedByOrgId: profile.custodianOrgId,
-        onboardedByCoordinatorId: profile.custodianCoordinatorId,
         onboardedByDefault: false,
         onboardedVia: NAMED_CONTACT_CHANNEL,
         onboardedAt: new Date(),

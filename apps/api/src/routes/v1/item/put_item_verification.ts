@@ -37,7 +37,7 @@ export const VerificationStored = z.object({
   item_id: z.uuid(),
   status: z.enum(['pending', 'verified']),
   verified_at: z.iso.datetime().describe('Time the verification last changed; a save that changes nothing returns the stored time.'),
-  verified_by: z.string(),
+  verified_by: z.string().describe('The coordinator who verified, or the organisation when the call names no coordinator.'),
   superseded_record_id: z.string().nullable().meta({ deprecated: true }).describe('Always null: one verification row per profile is updated in place.'),
   signed: z.boolean().describe('This save stored a new signed record.'),
   verified_fields: z.array(z.string()).describe('Names of the ticked details after this save.'),
@@ -55,7 +55,8 @@ export type StoreVerificationResult =
 /**
  * Stores a record Sunbird RC signed as the profile's active verification. The
  * previous active record is kept and marked inactive, never overwritten. The
- * coordinator is always the acting organisation, never the body. A `null`
+ * verifier is the coordinator the call names (the organisation when it names
+ * none), never the body. A `null`
  * refusal means the caller is not acting for an aggregator.
  */
 export async function storeVerification(
@@ -66,10 +67,11 @@ export async function storeVerification(
 ): Promise<StoreVerificationResult> {
   const acting = request.acting_org;
   if (acting?.org_type !== 'aggregator') return { ok: false, refusal: null };
+  const scope = coordinatorScope(request);
   const outcome = await attachVerification({
     actor: requestActor(request),
-    actingOrgId: acting.org_id,
-    reaches: (profile) => checkProfileReach({ org_id: acting.org_id, scope: coordinatorScope(request) }, profile, request.log),
+    verifiedBy: scope.kind === 'coordinator' ? scope.coordinator_id : acting.org_id,
+    reaches: (profile) => checkProfileReach({ org_id: acting.org_id, scope }, profile, request.log),
     itemId,
     source: body.source,
     uploadId: body.upload_id ?? null,

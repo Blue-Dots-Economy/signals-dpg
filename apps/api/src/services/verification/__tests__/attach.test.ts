@@ -101,7 +101,7 @@ const locked = (lifecycle = 'live', orgId = 'org-1', coordinatorId = 'c-1') => [
 
 const input = (overrides: Record<string, unknown> = {}) => ({
   actor: 'account:test',
-  actingOrgId: 'org-1',
+  verifiedBy: 'org-1',
   reaches: async (p: ProfileCustody) => (p.custodian_org_id === 'org-1' ? ('ok' as const) : ('not_found' as const)),
   itemId: ITEM_ID,
   source: 'individual' as const,
@@ -209,7 +209,7 @@ describe('attachVerification', () => {
     state.txSelects = [locked()];
     const result = await attachVerification(input());
     expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true, verified_fields: ['email', 'name'] } });
-    expect(state.writes[0]).toMatchObject({ status: 'active', bumpItem: true, signing: { kind: 'sign', recordId: RECORD_ID, issuerOrgId: 'org-1', actingOrgId: 'org-1' } });
+    expect(state.writes[0]).toMatchObject({ status: 'active', bumpItem: true, signing: { kind: 'sign', recordId: RECORD_ID, issuerOrgId: 'org-1', verifiedBy: 'org-1' } });
   });
 
   it('no lists: a record that does not match the filled fields is refused with the fields named', async () => {

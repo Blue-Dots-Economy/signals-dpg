@@ -173,7 +173,6 @@ const dbState: {
     email: string | null;
     phoneNumber: string | null;
     onboardedByOrgId: string | null;
-    onboardedByCoordinatorId?: string | null;
     age?: number | null;
   }>;
   itemsByUser: Map<string, ItemRow[]>;
@@ -224,7 +223,7 @@ const dbState: {
 vi.mock('@/services/accounts/account_store', () => {
   const found = () => {
     const row = dbState.existingUserRows[0];
-    return Promise.resolve(row ? { age: null, onboardedByCoordinatorId: COORDINATOR, ...row } : null);
+    return Promise.resolve(row ? { age: null, ...row } : null);
   };
   return {
     findAccountByEmail: vi.fn(found),
@@ -1151,7 +1150,6 @@ describe('POST /admin/participant', () => {
     const written = (dbState.updates[0]?.set ?? dbState.userInserts[0]) as Record<string, unknown>;
     expect(written).toMatchObject({
       onboardedByOrgId: DEFAULT_OWNER.org_id,
-      onboardedByCoordinatorId: DEFAULT_OWNER.coordinator_id,
       onboardedByDefault: true,
       onboardedVia: 'voice',
     });
@@ -1172,7 +1170,6 @@ describe('POST /admin/participant', () => {
     expect(res.statusCode).toBe(200);
     expect(dbState.userInserts[0]).toMatchObject({
       onboardedByOrgId: DEFAULT_OWNER.org_id,
-      onboardedByCoordinatorId: DEFAULT_OWNER.coordinator_id,
       onboardedByDefault: true,
     });
     expect(res.json()).toMatchObject({
@@ -1241,17 +1238,6 @@ describe('POST /admin/participant', () => {
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe('COORDINATOR_REQUIRED');
     expect(dbState.userInserts).toHaveLength(0);
-  });
-
-  it("a colleague's participant answers owned_elsewhere to another coordinator of the org", async () => {
-    dbState.existingUserRows = [
-      { id: 'usr_colleague', email: VALID_EMAIL, phoneNumber: null, onboardedByOrgId: 'org_agg_1' },
-    ];
-    const app = await buildApp({ org_id: 'org_agg_1', org_type: 'aggregator', coordinator: '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c02' });
-    const res = await app.inject({ method: 'POST', url: '/participant', payload: baseBody({ email: VALID_EMAIL }) });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ owned_elsewhere: true, items: [] });
-    expect(dbState.updates).toHaveLength(0);
   });
 
   it('network_service + existing user + valid item_id → 200 owned_elsewhere:false, item updated', async () => {
