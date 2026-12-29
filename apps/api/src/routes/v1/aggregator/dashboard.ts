@@ -177,7 +177,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
   const hasCurrent = currentRow(sql`true`);
   const flaggedForReview = currentRow(sql`iv.needs_review`);
   const verified = currentRow(sql`iv.record_status = 'active' AND NOT iv.needs_review`);
-  const needsReview = sql`((${item_metrics.lifecycleStatus} = 'live' AND NOT ${hasCurrent}) OR ${flaggedForReview})`;
+  const needsReview = sql`(${item_metrics.lifecycleStatus} = 'live' AND (NOT ${hasCurrent} OR ${flaggedForReview}))`;
   const tabWhere = verificationTabWhere(verificationOn, verificationTab, verified, needsReview);
   // Resolve the requested lifecycle set (comma-list → known values, default
   // live+draft). `lifecycleList` is the SQL fragment for the raw rollup/mode
@@ -362,7 +362,7 @@ function rowVerification(lifecycle: string | null, row: VerificationRow | undefi
     can_revoke: (lifecycle === 'live' || lifecycle === 'draft') && entries.length > 0,
     changed_fields: entries.filter(([, e]) => e.required && !e.valid).map(([field]) => field).sort(compareCodeUnits),
     fields_to_check_again: active ? (row?.fieldsToCheckAgain ?? []) : [],
-    verified_at: active ? (row?.issuedAt?.toISOString() ?? null) : null,
+    verified_at: active ? (row?.signatureCheckedAt?.toISOString() ?? null) : null,
     verified_by: active ? (row?.verifiedBy ?? null) : null,
     verified_fields: row ? verifiedFields(row.attributes) : [],
     required_verified: entries.filter(([field, e]) => e.valid && requiredNow.has(field)).length,

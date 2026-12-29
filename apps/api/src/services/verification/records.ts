@@ -61,7 +61,7 @@ export function verificationSummary(
 ): Pick<ItemVerificationBlock, 'status' | 'verified_by' | 'verified_at'> {
   if (!settings || !verificationConfig.hash_key) return { status: 'not_applicable', verified_by: null, verified_at: null };
   return row?.recordStatus === 'active'
-    ? { status: 'verified', verified_by: row.verifiedBy, verified_at: row.issuedAt?.toISOString() ?? null }
+    ? { status: 'verified', verified_by: row.verifiedBy, verified_at: row.signatureCheckedAt?.toISOString() ?? null }
     : { status: 'pending', verified_by: null, verified_at: null };
 }
 

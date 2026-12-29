@@ -205,8 +205,8 @@ describe('GET /aggregator/dashboard/export', () => {
       { itemId: 'itm_2', status: 'pending', fields: ['name'] },
     ];
     state.current_rows = new Map([
-      ['itm_1', { recordStatus: 'active', issuedAt: new Date('2026-12-09T10:00:00Z') }],
-      ['itm_2', { recordStatus: 'pending', issuedAt: null }],
+      ['itm_1', { recordStatus: 'active', issuedAt: new Date('2026-11-01T10:00:00Z'), signatureCheckedAt: new Date('2026-12-09T10:00:00Z') }],
+      ['itm_2', { recordStatus: 'pending', issuedAt: null, signatureCheckedAt: null }],
     ]);
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: '/dashboard/export' });

@@ -318,7 +318,7 @@ export async function fetchMarkersAcrossInstances(input: {
   if (cachedPage) {
     // Only complete aggregates are cached, so a hit is complete. Older entries
     // lack the partial fields; default them for a stable response shape.
-    const normalized = JSON.parse(cachedPage) as FetchMarkersResponse;
+    const normalized = withVerificationStatus(JSON.parse(cachedPage) as FetchMarkersResponse);
     return {
       ...normalized,
       meta: {
@@ -606,7 +606,11 @@ async function fetchRemoteMarkers(instanceUrl: string, filters: ItemFetchFilters
     );
   }
 
-  const page = (await response.json()) as FetchMarkersResponse;
+  return withVerificationStatus((await response.json()) as FetchMarkersResponse);
+}
+
+/** Gives every marker a `verification_status`, null where an older peer or cache entry has none. */
+function withVerificationStatus(page: FetchMarkersResponse): FetchMarkersResponse {
   return { ...page, markers: page.markers.map((marker) => ({ ...marker, verification_status: marker.verification_status ?? null })) };
 }
 

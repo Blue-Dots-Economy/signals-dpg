@@ -103,7 +103,7 @@ describe('item verification block (v2)', () => {
   });
 
   it('summarises a row as its status, signer and signing time, and as pending while not signed', () => {
-    const active = row({ issuedAt: new Date('2026-12-01T09:00:00Z') });
+    const active = row({ issuedAt: new Date('2026-11-01T09:00:00Z'), signatureCheckedAt: new Date('2026-12-01T09:00:00Z') });
     expect(verificationSummary(SETTINGS, active as never)).toEqual({ status: 'verified', verified_by: 'org-1', verified_at: '2026-12-01T09:00:00.000Z' });
     expect(verificationSummary(SETTINGS, row({ recordStatus: 'pending', verifiedBy: null }) as never)).toEqual({
       status: 'pending',
@@ -124,7 +124,8 @@ describe('item verification block (v2)', () => {
       row: row({
         recordStatus: 'active',
         needsReview: true,
-        issuedAt: new Date('2026-12-01T09:00:00Z'),
+        issuedAt: new Date('2026-11-01T09:00:00Z'),
+        signatureCheckedAt: new Date('2026-12-01T09:00:00Z'),
         normalisationVersion: 1,
         attributes: {
           name: { hash: current.name?.hash, required: true, valid: true },

@@ -86,7 +86,7 @@ const row = (item_id: string, over: Partial<ItemReadRow> = {}): ItemReadRow => (
 const networkConfig = {
   domains: [{ id: 'seeker', contact_fields: { phone: 'mobile' }, card: { title_field: 'name' } }],
 };
-const verifiedRow = { recordStatus: 'active', verifiedBy: 'did:web:verifier', issuedAt: new Date('2026-11-30T00:00:00Z') };
+const verifiedRow = { recordStatus: 'active', verifiedBy: 'did:web:verifier', issuedAt: new Date('2026-11-01T00:00:00Z'), signatureCheckedAt: new Date('2026-11-30T00:00:00Z') };
 
 beforeEach(() => {
   vi.clearAllMocks();

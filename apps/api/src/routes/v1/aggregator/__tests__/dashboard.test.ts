@@ -515,7 +515,8 @@ describe('GET /aggregator/dashboard — verification', () => {
           recordStatus: 'active',
           needsReview: true,
           fieldsToCheckAgain: ['email'],
-          issuedAt: new Date('2026-12-09T10:00:00Z'),
+          issuedAt: new Date('2026-11-01T10:00:00Z'),
+          signatureCheckedAt: new Date('2026-12-09T10:00:00Z'),
           verifiedBy: 'org-1',
           attributes: {
             name: { hash: 'h1', required: true, valid: true },
@@ -531,6 +532,7 @@ describe('GET /aggregator/dashboard — verification', () => {
           needsReview: false,
           fieldsToCheckAgain: [],
           issuedAt: null,
+          signatureCheckedAt: null,
           verifiedBy: null,
           attributes: { name: { hash: 'h1', required: true, valid: false }, dob: { hash: 'h2', required: true, valid: true } },
         },
@@ -579,7 +581,8 @@ describe('GET /aggregator/dashboard — verification', () => {
           recordStatus: 'active',
           needsReview: false,
           fieldsToCheckAgain: [],
-          issuedAt: new Date('2026-12-09T10:00:00Z'),
+          issuedAt: new Date('2026-11-01T10:00:00Z'),
+          signatureCheckedAt: new Date('2026-12-09T10:00:00Z'),
           verifiedBy: 'org-1',
           attributes: {
             name: { hash: 'h1', required: true, valid: true },
@@ -658,6 +661,19 @@ describe('GET /aggregator/dashboard — verification', () => {
     expect(tabCounts.match(/profile_status/g)).toHaveLength(2);
     expect(tabCounts.match(/profile_created_at/g)).toHaveLength(4);
     expect(rollup.params).toEqual(expect.arrayContaining(['new', '2026-12-01', '2026-12-31']));
+  });
+
+  it('counts only live profiles under Needs Review, so a flagged bulk-upload draft is left out', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const { db } = await import('@api/db/postgres/drizzle_config');
+    const execute = vi.mocked(db.execute);
+    execute.mockClear();
+    const app = await buildApp();
+    await app.inject({ method: 'GET', url: '/dashboard' });
+    const rollup = new PgDialect().sqlToQuery(execute.mock.calls[0]![0] as SQL);
+    const end = rollup.sql.indexOf('AS v_needs_review');
+    const needsReview = rollup.sql.slice(rollup.sql.lastIndexOf('COUNT(*) FILTER', end), end);
+    expect(needsReview).toMatch(/^COUNT\(\*\) FILTER \(WHERE \("item_metrics"\."lifecycle_status" = 'live' AND \(NOT EXISTS .* OR EXISTS .*iv\.needs_review.*\)\)/s);
   });
 });
 

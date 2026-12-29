@@ -163,7 +163,7 @@ async function loadVerificationCells(
   ]);
   const signedAt = (itemId: string) => {
     const row = current.get(itemId);
-    return row?.recordStatus === 'active' ? row.issuedAt : null;
+    return row?.recordStatus === 'active' ? row.signatureCheckedAt : null;
   };
   return new Map(itemRows.map((r) => [r.itemId, { status: r.status, fields: r.fields, signedAt: signedAt(r.itemId) }]));
 }

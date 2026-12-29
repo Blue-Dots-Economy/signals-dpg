@@ -558,6 +558,19 @@ describe('fetchRemoteMarkers — verified', () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).not.toBe(keys[1]);
   });
+
+  it('reads a marker page cached before verification_status existed with the status as null', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const cached = JSON.stringify({ meta: { total: 1, limit: 20, offset: 0 }, markers: [geoMarker('old1', 1, A)] });
+    redisGet.mockImplementation(async (key: string) => (String(key).startsWith('marker-page') ? cached : null));
+
+    const result = await fetchMarkersAcrossInstances({ networkConfig: oneInstance, filters, log });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result.markers).toHaveLength(1);
+    expect(result.markers[0]).toMatchObject({ item_id: 'old1', verification_status: null });
+  });
 });
 
 describe('fetchMarkersAcrossInstances — scatter-gather ordering (>1 active instance)', () => {
