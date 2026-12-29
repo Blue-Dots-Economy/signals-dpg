@@ -1,4 +1,4 @@
-import { type FieldTemplateProps, getTemplate, getUiOptions } from '@rjsf/utils';
+import { type FieldTemplateProps, getTemplate, getUiOptions, helpId } from '@rjsf/utils';
 import { useTranslation } from 'react-i18next';
 import { Check, CircleAlert } from 'lucide-react';
 import { compareCodeUnits } from '@dpg/schemas/compare_code_units';
@@ -16,6 +16,7 @@ export default function CustomFieldTemplate({
   rawErrors = [],
   errors,
   help,
+  rawHelp,
   description,
   rawDescription,
   classNames,
@@ -96,9 +97,9 @@ export default function CustomFieldTemplate({
         )}
         {children}
         {verification?.awaitingRecheck && (
-          <p className="text-xs text-primary">{t('verification.recheck_note')}</p>
+          <p id={rawHelp ? undefined : helpId(id)} className="text-xs text-primary">{t('verification.recheck_note')}</p>
         )}
-        {verification?.verified && verification.changed && (
+        {verification?.verified && verification.changed && !(verification.requiredForVerification && verification.profilePending) && (
           <output
             className="flex gap-2 rounded-md bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm ring-1 ring-amber-300"
           >
@@ -131,6 +132,8 @@ export interface VerificationFormContext {
   verifiedValues: Record<string, unknown>;
   /** Ticked, then edited: waiting for the coordinator to check again. */
   pendingRecheck: string[];
+  /** The profile already shows Pending verification. */
+  profilePending: boolean;
 }
 
 function readVerificationContext(formContext: unknown, id: string, value: unknown) {
@@ -140,6 +143,7 @@ function readVerificationContext(formContext: unknown, id: string, value: unknow
   const { requiredFields, verifiedValues } = ctx;
   if (!Array.isArray(requiredFields) || typeof verifiedValues !== 'object' || verifiedValues === null) return null;
   const pendingRecheck: unknown = 'pendingRecheck' in ctx ? ctx.pendingRecheck : [];
+  const profilePending = 'profilePending' in ctx && ctx.profilePending === true;
   const field = id.startsWith('root_') ? id.slice('root_'.length) : '';
   if (!field) return null;
   const verified = field in verifiedValues;
@@ -149,6 +153,7 @@ function readVerificationContext(formContext: unknown, id: string, value: unknow
     awaitingRecheck: Array.isArray(pendingRecheck) && pendingRecheck.includes(field),
     verified,
     changed: verified && comparable(original) !== comparable(value),
+    profilePending,
   };
 }
 

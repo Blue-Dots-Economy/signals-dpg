@@ -131,5 +131,6 @@ export function buildVerificationFormContext(
     requiredFields: settings.fields.required,
     verifiedValues: Object.fromEntries((verification?.verified_fields ?? []).map((field) => [field, itemState?.[field]])),
     pendingRecheck: verification?.pending_recheck ?? [],
+    profilePending: verification?.status === 'pending',
   };
 }

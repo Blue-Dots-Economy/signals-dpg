@@ -108,7 +108,7 @@ describe('profile verification UI', () => {
   it('builds the form context from the settings and the saved values', () => {
     const settings = { enabled: true as const, level: 'verification' as const, bulk_upload_confirmation: 'mandatory' as const, fields: { required: ['name'], optional: [] } };
     expect(buildVerificationFormContext(null, verified, { name: 'A' })).toBeUndefined();
-    expect(buildVerificationFormContext(settings, verified, { name: 'A', age: 3 })).toEqual({ requiredFields: ['name'], verifiedValues: { name: 'A' }, pendingRecheck: [] });
-    expect(buildVerificationFormContext(settings, undefined, undefined)).toEqual({ requiredFields: ['name'], verifiedValues: {}, pendingRecheck: [] });
+    expect(buildVerificationFormContext(settings, verified, { name: 'A', age: 3 })).toEqual({ requiredFields: ['name'], verifiedValues: { name: 'A' }, pendingRecheck: [], profilePending: false });
+    expect(buildVerificationFormContext(settings, undefined, undefined)).toEqual({ requiredFields: ['name'], verifiedValues: {}, pendingRecheck: [], profilePending: false });
   });
 });
