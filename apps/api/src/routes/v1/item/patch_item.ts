@@ -2,13 +2,13 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { withdrawnConsentRefusal } from '@/services/consent/account_consent_gate';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
-  CreatedItemResponse,
   GetItemParams,
   PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   ProblemResponse,
   ProblemWithErrors,
   UpdateItemBodySchema,
+  WrittenItemResponse,
 } from '@dpg/schemas';
 import { ItemServiceError } from '@/services/item_service';
 import { updateItem } from '@/services/items/update_item';
@@ -54,7 +54,7 @@ export const patch_item: FastifyPluginAsyncZod = async (fastify) => {
       params: GetItemParams,
       body: UpdateItemBodySchema,
       response: {
-        200: CreatedItemResponse,
+        200: WrittenItemResponse,
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
@@ -92,9 +92,10 @@ async function patchItemHandler(request: PatchItemRequest, reply: FastifyReply) 
   const withdrawn = await withdrawnConsentRefusal(target.row.created_by, target.row.item_network);
   if (withdrawn) return sendRefusal(request, reply, withdrawn);
 
+  let contactsToCheck: string[];
   try {
     // Access was decided above, so the write is not filtered to an owner again.
-    await updateItem({
+    ({ contactsToCheck } = await updateItem({
       itemId: target.row.item_id,
       ownerId: target.row.created_by,
       isAdmin: true,
@@ -102,7 +103,7 @@ async function patchItemHandler(request: PatchItemRequest, reply: FastifyReply) 
       actor: requestActor(request),
       log: request.log,
       expectedVersion: precondition.version,
-    });
+    }));
   } catch (err) {
     if (!(err instanceof ItemServiceError)) throw err;
     const body = { ...err.details, error: err.errorCode };
@@ -110,5 +111,5 @@ async function patchItemHandler(request: PatchItemRequest, reply: FastifyReply) 
     const error = err.errorCode === 'ITEM_NOT_FOUND_OR_FORBIDDEN' ? 'ITEM_NOT_FOUND' : err.errorCode;
     return sendProblem(request, reply, mapped.status, error, err.message, mapped.errors);
   }
-  return sendWrittenItem(request, reply, target.row.item_id);
+  return sendWrittenItem(request, reply, target.row.item_id, contactsToCheck);
 }

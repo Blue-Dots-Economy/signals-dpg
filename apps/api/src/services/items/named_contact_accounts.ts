@@ -61,11 +61,12 @@ async function createAccountForContact(
   if (!stored || stored.hasAccount) return;
 
   const userId = randomUUID();
+  // Blank when the domain names no name field; Keycloak asks for none.
+  const name = link.name ?? '';
   const written = await insertLocalUser(
     {
       id: userId,
-      // The profile names a phone or email, never a name; Keycloak asks for none.
-      name: '',
+      name,
       // The contact's own values, so the account lands on this contact unchanged.
       email: stored.email,
       emailVerified: false,
@@ -91,7 +92,7 @@ async function createAccountForContact(
   // Outside any transaction: the local row is committed before Keycloak is called.
   const identity = await createParticipantKeycloakIdentity({
     userId,
-    name: '',
+    name,
     email: stored.email,
     phoneNumber: stored.phone,
     log,

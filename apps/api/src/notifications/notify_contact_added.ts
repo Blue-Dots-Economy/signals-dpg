@@ -1,7 +1,8 @@
 /**
  * Tells each person newly named on a profile (signals-dpg#1208) that they may
  * sign in and work with it: one `profile.contact_added` event per new link, to
- * the phone or email the profile names. Best effort, after the write commits.
+ * the linked contact's own phone and email, which are what the person can sign
+ * in with (the profile may name another one). Best effort, after the write commits.
  * A profile with a `subject_birth_year` or a retired one sends nothing, since
  * named contacts get no access to it.
  */
@@ -9,8 +10,8 @@ import type { FastifyBaseLogger } from 'fastify';
 import { and, eq } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { PROFILE_CONTACT_ADDED } from '@dpg/notification';
-import { normalizeE164Phone } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
+import { readContactValues } from '@/services/accounts/account_store';
 import type { AddedContactLink } from '@/services/items/profile_contacts';
 import { resolveNotifierConfig } from './notify_actions';
 import { sendBestEffort } from './send_event';
@@ -53,8 +54,9 @@ export async function notifyContactsAdded(notice: ContactAddedNotice, log: Fasti
       return;
     }
     for (const link of notice.contacts) {
-      const phone = link.phone ? (normalizeE164Phone(link.phone) ?? undefined) : undefined;
-      const email = link.email || undefined;
+      const stored = await readContactValues(link.contactId);
+      const phone = stored?.phone;
+      const email = stored?.email;
       if (!phone && !email) continue;
       await sendBestEffort(
         config.send,

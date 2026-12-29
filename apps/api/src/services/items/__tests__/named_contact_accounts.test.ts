@@ -73,6 +73,12 @@ describe('createNamedContactAccounts', () => {
     expect(deleteAccount).not.toHaveBeenCalled();
   });
 
+  it('puts the name the profile gives on the account and the Keycloak identity', async () => {
+    await createNamedContactAccounts({ ...notice, contacts: [{ ...notice.contacts[0], name: 'Asha Rao' }] }, log);
+    expect(insertLocalUser.mock.calls[0]?.[0]).toMatchObject({ name: 'Asha Rao' });
+    expect(createIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: 'Asha Rao' }));
+  });
+
   it('leaves the owner org empty when the profile has no custodian', async () => {
     state.item = { ownerId: OWNER, custodianOrgId: null, birthYear: null, status: 'live' };
     await createNamedContactAccounts(notice, log);

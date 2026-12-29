@@ -439,6 +439,13 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
+                    },
+                    "contacts_to_check": {
+                      "description": "The `named_contacts` roles given no access, because their phone and email do not match one person. Ask the owner to check both. Absent when there are none.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -3274,6 +3281,13 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
+                    },
+                    "contacts_to_check": {
+                      "description": "The `named_contacts` roles given no access, because their phone and email do not match one person. Ask the owner to check both. Absent when there are none.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [

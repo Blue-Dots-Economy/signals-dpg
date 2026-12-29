@@ -118,8 +118,8 @@ skip. The senders:
   phone with `childName`, `profileCount` and `teamName`, keyed per child row.
   Best effort: a refusal or transport failure is logged, never raised.
 - **Named contact added** (`notifications/notify_contact_added.ts`, #1208) sends
-  one `profile.contact_added` event per new `profile_contact` link to the phone
-  or email the profile names, with `roleName`, `ctaUrl` and `teamName`, keyed per
+  one `profile.contact_added` event per new `profile_contact` link to the linked
+  contact's own phone and email (what the person signs in with), with `roleName`, `ctaUrl` and `teamName`, keyed per
   link. Sent after the item create or edit commits (`POST /items`,
   `PATCH /items/{id}`, `/admin/participant`); none for a profile with a
   `subject_birth_year` or a retired one. Best effort. Before it is sent, a named

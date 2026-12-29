@@ -21,7 +21,7 @@ import {
 import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 const { named, createIdentity } = vi.hoisted(() => ({
-  named: { domain: null as string | null, field: null as string | null },
+  named: { domain: null as string | null, field: null as string | null, emailField: null as string | null },
   createIdentity: vi.fn(),
 }));
 
@@ -53,7 +53,18 @@ vi.mock('@/network_configs', async (importOriginal) => {
       return {
         ...cfg,
         domains: cfg.domains.map((d) =>
-          d.id === named.domain ? { ...d, named_contacts: [{ role: 'hiring_manager', phone: named.field ?? '' }] } : d,
+          d.id === named.domain
+            ? {
+                ...d,
+                named_contacts: [
+                  {
+                    role: 'hiring_manager',
+                    phone: named.field ?? '',
+                    ...(named.emailField === null ? {} : { email: named.emailField }),
+                  },
+                ],
+              }
+            : d,
         ),
       };
     },
@@ -139,6 +150,7 @@ describeIf('named-contact accounts (integration)', () => {
   });
 
   beforeEach(() => {
+    named.emailField = null;
     createIdentity.mockReset();
     createIdentity.mockResolvedValue({ ok: true, created: true });
   });
@@ -283,6 +295,65 @@ describeIf('named-contact accounts (integration)', () => {
     await createViaRoute(owner, phone);
     const accounts = await accountsOn((await contactOf(phone)) ?? '');
     expect(accounts.map((a) => a.id)).toEqual([existing]);
+    expect(createIdentity).not.toHaveBeenCalled();
+  });
+
+  it('reports a role whose phone and email belong to two accounts, on create and edit, and gives no access', async () => {
+    const [phoneAccount, emailAccount] = [randomUUID(), randomUUID()];
+    const phone = tracked(freshPhone());
+    const email = `nca-mm-${emailAccount.slice(0, 8)}@signals.local`;
+    for (const [id, values] of [
+      [phoneAccount, { phone, email: null }],
+      [emailAccount, { phone: null, email }],
+    ] as const) {
+      const seeded = await accountStore.createAccount({
+        id,
+        accountType: 'participant',
+        subject: id,
+        name: 'Two People',
+        email: values.email,
+        emailVerified: values.email !== null,
+        phone: values.phone,
+        phoneVerified: values.phone !== null,
+        actor: 'service:integration-test',
+      });
+      expect(seeded.ok).toBe(true);
+      owners.push(id);
+    }
+    // Any plain text field of the served schema can stand in for the email one.
+    const properties = (primary.schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+    const emailField =
+      Object.keys(properties).find((key) => {
+        const field = properties[key] ?? {};
+        const constrained = ['enum', 'pattern', 'format', 'maxLength', 'const'].some((k) => k in field);
+        return key !== phoneField && field.type === 'string' && !constrained;
+      }) ?? '';
+    expect(emailField, 'no plain text field in the primary item schema').not.toBe('');
+    named.emailField = emailField;
+    const owner = await newOwner();
+    const headers = { 'x-test-user': owner };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/items',
+      headers,
+      payload: {
+        item_network: primary.network,
+        item_domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: { ...stateWith(phone), [emailField]: email },
+        consent: { category: 'profile_creation', version: 1 },
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json()).toMatchObject({ contacts_to_check: ['hiring_manager'] });
+    const edited = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/items/${(created.json() as { item_id: string }).item_id}`,
+      headers: { ...headers, 'if-match': '*', 'content-type': 'application/merge-patch+json' },
+      payload: JSON.stringify({ item_state: { [emailField]: email } }),
+    });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(edited.json()).toMatchObject({ contacts_to_check: ['hiring_manager'] });
     expect(createIdentity).not.toHaveBeenCalled();
   });
 

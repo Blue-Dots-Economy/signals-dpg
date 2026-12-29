@@ -853,7 +853,7 @@ describe('createItemInternal — storage shape', () => {
     expect(values.item_private_state).toBe('enc:{"phone":"9990001111"}');
     expect(values.item_locations).toEqual([{ lat: 12.901, lng: 77.6, label: 'home' }]);
     expect(values.lifecycle_status).toBe('live');
-    expect(out).toEqual({ ...ROW, blockedByLiveLimit: false, contactsAdded: [] });
+    expect(out).toEqual({ ...ROW, blockedByLiveLimit: false, contactsAdded: [], contactsToCheck: [] });
   });
 
   it('stores an empty private blob (no encryption) when nothing is private', async () => {

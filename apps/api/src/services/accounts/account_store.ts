@@ -946,11 +946,21 @@ export async function readContactForAccount(
     .innerJoin(contact, eq(contact.id, users.contactId))
     .where(or(...holders))
     .limit(1);
-  return {
-    phone: row.phoneEnc === null ? null : dec(row.phoneEnc),
-    email: row.emailEnc === null ? null : dec(row.emailEnc),
-    hasAccount: account !== undefined,
-  };
+  return { ...contactValues(row), hasAccount: account !== undefined };
+}
+
+const contactValues = (row: typeof contact.$inferSelect): { phone: string | null; email: string | null } => ({
+  phone: row.phoneEnc === null ? null : dec(row.phoneEnc),
+  email: row.emailEnc === null ? null : dec(row.emailEnc),
+});
+
+/** A contact's own phone and email, the values its account signs in with; null when it is gone. */
+export async function readContactValues(
+  contactId: string,
+  exec: DbOrTx = db,
+): Promise<{ phone: string | null; email: string | null } | null> {
+  const [row] = await exec.select().from(contact).where(eq(contact.id, contactId)).limit(1);
+  return row ? contactValues(row) : null;
 }
 
 /**
