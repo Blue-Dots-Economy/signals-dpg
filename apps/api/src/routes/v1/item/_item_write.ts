@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
-import z, { type ProblemError } from '@dpg/schemas';
+import z, { type CreatedItemResponse, type ProblemError, type WrittenItemResponse } from '@dpg/schemas';
 import { assertCustody, resolveCaller, type Caller, type CustodyCheck } from '@/services/authz/caller';
 import { checkOrgReach } from '@/services/authz/org_reach';
 import { readItemById, type ItemReadRow } from '@/services/items/item_list_query';
@@ -136,10 +136,16 @@ async function serviceAccountCustody(
  * 200 with the item as it now stands and its strong ETag, read after the
  * write committed. 404 if it went in between (a delete).
  */
-export async function sendWrittenItem(request: FastifyRequest, reply: FastifyReply, itemId: string) {
+/** The written item; `contactsToCheck` are the named-contact roles the write gave no access. */
+export async function sendWrittenItem(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  itemId: string,
+  contactsToCheck: readonly string[] = [],
+) {
   const row = await readItemById(itemId);
   if (!row) return sendRefusal(request, reply, ITEM_NOT_FOUND);
-  return reply.code(200).header('etag', etagFor(row.version)).send(serialiseItem(row));
+  return reply.code(200).header('etag', etagFor(row.version)).send(withContactsToCheck(serialiseItem(row), contactsToCheck));
 }
 
 /**
@@ -168,4 +174,9 @@ export function toResourceError(
   }
   if (code === 'PROFILE_LIMIT_REACHED') return { status: 422, errors: [] };
   return { status, errors: [] };
+}
+
+/** Adds the named-contact roles the owner should check to a create or edit answer. */
+export function withContactsToCheck(item: CreatedItemResponse, roles: readonly string[]): WrittenItemResponse {
+  return roles.length === 0 ? item : { ...item, contacts_to_check: [...roles] };
 }

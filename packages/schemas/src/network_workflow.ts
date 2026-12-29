@@ -136,6 +136,8 @@ const NamedContactSchema = z
       .refine((role) => !RESERVED_CONTACT_ROLES.includes(role), { message: 'role is reserved' }),
     phone: z.string().min(1).optional(),
     email: z.string().min(1).optional(),
+    /** The field holding the person's own name, put on an account created for them. */
+    name: z.string().min(1).optional(),
   })
   .strict()
   .refine((e) => e.phone !== undefined || e.email !== undefined, {
@@ -398,7 +400,7 @@ export const NetworkConfigSchema = z.object({
       ),
     );
     for (const [i, entry] of (domain.named_contacts ?? []).entries()) {
-      for (const kind of ['phone', 'email'] as const) {
+      for (const kind of ['phone', 'email', 'name'] as const) {
         const field = entry[kind];
         if (field !== undefined && !declared.has(field)) {
           ctx.addIssue({

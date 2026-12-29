@@ -914,6 +914,55 @@ export async function findOrCreateContact(
   throw new Error('contact neither found nor created after a concurrent insert');
 }
 
+export interface ContactForAccount {
+  phone: string | null;
+  email: string | null;
+  /** True when this contact, or another holding one of the named values, already has an account. */
+  hasAccount: boolean;
+}
+
+/**
+ * A named contact's stored values (#1240), and whether an account already
+ * covers it: one on this contact, or one whose contact holds the phone or email
+ * the profile named (a person signing in with either already has an account).
+ * Null when the contact is gone.
+ */
+export async function readContactForAccount(
+  contactId: string,
+  named: { phone?: string; email?: string },
+  exec: DbOrTx = db,
+): Promise<ContactForAccount | null> {
+  const [row] = await exec.select().from(contact).where(eq(contact.id, contactId)).limit(1);
+  if (!row) return null;
+  const { phoneHash, emailHash } = contactValueHashes(named);
+  const holders = [
+    eq(users.contactId, contactId),
+    ...(phoneHash === null ? [] : [eq(contact.phoneHash, phoneHash)]),
+    ...(emailHash === null ? [] : [eq(contact.emailHash, emailHash)]),
+  ];
+  const [account] = await exec
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(contact, eq(contact.id, users.contactId))
+    .where(or(...holders))
+    .limit(1);
+  return { ...contactValues(row), hasAccount: account !== undefined };
+}
+
+const contactValues = (row: typeof contact.$inferSelect): { phone: string | null; email: string | null } => ({
+  phone: row.phoneEnc === null ? null : dec(row.phoneEnc),
+  email: row.emailEnc === null ? null : dec(row.emailEnc),
+});
+
+/** A contact's own phone and email, the values its account signs in with; null when it is gone. */
+export async function readContactValues(
+  contactId: string,
+  exec: DbOrTx = db,
+): Promise<{ phone: string | null; email: string | null } | null> {
+  const [row] = await exec.select().from(contact).where(eq(contact.id, contactId)).limit(1);
+  return row ? contactValues(row) : null;
+}
+
 /**
  * Deletes a contact no account, no child sign-in and no profile link uses;
  * true when deleted.

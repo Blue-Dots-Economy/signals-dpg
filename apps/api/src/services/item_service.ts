@@ -488,6 +488,15 @@ const inheritedCustodian = (
 /** The `warn` of a request logger; named-contact sync logs through it. */
 export type ContactSyncLog = { warn: (obj: Record<string, unknown>, msg: string) => void };
 
+interface ContactSyncOutcome {
+  /** Named contacts linked to the profile, to be told after commit. */
+  added: AddedContactLink[];
+  /** Roles given no access because the named phone and email belong to two accounts. */
+  toCheck: string[];
+}
+
+const NO_CONTACT_SYNC: ContactSyncOutcome = { added: [], toCheck: [] };
+
 /**
  * Keeps the profile's `profile_contact` rows in step with its named-contact
  * fields, in the caller's transaction (a savepoint when one is open). Runs
@@ -506,19 +515,19 @@ async function syncNamedContacts(
     delta?: Record<string, unknown>;
   },
   log: ContactSyncLog | undefined,
-): Promise<AddedContactLink[]> {
+): Promise<ContactSyncOutcome> {
   const entries = getDomainNamedContacts(
     await getNetworkConfigById(input.itemNetwork),
     input.itemNetwork,
     input.itemDomain,
   );
-  if (entries.length === 0) return [];
+  if (entries.length === 0) return NO_CONTACT_SYNC;
   const delta = input.delta;
   if (
     delta !== undefined &&
     !entries.some((e) => (e.phone !== undefined && e.phone in delta) || (e.email !== undefined && e.email in delta))
   ) {
-    return [];
+    return NO_CONTACT_SYNC;
   }
   const result = await exec.transaction((tx) =>
     syncProfileContacts(tx, {
@@ -537,7 +546,13 @@ async function syncNamedContacts(
       'named contact values skipped: not a valid phone or email',
     );
   }
-  return result.addedLinks;
+  if (result.mismatchedRoles.length > 0) {
+    log?.warn(
+      { itemId: input.itemId, network: input.itemNetwork, domain: input.itemDomain, roles: result.mismatchedRoles },
+      'named contact not linked: its phone and email belong to two accounts',
+    );
+  }
+  return { added: result.addedLinks, toCheck: result.mismatchedRoles };
 }
 
 export async function createItemInternal(
@@ -641,7 +656,7 @@ export async function createItemInternal(
       'An item with the same type and id already exists'
     );
   }
-  const contactsAdded = await syncNamedContacts(
+  const contacts = await syncNamedContacts(
     exec,
     {
       itemId: result[0].itemId,
@@ -673,7 +688,7 @@ export async function createItemInternal(
   } else if (params.subject_birth_year !== undefined && subjectContact !== undefined) {
     await exec.transaction((tx) => addSubjectContact(tx, { ...subjectItem, value: subjectContact }));
   }
-  return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification), contactsAdded };
+  return { ...result[0], blockedByLiveLimit: isBlockedOnlyByLiveLimit(classification), contactsAdded: contacts.added, contactsToCheck: contacts.toCheck };
 }
 
 export interface UpdateItemInternalResult {
@@ -700,6 +715,8 @@ export interface UpdateItemInternalResult {
   verificationEdit: EditCheckResult;
   /** Named contacts this save linked to the profile, to be told after commit. */
   contactsAdded: AddedContactLink[];
+  /** Named-contact roles given no access: the named phone and email belong to two accounts. */
+  contactsToCheck: string[];
 }
 
 /** Whether a domain's configured gate set includes the `owner_required` gate. */
@@ -1211,8 +1228,8 @@ export async function updateItemInternal(
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
   let verificationState: Record<string, unknown> | undefined;
   let verificationEdit: EditCheckResult = 'none';
-  let contactSync: ((tx: DbOrTx) => Promise<AddedContactLink[]>) | undefined;
-  let contactsAdded: AddedContactLink[] = [];
+  let contactSync: ((tx: DbOrTx) => Promise<ContactSyncOutcome>) | undefined;
+  let contacts = NO_CONTACT_SYNC;
 
   // Read for every edit, so the retired and version checks run even when the
   // body changes no column. The write below only lands if the item is still in
@@ -1298,7 +1315,7 @@ export async function updateItemInternal(
     if (reclassify) await reclassify(tx);
     const written = await writeItemUpdate(tx, updateValues, writeFilter, expectedStatus);
     const savedRow = written[0];
-    if (savedRow && contactSync) contactsAdded = await contactSync(tx);
+    if (savedRow && contactSync) contacts = await contactSync(tx);
     if (savedRow && verificationState) {
       verificationEdit = await applyVerificationEditCheck(
         tx,
@@ -1316,7 +1333,7 @@ export async function updateItemInternal(
   }
   const row = updateResult[0];
 
-  return { row, blockedByLiveLimit, changed, verificationEdit, contactsAdded };
+  return { row, blockedByLiveLimit, changed, verificationEdit, contactsAdded: contacts.added, contactsToCheck: contacts.toCheck };
 }
 
 /** The edit's column write, only from `expectedStatus`, the status the item was read in. */

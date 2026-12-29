@@ -113,6 +113,17 @@ export const CreatedItemResponse = ItemResponseSchema.extend({
 });
 export type CreatedItemResponse = z.infer<typeof CreatedItemResponse>;
 
+/** The answer to a create or an edit: the item, and what the owner should check. */
+export const WrittenItemResponse = CreatedItemResponse.extend({
+  contacts_to_check: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'The `named_contacts` roles given no access, because their phone and email do not match one person. Ask the owner to check both. Absent when there are none.',
+    ),
+});
+export type WrittenItemResponse = z.infer<typeof WrittenItemResponse>;
+
 const FetchItemsSchemaBase = z.object({
   item_id: z.uuid().optional(),
   item_network: z.string().min(1),

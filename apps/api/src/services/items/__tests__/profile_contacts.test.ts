@@ -57,6 +57,23 @@ describe('planContactLinks', () => {
     });
   });
 
+  it('carries the trimmed name, and leaves it out when blank, not text or not declared', () => {
+    const withName = [{ role: 'hiring_manager', phone: 'hmPhone', name: 'hmName' }];
+    const phone = '+919812345678';
+    expect(planContactLinks(withName, { hmPhone: phone, hmName: '  Asha Rao ' }).links).toEqual([
+      { role: 'hiring_manager', phone, name: 'Asha Rao' },
+    ]);
+    for (const hmName of ['  ', 42, undefined]) {
+      expect(planContactLinks(withName, { hmPhone: phone, hmName })).toEqual({
+        links: [{ role: 'hiring_manager', phone }],
+        skipped: 0,
+      });
+    }
+    expect(planContactLinks(phoneOnly, { hmPhone: phone, hmName: 'Asha' }).links).toEqual([
+      { role: 'hiring_manager', phone },
+    ]);
+  });
+
   it('plans each entry under its own role', () => {
     const entries = [...phoneOnly, ...emailOnly];
     expect(planContactLinks(entries, { hmPhone: '+919812345678', cpEmail: 'cp@example.com' }).links).toEqual([

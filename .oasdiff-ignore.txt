@@ -90,3 +90,6 @@ POST /api/v1/item/custodian api path removed without deprecation
 # PATCH /items accepted these columns and ignored them; they are now a 400 (signals-dpg#1149). No caller sends them.
 PATCH /api/v1/items/{item_id} removed the request property `item_instance_url`
 PATCH /api/v1/items/{item_id} removed the request property `item_schema_url`
+# Additive: a create or edit lists the named-contact roles given no access because their phone and email belong to two accounts (signals-dpg#1240). Optional; absent when there are none.
+POST /api/v1/items added the optional property `contacts_to_check` to the response with the `201` status
+PATCH /api/v1/items/{item_id} added the optional property `contacts_to_check` to the response with the `200` status

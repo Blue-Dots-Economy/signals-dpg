@@ -223,6 +223,64 @@ describeIf('profile contacts (integration)', () => {
     expect((await contactByPhone(accountPhone))?.id).toBe(accountContact?.id);
   });
 
+  it('an email that already has an account links that account, with an unknown phone left on the profile only', async () => {
+    const email = `hm-${run}-a@example.com`;
+    const phone = freshPhone();
+    track(phone, email);
+    const manager = await seedOwner(null, email);
+    const owner = await seedOwner();
+    const itemId = await insertItem(owner);
+    const result = await sync(itemId, owner, { hmPhone: phone, hmEmail: email });
+    expect(result).toMatchObject({ added: 1, mismatchedRoles: [] });
+    expect(await linksOf(itemId)).toEqual([
+      { contactId: must(await findAccountById(manager)).contactId, role: 'hiring_manager' },
+    ]);
+    expect(await contactByPhone(phone)).toBeNull();
+  });
+
+  it('a phone and an email of one account link it once', async () => {
+    const email = `hm-${run}-b@example.com`;
+    const phone = freshPhone();
+    track(phone, email);
+    const manager = await seedOwner(phone, email);
+    const owner = await seedOwner();
+    const itemId = await insertItem(owner);
+    expect(await sync(itemId, owner, { hmPhone: phone, hmEmail: email })).toMatchObject({ added: 1, mismatchedRoles: [] });
+    expect(await linksOf(itemId)).toEqual([
+      { contactId: must(await findAccountById(manager)).contactId, role: 'hiring_manager' },
+    ]);
+  });
+
+  it('a phone and an email of two accounts link neither, and end the access a link gave', async () => {
+    const email = `hm-${run}-c@example.com`;
+    const phone = freshPhone();
+    track(phone, email);
+    await seedOwner(phone);
+    await seedOwner(null, email);
+    const owner = await seedOwner();
+    const itemId = await insertItem(owner);
+    await sync(itemId, owner, { hmPhone: phone });
+    expect(await linksOf(itemId)).toHaveLength(1);
+
+    const result = await sync(itemId, owner, { hmPhone: phone, hmEmail: email });
+    expect(result).toMatchObject({ added: 0, removed: 1, addedLinks: [], mismatchedRoles: ['hiring_manager'] });
+    expect(await linksOf(itemId)).toEqual([]);
+  });
+
+  it("the owner's own phone with someone else's email is a mismatch, not the owner", async () => {
+    const email = `hm-${run}-d@example.com`;
+    const phone = freshPhone();
+    track(phone, email);
+    const owner = await seedOwner(phone);
+    await seedOwner(null, email);
+    const itemId = await insertItem(owner);
+    expect(await sync(itemId, owner, { hmPhone: phone, hmEmail: email })).toMatchObject({
+      added: 0,
+      mismatchedRoles: ['hiring_manager'],
+    });
+    expect(await linksOf(itemId)).toEqual([]);
+  });
+
   it("does not link the owner's own phone and creates no second contact for it", async () => {
     const ownerPhone = freshPhone();
     track(ownerPhone);
@@ -304,13 +362,15 @@ describeIf('profile contacts (integration)', () => {
     expect(await db.transaction((tx) => removeProfileContacts(tx, itemId))).toEqual({ removed: 0, orphansDeleted: 0 });
   });
 
-  it('an email held by another contact is not copied onto a new contact', async () => {
+  it('an email held by a contact with no account is not copied onto a new contact', async () => {
     const heldEmail = `held-${run}@example.com`;
     track(undefined, heldEmail);
-    await seedOwner(null, heldEmail);
-    const holder = await contactByEmail(heldEmail);
-
     const owner = await seedOwner();
+    // Held by a contact with no account: another profile names it.
+    await sync(await insertItem(owner), owner, { hmEmail: heldEmail });
+    const holder = await contactByEmail(heldEmail);
+    expect(holder).not.toBeNull();
+
     const itemId = await insertItem(owner);
     const phone = freshPhone();
     track(phone);

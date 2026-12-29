@@ -14,6 +14,7 @@ function config(namedContacts?: unknown) {
             properties: {
               hiringManagerPhoneNumber: { type: 'string' },
               hiringManagerEmail: { type: 'string' },
+              hiringManagerName: { type: 'string' },
             },
           },
         },
@@ -66,6 +67,17 @@ describe('network config named_contacts', () => {
     expect(() =>
       parseNetworkConfigDocument(config([{ role: 'hiring_manager', phone: 'managerPhone' }])),
     ).toThrow(/managerPhone/);
+  });
+
+  it('accepts the field holding the name, and rejects one the schemas do not declare', () => {
+    const entry = { role: 'hiring_manager', phone: 'hiringManagerPhoneNumber', name: 'hiringManagerName' };
+    const cfg = parseNetworkConfigDocument(config([entry]));
+    expect(getDomainNamedContacts(cfg, 'blue_dot', 'provider')).toEqual([entry]);
+    expect(() => parseNetworkConfigDocument(config([{ ...entry, name: 'managerName' }]))).toThrow(/managerName/);
+  });
+
+  it('rejects an entry with only a name', () => {
+    expect(() => parseNetworkConfigDocument(config([{ role: 'hiring_manager', name: 'hiringManagerName' }]))).toThrow();
   });
 
   it('returns [] when the domain has no named_contacts', () => {

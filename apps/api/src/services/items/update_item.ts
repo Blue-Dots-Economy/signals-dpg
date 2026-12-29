@@ -4,6 +4,7 @@ import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import { updateItemInternal, type UpdateItemServiceBody } from '@/services/item_service';
 import { notifyAddedContacts } from '@/notifications/notify_added_contacts';
+import { createNamedContactAccounts } from '@/services/items/named_contact_accounts';
 
 /**
  * Edit one item (`PATCH /items/{item_id}`): the write, then
@@ -44,10 +45,14 @@ export async function updateItem(input: {
     (err) => log.warn({ err }, 'cache invalidation after update failed'),
   );
 
-  notifyAddedContacts(
-    { itemId: updated.item_id, network: updated.item_network, domain: updated.item_domain, contacts: result.contactsAdded },
-    log,
-  );
+  const named = {
+    itemId: updated.item_id,
+    network: updated.item_network,
+    domain: updated.item_domain,
+    contacts: result.contactsAdded,
+  };
+  await createNamedContactAccounts(named, log);
+  notifyAddedContacts(named, log);
 
   // Owner-facing update email. Fire-and-forget after commit.
   // Lazy-imported to keep the notification chain out of the static graph.

@@ -4,12 +4,12 @@ import { isMinorProfile } from '@/services/minor_profile';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { and, eq } from 'drizzle-orm';
 import z, {
-  CreatedItemResponse,
   CreateItemsBody,
   PreconditionRequiredResponse,
   ProblemOrLegacyResponse,
   ProblemResponse,
   ProblemWithErrors,
+  WrittenItemResponse,
 } from '@dpg/schemas';
 import { items } from '@dpg/database';
 import { findAccountById, findChildIdentityOfAccount } from '@/services/accounts/account_store';
@@ -19,7 +19,7 @@ import { assertNoHeldProfile, type DbOrTx } from '@/services/item_service';
 import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
-import { toResourceError } from './_item_write';
+import { toResourceError, withContactsToCheck } from './_item_write';
 import { isServedDomainBinding } from '@/utils/served_domain_guard';
 import { sendProblem } from '@/utils/problem';
 import {
@@ -66,7 +66,7 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
       headers: IdempotencyHeaders,
       body: CreateItemsBody,
       response: {
-        201: CreatedItemResponse,
+        201: WrittenItemResponse,
         400: ProblemOrLegacyResponse,
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
@@ -312,5 +312,5 @@ async function readCreated(tx: DbOrTx, created: CreatedItem) {
   if (!row) throw new Error('created item not found in its own transaction');
   // `item_state` is stored with private fields already masked, and the
   // response schema drops the private blob and the internal columns.
-  return serialiseItem(row);
+  return withContactsToCheck(serialiseItem(row), created.contactsToCheck);
 }

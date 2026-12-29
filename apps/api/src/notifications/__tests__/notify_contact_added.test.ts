@@ -4,11 +4,15 @@ import type { FastifyBaseLogger } from 'fastify';
 const state = vi.hoisted(() => ({
   row: { birthYear: null as number | null, status: 'live' } as { birthYear: number | null; status: string } | undefined,
   configured: true,
+  contacts: new Map<string, { phone: string | null; email: string | null }>(),
 }));
 const send = vi.fn(async () => ({ ok: true as const }));
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => (state.row ? [state.row] : []) }) }) }) },
+}));
+vi.mock('@/services/accounts/account_store', () => ({
+  readContactValues: async (id: string) => state.contacts.get(id) ?? null,
 }));
 vi.mock('../notify_actions', () => ({
   resolveNotifierConfig: () =>
@@ -23,8 +27,8 @@ const notice = {
   network: 'blue_dot',
   domain: 'provider',
   contacts: [
-    { role: 'hiring_manager', phone: '+919876543210', linkId: 'link-1' },
-    { role: 'contact_person', email: 'hm@example.com', linkId: 'link-2' },
+    { role: 'hiring_manager', phone: '+919876543210', contactId: 'c-1', linkId: 'link-1' },
+    { role: 'contact_person', email: 'hm@example.com', contactId: 'c-2', linkId: 'link-2' },
   ],
 };
 
@@ -32,6 +36,10 @@ beforeEach(() => {
   send.mockClear();
   state.row = { birthYear: null, status: 'live' };
   state.configured = true;
+  state.contacts = new Map([
+    ['c-1', { phone: '+919876543210', email: null }],
+    ['c-2', { phone: null, email: 'hm@example.com' }],
+  ]);
 });
 
 describe('notifyContactsAdded', () => {
@@ -47,6 +55,19 @@ describe('notifyContactsAdded', () => {
       idempotency_key: 'profile-contact-added:link-1',
     });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: { email: 'hm@example.com' } }));
+  });
+
+  it('sends to what the linked contact signs in with, not another value the profile names', async () => {
+    state.contacts.set('c-2', { phone: null, email: 'account@example.com' });
+    await notifyContactsAdded({ ...notice, contacts: [notice.contacts[1]] }, log);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: { email: 'account@example.com' } }));
+  });
+
+  it('sends nothing for a contact that is gone', async () => {
+    state.contacts.clear();
+    await notifyContactsAdded(notice, log);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('sends nothing for a minor profile, a retired one, or a missing one', async () => {

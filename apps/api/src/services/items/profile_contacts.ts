@@ -16,6 +16,8 @@ import { getNetworkConfigById } from '@/network_configs';
 import {
   contactValueHashes,
   deleteContactIfOrphan,
+  findAccountByEmail,
+  findAccountByPhone,
   findOrCreateContact,
   readContactKeys,
 } from '@/services/accounts/account_store';
@@ -25,12 +27,16 @@ export interface PlannedContactLink {
   role: string;
   phone?: string;
   email?: string;
+  /** The person's own name, when the domain says which field holds it. */
+  name?: string;
 }
 
-/** A link a sync created: the row id, and the normalised value it was named by. */
-export type AddedContactLink = PlannedContactLink & { linkId: string };
+/** A link a sync created: the row id, its contact, and the normalised value it was named by. */
+export type AddedContactLink = PlannedContactLink & { linkId: string; contactId: string };
 
 const emailSchema = z.email();
+/** As the sign-up form allows. */
+const MAX_NAME_LENGTH = 200;
 
 const isBlank = (value: unknown): boolean =>
   value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
@@ -45,6 +51,10 @@ function namedEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const email = value.trim().toLowerCase();
   return emailSchema.safeParse(email).success ? email : null;
+}
+
+function namedName(value: unknown): string {
+  return typeof value === 'string' ? value.trim().slice(0, MAX_NAME_LENGTH).trim() : '';
 }
 
 /**
@@ -68,10 +78,12 @@ export function planContactLinks(
     const phone = read(entry.phone, namedPhone);
     const email = read(entry.email, namedEmail);
     if (phone === null && email === null) continue;
+    const name = entry.name === undefined ? '' : namedName(state[entry.name]);
     links.push({
       role: entry.role,
       ...(phone === null ? {} : { phone }),
       ...(email === null ? {} : { email }),
+      ...(name === '' ? {} : { name }),
     });
   }
   return { links, skipped };
@@ -116,6 +128,21 @@ export interface SyncProfileContactsResult {
   skipped: number;
   /** The links this sync created, with the normalised value each was named by. */
   addedLinks: AddedContactLink[];
+  /** Roles left unlinked because the named phone and email belong to two accounts. */
+  mismatchedRoles: string[];
+}
+
+/**
+ * The named value to find the contact by (#1243): the one an account already
+ * signs in with, so the link lands on that account, else both. Null when the
+ * phone and the email belong to two different accounts.
+ */
+async function valueToLinkBy(tx: Tx, link: PlannedContactLink): Promise<{ phone?: string; email?: string } | null> {
+  if (link.phone === undefined || link.email === undefined) return link;
+  const byPhone = await findAccountByPhone(link.phone, tx);
+  const byEmail = await findAccountByEmail(link.email, tx);
+  if (byPhone && byEmail) return byPhone.id === byEmail.id ? link : null;
+  return byEmail ? { email: link.email } : link;
 }
 
 /**
@@ -123,6 +150,8 @@ export interface SyncProfileContactsResult {
  * then deletes contacts the removed links left with no account and no link.
  * Same state twice is a no-op. Links are matched on (contact, role).
  * `skipped` counts named values that did not normalise, for the caller to log.
+ * An entry whose phone and email belong to two accounts links neither, and a
+ * link it had before is removed.
  */
 export async function syncProfileContacts(
   tx: Tx,
@@ -139,7 +168,7 @@ export async function syncProfileContacts(
       .where(eq(profile_contact.itemId, input.itemId))
   ).filter((row) => !RESERVED_CONTACT_ROLES.includes(row.role));
   if (entries.length === 0 && existing.length === 0) {
-    return { added: 0, removed: 0, orphansDeleted: 0, skipped: 0, addedLinks: [] };
+    return { added: 0, removed: 0, orphansDeleted: 0, skipped: 0, addedLinks: [], mismatchedRoles: [] };
   }
 
   // Compared by hash: the owner's contact is never decrypted here.
@@ -157,8 +186,15 @@ export async function syncProfileContacts(
   // An entry naming the owner's own phone or email is dropped whole: the owner
   // is not a named contact, and its other value would give the owner a second
   // contact row.
-  for (const link of links.filter((l) => !isOwner(l))) {
-    const contactId = await findOrCreateContact(tx, link, input.actor);
+  const mismatchedRoles: string[] = [];
+  for (const link of links) {
+    const value = await valueToLinkBy(tx, link);
+    if (value === null) {
+      mismatchedRoles.push(link.role);
+      continue;
+    }
+    if (isOwner(link)) continue;
+    const contactId = await findOrCreateContact(tx, value, input.actor);
     wanted.set(linkKey(contactId, link.role), { contactId, role: link.role, link });
   }
 
@@ -198,7 +234,7 @@ export async function syncProfileContacts(
       .returning({ id: profile_contact.id, contactId: profile_contact.contactId, role: profile_contact.role });
     for (const row of inserted) {
       const planned = wanted.get(linkKey(row.contactId, row.role));
-      if (planned) addedLinks.push({ ...planned.link, linkId: row.id });
+      if (planned) addedLinks.push({ ...planned.link, contactId: row.contactId, linkId: row.id });
     }
   }
 
@@ -220,7 +256,7 @@ export async function syncProfileContacts(
     tx,
     stale.map((row) => row.contactId),
   );
-  return { added: addedLinks.length, removed, orphansDeleted, skipped, addedLinks };
+  return { added: addedLinks.length, removed, orphansDeleted, skipped, addedLinks, mismatchedRoles };
 }
 
 export interface AddSubjectContactInput {
