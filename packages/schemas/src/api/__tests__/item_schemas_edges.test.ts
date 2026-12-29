@@ -156,6 +156,7 @@ describe('MarkerResponseSchema / ItemLocationsArray', () => {
       item_id: '3f6f1b52-2a6f-4d2a-9d1a-1b0a9c7e5d21',
       item_domain: 'student',
       item_locations: [{ lat: 18.5, lng: 73.8 }],
+      verification_status: null,
     };
     expect(MarkerResponseSchema.safeParse({ ...marker, item_instance_url: null }).success).toBe(
       true,

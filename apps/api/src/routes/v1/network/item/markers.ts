@@ -94,6 +94,7 @@ const fetch_network_markers_handler = async (
     offset,
     cache_ttl_seconds,
     q,
+    verified,
   } = request.query;
 
   try {
@@ -127,6 +128,7 @@ const fetch_network_markers_handler = async (
         limit: Math.min(limit, apiConfig.markers_max_limit),
         offset,
         lifecycle_filter: 'live_only',
+        verified,
         text_search: q
           ? { q, fields: resolveTextSearchFields(networkConfig, item_domain, item_type) }
           : undefined,

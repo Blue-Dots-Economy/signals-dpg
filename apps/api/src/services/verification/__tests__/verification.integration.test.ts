@@ -341,7 +341,7 @@ describeIf('profile verification (real database)', () => {
   });
 
   it('a part-way tick saves a pending row with no signature, and the item copy follows', async () => {
-    expect(await tick([optionalField])).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    expect(await tick([optionalField])).toMatchObject({ ok: true, created: true, changed: true, body: { status: 'pending', signed: false } });
     await expectConsistent('pending');
     const row = await current();
     expect(row).toMatchObject({ recordStatus: 'pending', needsReview: true, signedRecord: null, fieldsToCheckAgain: [], createdBy: 'account:test' });
@@ -354,7 +354,7 @@ describeIf('profile verification (real database)', () => {
     const before = await current();
     expect(await tick([requiredField])).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
     const profileBefore = await profileRow();
-    expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'verified', signed: true } });
     await expectConsistent('verified');
     const row = await current();
     expect(row).toMatchObject({ id: before?.id, recordStatus: 'active', needsReview: false, version: (before?.version ?? 0) + 1 });
@@ -385,7 +385,7 @@ describeIf('profile verification (real database)', () => {
   });
 
   it('re-ticking the edited optional field signs again on the same row', async () => {
-    expect(await tick([optionalField], [], signedRecord(state))).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    expect(await tick([optionalField], [], signedRecord(state))).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'verified', signed: true } });
     expect(await current()).toMatchObject({ needsReview: false, fieldsToCheckAgain: [] });
     expect(await recordRows()).toHaveLength(1);
   });
@@ -405,7 +405,7 @@ describeIf('profile verification (real database)', () => {
 
   it('revoking a required field of a Verified profile makes it pending', async () => {
     expect(await tick([requiredField], [], signedRecord(state))).toMatchObject({ ok: true, body: { status: 'verified' } });
-    expect(await tick([], [requiredField])).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    expect(await tick([], [requiredField])).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'pending', signed: false } });
     await expectConsistent('pending');
     expect(await current()).toMatchObject({ signedRecord: null, needsReview: true });
   });

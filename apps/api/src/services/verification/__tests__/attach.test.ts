@@ -241,7 +241,7 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()]];
     state.txSelects = [locked()];
     const result = await attachVerification(input({ signedRecord: null, revoke: ['name'] }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'pending', signed: false } });
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'pending', signed: false } });
     expect(state.writes[0]).toMatchObject({ status: 'pending', signing: { kind: 'clear' } });
   });
 
@@ -250,7 +250,7 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()]];
     state.txSelects = [locked()];
     const result = await attachVerification(input({ signedRecord: null, revoke: ['email'] }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: false, verified_fields: ['name'] } });
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'verified', signed: false, verified_fields: ['name'] } });
     expect(state.writes[0]).toMatchObject({ status: 'active', signing: { kind: 'keep' }, reviewFields: ['email'] });
     expect(state.writes[0]?.attributes).not.toHaveProperty('email');
   });
@@ -260,7 +260,7 @@ describe('attachVerification', () => {
     state.selects = [[itemRow()], []];
     state.txSelects = [locked()];
     const result = await attachVerification(input({ verify: {}, revoke: [] }));
-    expect(result).toMatchObject({ ok: true, created: true, body: { status: 'verified', signed: true } });
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'verified', signed: true } });
     expect(state.writes[0]).toMatchObject({ status: 'active', signing: { kind: 'sign', recordId: RECORD_ID } });
     state.writes = [];
     state.selects = [[itemRow()]];
@@ -291,6 +291,21 @@ describe('attachVerification', () => {
     state.txSelects = [locked('paused')];
     expect(await attachVerification({ ...input(), idempotency: scope })).toMatchObject({ ok: false, status: 409 });
     expect(saveResponse).not.toHaveBeenCalled();
+  });
+
+  it('takes ticks off any draft, but refuses to tick on one outside its upload', async () => {
+    state.current = activeRow();
+    state.selects = [[itemRow({ lifecycle: 'draft', sourceId: 'upload-1' })]];
+    state.txSelects = [locked('draft')];
+    const result = await attachVerification(input({ signedRecord: null, verify: {}, revoke: ['name'] }));
+    expect(result).toMatchObject({ ok: true, created: false, changed: true, body: { status: 'pending', signed: false } });
+    expect(state.writes[0]).toMatchObject({ status: 'pending', signing: { kind: 'clear' } });
+    state.selects = [[itemRow({ lifecycle: 'draft' })]];
+    expect(await attachVerification(input({ signedRecord: null, verify: { email: HASHES.email?.hash }, revoke: ['name'] }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+    state.selects = [[itemRow({ lifecycle: 'draft' })]];
+    expect(await attachVerification(input({ signedRecord: null }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
+    state.selects = [[itemRow({ lifecycle: 'paused' })]];
+    expect(await attachVerification(input({ signedRecord: null, revoke: ['name'] }))).toMatchObject({ ok: false, status: 409, error: 'NOT_VERIFIABLE' });
   });
 
   it('verifies a draft that came from the same bulk upload', async () => {

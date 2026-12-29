@@ -58,7 +58,7 @@ export type AttachSuccess = {
 type FailStatus = 400 | 404 | 409 | 422 | 503;
 
 export type AttachOutcome =
-  | { ok: true; created: boolean; network: string; domain: string; body: AttachSuccess }
+  | { ok: true; created: boolean; changed: boolean; network: string; domain: string; body: AttachSuccess }
   | { ok: false; status: FailStatus; error: string; message: string; changed_fields?: string[] };
 
 const fail = (status: FailStatus, error: string, message: string, changedFields?: string[]): AttachOutcome => ({
@@ -102,11 +102,16 @@ async function readRecord(
   if (existing.recordStatus !== 'active') {
     return { record: null, replay: fail(409, 'DETAILS_CHANGED', 'a later save has moved past this signed record') };
   }
-  return { record: null, replay: { ok: true, created: false, network: existing.network, domain: existing.domain, body: successBody(existing, true, input.actingOrgId) } };
+  return { record: null, replay: { ok: true, created: false, changed: false, network: existing.network, domain: existing.domain, body: successBody(existing, true, input.actingOrgId) } };
 }
 
-function verifiableNow(lifecycle: string, draftFromUpload: boolean): boolean {
-  return lifecycle === 'live' || (draftFromUpload && lifecycle === 'draft');
+function verifiableNow(lifecycle: string, draftAllowed: boolean): boolean {
+  return lifecycle === 'live' || (draftAllowed && lifecycle === 'draft');
+}
+
+/** A save that only takes ticks off, so it is allowed on any draft. */
+function removesOnly(input: AttachInput): boolean {
+  return Object.keys(input.verify ?? {}).length === 0 && (input.revoke?.length ?? 0) > 0;
 }
 
 function checkRecordFits(record: SignedRecord | null, plan: PlannedSave, signedAlready: boolean): AttachOutcome | null {
@@ -165,9 +170,9 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   }
   if (item.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
 
-  const draftFromUpload =
-    item.lifecycle === 'draft' && input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.sourceId;
-  if (item.lifecycle !== 'live' && !draftFromUpload) return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
+  const draftAllowed =
+    removesOnly(input) || (input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.sourceId);
+  if (!verifiableNow(item.lifecycle, draftAllowed)) return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
 
   const { record, replay } = await readRecord(input, item.domain);
   if (replay) return replay;
@@ -192,7 +197,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       .where(itemKeyMatch(key))
       .for('update');
     if (locked?.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
-    if (!verifiableNow(locked.lifecycle, draftFromUpload)) {
+    if (!verifiableNow(locked.lifecycle, draftAllowed)) {
       return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
     }
     const { mergedState } = decryptItemPrivate({ item_state: locked.itemState, item_private_state: locked.itemPrivateState });
@@ -223,7 +228,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
     if (existing && !plan.dirty && reviewUnchanged(existing, status, plan.reviewFields)) {
       const body = successBody(existing, false, input.actingOrgId);
       if (input.idempotency) await saveResponse(tx, input.idempotency, 200, body);
-      return { ok: true, created: false, network: key.network, domain: key.domain, body };
+      return { ok: true, created: false, changed: false, network: key.network, domain: key.domain, body };
     }
 
     const signing = signingFor(record, status, input, now);
@@ -238,7 +243,8 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       bumpItem: true,
     });
     const body = successBody(row, record !== null, input.actingOrgId);
-    if (input.idempotency) await saveResponse(tx, input.idempotency, 201, body);
-    return { ok: true, created: true, network: key.network, domain: key.domain, body };
+    const created = !existing;
+    if (input.idempotency) await saveResponse(tx, input.idempotency, created ? 201 : 200, body);
+    return { ok: true, created, changed: true, network: key.network, domain: key.domain, body };
   });
 }

@@ -67,11 +67,12 @@ describe('PUT /items/{item_id}/verification', () => {
     expect(attachVerification).not.toHaveBeenCalled();
   });
 
-  it('201s on a new record, takes the item id from the path and sweeps the fetch cache', async () => {
-    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+  it('201s with a Location on the first save, takes the item id from the path and sweeps the fetch cache', async () => {
+    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
     const app = await buildApp();
     const res = await app.inject({ method: 'PUT', url: URL, payload: body({ source: 'bulk_upload', upload_id: 'u1' }) });
     expect(res.statusCode).toBe(201);
+    expect(res.headers.location).toBe(`/api/v1/items/${ITEM_ID}/verification`);
     expect(res.json()).toEqual(SUCCESS);
     expect(attachVerification).toHaveBeenCalledWith(
       expect.objectContaining({ actingOrgId: 'org-1', itemId: ITEM_ID, source: 'bulk_upload', uploadId: 'u1' }),
@@ -79,8 +80,21 @@ describe('PUT /items/{item_id}/verification', () => {
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('blue_dot', 'seeker');
   });
 
+  it('200s on a later save that changes the row, sweeps the fetch cache and passes the ticks and revokes', async () => {
+    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: false, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    const app = await buildApp();
+    const payload = { source: 'individual', verify: { name: 'h1' }, revoke: ['gender'] };
+    const res = await app.inject({ method: 'PUT', url: URL, payload });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+    expect(attachVerification).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: ITEM_ID, verify: { name: 'h1' }, revoke: ['gender'], signedRecord: null }),
+    );
+    expect(invalidateItemFetchCache).toHaveBeenCalledWith('blue_dot', 'seeker');
+  });
+
   it('200s when the same record is sent again, without sweeping', async () => {
-    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: false, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: false, changed: false, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
     const app = await buildApp();
     const res = await app.inject({ method: 'PUT', url: URL, payload: body() });
     expect(res.statusCode).toBe(200);
@@ -110,7 +124,7 @@ describe('PUT /items/{item_id}/verification', () => {
   });
 
   it('scopes an Idempotency-Key to the item', async () => {
-    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
     const app = await buildApp();
     await app.inject({ method: 'PUT', url: URL, payload: body(), headers: { 'idempotency-key': 'k1' } });
     expect(attachVerification).toHaveBeenCalledWith(

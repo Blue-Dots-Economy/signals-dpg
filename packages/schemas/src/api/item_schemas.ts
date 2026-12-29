@@ -29,6 +29,15 @@ export const ItemResponseSchema = ItemSelectSchema.omit({
   verification_status: z.enum(['pending', 'verified']).optional(),
   item_locations: ItemLocationsArray,
 });
+
+/** Names of the details the coordinator verified, never their values. */
+export const VerifiedFieldsSchema = z
+  .array(z.string())
+  .optional()
+  .describe('Names of the details the coordinator verified (never their values). Missing from an older instance: read it as empty.');
+
+/** An item as the network reads (discover, fetch) answer it: the item plus its verified details. */
+export const NetworkItemResponseSchema = ItemResponseSchema.extend({ verified_fields: VerifiedFieldsSchema });
 export const ItemInsertSchema = createInsertSchema(items, itemAccountColumns);
 // Item shape in a match-score request. Coordinates are flat scalars that the UI
 // derives from item_locations[0] (apps/ui/src/lib/match-score-api.ts).
@@ -233,7 +242,7 @@ export const FetchItemsBodySchema = withGeoSearchRefinement(FetchItemsSchemaBase
   order_by: z.enum(['distance', 'created_at']).optional(),
 }));
 
-const MarkersSchemaBase = FetchItemsSchemaBase.omit({ verified: true }).extend({
+const MarkersSchemaBase = FetchItemsSchemaBase.extend({
   // No max here: the route caps it at the instance's MARKERS_MAX_LIMIT instead of rejecting it.
   limit: z.coerce.number().int().min(1).default(200),
 
@@ -257,6 +266,7 @@ export const MarkerResponseSchema = z.object({
   item_domain: z.string(),
   item_instance_url: z.url().nullable(),
   item_locations: ItemLocationsArray,
+  verification_status: z.enum(['pending', 'verified']).nullable().describe('The profile\'s verification status; null from an instance that does not send it.'),
 });
 
 // Only the fields an edit can change: anything else is a 400, so a body of
