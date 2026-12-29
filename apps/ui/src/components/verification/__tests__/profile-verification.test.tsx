@@ -53,7 +53,7 @@ describe('profile verification UI', () => {
       const onGoToField = vi.fn();
       banner({ ...pending, missing_required: ['phone'], pending_recheck: ['name'] }, onGoToField);
       expect(screen.getByRole('note')).toHaveTextContent('verification.waiting_desc_missing');
-      fireEvent.click(screen.getByRole('button', { name: /PHONE/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'PHONE verification.go_to_field' }));
       expect(onGoToField).toHaveBeenCalledWith('phone');
     });
 

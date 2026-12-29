@@ -77,7 +77,7 @@ export function VerificationBanner({ verification, requiredFields, labelOf, onGo
   }
 
   return (
-    <div role="note" className="mb-5 rounded-lg border border-brand-cta/30 bg-brand-cta/[0.06] p-4">
+    <div role="note" className="mb-5 rounded-xl border border-primary/20 bg-primary/10 p-4">
       <p className="text-sm font-semibold text-foreground">{heading}</p>
       <p className="mt-1 text-sm text-muted-foreground">{body}</p>
       {missing.length > 0 && (
@@ -90,7 +90,9 @@ export function VerificationBanner({ verification, requiredFields, labelOf, onGo
                 className="group flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2.5 text-left"
               >
                 <span className="min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{labelOf(field)}</span>
-                <span className="shrink-0 text-sm font-semibold text-primary underline-offset-4 group-hover:underline group-focus-visible:underline">{t('verification.go_to_field')}</span>
+                <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-primary underline-offset-4 group-hover:underline group-focus-visible:underline">
+                  {t('verification.go_to_field')} <span aria-hidden="true">→</span>
+                </span>
               </button>
             </li>
           ))}
