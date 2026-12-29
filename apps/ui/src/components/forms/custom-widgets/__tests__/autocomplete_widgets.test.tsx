@@ -488,7 +488,7 @@ describe('ReferenceAutocompleteWidget — disabled state and errors', () => {
     });
     const input = screen.getByRole('combobox');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input).toHaveAttribute('aria-describedby', 'root_college__error');
+    expect(input).toHaveAttribute('aria-describedby', 'root_college__error root_college__description root_college__help');
     expect(screen.queryByText('College is required.')).toBeNull();
   });
 
@@ -627,7 +627,7 @@ describe('MultiLocationAutocompleteWidget — rows', () => {
     renderMultiLocation({ value: ['Bengaluru'], rawErrors: ['Cities is required.'] });
     const input = screen.getByRole('combobox');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input).toHaveAttribute('aria-describedby', 'root_cities__error');
+    expect(input).toHaveAttribute('aria-describedby', 'root_cities__error root_cities__description root_cities__help');
     expect(screen.queryByText('Cities is required.')).toBeNull();
   });
 
