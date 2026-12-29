@@ -1934,24 +1934,26 @@ describe('discover with other exchanges\' records (signals-search /v2/discover)'
     expect(res.statusCode).toBe(400);
   });
 
-  it('fallback follows exchange_scope: local adds no copies, other asks for copies only', async () => {
+  it('fallback follows exchange_scope: local adds no copies, other reads this instance\'s copies only', async () => {
     const config = signalsSearchConfig as { exchange_network_id?: string };
     config.exchange_network_id = NET;
     try {
-      for (const [scope, expected] of [['local', undefined], ['other', true]] as const) {
-        searchSignalsMock.mockReset();
-        fetchItemsAcrossInstancesMock.mockReset();
-        searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
-        fetchItemsAcrossInstancesMock.mockResolvedValueOnce({ items: [], meta: { total: 0, limit: 20, offset: 0 } });
+      searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
+      fetchItemsAcrossInstancesMock.mockResolvedValueOnce({ items: [], meta: { total: 0, limit: 20, offset: 0 } });
+      await app.inject({
+        method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: 'local' },
+      });
+      expect(fetchItemsAcrossInstancesMock.mock.calls[0][0].filters).not.toHaveProperty('exchange_copies');
 
-        await app.inject({
-          method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: scope },
-        });
-
-        const filters = fetchItemsAcrossInstancesMock.mock.calls[0][0].filters as { exchange_copies?: { only?: boolean } };
-        if (expected === undefined) expect(filters).not.toHaveProperty('exchange_copies');
-        else expect(filters.exchange_copies?.only).toBe(true);
-      }
+      fetchItemsAcrossInstancesMock.mockReset();
+      fetchLocalItemsMock.mockReset();
+      searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
+      fetchLocalItemsMock.mockResolvedValueOnce({ items: [], meta: { total: 0, limit: 20, offset: 0 } });
+      await app.inject({
+        method: 'POST', url: '/api/v1/network/item/discover', payload: { ...baseBody(), exchange_scope: 'other' },
+      });
+      expect(fetchItemsAcrossInstancesMock).not.toHaveBeenCalled();
+      expect(fetchLocalItemsMock.mock.calls[0][0].exchange_copies?.only).toBe(true);
     } finally {
       delete config.exchange_network_id;
     }
@@ -2117,5 +2119,71 @@ describe('discover for an exchange-only domain', () => {
 
     expect(res.statusCode).toBe(403);
     expect(searchSignalsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('discover — review fixes', () => {
+  let app: FastifyInstance;
+  const config = signalsSearchConfig as { exchange_network_id?: string };
+  const COPY = {
+    ...FULL_ITEM_A,
+    item_id: '22222222-2222-4222-8222-222222222222',
+    item_network: 'exchange-b.local',
+    created_by: 'system',
+  };
+  const asRow = (i: typeof FULL_ITEM_A) => ({ ...i, created_at: new Date(i.created_at), updated_at: new Date(i.updated_at) });
+
+  beforeEach(() => {
+    searchSignalsMock.mockReset();
+    fetchItemsAcrossInstancesMock.mockReset();
+    fetchLocalItemsMock.mockReset();
+    isAdapterCallerMock.mockReset();
+    isAdapterCallerMock.mockResolvedValue(false);
+    app = buildApp();
+    return () => { delete config.exchange_network_id; };
+  });
+
+  const discoverOther = () => app.inject({
+    method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody({ exchange_scope: 'other' }),
+  });
+
+  it('fallback, Other exchanges: reads this instance\'s copies only, never other instances', async () => {
+    config.exchange_network_id = NET;
+    searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
+    fetchLocalItemsMock.mockResolvedValueOnce({ items: [asRow(COPY)], meta: { total: 1, limit: 20, offset: 0 } });
+    fetchItemsAcrossInstancesMock.mockResolvedValueOnce({
+      items: [asRow(FULL_ITEM_A)], meta: { total: 1, limit: 20, offset: 0 },
+    });
+
+    const res = await discoverOther();
+
+    expect(fetchItemsAcrossInstancesMock).not.toHaveBeenCalled();
+    expect(fetchLocalItemsMock.mock.calls[0][0].exchange_copies).toEqual({ configured_networks: [NET], only: true });
+    expect(res.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([COPY.item_id]);
+  });
+
+  it('fallback, Other exchanges on a network with no copies: empty, not own records', async () => {
+    searchSignalsMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED signals-search:3100'));
+    fetchItemsAcrossInstancesMock.mockResolvedValueOnce({
+      items: [asRow(FULL_ITEM_A)], meta: { total: 1, limit: 20, offset: 0 },
+    });
+
+    const res = await discoverOther();
+
+    expect(fetchItemsAcrossInstancesMock).not.toHaveBeenCalled();
+    expect(res.json().meta.total).toBe(0);
+    expect(res.json().items).toEqual([]);
+  });
+
+  it('drops a copy the response cannot carry instead of failing the list', async () => {
+    searchSignalsMock.mockResolvedValueOnce({
+      items: [FULL_ITEM_B, { ...COPY, item_id: '33333333-3333-3333-3333-333333333333' }],
+      meta: { total: 2, limit: 20, offset: 0, sort_applied: 'newest' },
+    });
+
+    const res = await app.inject({ method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody() });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items.map((i: { item_id: string }) => i.item_id)).toEqual([FULL_ITEM_B.item_id]);
   });
 });

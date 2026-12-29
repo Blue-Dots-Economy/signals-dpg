@@ -672,9 +672,10 @@ Copies are kept in `items` and `item_search`, with `item_network` set to the
 source exchange's id (one partition per exchange, created by signals-search on
 the first publish) and `created_by = 'system'`.
 
-The portal shows them: signals-api's discover and map call signals-search
-`/v2/discover` with signals-api's own key (`SIGNALS_SEARCH_API_KEY`), and the
-web app tags another exchange's record "from <exchange id>" and hides its
+The portal shows them: signals-api's discover calls signals-search
+`/v2/discover` with signals-api's own key (`SIGNALS_SEARCH_API_KEY`); the map
+reads the copies from Postgres when `EXCHANGE_NETWORK_ID` is the browsed
+network. The web app tags another exchange's record "from <exchange id>" and hides its
 actions. The Adapter is not on this path (web app through the Adapter is a
 later phase).
 With `EXCHANGE_NETWORK_ID=blue_dot` in `.env.search`, signals-api's fallback (signals-search down or not set) also shows the copies, by the same rule as `/v2/discover`.
