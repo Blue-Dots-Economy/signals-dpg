@@ -107,6 +107,8 @@ const participant = async (id: string, phone: string) => {
     phone,
     phoneVerified: true,
     actor: 'service:integration-test',
+    // With no age on file, a seeker's requests cannot be listed by a bot.
+    account: { age: 30 },
   });
   if (!result.ok) throw new Error(`account seed failed: ${result.code}`);
 };

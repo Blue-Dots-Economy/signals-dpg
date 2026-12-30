@@ -744,13 +744,13 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       const itemId = await createAsOrg(aggA, await accountVia(await asCoordinator(aggA)), { consent });
       const coordinator = { 'x-acting-coordinator-id': COORDINATOR };
       for (const headers of [{ ...(await asBot(aggA)), ...coordinator }, await asBot(aggB)]) {
-        const res = await change(headers, itemId, 'retire');
+        const res = await change(headers, itemId, 'pause');
         expect(res.statusCode, res.body).toBe(403);
         expect(res.json()).toMatchObject({ error: 'ITEM_NOT_OWNED_BY_USER' });
       }
-      const forwarded = await change(await asCoordinator(aggA), itemId, 'retire');
+      const forwarded = await change(await asCoordinator(aggA), itemId, 'pause');
       expect(forwarded.statusCode, forwarded.body).toBe(403);
-      expect(await statusOf(itemId)).not.toBe('retired');
+      expect(await statusOf(itemId)).not.toBe('paused');
     });
 
     it('refuses a service that names no org', async () => {
