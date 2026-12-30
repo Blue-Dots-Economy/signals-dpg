@@ -425,7 +425,8 @@ describeIf('voice fence (integration)', () => {
   });
 
   describe('rate limit', () => {
-    it('refuses past VOICE_RATE_LIMIT_PER_MINUTE for the key', async () => {
+    it.each(['enforce', 'log'] as const)('refuses past VOICE_RATE_LIMIT_PER_MINUTE for the key in %s mode', async (mode) => {
+      authConfig.voice_fence_mode = mode;
       const limit = authConfig.voice_rate_limit_per_minute;
       await redis.del(`voice:rl:${VOICE_SLUG}`);
       authConfig.voice_rate_limit_per_minute = 1;
@@ -436,6 +437,7 @@ describeIf('voice fence (integration)', () => {
         expect(second.statusCode).toBe(429);
         expect(second.json().code).toBe('rate_limited');
       } finally {
+        authConfig.voice_fence_mode = 'enforce';
         authConfig.voice_rate_limit_per_minute = limit;
         await redis.del(`voice:rl:${VOICE_SLUG}`);
       }

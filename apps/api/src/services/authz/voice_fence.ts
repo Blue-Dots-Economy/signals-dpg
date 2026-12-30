@@ -10,7 +10,7 @@ import { sendProblem } from '@/utils/problem';
  *
  * `VOICE_FENCE_MODE` rolls it out: `off` skips every check, `log` logs each
  * would-be refusal as `voice_fence_would_refuse` and lets the request through,
- * `enforce` refuses.
+ * `enforce` refuses. The per-minute limit refuses in `log` and `enforce`.
  */
 
 /** A refusal the fence would answer, as an RFC 9457 problem. */

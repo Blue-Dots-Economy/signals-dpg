@@ -267,7 +267,7 @@ to the caller on the line. It is **off by default** and ships for `log` first.
 
 | Variable | Meaning |
 |---|---|
-| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through. `enforce` refuses. |
+| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through, except past the per-minute limit, which it refuses. `enforce` refuses. |
 | `VOICE_CLIENT_IDS` | Comma-separated service principals that are voice bots: a Keycloak service client id, or for an `x-api-key` the slug of the key owner's service org (today `raya-voice-bot`). Empty by default = no voice callers. |
 | `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). Fails open on a Redis error. |
 | `VOICE_NUMBERS_ALERT_PER_HOUR` | Distinct caller numbers a principal may use in an hour before each new number logs `voice_many_numbers` (default 500). |
@@ -292,7 +292,9 @@ For a voice caller:
   `403 VOICE_PROFILE_NOT_CALLERS`; `GET /admin/participant` drops such
   profiles from `items`. An email that lands on another person's account is
   `403 VOICE_CONTACT_CHANGE_BLOCKED`.
-- **Rate limit.** Past the limit it is `429 RATE_LIMITED`.
+- **Rate limit.** Past `VOICE_RATE_LIMIT_PER_MINUTE` for the bot's key it is
+  `429 RATE_LIMITED`, in `log` as well as `enforce`, on every route open to a
+  voice caller. Set it above the bot's real peak before switching to `log`.
 
 Turn on `enforce` only after a release in `log` shows no unexpected refusals,
 the caller-number source is decided, and the voice clients exist in Keycloak
@@ -307,8 +309,10 @@ two values in this model:
   Raya voice bot). Their service users are members of these orgs. Created by
   the seed script locally, and by `provision_service_users.sql` in production.
 - `aggregator` — rows copied from aggregator-dpg before signals-dpg#1264. They
-  are no longer written or read, and an acting-org id naming one is refused with
-  `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
+  are no longer written. Until 28 March 2027 a service call may still send the id
+  of one that was matched to its new ids: it is translated, and reaches only the
+  coordinator it stood for, whatever `x-acting-coordinator-id` says. Any other
+  caller, and a row with no match, gets `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
 An aggregator has no row in Signals. Its acting-org id is aggregator-dpg's
 `organisations.id`, and Signals does not check that the id exists: an unknown one
@@ -909,7 +913,7 @@ every `/api/v1/admin/*` route. Its checks (in order):
 | `x-acting-org-id` header missing or blank | 400 | `MISSING_ACTING_ORG` | header not sent or empty after trim |
 | `request.user` not set | 401 | `UNAUTHENTICATED` | apikey auth did not run (no `x-api-key`) |
 | `acting_org_id` is neither an `organization` row nor a uuid | 404 | `ACTING_ORG_NOT_FOUND` | unknown org id. A uuid with no row is taken as an aggregator's |
-| Row exists but its type is not `network_service` | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | an old copied `aggregator` row (send aggregator-dpg's own id instead), or a null or retired type |
+| Row exists but its type is not `network_service` | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | an old copied `aggregator` row, unless a service call sends one matched to its new ids (see [Organization types](#organization-types)), or a null or retired type |
 | Caller's service user is not a member of any org | 403 | `SERVICE_USER_NOT_REGISTERED` | no `member` row for `request.user.id` |
 
 On success the preHandler attaches:

@@ -6,6 +6,7 @@ import { findAccountByContact } from '@/services/accounts/onboard_account';
 import { resolveVoiceCallerNumber } from '@/services/authz/voice_caller_number';
 import { refuseVoice } from '@/services/authz/voice_fence';
 import { isVoiceProfile, voiceContactId } from '@/services/authz/voice_scope';
+import { sendProblem } from '@/utils/problem';
 
 /**
  * The per-request half of the voice fence (#1050), attached by
@@ -13,8 +14,9 @@ import { isVoiceProfile, voiceContactId } from '@/services/authz/voice_scope';
  * `voice_allowed` route. A no-op for any caller that is not a voice bot.
  *
  * In order: the per-key rate limit, the caller's number, the many-numbers
- * alert, then the route's own check against the caller set. Every refusal
- * goes through `refuseVoice`, so `VOICE_FENCE_MODE=log` only logs it.
+ * alert, then the route's own check against the caller set. The rate limit
+ * refuses in `log` mode too; every other refusal goes through `refuseVoice`,
+ * so `VOICE_FENCE_MODE=log` only logs it.
  */
 
 const RATE_WINDOW_SEC = 60;
@@ -40,12 +42,7 @@ export async function voice_fence_preHandler(
   if (principal === undefined) return undefined;
 
   if (await overRateLimit(principal, request)) {
-    const refused = refuseVoice(request, reply, {
-      status: 429,
-      code: 'RATE_LIMITED',
-      message: 'Too many requests; please try again later.',
-    });
-    if (refused) return refused;
+    return sendProblem(request, reply, 429, 'RATE_LIMITED', 'Too many requests; please try again later.');
   }
 
   const number = await resolveVoiceCallerNumber(request);

@@ -126,25 +126,20 @@ describe('voice_fence_preHandler', () => {
     expect(st.rlKeys).toEqual([]);
   });
 
-  it('rate limits per principal', async () => {
-    st.count = 11;
-    const reply = makeReply();
-    await voice_fence_preHandler(makeRequest('GET', '/api/v1/admin/participant'), reply);
-    expect(st.rlKeys).toEqual(['voice:rl:raya-voice-bot']);
-    expect(reply.statusCode).toBe(429);
-  });
-
-  it('only logs an over-limit request in log mode, then keeps checking', async () => {
-    cfg.voice_fence_mode = 'log';
+  it.each(['log', 'enforce'] as const)('refuses past the limit in %s mode, not at it', async (mode) => {
+    cfg.voice_fence_mode = mode;
+    st.count = 10;
+    const atLimit = makeReply();
+    await voice_fence_preHandler(makeRequest('GET', '/api/v1/admin/participant'), atLimit);
+    expect(atLimit.send).not.toHaveBeenCalled();
     st.count = 11;
     const request = makeRequest('GET', '/api/v1/admin/participant');
     const reply = makeReply();
     await voice_fence_preHandler(request, reply);
-    expect(reply.send).not.toHaveBeenCalled();
-    expect(request.log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ voice_fence: 'RATE_LIMITED' }),
-      'voice_fence_would_refuse',
-    );
+    expect(st.rlKeys).toEqual(['voice:rl:raya-voice-bot', 'voice:rl:raya-voice-bot']);
+    expect(reply.statusCode).toBe(429);
+    expect(reply.body).toMatchObject({ code: 'rate_limited', error: 'RATE_LIMITED' });
+    expect(request.log.warn).not.toHaveBeenCalledWith(expect.anything(), 'voice_fence_would_refuse');
   });
 
   it('fails open when the rate counter is down', async () => {
