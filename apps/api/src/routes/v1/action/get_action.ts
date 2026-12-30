@@ -242,7 +242,7 @@ async function sideHeld(
   if (caller.kind === 'owner') {
     const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
     const itemId = side === 'source' ? action.source_item_id : action.target_item_id;
-    return assertCustody(caller, { created_by: owner ?? '', custodian_org_id: null, item_id: itemId }, log);
+    return assertCustody(caller, { created_by: owner ?? '', custodian_org_id: null, custodian_coordinator_id: null, item_id: itemId }, log);
   }
   const row = await sideItem(action, side);
   if (!row || isMinorProfile(row)) return 'not_found';
@@ -258,6 +258,7 @@ async function sideItem(action: ActionViewRow, side: 'source' | 'target') {
     .select({
       created_by: items.created_by,
       custodian_org_id: items.custodian_org_id,
+      custodian_coordinator_id: items.custodian_coordinator_id,
       subject_birth_year: items.subject_birth_year,
     })
     .from(items)

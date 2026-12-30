@@ -90,7 +90,7 @@ Check here before adding a table. The planned direction comes from the rebuild d
 | `organization` | Orgs (aggregator, network service) and default-aggregator bindings | Keep as a reference copy of aggregator-dpg's orgs (signals-dpg#1023); `synced_at`, `source_version` (signals-dpg#1094, done) |
 | `member` | User–org membership | Retire once membership comes from the token |
 | `apikey` | Service API keys | Retire once services use Keycloak tokens (signals-dpg#1021) |
-| `items` | Profiles and listings (partitioned) | Keep, changed: owner account `created_by` and custodian org `custodian_org_id` (signals-dpg#1023, done); `updated_by`, `version` (signals-dpg#1093, done); `verification_status`, `source_id` (#929) |
+| `items` | Profiles and listings (partitioned) | Keep, changed: owner account `created_by` and custodian `custodian_org_id` (signals-dpg#1023, done) and `custodian_coordinator_id`, both aggregator-dpg ids with no foreign key (signals-dpg#1264, done); `updated_by`, `version` (signals-dpg#1093, done); `verification_status`, `source_id` (#929) |
 | `item_actions` | Connections between items and their current status (partitioned) | Keep; actors from the token, `created_by`/`updated_by`/`version` (signals-dpg#1093, done) |
 | `action_events` | History of action changes (partitioned) | Keep as a ledger; action history stays in Signals |
 | `item_search` | Search index (owned by signals-search) | Definition moves to signals-search |
@@ -98,7 +98,7 @@ Check here before adding a table. The planned direction comes from the rebuild d
 | `consent_record` | Consent ledger (append-only) | Keep; record who captured it and for whom; `timestamptz` (signals-dpg#1094, done) |
 | `minor_guardian` | Guardian of an under-18 account (encrypted) | Retire: the guardian's account owns the minor's profile; a guardian contact is a `profile_contact` row |
 | `pii_reveal_audit` | Reveals of personal data | Stays a ledger until telemetry runs everywhere, then moves to telemetry; `created_at`, `timestamptz` (signals-dpg#1094, done) |
-| `aggregator_default_audit` | Changes to the default aggregator (database trigger) | Stays a ledger until telemetry runs everywhere, then moves to telemetry; `created_at`, `timestamptz` (signals-dpg#1094, done) |
+| `aggregator_default_audit` | Changes to the default aggregator (database trigger) | No new rows since the default moved to `DEFAULT_AGGREGATORS` config (signals-dpg#1264); drop in a later release. Stays a ledger until telemetry runs everywhere, then moves to telemetry; `created_at`, `timestamptz` (signals-dpg#1094, done) |
 | `item_verification` | Signed verification record per profile (#929) | Keep, changed: one row per profile, uuid v7, foreign key to `items` (signals-dpg#1014) |
 | `profile_contact` | Link (class `link`): a contact named on a profile, with a role, kept in step with the domain's `named_contacts` fields. Holds no personal data itself; removed on retire and delete, and a contact left with no account and no link is deleted with it (signals-dpg#1047) | Keep (signals-dpg#1023) |
 | `outbox` (planned) | Events written in the same transaction as the change | New operational table (signals-dpg#1024) |

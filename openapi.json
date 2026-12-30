@@ -5848,7 +5848,7 @@
     "/api/v1/items/{item_id}/custodian": {
       "post": {
         "operationId": "moveItemCustodian",
-        "summary": "Move one profile to another custodian org",
+        "summary": "Move one profile to another coordinator",
         "tags": [
           "items"
         ],
@@ -5861,11 +5861,18 @@
                 "properties": {
                   "org_id": {
                     "type": "string",
-                    "minLength": 1
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "coordinator_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
-                  "org_id"
+                  "org_id",
+                  "coordinator_id"
                 ]
               }
             }
@@ -6208,55 +6215,6 @@
               }
             }
           },
-          "422": {
-            "description": "Default Response",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer",
-                      "minimum": -9007199254740991,
-                      "maximum": 9007199254740991
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "title",
-                    "status",
-                    "detail",
-                    "code",
-                    "request_id",
-                    "error",
-                    "message"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
           "500": {
             "description": "Default Response",
             "content": {
@@ -6443,7 +6401,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,
@@ -6514,7 +6473,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,
@@ -16963,102 +16923,6 @@
         }
       }
     },
-    "/api/v1/admin/aggregator/upsert": {
-      "post": {
-        "tags": [
-          "admin"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "external_id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "aggregator-dpg primary key for this aggregator"
-                  },
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "display name"
-                  },
-                  "slug": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": "^[a-z0-9-]+$",
-                    "description": "stable url-safe identifier; lookup key for upsert"
-                  },
-                  "logo_url": {
-                    "description": "optional logo url shown in dashboards",
-                    "type": "string",
-                    "format": "uri"
-                  },
-                  "domains": {
-                    "description": "item domains this aggregator's dashboard reports on (e.g. ['seeker'] or ['seeker','provider']). Persisted as org.metadata.domains. Defaults to [] when omitted; dashboard returns 400 NO_DOMAINS_CONFIGURED until set.",
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    }
-                  },
-                  "metadata": {
-                    "description": "opaque metadata stored alongside external_id on the org",
-                    "type": "object",
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "external_id",
-                  "name",
-                  "slug"
-                ]
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "header",
-            "name": "x-acting-org-id",
-            "required": true,
-            "description": "Organization this request acts on behalf of. Required for admin/aggregator operations."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "org_id": {
-                      "type": "string",
-                      "description": "Signals organization id (prefixed org_<uuid>)"
-                    },
-                    "created": {
-                      "type": "boolean",
-                      "description": "true on first upsert; false when an existing org was updated"
-                    }
-                  },
-                  "required": [
-                    "org_id",
-                    "created"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/admin/participant": {
       "post": {
         "tags": [
@@ -18252,7 +18116,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,
@@ -18323,7 +18188,8 @@
                       "description": "Time the verification last changed; a save that changes nothing returns the stored time."
                     },
                     "verified_by": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The coordinator who verified, or the organisation when the call names no coordinator."
                     },
                     "superseded_record_id": {
                       "nullable": true,

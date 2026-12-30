@@ -37,11 +37,13 @@ export type StoredResponse =
   | { kind: 'replay'; status: number; body: unknown }
   | { kind: 'mismatch' };
 
-/** Validates the header and scopes the key to the caller (and acting org) and route. */
+/** Validates the header and scopes the key to the caller (acting org and coordinator included) and route. */
 export function readIdempotencyKey(input: {
   header: unknown;
   userId?: string;
   actingOrgId?: string;
+  /** The coordinator the org call is for, so two in one org never share an answer. */
+  coordinatorId?: string;
   route: string;
   body: unknown;
 }): KeyRead {
@@ -51,7 +53,7 @@ export function readIdempotencyKey(input: {
   return {
     ok: true,
     scope: {
-      callerId: input.actingOrgId ? `${caller}|${input.actingOrgId}` : caller,
+      callerId: [caller, input.actingOrgId, input.actingOrgId && input.coordinatorId].filter(Boolean).join('|'),
       route: input.route,
       key: input.header,
       requestHash: createHash('sha256').update(stableStringify(input.body)).digest('hex'),

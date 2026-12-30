@@ -105,10 +105,15 @@ let narrowedOrg = '';
 let network = '';
 let domain = '';
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 // Org ids are bare uuids, as aggregator-dpg issues them; checkOrgReach refuses anything else.
 const seedOrg = async (slug: string, type: string, parent: string | null = null) => {
   const id = randomUUID();
   orgTree.set(id, { parent, type, ancestors: parent ? [parent, ...(orgTree.get(parent)?.ancestors ?? [])] : [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -125,9 +130,9 @@ const mint = (claims: Record<string, unknown>, aud: string[], sub = `kc-${run}`)
     .sign(privateKey);
 
 const serviceToken = (client: string) => mint({ azp: client }, ['account']);
-const coordinatorToken = (org: string) =>
+const coordinatorToken = (org: string, coordinator = COORDINATOR) =>
   mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
     ['aggregator-api', 'signals-api'],
   );
 
@@ -162,13 +167,22 @@ type Caller = Record<string, string>;
 const asService = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(SERVICE_CLIENT)}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
 const asNarrowed = async (): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(NARROWED_CLIENT)}`,
   'x-acting-org-id': narrowedOrg,
+  'x-acting-coordinator-id': COORDINATOR,
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
-  authorization: `Bearer ${await coordinatorToken(org)}`,
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
+  authorization: `Bearer ${await coordinatorToken(org, coordinator)}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
 });
 
 const send = (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Caller, payload?: Record<string, unknown>) =>
@@ -209,6 +223,7 @@ const seedItem = async (accountId: string, custodian: string | null, subjectBirt
       item_private_state: 'secret-blob',
       created_by: accountId,
       custodian_org_id: custodian,
+      custodian_coordinator_id: custodian === null ? null : COORDINATOR,
       ...(subjectBirthYear === undefined ? {} : { subject_birth_year: subjectBirthYear }),
     })
     .returning({ item_id: items.item_id });
@@ -237,10 +252,11 @@ describeIf('accounts resource (integration, #1097)', () => {
     const narrowedUserId = randomUUID();
     await seedAccount(narrowedUserId, { accountType: 'service' });
     accountIds.push(narrowedUserId);
-    narrowedOrg = await seedOrg(NARROWED_CLIENT, 'aggregator');
+    const narrowedServiceOrg = await seedOrg(NARROWED_CLIENT, 'network_service');
+    narrowedOrg = await seedOrg(`acc-n-${run}`, 'aggregator');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
-      organizationId: narrowedOrg,
+      organizationId: narrowedServiceOrg,
       userId: narrowedUserId,
       role: 'service',
       createdAt: new Date(),
@@ -540,6 +556,18 @@ describeIf('accounts resource (integration, #1097)', () => {
       expect(held.json().held_items).toHaveLength(1);
     });
 
+    it('shows a colleague of its coordinator the account but not its profile; the org owner sees both', async () => {
+      const { id } = await createAccountVia(await asCoordinator(aggA));
+      const itemId = await seedItem(id, aggA);
+      const colleague = await asCoordinator(aggA, randomUUID());
+      const seen = await send('GET', `/${id}`, colleague);
+      expect(seen.statusCode, seen.body).toBe(200);
+      expect(seen.json().held_items).toEqual([]);
+      const owner = await send('GET', `/${id}`, await asOrgOwner(aggA));
+      expect(owner.statusCode, owner.body).toBe(200);
+      expect(owner.json().held_items.map((i: { item_id: string }) => i.item_id)).toEqual([itemId]);
+    });
+
     it('answers 404 for an id that names no account', async () => {
       const res = await send('GET', `/${randomUUID()}`, await asService(aggA));
       expect(res.statusCode).toBe(404);
@@ -553,11 +581,11 @@ describeIf('accounts resource (integration, #1097)', () => {
       const { id, body } = await createAccountVia(await asService(aggA));
       const itemC = await seedItem(id, child);
 
-      const search = await send('POST', '/search', await asService(parent), { phone_number: body.phone_number });
+      const search = await send('POST', '/search', await asOrgOwner(parent), { phone_number: body.phone_number });
       expect(search.statusCode, search.body).toBe(200);
       expect(search.json().data[0].held_items.map((i: { item_id: string }) => i.item_id)).toEqual([itemC]);
 
-      const read = await send('GET', `/${id}`, await asService(parent));
+      const read = await send('GET', `/${id}`, await asOrgOwner(parent));
       expect(read.statusCode, read.body).toBe(200);
       // The child does not reach its parent's or a sibling's profiles.
       expect((await send('GET', `/${id}`, await asService(aggB))).statusCode).toBe(404);
@@ -568,10 +596,10 @@ describeIf('accounts resource (integration, #1097)', () => {
       await seedItem(id, aggA);
       orgTreeDown = true;
       try {
-        const search = await send('POST', '/search', await asService(aggB), { phone_number: body.phone_number });
+        const search = await send('POST', '/search', await asOrgOwner(aggB), { phone_number: body.phone_number });
         expect(search.statusCode).toBe(503);
         expect(search.json().error).toBe('PERMISSIONS_UNAVAILABLE');
-        expect((await send('GET', `/${id}`, await asService(aggB))).statusCode).toBe(503);
+        expect((await send('GET', `/${id}`, await asOrgOwner(aggB))).statusCode).toBe(503);
       } finally {
         orgTreeDown = false;
       }
@@ -644,7 +672,7 @@ describeIf('accounts resource (integration, #1097)', () => {
       await seedItem(id, aggB);
       orgTreeDown = true;
       try {
-        const res = await send('PATCH', `/${id}`, { ...(await asService(aggA)), 'if-match': '"1"' }, { age: 36 });
+        const res = await send('PATCH', `/${id}`, { ...(await asOrgOwner(aggA)), 'if-match': '"1"' }, { age: 36 });
         expect(res.statusCode).toBe(503);
         expect(res.json().error).toBe('PERMISSIONS_UNAVAILABLE');
       } finally {

@@ -18,7 +18,7 @@ export type Signing =
       issuerDid: string;
       issuerName: string;
       issuedAt: Date;
-      actingOrgId: string;
+      verifiedBy: string;
       source: 'individual' | 'bulk_upload';
       uploadId: string | null;
       checkedAt: Date;
@@ -43,7 +43,7 @@ function signingColumns(signing: Signing, id: string) {
         issuerOrgId: signing.issuerOrgId,
         issuerDid: signing.issuerDid,
         issuerName: signing.issuerName,
-        verifiedBy: signing.actingOrgId,
+        verifiedBy: signing.verifiedBy,
         source: signing.source,
         uploadId: signing.uploadId,
         issuedAt: signing.issuedAt,

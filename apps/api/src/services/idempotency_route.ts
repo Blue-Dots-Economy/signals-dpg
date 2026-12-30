@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { coordinatorScope } from '@/services/authz/profile_reach';
 import { db } from '@api/db/postgres/drizzle_config';
 import {
   findStoredResponse,
@@ -32,10 +33,12 @@ export function withIdempotencyKey<R extends FastifyRequest>(
   // Resolves undefined once the reply is sent, which is what Fastify's typed
   // route handlers accept.
   return async (request: R, reply: FastifyReply): Promise<void> => {
+    const coordinator = coordinatorScope(request);
     const read = readIdempotencyKey({
       header: request.headers['idempotency-key'],
       userId: request.user?.id,
       actingOrgId: request.acting_org?.org_id,
+      coordinatorId: coordinator.kind === 'coordinator' ? coordinator.coordinator_id : undefined,
       route: typeof route === 'string' ? route : route(request),
       body: request.body,
     });

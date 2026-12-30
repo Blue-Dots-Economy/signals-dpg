@@ -16,9 +16,9 @@ declare module 'fastify' {
      * and the aggregator-facing read paths). Absent on routes that don't
      * require the preHandler — handlers MUST treat this as optional.
      *
-     * - `org_id`           — the aggregator org's id in the Signals
-     *                        organization table (mirrored from
-     *                        aggregator-dpg via POST /api/v1/admin/aggregator/upsert).
+     * - `org_id`           — aggregator-dpg's `organisations.id` for an
+     *                        aggregator, or the `organization` row's id for a
+     *                        network service.
      * - `org_type`         — 'aggregator' | 'network_service'.
      *                        The preHandler accepts both; route handlers can
      *                        narrow further (e.g. aggregator dashboards require

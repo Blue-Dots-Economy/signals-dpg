@@ -96,8 +96,9 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   const ts = Date.now();
 
   // Aggregator A onboards the canonical user and reads it back.
+  const COORDINATOR = randomUUID();
   const agg_a = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -106,7 +107,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
 
   // Aggregator B — used for the agg-b-cant-read-agg-a's-items case.
   const agg_b = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -213,20 +214,6 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // emits for each case.
     await db.insert(organization).values([
       {
-        id: agg_a.org_id,
-        slug: agg_a.slug,
-        name: `${agg_a.slug} (integration aggregator A)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
-        id: agg_b.org_id,
-        slug: agg_b.slug,
-        name: `${agg_b.slug} (integration aggregator B)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
         id: ns.org_id,
         slug: ns.slug,
         name: `${ns.slug} (integration network_service)`,
@@ -239,20 +226,6 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // acting_org middleware accepts the org_id for any of the three
     // apikeys.
     await db.insert(member).values([
-      {
-        id: agg_a.member_id,
-        organizationId: agg_a.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
-      {
-        id: agg_b.member_id,
-        organizationId: agg_b.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
       {
         id: ns.member_id,
         organizationId: ns.org_id,
@@ -368,6 +341,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -424,6 +398,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -463,7 +438,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     const first = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/participant',
-      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'x-acting-coordinator-id': COORDINATOR, 'content-type': 'application/json' },
       payload: { ...payload, item_state: generateMinimalItemState(primary.schema) },
     });
     expect(first.statusCode).toBe(200);
@@ -493,6 +468,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -786,6 +762,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_b.raw_key,
         'x-acting-org-id': agg_b.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -817,6 +794,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -840,6 +818,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_b.raw_key,
         'x-acting-org-id': agg_b.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -869,6 +848,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {

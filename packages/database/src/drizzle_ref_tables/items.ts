@@ -43,7 +43,9 @@ export const items = pgTable(
     verification_status: text('verification_status').$type<'pending' | 'verified'>().notNull().default('pending'),
     verified_fields: text('verified_fields').array().notNull().default(sql`'{}'::text[]`),
     source_id: text('source_id'),
+    // aggregator-dpg's organisation and coordinator (its `users.id`) looking after the profile (#1264).
     custodian_org_id: text('custodian_org_id'),
+    custodian_coordinator_id: uuid('custodian_coordinator_id'),
     // `account:<uuid>` or `service:<client_id>`; created_by above is the owner account (#1045).
     updated_by: text('updated_by'),
     version: integer('version').notNull().default(1),

@@ -20,7 +20,7 @@ import {
  * build_domain_block calls db.execute twice per invocation:
  *   1st: single-row rollup aggregate
  *   2nd: mode-wise counts
- * db.select is used for the org metadata lookup, count query, and list rows.
+ * db.select is used for the count query and list rows.
  */
 
 const state = {
@@ -28,7 +28,8 @@ const state = {
     refreshed: false,
     last_computed_at: new Date('2026-06-01T00:00:00Z'),
   } as { refreshed: boolean; last_computed_at: Date | null },
-  org_metadata: JSON.stringify({ domains: ['seeker'] }) as string | null,
+  /** The domains this instance serves. */
+  served: ['seeker'],
   // Single-row rollup fixture returned by the first db.execute call.
   rollup_row: {
     total_items: 10,
@@ -75,10 +76,6 @@ const verificationMocks = vi.hoisted(() => ({
 }));
 vi.mock('@/feature_configs', () => ({ getVerificationSettings: vi.fn(async () => verificationMocks.settings) }));
 vi.mock('@/services/verification/records', () => ({ loadCurrentRows: vi.fn(async () => verificationMocks.rows) }));
-vi.mock('@/config', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/config')>();
-  return { ...actual, apiConfig: { ...actual.apiConfig, served_domains: [{ network: 'blue_dot', domain: 'seeker' }] } };
-});
 
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: vi.fn(async () => {
@@ -93,6 +90,19 @@ vi.mock('@/utils/item_decrypt', () => ({
     return { mergedState: { ...row.item_state, ...state.decrypt_merge } };
   }),
 }));
+
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return {
+    ...actual,
+    apiConfig: {
+      ...actual.apiConfig,
+      get served_domains() {
+        return state.served.map((domain) => ({ network: 'blue_dot', domain }));
+      },
+    },
+  };
+});
 
 vi.mock('@/services/metrics/staleness', () => ({
   check_and_refresh_if_stale: vi.fn(
@@ -132,14 +142,12 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     db: {
       select: vi.fn((projection?: Record<string, unknown>) => {
         const keys = Object.keys(projection ?? {});
-        let mode: 'org' | 'count' | 'items' | 'list';
-        if (keys.length === 1 && keys[0] === 'metadata') mode = 'org';
-        else if (keys.length === 1 && keys[0] === 'n') mode = 'count';
+        let mode: 'count' | 'items' | 'list';
+        if (keys.length === 1 && keys[0] === 'n') mode = 'count';
         else if (keys.includes('item_private_state')) mode = 'items';
         else mode = 'list';
 
         return makeChain(async () => {
-          if (mode === 'org') return [{ metadata: state.org_metadata }];
           if (mode === 'count') return [{ n: state.total_matching }];
           if (mode === 'items') {
             if (state.items_throw) throw new Error('connection terminated');
@@ -166,11 +174,16 @@ import { aggregator_dashboard, resolve_lifecycle_filter } from '../dashboard.js'
 const buildApp = async (acting?: {
   org_id?: string;
   org_type?: 'aggregator' | 'network_service';
+  coordinator?: string | null;
 }) => {
   const app = Fastify();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
+    req.user = { id: 'svc_aggregator_dpg', email: 'svc@example.org', name: 'svc' };
+    req.service_client_id = 'aggregator-dpg';
+    const coordinator = acting?.coordinator === undefined ? '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01' : acting.coordinator;
+    if (coordinator !== null) req.headers['x-acting-coordinator-id'] = coordinator;
     (req as unknown as { acting_org: unknown }).acting_org = {
       org_id: acting?.org_id ?? 'org_bbmp',
       org_type: acting?.org_type ?? 'aggregator',
@@ -213,7 +226,7 @@ const resetState = () => {
     refreshed: false,
     last_computed_at: new Date('2026-06-01T00:00:00Z'),
   };
-  state.org_metadata = JSON.stringify({ domains: ['seeker'] });
+  state.served = ['seeker'];
   state.rollup_row = {
     total_items: 10,
     complete_profiles: 4,
@@ -265,33 +278,16 @@ describe('GET /aggregator/dashboard', () => {
     expect(state.staleness_calls.length).toBe(0);
   });
 
-  it('400 NO_DOMAINS_CONFIGURED when org.metadata is null', async () => {
-    state.org_metadata = null;
-    const app = await buildApp();
+  it('400 COORDINATOR_REQUIRED when a service names no coordinator', async () => {
+    const app = await buildApp({ coordinator: null });
     const res = await app.inject({ method: 'GET', url: '/dashboard' });
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-    expect(state.staleness_calls.length).toBe(0);
+    expect(res.json().error).toBe('COORDINATOR_REQUIRED');
+    expect(state.staleness_calls).toHaveLength(0);
   });
 
-  it('400 NO_DOMAINS_CONFIGURED when domains array is empty', async () => {
-    state.org_metadata = JSON.stringify({ domains: [] });
-    const app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/dashboard' });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-  });
-
-  it('400 NO_DOMAINS_CONFIGURED when metadata is unparseable JSON', async () => {
-    state.org_metadata = 'not-json{{{';
-    const app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/dashboard' });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-  });
-
-  it('400 DOMAIN_NOT_CONFIGURED when ?domain= is not in configured set', async () => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker'] });
+  it('400 DOMAIN_NOT_CONFIGURED when ?domain= is not served', async () => {
+    state.served = ['seeker'];
     const app = await buildApp();
     const res = await app.inject({
       method: 'GET',

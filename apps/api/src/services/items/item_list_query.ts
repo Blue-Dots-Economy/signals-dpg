@@ -83,12 +83,6 @@ export async function matchingCustodians(conditions: SQL[]): Promise<Array<strin
   return rows.map((r) => r.custodian);
 }
 
-/** Custody scope as SQL: the custodians the caller reaches. */
-export function custodianIn(custodians: Array<string | null>): SQL | null {
-  const named = custodians.filter((c): c is string => c !== null);
-  return named.length === 0 ? null : inArray(items.custodian_org_id, named);
-}
-
 export type ListSort = 'created_at' | '-created_at';
 
 // Exactly the form `created_at_key` produces; anything else is not a cursor this route issued.

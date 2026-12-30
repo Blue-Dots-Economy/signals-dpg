@@ -7,13 +7,14 @@ import { apiConfig } from '@/config';
 import { notMinorProfile } from '@/services/minor_profile';
 import { subjectScopeCondition } from '@/services/authz/subject_scope';
 import type { CustodyCheck } from '@/services/authz/caller';
+import type { ProfileCustody } from '@/services/authz/profile_reach';
 import { isContactVerified } from './account_store';
 
 /**
- * Whether the caller may see a profile held by this custodian org (`ok`),
+ * Whether the caller may see a profile with this custodian (`ok`),
  * may not (`not_found`), or the org tree cannot answer (`unavailable`).
  */
-export type CustodyFilter = (custodianOrgId: string | null) => Promise<CustodyCheck>;
+export type CustodyFilter = (profile: ProfileCustody) => Promise<CustodyCheck>;
 
 /** Which of the account's profiles a caller may see. */
 export interface HeldItemScope {
@@ -52,6 +53,7 @@ export async function readHeldItems(accountId: string, scope: HeldItemScope): Pr
       lifecycle_status: items.lifecycle_status,
       verification_status: items.verification_status,
       custodian_org_id: items.custodian_org_id,
+      custodian_coordinator_id: items.custodian_coordinator_id,
     })
     .from(items)
     .where(and(...conditions))
@@ -59,14 +61,11 @@ export async function readHeldItems(accountId: string, scope: HeldItemScope): Pr
     .orderBy(desc(items.created_at), desc(items.item_id));
 
   const custody = scope.custody;
-  if (custody === undefined) return rows.map(({ custodian_org_id: _c, ...item }) => item);
-  const custodians = [...new Set(rows.map((r) => r.custodian_org_id))];
-  const checks = await Promise.all(custodians.map((c) => custody(c)));
+  const checks = custody === undefined ? [] : await Promise.all(rows.map((r) => custody(r)));
   if (checks.includes('unavailable')) return 'unavailable';
-  const reached = new Set(custodians.filter((_c, i) => checks[i] === 'ok'));
   return rows
-    .filter((r) => reached.has(r.custodian_org_id))
-    .map(({ custodian_org_id: _c, ...item }) => item);
+    .filter((_r, i) => custody === undefined || checks[i] === 'ok')
+    .map(({ custodian_org_id: _o, custodian_coordinator_id: _c, ...item }) => item);
 }
 
 /**

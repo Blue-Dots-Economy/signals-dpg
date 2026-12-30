@@ -13,6 +13,7 @@ import {
 } from '@/services/item_service';
 import type { AddedContactLink } from '@/services/items/profile_contacts';
 import { resolveLocationsForCreate } from '@/services/geocoding/resolve_locations_for_create';
+import type { Custodian } from '@/services/authz/profile_reach';
 
 export interface CreateProfileItemInput {
   /** The caller's transaction, so the item insert is atomic with the user insert. */
@@ -37,8 +38,8 @@ export interface CreateProfileItemInput {
   source_id?: string;
   /** `updated_by` identity of the caller that onboards this participant. */
   actor: string;
-  /** The aggregator org acting on the participant's behalf; it becomes the custodian. */
-  acting_aggregator_org_id?: string;
+  /** Who looks after the new profile; without one, the inherit rule applies. */
+  custodian?: Custodian;
   /** Request logger for a named-contact value that could not be used. */
   log?: ContactSyncLog;
 }
@@ -74,7 +75,7 @@ export const create_profile_item = async (
     created_by: input.user_id,
     source_id: input.source_id,
     actor: input.actor,
-    acting_aggregator_org_id: input.acting_aggregator_org_id,
+    custodian: input.custodian,
     log: input.log,
   });
 

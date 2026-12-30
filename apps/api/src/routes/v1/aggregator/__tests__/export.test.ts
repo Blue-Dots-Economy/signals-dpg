@@ -9,8 +9,7 @@ import {
  * Unit tests for GET /api/v1/aggregator/dashboard/export.
  *
  * The route:
- *   - Reads org.metadata.domains and 400s when missing.
- *   - Accepts ?domain= to narrow within the configured set; 400s otherwise.
+ *   - Accepts ?domain= to narrow within the served domains; 400s otherwise.
  *   - Calls check_and_refresh_if_stale(org_id, domain, force) for each scoped
  *     domain in parallel before streaming the CSV.
  *   - Streams item_metrics rows ordered by (item_domain, item_id), so
@@ -19,13 +18,13 @@ import {
  *     never included).
  *
  * Strategy: vi.mock the drizzle db client + staleness service. The select
- * mock branches on the projection: a `{ metadata: ... }` projection returns
- * the org row; everything else streams item_metrics list pages from the
+ * mock branches on the projection and streams item_metrics list pages from the
  * `state.list_pages` queue.
  */
 
 const state = {
-  org_metadata: JSON.stringify({ domains: ['seeker'] }) as string | null,
+  /** The domains this instance serves. */
+  served: ['seeker'],
   list_pages: [] as Array<Array<Record<string, unknown>>>,
   staleness_calls: [] as Array<{ org_id: string; domain: string; force: boolean }>,
   // Private display-name resolution fixtures. network_cfg=null makes
@@ -61,6 +60,19 @@ vi.mock('@/utils/item_decrypt', () => ({
   })),
 }));
 
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return {
+    ...actual,
+    apiConfig: {
+      ...actual.apiConfig,
+      get served_domains() {
+        return state.served.map((domain) => ({ network: 'blue_dot', domain }));
+      },
+    },
+  };
+});
+
 vi.mock('@/services/metrics/staleness', () => ({
   check_and_refresh_if_stale: vi.fn(
     async (aggregator_id: string, domain: string, force = false) => {
@@ -72,19 +84,6 @@ vi.mock('@/services/metrics/staleness', () => ({
 }));
 
 vi.mock('@api/db/postgres/drizzle_config', () => {
-  const orgChain = () => {
-    const chain: Record<string, unknown> = {};
-    chain.from = () => chain;
-    chain.where = () => chain;
-    chain.limit = () =>
-      Promise.resolve(
-        state.org_metadata === null
-          ? [{ metadata: null }]
-          : [{ metadata: state.org_metadata }],
-      );
-    return chain;
-  };
-
   const listChain = () => {
     const chain: Record<string, unknown> = {};
     chain.from = () => chain;
@@ -117,7 +116,6 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     db: {
       select: vi.fn((projection?: Record<string, unknown>) => {
         const keys = Object.keys(projection ?? {});
-        if (keys.length === 1 && keys[0] === 'metadata') return orgChain();
         if (keys.includes('item_private_state')) return itemsChain();
         if (keys.includes('fields')) return verificationItemsChain();
         return listChain();
@@ -159,11 +157,16 @@ const sample = (overrides: Record<string, unknown> = {}) => ({
 const buildApp = async (acting?: {
   org_id?: string;
   org_type?: 'aggregator' | 'network_service';
+  coordinator?: string | null;
 }) => {
   const app = Fastify();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
+    req.user = { id: 'svc_aggregator_dpg', email: 'svc@example.org', name: 'svc' };
+    req.service_client_id = 'aggregator-dpg';
+    const coordinator = acting?.coordinator === undefined ? '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01' : acting.coordinator;
+    if (coordinator !== null) req.headers['x-acting-coordinator-id'] = coordinator;
     (req as unknown as { acting_org: unknown }).acting_org = {
       org_id: acting?.org_id ?? 'org_bbmp',
       org_type: acting?.org_type ?? 'aggregator',
@@ -185,7 +188,7 @@ const EXPECTED_HEADER =
 
 describe('GET /aggregator/dashboard/export', () => {
   beforeEach(() => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker'] });
+    state.served = ['seeker'];
     state.list_pages = [];
     state.staleness_calls = [];
     state.network_cfg = null;
@@ -231,25 +234,16 @@ describe('GET /aggregator/dashboard/export', () => {
     expect(state.staleness_calls).toHaveLength(0);
   });
 
-  it('400 NO_DOMAINS_CONFIGURED when org.metadata is null', async () => {
-    state.org_metadata = null;
-    const app = await buildApp();
+  it('400 COORDINATOR_REQUIRED when a service names no coordinator', async () => {
+    const app = await buildApp({ coordinator: null });
     const res = await app.inject({ method: 'GET', url: '/dashboard/export' });
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
+    expect(res.json().error).toBe('COORDINATOR_REQUIRED');
     expect(state.staleness_calls).toHaveLength(0);
   });
 
-  it('400 NO_DOMAINS_CONFIGURED when domains array is empty', async () => {
-    state.org_metadata = JSON.stringify({ domains: [] });
-    const app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/dashboard/export' });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-  });
-
-  it('400 DOMAIN_NOT_CONFIGURED when ?domain= is not in scope', async () => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker'] });
+  it('400 DOMAIN_NOT_CONFIGURED when ?domain= is not served', async () => {
+    state.served = ['seeker'];
     const app = await buildApp();
     const res = await app.inject({
       method: 'GET',
@@ -294,7 +288,7 @@ describe('GET /aggregator/dashboard/export', () => {
   });
 
   it('multi-domain export streams rows for every configured domain (sorted by domain)', async () => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker', 'provider'] });
+    state.served = ['seeker', 'provider'];
     // Mock returns rows already ordered by (item_domain, item_id) — provider
     // sorts before seeker alphabetically.
     state.list_pages = [
@@ -322,7 +316,7 @@ describe('GET /aggregator/dashboard/export', () => {
   });
 
   it('?domain=seeker narrows scope to one domain', async () => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker', 'provider'] });
+    state.served = ['seeker', 'provider'];
     state.list_pages = [[sample({ itemId: 'itm_seek_only' })]];
     const app = await buildApp();
     const res = await app.inject({
@@ -412,7 +406,7 @@ describe('GET /aggregator/dashboard/export', () => {
   });
 
   it('passes acting_org.org_id + each domain to check_and_refresh_if_stale', async () => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker', 'provider'] });
+    state.served = ['seeker', 'provider'];
     state.list_pages = [[]];
     const app = await buildApp({ org_id: 'org_xyz', org_type: 'aggregator' });
     await app.inject({ method: 'GET', url: '/dashboard/export' });

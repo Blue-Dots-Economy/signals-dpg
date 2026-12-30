@@ -92,7 +92,7 @@ export function planSave(input: {
   attributes: Attributes;
   verify: Record<string, string> | undefined;
   revoke: string[] | undefined;
-  actingOrgId: string;
+  verifiedBy: string;
   now: string;
 }): SavePlan {
   const legacy = input.verify === undefined && input.revoke === undefined;
@@ -134,7 +134,7 @@ export function planSave(input: {
   for (const [field, hash] of Object.entries(verify)) {
     const entry = next[field];
     if (entry && stands(entry) && entry.hash === hash) continue;
-    next[field] = { hash, required: input.current[field]?.required ?? false, valid: true, verified_by: input.actingOrgId, verified_at: input.now };
+    next[field] = { hash, required: input.current[field]?.required ?? false, valid: true, verified_by: input.verifiedBy, verified_at: input.now };
     dirty = true;
   }
 

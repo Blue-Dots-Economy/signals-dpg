@@ -75,9 +75,17 @@ describe('PUT /items/{item_id}/verification', () => {
     expect(res.headers.location).toBe(`/api/v1/items/${ITEM_ID}/verification`);
     expect(res.json()).toEqual(SUCCESS);
     expect(attachVerification).toHaveBeenCalledWith(
-      expect.objectContaining({ actingOrgId: 'org-1', itemId: ITEM_ID, source: 'bulk_upload', uploadId: 'u1' }),
+      expect.objectContaining({ verifiedBy: 'org-1', itemId: ITEM_ID, source: 'bulk_upload', uploadId: 'u1' }),
     );
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('blue_dot', 'seeker');
+  });
+
+  it('records the named coordinator as the verifier', async () => {
+    vi.mocked(attachVerification).mockResolvedValue({ ok: true, created: true, changed: true, network: 'blue_dot', domain: 'seeker', body: SUCCESS });
+    const app = await buildApp();
+    const coordinator = '3d5c2f7a-6f0e-4b55-9a51-0f6f0a2f9c11';
+    await app.inject({ method: 'PUT', url: URL, payload: body(), headers: { 'x-acting-coordinator-id': coordinator } });
+    expect(attachVerification).toHaveBeenCalledWith(expect.objectContaining({ verifiedBy: coordinator }));
   });
 
   it('200s on a later save that changes the row, sweeps the fetch cache and passes the ticks and revokes', async () => {

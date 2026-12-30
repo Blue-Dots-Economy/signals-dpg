@@ -132,9 +132,14 @@ let domain = '';
 let itemType = '';
 let itemState: Record<string, unknown> = {};
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -183,14 +188,16 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
 const asService = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(SERVICE_CLIENT)}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
 const asNarrowed = async (): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(NARROWED_CLIENT)}`,
   'x-acting-org-id': narrowedOrg,
+  'x-acting-coordinator-id': COORDINATOR,
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -265,7 +272,7 @@ describeIf('POST /items (integration, #1098)', () => {
 
     for (const [client, type, holder] of [
       [SERVICE_CLIENT, 'network_service', 'service'],
-      [NARROWED_CLIENT, 'aggregator', 'narrowed'],
+      [NARROWED_CLIENT, 'network_service', 'narrowed'],
     ] as const) {
       const userId = randomUUID();
       await seedAccount(userId, { accountType: 'service' });
@@ -279,8 +286,8 @@ describeIf('POST /items (integration, #1098)', () => {
         createdAt: new Date(),
       });
       if (holder === 'service') serviceOrg = org;
-      else narrowedOrg = org;
     }
+    narrowedOrg = await seedOrg(`itm-n-${run}`, 'aggregator');
     aggA = await seedOrg(`itm-a-${run}`, 'aggregator');
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();

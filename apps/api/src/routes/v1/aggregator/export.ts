@@ -7,8 +7,8 @@ import { Readable } from 'node:stream';
 import { csvCell } from '@/utils/csv';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics } from '../../../../db/postgres/schema/metrics.js';
-import { readConfiguredDomains } from '@/utils/org_metadata';
-import { eq, and, inArray, asc, getTableColumns } from 'drizzle-orm';
+import { dashboardScope } from './_dashboard_scope';
+import { eq, and, inArray, asc, getTableColumns, type SQL } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { getVerificationSettings } from '@/feature_configs';
 import { loadCurrentRows } from '@/services/verification/records';
@@ -58,7 +58,7 @@ const PAGE_SIZE = 5000;
 
 
 async function* generate_csv(
-  aggregator_id: string,
+  covered: SQL | undefined,
   scope: string[],
   status: string | undefined,
   log?: NameResolutionLog,
@@ -66,7 +66,7 @@ async function* generate_csv(
   yield COLUMNS.join(',') + '\n';
 
   const base_where = and(
-    eq(item_metrics.onboardedByOrgId, aggregator_id),
+    covered,
     inArray(item_metrics.itemDomain, scope),
   );
   const where = status
@@ -177,39 +177,18 @@ export const aggregator_export: FastifyPluginAsync = (app) => {
     config: { rbac: { capability: 'profiles.export' } },
     schema: { tags: ['aggregator'], querystring: ExportQuery },
     handler: async (request: ExportRequest, reply: FastifyReply) => {
-      const acting = request.acting_org;
-      if (!acting || acting.org_type !== 'aggregator') {
-        return reply.code(403).send({
-          error: 'NOT_AGGREGATOR',
-          message: 'caller must act on behalf of an aggregator org',
-        });
-      }
-
-      const configured = await readConfiguredDomains(acting.org_id);
-      if (configured.length === 0) {
-        return reply.code(400).send({
-          error: 'NO_DOMAINS_CONFIGURED',
-          message: 'org.metadata.domains is empty — re-upsert with domains array',
-        });
-      }
-
       const { domain: requested_domain, status, refresh } = request.query;
-      let scope = configured;
-      if (requested_domain) {
-        if (!configured.includes(requested_domain)) {
-          return reply.code(400).send({
-            error: 'DOMAIN_NOT_CONFIGURED',
-            message: `?domain=${requested_domain} is not in org.metadata.domains`,
-          });
-        }
-        scope = [requested_domain];
+      const covered = dashboardScope(request, requested_domain);
+      if ('error' in covered) {
+        return reply.code(covered.status).send({ error: covered.error, message: covered.message });
       }
+      const scope = covered.domains;
 
       await Promise.all(
-        scope.map((d) => check_and_refresh_if_stale(acting.org_id, d, refresh)),
+        scope.map((d) => check_and_refresh_if_stale(covered.org_id, d, refresh)),
       );
 
-      const filename = `items_${acting.org_id}_${new Date()
+      const filename = `items_${covered.org_id}_${new Date()
         .toISOString()
         .slice(0, 10)}.csv`;
       reply
@@ -217,7 +196,7 @@ export const aggregator_export: FastifyPluginAsync = (app) => {
         .header('content-disposition', `attachment; filename="${filename}"`);
 
       return reply.send(
-        Readable.from(generate_csv(acting.org_id, scope, status, request.log)),
+        Readable.from(generate_csv(covered.rows, scope, status, request.log)),
       );
     },
   });

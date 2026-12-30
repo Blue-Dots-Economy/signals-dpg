@@ -380,6 +380,8 @@ export const OptionalSchemaRegistrySecretsSchema = z.object({
 });
 
 export const NetworkRuntimeSecretsSchema = z.object({
+  /** `<network>/<domain>=<org id>:<coordinator id>`, comma-separated: who owns self sign-ups. */
+  DEFAULT_AGGREGATORS: z.string().default(''),
   SERVED_DOMAINS: z.string().min(1),
   NETWORK_CONFIG_SOURCE: z.enum(['local', 'remote']).default('local'),
   // Resolved relative to process.cwd(); the API runs from apps/api/, so the

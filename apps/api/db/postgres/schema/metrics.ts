@@ -1,5 +1,4 @@
 import { pgTable, text, integer, timestamp, jsonb, index, uuid } from 'drizzle-orm/pg-core';
-import { organization } from './auth.js';
 import { users } from './contact_account.js';
 
 /**
@@ -15,8 +14,6 @@ import { users } from './contact_account.js';
  *
  * No FK on item_id — items is partitioned and Drizzle's FK story doesn't
  * reach partition keys cleanly. Recompute is the only writer.
- *
- * No cascade on onboarded_by_org_id FK — attribution survives org deletion.
  */
 export const item_metrics = pgTable('item_metrics', {
   itemId: text('item_id').primaryKey(),
@@ -31,8 +28,9 @@ export const item_metrics = pgTable('item_metrics', {
   ownerUserId: uuid('owner_user_id')
     .notNull()
     .references(() => users.id),
-  // The profile's custodian (`items.custodian_org_id`), not the account's onboarding org.
-  onboardedByOrgId: text('onboarded_by_org_id').references(() => organization.id),
+  // The profile's custodian (`items.custodian_*`), not who onboarded the account.
+  onboardedByOrgId: text('onboarded_by_org_id'),
+  onboardedByCoordinatorId: uuid('onboarded_by_coordinator_id'),
   onboardedVia: text('onboarded_via'),
 
   displayName: text('display_name').notNull(),

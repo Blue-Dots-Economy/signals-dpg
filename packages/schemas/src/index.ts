@@ -18,7 +18,6 @@ export * from './consent_config';
 export * from './feature_config';
 export * from './show_if';
 export * from './compare_code_units';
-export * from './admin/aggregator_upsert';
 export * from './admin/participant';
 export * from './aggregator/dashboard';
 export * from './item_state_privacy';

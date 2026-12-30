@@ -110,9 +110,14 @@ let aggA = '';
 let aggB = '';
 let instanceUrl = '';
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -156,9 +161,16 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
   return { cookie: `sid=${sid}`, 'x-csrf-token': csrf };
 };
 
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -194,6 +206,7 @@ const seedItem = async (kind: typeof SEEKER, owner: string, opts: ItemOpts = {})
     item_locations: opts.locations ?? [],
     created_by: owner,
     custodian_org_id: opts.custodian ?? null,
+    custodian_coordinator_id: opts.custodian ? COORDINATOR : null,
     subject_birth_year: opts.birthYear ?? null,
     lifecycle_status: opts.lifecycle ?? 'live',
   });
@@ -405,11 +418,21 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       expect(res.statusCode, res.body).toBe(403);
     });
 
+    it('a coordinator sees no action on a colleague\'s profile; the org owner sees it', async () => {
+      const org = await seedOrg(`axr-g-${run}`, 'aggregator');
+      const held = await application({ custodian: org });
+      const colleague = await asCoordinator(org, randomUUID());
+      expect((await get(colleague, '/api/v1/actions')).json().data).toEqual([]);
+      expect((await get(colleague, `/api/v1/actions/${held.actionId}`)).statusCode).toBe(404);
+      const owner = await get(await asOrgOwner(org), '/api/v1/actions');
+      expect(owner.json().data.map((a: { action_id: string }) => a.action_id)).toEqual([held.actionId]);
+    });
+
     it('an org list is 503 when the org tree cannot answer', async () => {
       const org = await seedOrg(`axr-e-${run}`, 'aggregator');
       await application({ custodian: aggB });
       treeDown = true;
-      const res = await get(await asCoordinator(org), '/api/v1/actions');
+      const res = await get(await asOrgOwner(org), '/api/v1/actions');
       expect(res.statusCode, res.body).toBe(503);
       expect(res.json()).toMatchObject({ code: 'permissions_unavailable' });
     });
@@ -604,7 +627,7 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       const other = await get(await asCoordinator(aggB), `/api/v1/actions/${held.actionId}`);
       expect(other.statusCode, other.body).toBe(404);
       treeDown = true;
-      const down = await get(await asCoordinator(aggB), `/api/v1/actions/${held.actionId}`);
+      const down = await get(await asOrgOwner(aggB), `/api/v1/actions/${held.actionId}`);
       expect(down.statusCode, down.body).toBe(503);
     });
 

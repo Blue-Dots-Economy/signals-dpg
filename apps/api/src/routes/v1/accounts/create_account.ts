@@ -14,7 +14,7 @@ import { readAccountSummary } from '@/services/accounts/account_summary';
 import {
   findAccountByContact,
   notifyAggregatorInit,
-  resolveOnboardingOwnerOrg,
+  resolveOnboardingOwner,
   signUpAndOnboardUser,
   writeExistingAccountState,
   type SignUpResult,
@@ -44,6 +44,7 @@ import {
   type Refusal,
 } from './_account_access';
 import { routeVariant, type AccountRouteOptions } from './_route_variant';
+import { COORDINATOR_REQUIRED } from '@/services/authz/profile_reach';
 
 type CreateRequest = FastifyRequest<{ Body: CreateAccountBody }>;
 
@@ -246,15 +247,13 @@ async function createNew(
   });
   if (gate) return gate;
 
-  const owner = await resolveOnboardingOwnerOrg(
-    db,
-    { org_id: org.org_id, org_type: org.org_type },
-    body.network,
-    body.domain,
-    request.log,
-  );
-  // `domain` is required by the body schema, so an owner always resolves.
-  if (!owner) return { status: 422, error: 'DOMAIN_REQUIRED', message: 'domain is required' };
+  const owner = resolveOnboardingOwner(org, body.network, body.domain, request.log);
+  if ('refusal' in owner) {
+    // `domain` is required by the body schema, so only the coordinator can be missing.
+    return owner.refusal === 'coordinator'
+      ? COORDINATOR_REQUIRED
+      : { status: 422, error: 'DOMAIN_REQUIRED', message: 'domain is required' };
+  }
 
   const now = new Date();
   const actor = requestActor(request);
@@ -264,7 +263,7 @@ async function createNew(
     fields: {
       phone_norm: contact.phone_norm,
       age: body.age,
-      owner_org_id: owner.owner_org_id,
+      owner: owner.owner,
       onboarded_by_default: owner.onboarded_by_default,
       channel: body.channel,
       source_id: body.source_id,

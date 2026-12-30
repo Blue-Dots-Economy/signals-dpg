@@ -12,6 +12,8 @@ import { diffSigned, planSave, verifiedFields, type SavePlan } from './field_sta
 import { itemKeyMatch, itemSchemaProperties, settingsFor, type VerificationRow } from './records.js';
 import { loadCurrentRow, reviewUnchanged, writeVerification, type Signing } from './store.js';
 import { checkSignedRecord } from './signature.js';
+import type { CustodyCheck } from '@/services/authz/caller';
+import type { ProfileCustody } from '@/services/authz/profile_reach';
 
 export const SignedRecordSchema = z
   .object({
@@ -30,7 +32,10 @@ export const SignedRecordSchema = z
 export type AttachInput = {
   /** `created_by`/`updated_by` identity of the caller. */
   actor: string;
-  actingOrgId: string;
+  /** Who ticked: a coordinator id, or the org id for an org-wide call. */
+  verifiedBy: string;
+  /** Whether the call reaches a profile with this custodian. */
+  reaches: (profile: ProfileCustody) => Promise<CustodyCheck>;
   itemId: string;
   source: 'individual' | 'bulk_upload';
   uploadId: string | null;
@@ -69,13 +74,13 @@ const fail = (status: FailStatus, error: string, message: string, changedFields?
   ...(changedFields ? { changed_fields: changedFields } : {}),
 });
 
-function successBody(row: VerificationRow, signed: boolean, actingOrgId: string): AttachSuccess {
+function successBody(row: VerificationRow, signed: boolean, verifiedBy: string): AttachSuccess {
   return {
     record_id: row.recordId,
     item_id: row.itemId,
     status: row.recordStatus === 'active' ? 'verified' : 'pending',
     verified_at: row.updatedAt.toISOString(),
-    verified_by: row.verifiedBy ?? actingOrgId,
+    verified_by: row.verifiedBy ?? verifiedBy,
     superseded_record_id: null,
     signed,
     verified_fields: verifiedFields(row.attributes),
@@ -102,7 +107,7 @@ async function readRecord(
   if (existing.recordStatus !== 'active') {
     return { record: null, replay: fail(409, 'DETAILS_CHANGED', 'a later save has moved past this signed record') };
   }
-  return { record: null, replay: { ok: true, created: false, changed: false, network: existing.network, domain: existing.domain, body: successBody(existing, true, input.actingOrgId) } };
+  return { record: null, replay: { ok: true, created: false, changed: false, network: existing.network, domain: existing.domain, body: successBody(existing, true, input.verifiedBy) } };
 }
 
 function verifiableNow(lifecycle: string, draftAllowed: boolean): boolean {
@@ -133,7 +138,7 @@ function signingFor(record: SignedRecord | null, status: 'pending' | 'active', i
       issuerDid: record.issuer.id,
       issuerName: record.issuer.name,
       issuedAt: new Date(record.issuedAt),
-      actingOrgId: input.actingOrgId,
+      verifiedBy: input.verifiedBy,
       source: input.source,
       uploadId: input.uploadId,
       checkedAt: now,
@@ -154,7 +159,8 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       domain: items.item_domain,
       itemType: items.item_type,
       lifecycle: items.lifecycle_status,
-      custodian: items.custodian_org_id,
+      custodian_org_id: items.custodian_org_id,
+      custodian_coordinator_id: items.custodian_coordinator_id,
       sourceId: items.source_id,
     })
     .from(items)
@@ -168,7 +174,9 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
   if (!settings || !hashKey || !verificationConfig.did_host) {
     return fail(409, 'VERIFICATION_NOT_ENABLED', 'verification is not on for this profile type');
   }
-  if (item.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
+  const custody = await input.reaches(item);
+  if (custody === 'unavailable') return fail(503, 'PERMISSIONS_UNAVAILABLE', 'permissions could not be checked; try again shortly');
+  if (custody === 'not_found') return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
 
   const draftAllowed =
     removesOnly(input) || (input.source === 'bulk_upload' && input.uploadId !== null && input.uploadId === item.sourceId);
@@ -192,11 +200,12 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
 
   return db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status, custodian: items.custodian_org_id })
+      .select({ itemState: items.item_state, itemPrivateState: items.item_private_state, lifecycle: items.lifecycle_status, orgId: items.custodian_org_id, coordinatorId: items.custodian_coordinator_id })
       .from(items)
       .where(itemKeyMatch(key))
       .for('update');
-    if (locked?.custodian !== input.actingOrgId) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
+    // Reach was checked before the lock: a move since then is refused.
+    if (locked?.orgId !== item.custodian_org_id || locked.coordinatorId !== item.custodian_coordinator_id) return fail(404, 'ITEM_NOT_FOUND_OR_FORBIDDEN', 'profile not found');
     if (!verifiableNow(locked.lifecycle, draftAllowed)) {
       return fail(409, 'NOT_VERIFIABLE', 'this profile cannot be verified now');
     }
@@ -216,7 +225,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       attributes: existing?.attributes ?? {},
       verify: input.verify,
       revoke: input.revoke,
-      actingOrgId: input.actingOrgId,
+      verifiedBy: input.verifiedBy,
       now: now.toISOString(),
     });
     if (!plan.ok) return plan;
@@ -226,7 +235,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
 
     const status = plan.verified && (record !== null || existing?.recordStatus === 'active') ? 'active' : 'pending';
     if (existing && !plan.dirty && reviewUnchanged(existing, status, plan.reviewFields)) {
-      const body = successBody(existing, false, input.actingOrgId);
+      const body = successBody(existing, false, input.verifiedBy);
       if (input.idempotency) await saveResponse(tx, input.idempotency, 200, body);
       return { ok: true, created: false, changed: false, network: key.network, domain: key.domain, body };
     }
@@ -242,7 +251,7 @@ export async function attachVerification(input: AttachInput): Promise<AttachOutc
       actor: input.actor,
       bumpItem: true,
     });
-    const body = successBody(row, record !== null, input.actingOrgId);
+    const body = successBody(row, record !== null, input.verifiedBy);
     const created = !existing;
     if (input.idempotency) await saveResponse(tx, input.idempotency, created ? 201 : 200, body);
     return { ok: true, created, changed: true, network: key.network, domain: key.domain, body };
