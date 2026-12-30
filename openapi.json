@@ -27177,6 +27177,15 @@
             "in": "query",
             "name": "appOrigin",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 35
+            },
+            "in": "query",
+            "name": "ui_locales",
+            "required": false
           }
         ],
         "security": [],

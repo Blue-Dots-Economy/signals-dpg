@@ -168,6 +168,18 @@ beforeEach(() => {
 });
 
 describe('GET /auth/session/login', () => {
+  it('passes a language tag on to Keycloak and drops anything else (#1287)', async () => {
+    await inject({ method: 'GET', url: '/api/v1/auth/session/login?ui_locales=kn' });
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: 'kn' }));
+
+    const odd = await inject({ method: 'GET', url: '/api/v1/auth/session/login?ui_locales=kn%22%3E%3Cscript%3E' });
+    expect(odd.statusCode).toBe(302);
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
+
+    await inject({ method: 'GET', url: '/api/v1/auth/session/login' });
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
+  });
+
   it('redirects to Keycloak and parks the PKCE verifier server-side', async () => {
     const res = await inject({ method: 'GET', url: '/api/v1/auth/session/login?returnTo=/profile' });
 

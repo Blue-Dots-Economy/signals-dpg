@@ -153,6 +153,12 @@ function browserCookieOptions() {
   };
 }
 
+
+// A language tag (`kn`, `pt-BR`); anything else is dropped so sign-in never fails on it.
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+function safeUiLocale(value: string | undefined): string | undefined {
+  return value && LANGUAGE_TAG.test(value) ? value : undefined;
+}
 export function cookieOptions() {
   return {
     httpOnly: true,
@@ -194,6 +200,8 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
         returnTo: z.string().optional(),
         /** The UI's own `window.location.origin`; allowlisted, never trusted. */
         appOrigin: z.string().optional(),
+        /** The app's language (e.g. `kn`), passed to Keycloak; an unusable value is ignored. */
+        ui_locales: z.string().max(35).optional(),
       }),
       response: { 302: RedirectResponse, 404: ErrorResponseSchema },
     },
@@ -223,7 +231,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
       reply.setCookie(BROWSER_COOKIE, browser, browserCookieOptions());
 
       return reply.redirect(
-        buildAuthorizeUrl({ redirectUri, state, nonce, challenge })
+        buildAuthorizeUrl({ redirectUri, state, nonce, challenge, uiLocales: safeUiLocale(request.query.ui_locales) })
       );
     },
   });

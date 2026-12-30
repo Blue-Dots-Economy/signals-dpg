@@ -96,6 +96,12 @@ describe('URLs the BROWSER is sent to', () => {
     expect(url.searchParams.get('response_type')).not.toContain('token');
   });
 
+  it('sends ui_locales only when a language is given (#1287)', () => {
+    const base = { redirectUri: 'http://localhost:2742/cb', state: 'st', nonce: 'no', challenge: 'ch' };
+    expect(new URL(buildAuthorizeUrl({ ...base, uiLocales: 'kn' })).searchParams.get('ui_locales')).toBe('kn');
+    expect(new URL(buildAuthorizeUrl(base)).searchParams.has('ui_locales')).toBe(false);
+  });
+
   it('never sends `prompt`, so the realm SSO session still applies', () => {
     /**
      * Carried over from #688's `oidc-client-prompt.test.ts`, which guarded this
