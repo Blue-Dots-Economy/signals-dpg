@@ -21,7 +21,7 @@ import { sendProblem } from '@/utils/problem';
 
 const RATE_WINDOW_SEC = 60;
 const NUMBERS_WINDOW_SEC = 3600;
-/** Longest a counter may hold a call up: with Redis down, its client retries for over a minute. */
+/** Longest a counter may hold a call up when a connected Redis does not answer. */
 const COUNTER_TIME_LIMIT_MS = 300;
 
 const ParticipantBody = z.object({
@@ -166,6 +166,17 @@ async function withinTimeLimit<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The shared client, once connected. While it is not, it queues every command
+ * and sends them all on reconnect: calls that passed long ago would fill one
+ * new window, and the next call would be refused.
+ */
+async function readyRedis() {
+  const { redis } = await import('@api/db/secondary/redis');
+  if (redis.status !== 'ready') throw new Error(`redis is not ready (${redis.status})`);
+  return redis;
+}
+
 /** A Redis error also holds the command's arguments, the password among them. Never log it whole. */
 const nameAndMessage = (err: unknown) =>
   err instanceof Error ? { name: err.name, message: err.message } : { name: 'unknown', message: '' };
@@ -173,6 +184,7 @@ const nameAndMessage = (err: unknown) =>
 /** Counts the request against the principal's minute. Fails open. */
 async function overRateLimit(principal: string, request: FastifyRequest): Promise<boolean> {
   try {
+    await readyRedis();
     const { incrWithinWindowAtomic } = await import('@/utils/rate_window');
     const count = await withinTimeLimit(incrWithinWindowAtomic(`voice:rl:${principal}`, RATE_WINDOW_SEC));
     return count > authConfig.voice_rate_limit_per_minute;
@@ -197,7 +209,7 @@ async function countNumber(principal: string, phone: string, request: FastifyReq
 }
 
 async function addNumber(principal: string, phone: string, request: FastifyRequest): Promise<void> {
-  const { redis } = await import('@api/db/secondary/redis');
+  const redis = await readyRedis();
   const hour = Math.floor(Date.now() / (NUMBERS_WINDOW_SEC * 1000));
   const key = `voice:nums:${principal}:${hour}`;
   // Keyed with AUTH_SECRET: a plain hash of a phone number is reversible by trying every number.

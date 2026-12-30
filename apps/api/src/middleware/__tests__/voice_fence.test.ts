@@ -22,6 +22,7 @@ const { cfg, st } = vi.hoisted(() => ({
     pfadd: 1,
     pfcount: 1,
     redisThrow: false,
+    redisStatus: 'ready',
     rlKeys: [] as string[],
     scopeCalls: [] as unknown[][],
   },
@@ -37,6 +38,9 @@ vi.mock('@/utils/rate_window', () => ({
 }));
 vi.mock('@api/db/secondary/redis', () => ({
   redis: {
+    get status() {
+      return st.redisStatus;
+    },
     pfadd: vi.fn(async () => {
       if (st.redisThrow) throw new Error('redis down');
       return st.pfadd;
@@ -107,6 +111,7 @@ const code = (reply: { body: unknown }) => (reply.body as { code?: string } | un
 
 beforeEach(() => {
   cfg.voice_fence_mode = 'enforce';
+  st.redisStatus = 'ready';
   st.count = 1;
   st.rlThrow = false;
   st.number = { ok: true, phone: '+919876543210' };
@@ -265,6 +270,27 @@ describe('voice_fence_preHandler', () => {
       expect(vi.getTimerCount()).toBe(0);
     });
   });
+
+  // A client that is not ready queues what it is sent, and sends it all on reconnect.
+  it.each(['connecting', 'connect', 'reconnecting', 'close', 'end'])(
+    'passes and queues no count while the Redis client is %s',
+    async (status) => {
+      st.redisStatus = status;
+      st.count = 11;
+      vi.mocked(incrWithinWindowAtomic).mockClear();
+      vi.mocked(redis.pfadd).mockClear();
+      const request = makeRequest('GET', '/api/v1/admin/participant');
+      const reply = makeReply();
+      await voice_fence_preHandler(request, reply);
+      expect(reply.send).not.toHaveBeenCalled();
+      expect(incrWithinWindowAtomic).not.toHaveBeenCalled();
+      expect(redis.pfadd).not.toHaveBeenCalled();
+      expect(request.log.warn.mock.calls.map((call) => call[1])).toEqual([
+        'voice_rate_limit_unavailable',
+        'voice_numbers_count_unavailable',
+      ]);
+    },
+  );
 
   describe('POST /admin/participant', () => {
     const url = '/api/v1/admin/participant';

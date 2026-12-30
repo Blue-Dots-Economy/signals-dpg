@@ -13,6 +13,7 @@ const { st } = vi.hoisted(() => ({ st: { principal: 'voice-bot', count: 1, redis
 
 vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
 vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => st.principal }));
+vi.mock('@api/db/secondary/redis', () => ({ redis: { status: 'ready' } }));
 vi.mock('@/utils/rate_window', () => ({
   incrWithinWindowAtomic: async () => {
     if (st.redisDown) throw new Error('redis down');

@@ -269,7 +269,7 @@ to the caller on the line. It is **off by default** and ships for `log` first.
 |---|---|
 | `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through, except past the per-minute limit, which it refuses. `enforce` refuses. |
 | `VOICE_CLIENT_IDS` | Comma-separated service principals that are voice bots: a Keycloak service client id, or for an `x-api-key` the slug of the key owner's service org (today `raya-voice-bot`). Empty by default = no voice callers. |
-| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). One value for the whole instance. Fails open when Redis errors or takes longer than 300 ms. |
+| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). One value for the whole instance. Fails open when Redis errors, is not connected or takes longer than 300 ms. |
 | `VOICE_NUMBERS_ALERT_PER_HOUR` | Distinct caller numbers a principal may use in an hour before each new number logs `voice_many_numbers` (default 500). |
 
 For a voice caller:
