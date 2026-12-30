@@ -852,3 +852,29 @@ describe('changeActionStatuses with repeatSucceeds', () => {
     expect(result).toMatchObject({ status: 'error', error: 'ACTION_CANCELLED' });
   });
 });
+
+// signals-dpg#1266: a caller that sends its list one entry at a time.
+describe('changeActionStatuses unexpected-error log', () => {
+  it.each([
+    { firstIndex: undefined, logged: 0 },
+    { firstIndex: 4, logged: 4 },
+  ])('gives index $logged for the first entry when firstIndex is $firstIndex', async ({ firstIndex, logged }) => {
+    const { changeActionStatuses } = await import('../change_action_status');
+    const error = vi.fn();
+    const log = { info() {}, warn() {}, error, debug() {} } as unknown as FastifyBaseLogger;
+    dbState.existingAction = { ...EXISTING_ACTION };
+    dbState.actionIdQueue = undefined;
+    const outcome = await changeActionStatuses([{ action_id: KNOWN_ACTION_ID, action_status: 'accepted' }], {
+      resolveParty: async () => ({ ok: true, userId: 'usr_x' }),
+      hiddenFrom: async () => {
+        throw new Error('down');
+      },
+      channel: 'external',
+      actor: 'service:bot',
+      log,
+      firstIndex,
+    });
+    expect(outcome.results?.[0]).toMatchObject({ index: 0, error: 'INTERNAL_SERVER_ERROR' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ index: logged }), 'bulk update-status unexpected error');
+  });
+});

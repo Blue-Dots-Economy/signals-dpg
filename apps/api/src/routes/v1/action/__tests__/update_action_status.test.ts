@@ -65,6 +65,14 @@ const entry = (person?: string, over: object = {}) => ({
   ...over,
 });
 
+/** What the service answers for `raw`; it calls `inTransaction` only when it wrote a change. */
+const unchanged = (raw: unknown) => {
+  const { action_id, action_status } = raw as { action_id: string; action_status: string };
+  return {
+    results: [{ index: 0, status: 'success', action_id, action_type: 'apply', action_status, update_count: 1, version: 2 }],
+  };
+};
+
 const optionsOf = (call: number): StatusChangeOptions => changeActionStatuses.mock.calls[call]?.[1];
 
 beforeEach(() => {
@@ -72,19 +80,11 @@ beforeEach(() => {
   lookupParticipant.mockImplementation(async (id: string) => ({ id, age: 30 }));
   isOrgMember.mockResolvedValue(true);
   minorItemIds.mockResolvedValue(new Set());
-  changeActionStatuses.mockImplementation(async ([raw]: Array<{ action_id: string; action_status: string }>) => ({
-    results: [
-      {
-        index: 0,
-        status: 'success',
-        action_id: raw?.action_id,
-        action_type: 'apply',
-        action_status: raw?.action_status,
-        update_count: 1,
-        version: 2,
-      },
-    ],
-  }));
+  changeActionStatuses.mockImplementation(async ([raw]: unknown[], options: StatusChangeOptions) => {
+    const outcome = unchanged(raw);
+    await options.inTransaction?.({} as never, outcome.results[0] as never);
+    return outcome;
+  });
 });
 
 describe('POST /action/update-status', () => {
@@ -206,5 +206,18 @@ describe('POST /action/update-status', () => {
     expect(logged).toContain('"participant_user_id":"person-b"');
     expect(logged).not.toContain('"participant_user_id":"person-a"');
     expect(logged).not.toContain('my secret remark');
+  });
+
+  it('does not log a repeat that changed nothing as a change', async () => {
+    changeActionStatuses.mockImplementationOnce(async ([raw]: unknown[]) => unchanged(raw));
+    const res = await post([entry(A), entry(B)]);
+    expect(res.json().summary).toEqual({ total: 2, succeeded: 2, failed: 0 });
+    expect(logged).not.toContain('"participant_user_id":"person-a"');
+    expect(logged).toContain('"participant_user_id":"person-b"');
+  });
+
+  it("tells the service each entry's place in the caller's list, for its logs", async () => {
+    await post([entry(A), entry(), entry(B)]);
+    expect([optionsOf(0).firstIndex, optionsOf(1).firstIndex]).toEqual([0, 2]);
   });
 });

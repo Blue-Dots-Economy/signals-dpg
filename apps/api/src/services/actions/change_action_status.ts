@@ -71,6 +71,8 @@ export type StatusChangeOptions = {
    * repeats a call it got no answer to (#1266).
    */
   repeatSucceeds?: boolean;
+  /** Place of `items[0]` in the caller's own list, for the logs, when it sends its entries one at a time. */
+  firstIndex?: number;
   /** `request.guardian_approved`: the guardian already approved this request. */
   guardianApproved?: boolean;
   /** Runs inside the status write's transaction after the change, e.g. to store an idempotent response. */
@@ -150,7 +152,7 @@ export async function changeActionStatuses(
   items: unknown[],
   options: StatusChangeOptions,
 ): Promise<BulkOutcome<ChangedActionStatus>> {
-  const { log } = options;
+  const { log, firstIndex = 0 } = options;
 
   // Only a genuine batch (>1 row) within the bulk limit uses the one-OTP-per-
   // batch gate; an over-limit batch is left for runBulk to reject. If the
@@ -261,7 +263,7 @@ export async function changeActionStatuses(
         );
       } catch (err) {
         log.error(
-          { err, index, action_id: existingAction.action_id, action_type: existingAction.action_type },
+          { err, index: firstIndex + index, action_id: existingAction.action_id, action_type: existingAction.action_type },
           'Failed to ensure action event partition',
         );
         throw new BulkItemFailure('PARTITION_SETUP_FAILED', 'Failed to prepare storage for action event');
@@ -282,7 +284,7 @@ export async function changeActionStatuses(
       okStatus: 200,
       maxItems: apiConfig.bulk_max_items,
       onUnexpectedError: (err, index) =>
-        log.error({ err, index }, 'bulk update-status unexpected error'),
+        log.error({ err, index: firstIndex + index }, 'bulk update-status unexpected error'),
     },
   );
 }

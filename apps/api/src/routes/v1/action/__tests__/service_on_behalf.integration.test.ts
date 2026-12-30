@@ -300,6 +300,31 @@ describeIf('service caller acting for a participant on /action/update-status (in
       expect(consent).toHaveLength(1);
     });
 
+    it('identical accepts sent at the same moment change the request once', async () => {
+      const action_id = await seedAction({ type: 'connect', from: providerRef, to: seekerOf(adult) });
+      const row = { action_id, action_status: 'accepted', acting_as_user_id: adult.user_id, consent: { acknowledged: true, version: 1 } };
+      const answers = await Promise.all(Array.from({ length: 6 }, () => update([row])));
+
+      const results = answers.map((res) => res.json().results[0]);
+      expect(results.filter((r) => r.status === 'success').length).toBeGreaterThanOrEqual(1);
+      for (const result of results) {
+        expect(result).toMatchObject(
+          result.status === 'success' ? { action_status: 'accepted', update_count: 1 } : { error: 'ACTION_CONFLICT' },
+        );
+      }
+      expect(await statusOf(action_id)).toBe('accepted');
+      const events = await db
+        .select({ status: action_events.action_status })
+        .from(action_events)
+        .where(eq(action_events.action_id, action_id));
+      expect(events).toEqual([{ status: 'accepted' }]);
+      const consent = await db
+        .select({ id: consent_record.id })
+        .from(consent_record)
+        .where(eq(consent_record.actionId, action_id));
+      expect(consent).toHaveLength(1);
+    });
+
     it('repeating a cancel changes nothing', async () => {
       const action_id = await seedAction({ type: 'apply', from: seekerOf(adult), to: providerRef });
       const row = { action_id, action_status: 'cancelled', acting_as_user_id: adult.user_id };

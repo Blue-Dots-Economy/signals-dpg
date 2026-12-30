@@ -66,7 +66,7 @@ export const update_action_status: FastifyPluginAsyncZod = function (fastify) {
 async function update_action_status_handler(request: UpdateStatusRequest, reply: FastifyReply) {
   const log = logWithoutQueryValues(request.log);
   const entries = Array.isArray(request.body) ? request.body : [request.body];
-  const outcome = await runBulk(entries, (raw) => changeOne(request, raw, log), {
+  const outcome = await runBulk(entries, (raw, index) => changeOne(request, raw, index, log), {
     okStatus: 200,
     maxItems: apiConfig.bulk_max_items,
     onUnexpectedError: (err, index) => log.error({ err, index }, 'action update-status unexpected error'),
@@ -78,7 +78,7 @@ async function update_action_status_handler(request: UpdateStatusRequest, reply:
 }
 
 /** Changes one entry as the person it names. */
-async function changeOne(request: UpdateStatusRequest, raw: unknown, log: FastifyBaseLogger) {
+async function changeOne(request: UpdateStatusRequest, raw: unknown, index: number, log: FastifyBaseLogger) {
   const parsed = UpdateParticipantActionStatusSchema.safeParse(raw);
   if (!parsed.success) {
     throw new BulkItemFailure(
@@ -102,6 +102,7 @@ async function changeOne(request: UpdateStatusRequest, raw: unknown, log: Fastif
   if (!participant.ok) throw new BulkItemFailure(participant.error, participant.message);
   if (participant.is_minor) throw minorBlocked();
 
+  let changed = false;
   const outcome = await changeActionStatuses([change], {
     resolveParty: (action, side) => partyOf(participant.user_id, action, side),
     channel: 'external',
@@ -109,6 +110,12 @@ async function changeOne(request: UpdateStatusRequest, raw: unknown, log: Fastif
     consentContext: requestLedgerContext(request),
     log,
     repeatSucceeds: true,
+    firstIndex: index,
+    // Runs only when a change is written, so not for a repeat.
+    inTransaction: () => {
+      changed = true;
+      return Promise.resolve();
+    },
   });
   const result = outcome.results?.[0];
   if (result?.status !== 'success') {
@@ -118,16 +125,18 @@ async function changeOne(request: UpdateStatusRequest, raw: unknown, log: Fastif
       result?.fields,
     );
   }
-  log.info(
-    {
-      action_id: result.action_id,
-      action_status: result.action_status,
-      acting_org_id: participant.audit.performed_by_org_id,
-      service_user_id: participant.audit.performed_by_service_user_id,
-      participant_user_id: participant.user_id,
-    },
-    'action status updated on behalf of a participant',
-  );
+  if (changed) {
+    log.info(
+      {
+        action_id: result.action_id,
+        action_status: result.action_status,
+        acting_org_id: participant.audit.performed_by_org_id,
+        service_user_id: participant.audit.performed_by_service_user_id,
+        participant_user_id: participant.user_id,
+      },
+      'action status updated on behalf of a participant',
+    );
+  }
   return {
     action_id: result.action_id,
     action_type: result.action_type,
