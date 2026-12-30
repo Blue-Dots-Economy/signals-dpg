@@ -21,6 +21,12 @@ vi.mock('@/lib/consent-api', async (importOriginal) => ({
   recordConsent: (...a: unknown[]) => recordConsent(...a),
 }));
 
+const fetchNetworkLabels = vi.fn();
+vi.mock('@/lib/network-labels', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/network-labels')>()),
+  fetchNetworkLabels: (...a: unknown[]) => fetchNetworkLabels(...a),
+}));
+
 import {
   acceptedGateVersions,
   brandOrNull,
@@ -236,6 +242,28 @@ describe('loadOutstandingConsent', () => {
   beforeEach(() => {
     listConsent.mockReset();
     fetchConsentConfigs.mockReset();
+    fetchNetworkLabels.mockReset();
+    fetchNetworkLabels.mockRejectedValue(new Error('labels unavailable'));
+  });
+
+  it('shows the documents in the current language when the labels translate them (#1277)', async () => {
+    listConsent.mockResolvedValue([]);
+    fetchConsentConfigs.mockResolvedValue([{ brand: null, schema: config() }]);
+    fetchNetworkLabels.mockResolvedValue({
+      network_id: 'blue_dot',
+      locale: 'kn',
+      labels: { consent: { documents: { terms: { '2': { title: 'ನಿಯಮಗಳು', content: 'ಪೂರ್ಣ ನಿಯಮಗಳು' } } } } },
+    });
+
+    const out = await loadOutstandingConsent('blue_dot', null);
+
+    const terms = out?.config.documents.terms.versions.find((v) => v.version === 2);
+    expect(terms).toMatchObject({ title: 'ನಿಯಮಗಳು', content: 'ಪೂರ್ಣ ನಿಯಮಗಳು' });
+    expect(out?.config.documents.privacy.versions[0]?.content).toBe('Adult privacy body');
+    expect(out?.pendingConsent.items).toEqual([
+      { category: 'terms', version: 2 },
+      { category: 'privacy', version: 3 },
+    ]);
   });
 
   it('reads the latest records and the merged config, and returns what is owed', async () => {
