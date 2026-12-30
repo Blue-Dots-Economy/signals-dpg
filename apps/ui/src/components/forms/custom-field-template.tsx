@@ -46,6 +46,11 @@ export default function CustomFieldTemplate({
     return <div className="hidden">{children}</div>;
   }
   const isCheckbox = uiOptions.widget === 'checkbox';
+  // Several networks repeat the placeholder as the description; the box already shows it.
+  const repeatsPlaceholder =
+    typeof uiOptions.placeholder === 'string' &&
+    typeof rawDescription === 'string' &&
+    rawDescription.trim() === uiOptions.placeholder.trim();
   return (
     <WrapIfAdditionalTemplate
       classNames={classNames}
@@ -109,7 +114,7 @@ export default function CustomFieldTemplate({
             </span>
           </output>
         )}
-        {displayLabel && rawDescription && !isCheckbox && (
+        {displayLabel && rawDescription && !isCheckbox && !repeatsPlaceholder && (
           <span
             className={cn('text-xs font-medium text-muted-foreground', {
               ' text-destructive': rawErrors.length > 0,

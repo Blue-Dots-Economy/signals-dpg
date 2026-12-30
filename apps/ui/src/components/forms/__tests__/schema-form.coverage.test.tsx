@@ -343,6 +343,20 @@ describe('SchemaForm placeholder derivation', () => {
     expect(container).not.toHaveTextContent('Female');
   });
 
+  it('does not repeat a description that is the same text as the placeholder', () => {
+    const schema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        role: { type: 'string', title: 'Last role', description: 'Enter your last role', placeholder: 'Enter your last role' } as RJSFSchema,
+        city: { type: 'string', title: 'City', description: 'Where you live', placeholder: 'e.g. Dharwad' } as RJSFSchema,
+      },
+    };
+    render(<SchemaForm schema={schema} onSubmit={vi.fn()} />);
+    expect(screen.getByPlaceholderText('Enter your last role')).toBeInTheDocument();
+    expect(screen.queryByText('Enter your last role')).not.toBeInTheDocument();
+    expect(screen.getByText('Where you live')).toBeInTheDocument();
+  });
+
   it('shows the stored value when enumNames does not name every option', () => {
     const schema = {
       type: 'object',
