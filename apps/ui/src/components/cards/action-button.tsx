@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/tooltip';
 import { Plug, Bookmark, Share2 } from 'lucide-react';
 import type { DotActionSchema } from '@/engine/types';
+import { getActionDisplay } from '@/lib/action-display';
 
 interface ActionButtonProps {
   actionType: string;
@@ -35,7 +36,7 @@ export function ActionButton({
   variant = 'outline',
 }: Readonly<ActionButtonProps>) {
   const Icon = actionIcons[actionType] ?? Plug;
-  const label = actionType.charAt(0).toUpperCase() + actionType.slice(1);
+  const label = getActionDisplay(actionType).label;
 
   const button = (
     <Button
