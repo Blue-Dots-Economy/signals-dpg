@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { rolloverCall } from '@/middleware/rollover_call';
+import { CONSENT_WITHDRAWN, PROFILE_CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
 import { LIVE_LIMIT_UNPAUSE_MESSAGE, WARD_LIMIT_MESSAGE } from '@/services/item_service';
 import {
   changeItemLifecycle,
@@ -51,6 +52,10 @@ export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
         403: ProblemOrLegacyResponse,
         404: ProblemOrLegacyResponse,
         409: LifecycleConflictResponse,
+        422: ProblemOrLegacyResponse.describe(
+          '`CONSENT_REQUIRED` on unpause: consent was withdrawn and must be given again first. The message says which: ' +
+            "this profile's, or the platform terms or privacy of the account that owns it.",
+        ),
         500: ProblemOrLegacyResponse,
       },
     },
@@ -85,11 +90,14 @@ async function item_lifecycle_handler(request: ItemLifecycleRequest, reply: Fast
   }
 }
 
-/** The answer of the last release for each refusal. */
+/** The answer for each refusal, in the shape of the last release. */
 function refusal(result: LifecycleRefusal) {
   if ('notFound' in result) return { status: 404, error: 'ITEM_NOT_FOUND', message: 'Item not found' } as const;
   if ('forbidden' in result) {
     return { status: 403, error: 'ITEM_NOT_OWNED_BY_USER', message: 'You do not own this item' } as const;
+  }
+  if ('consentWithdrawn' in result) {
+    return result.consentWithdrawn === 'profile' ? PROFILE_CONSENT_WITHDRAWN : CONSENT_WITHDRAWN;
   }
   if ('liveLimitReached' in result) {
     return {

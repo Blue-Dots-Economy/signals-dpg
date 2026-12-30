@@ -128,6 +128,23 @@ describe('POST /item/lifecycle — answers of the last release', () => {
     ],
     [{ wardLimitReached: true }, 409, { error: 'GUARDIAN_WARD_LIMIT', message: 'WARD_LIMIT' }],
     [
+      { consentWithdrawn: 'profile' },
+      422,
+      {
+        error: 'CONSENT_REQUIRED',
+        message: 'Consent for this profile was withdrawn; give it again before resuming the profile.',
+      },
+    ],
+    [
+      { consentWithdrawn: 'account' },
+      422,
+      {
+        error: 'CONSENT_REQUIRED',
+        message:
+          'Platform terms or privacy consent was withdrawn on this network; give it again before making changes.',
+      },
+    ],
+    [
       { invalidAction: 'PAUSE_NOT_ENABLED' },
       409,
       { error: 'PAUSE_NOT_ENABLED', message: 'Pause is not enabled for this network' },
