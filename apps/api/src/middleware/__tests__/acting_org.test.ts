@@ -34,6 +34,9 @@ vi.mock('@/config', async (importOriginal) => {
   };
 });
 
+const logOldOrgId = vi.hoisted(() => vi.fn());
+vi.mock('../rollover_call', () => ({ logOldOrgId }));
+
 // Import after mock so the mocked db is what acting_org_preHandler picks up.
 // (This import will FAIL today — that's the point of Task 3: failing tests.)
 import { acting_org_preHandler } from '../acting_org.js';
@@ -267,6 +270,7 @@ describe('acting_org preHandler: an old organisation id', () => {
     selectResults.organization = [{ id: 'org_old', type: 'aggregator', metadata: NEW_IDS }];
     selectResults.member = [{ id: 'mem_1' }];
     selectResults.nextTable = 'organization';
+    logOldOrgId.mockClear();
   });
 
   const oldIdRequest = (fields: Record<string, unknown> = { api_key_user_id: 'svc_voice' }) =>
@@ -283,6 +287,7 @@ describe('acting_org preHandler: an old organisation id', () => {
     expect(reply.code).toHaveBeenCalledWith(403);
     expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED' }));
     expect(req.acting_org).toBeUndefined();
+    expect(logOldOrgId).not.toHaveBeenCalled();
   };
 
   it('acts for the new organisation and the one coordinator the old id stood for', async () => {
@@ -296,6 +301,7 @@ describe('acting_org preHandler: an old organisation id', () => {
       service_user_id: 'svc_voice',
       old_org: { id: 'org_old', coordinator_id: COORD },
     });
+    expect(logOldOrgId).toHaveBeenCalledExactlyOnceWith(req);
   });
 
   it.each([null, '{}'])('refuses an old id with no new ids (metadata %s)', async (metadata) => {

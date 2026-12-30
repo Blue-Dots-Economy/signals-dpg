@@ -7,6 +7,7 @@ import { ACTING_ORG_WILDCARD } from '@/utils/keycloak_token';
 import { isAccountId } from '@/utils/account_id';
 import { callerChannel } from '@/services/authz/caller_channel';
 import { newIdsOf } from '@/services/authz/old_org_id';
+import { logOldOrgId } from './rollover_call';
 
 const get_header_value = (raw: string | string[] | undefined): string | undefined => {
   if (raw === undefined) return undefined;
@@ -166,4 +167,5 @@ export const acting_org_preHandler = async (
     service_user_id,
     ...(new_ids && { old_org: { id: acting_org_id, coordinator_id: new_ids.coordinator_id } }),
   };
+  if (new_ids) logOldOrgId(request);
 };
