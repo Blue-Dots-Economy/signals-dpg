@@ -269,7 +269,7 @@ to the caller on the line. It is **off by default** and ships for `log` first.
 |---|---|
 | `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through, except past the per-minute limit, which it refuses. `enforce` refuses. |
 | `VOICE_CLIENT_IDS` | Comma-separated service principals that are voice bots: a Keycloak service client id, or for an `x-api-key` the slug of the key owner's service org (today `raya-voice-bot`). Empty by default = no voice callers. |
-| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). Fails open on a Redis error. |
+| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). One value for the whole instance. Fails open when Redis errors or takes longer than 300 ms. |
 | `VOICE_NUMBERS_ALERT_PER_HOUR` | Distinct caller numbers a principal may use in an hour before each new number logs `voice_many_numbers` (default 500). |
 
 For a voice caller:
@@ -293,9 +293,12 @@ For a voice caller:
   `403 VOICE_PROFILE_NOT_CALLERS`; `GET /admin/participant` drops such
   profiles from `items`. An email that lands on another person's account is
   `403 VOICE_CONTACT_CHANGE_BLOCKED`.
-- **Rate limit.** Past `VOICE_RATE_LIMIT_PER_MINUTE` for the bot's key it is
-  `429 RATE_LIMITED`, in `log` as well as `enforce`, on every route open to a
-  voice caller. Set it above the bot's real peak before switching to `log`.
+- **Rate limit.** Past `VOICE_RATE_LIMIT_PER_MINUTE` it is `429 RATE_LIMITED`
+  with `Retry-After: 60`, in `log` as well as `enforce`, on every route open to a
+  voice caller. The count is per principal: with an `x-api-key` that is the key
+  owner's service organisation, so all its bots and keys share one count. The
+  limit is one value for the instance: before switching to `log`, set it above
+  the highest combined peak of any one principal.
 
 `GET /action/fetch`, `POST /action/update-status` and `POST /item/lifecycle` do
 not name the caller's number. In `log` each call logs
@@ -1087,7 +1090,8 @@ Do not build anything new on them.
 | `POST /api/v1/item/lifecycle` | Pause or unpause a listing |
 
 - They are for service callers only. A browser session gets
-  `403 SERVICE_CALLER_REQUIRED`.
+  `403 SERVICE_CALLER_REQUIRED`, except on the lookup, where the acting-org check
+  refuses it first (`MISSING_ACTING_ORG` or `SERVICE_USER_NOT_REGISTERED`).
 - They answer `Deprecation`, `Sunset` and `Link` headers. The `/api/v1/voice/*`
   calls that `Link` names are not available yet.
 - Each use logs `rollover_call` with the calling service, method and route. A
@@ -1143,8 +1147,8 @@ with the old filters, `limit` and `offset`.
 
 - The other side's private name shows once the request is accepted, as before, if
   their profile is live. A minor's private name always stays masked.
-- Requests on a deleted profile, and on a minor's profile the participant holds,
-  are not listed.
+- Requests of the participant's own deleted profiles, and of a minor's profile
+  they hold, are not listed. Those of a retired profile still are.
 
 **Answer:** `POST /api/v1/action/update-status`, one object or a list. Entries
 are checked one by one: a failing entry does not fail the others.
@@ -1173,7 +1177,7 @@ are checked one by one: a failing entry does not fail the others.
 | Acting org is an aggregator | `403 ACTING_ORG_TYPE_NOT_ALLOWED` | `ACTING_ORG_TYPE_NOT_ALLOWED` |
 | Service account not a member of the acting org | `403 ACTING_ORG_NOT_MEMBER` | `ACTING_ORG_NOT_MEMBER` |
 | Participant not found | `404 USER_NOT_FOUND` | `USER_NOT_FOUND` |
-| Participant under 18 | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| Participant aged 18 or younger | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
 | No age on file, guardian domain | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
 | `item_id` not the participant's | `403 FORBIDDEN_ITEM` | n/a |
 | Not the receiver, or not the sender | n/a | `NOT_TARGET_ITEM_OWNER`, `NOT_SOURCE_ITEM_OWNER` |
