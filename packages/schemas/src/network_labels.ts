@@ -117,6 +117,33 @@ function enumLabels(property: JsonObject): LabelTree {
   return out;
 }
 
+function domainLabels(domain: JsonObject): LabelTree {
+  const labels: LabelTree = {};
+  put(labels, 'description', domain.description);
+  if (isObject(domain.profile_completion_prompt)) {
+    const prompt: LabelTree = {};
+    put(prompt, 'heading', domain.profile_completion_prompt.heading);
+    put(prompt, 'body', domain.profile_completion_prompt.body);
+    putTree(labels, 'profile_completion_prompt', prompt);
+  }
+  return labels;
+}
+
+function actionLabels(action: JsonObject): LabelTree {
+  const labels: LabelTree = {};
+  put(labels, 'description', action.description);
+  const interactions: LabelTree = {};
+  for (const interaction of Array.isArray(action.interactions) ? action.interactions : []) {
+    if (!isObject(interaction)) continue;
+    const forms: LabelTree = {};
+    putTree(forms, 'requirement_schema', schemaLabels(interaction.requirement_schema));
+    putTree(forms, 'event_schema', schemaLabels(interaction.event_schema));
+    putTree(interactions, `${String(interaction.from_domain)}->${String(interaction.to_domain)}`, forms);
+  }
+  putTree(labels, 'interactions', interactions);
+  return labels;
+}
+
 /** The English labels of a network, read from its `network.json`. */
 export function buildEnglishLabels(network: unknown): LabelTree {
   const out: LabelTree = {};
@@ -131,41 +158,17 @@ export function buildEnglishLabels(network: unknown): LabelTree {
   const schemas: LabelTree = {};
   for (const domain of Array.isArray(network.domains) ? network.domains : []) {
     if (!isObject(domain) || typeof domain.id !== 'string') continue;
-    const labels: LabelTree = {};
-    put(labels, 'description', domain.description);
-    if (isObject(domain.profile_completion_prompt)) {
-      const prompt: LabelTree = {};
-      put(prompt, 'heading', domain.profile_completion_prompt.heading);
-      put(prompt, 'body', domain.profile_completion_prompt.body);
-      putTree(labels, 'profile_completion_prompt', prompt);
-    }
-    putTree(domains, domain.id, labels);
-    if (isObject(domain.item_schemas)) {
-      for (const [itemType, schema] of Object.entries(domain.item_schemas)) {
-        putTree(schemas, `${domain.id}/${itemType}`, schemaLabels(schema));
-      }
+    putTree(domains, domain.id, domainLabels(domain));
+    for (const [itemType, schema] of Object.entries(isObject(domain.item_schemas) ? domain.item_schemas : {})) {
+      putTree(schemas, `${domain.id}/${itemType}`, schemaLabels(schema));
     }
   }
   putTree(out, 'domains', domains);
   putTree(out, 'schemas', schemas);
 
   const actions: LabelTree = {};
-  if (isObject(network.actions)) {
-    for (const [actionId, action] of Object.entries(network.actions)) {
-      if (!isObject(action)) continue;
-      const labels: LabelTree = {};
-      put(labels, 'description', action.description);
-      const interactions: LabelTree = {};
-      for (const interaction of Array.isArray(action.interactions) ? action.interactions : []) {
-        if (!isObject(interaction)) continue;
-        const forms: LabelTree = {};
-        putTree(forms, 'requirement_schema', schemaLabels(interaction.requirement_schema));
-        putTree(forms, 'event_schema', schemaLabels(interaction.event_schema));
-        putTree(interactions, `${String(interaction.from_domain)}->${String(interaction.to_domain)}`, forms);
-      }
-      putTree(labels, 'interactions', interactions);
-      putTree(actions, actionId, labels);
-    }
+  for (const [actionId, action] of Object.entries(isObject(network.actions) ? network.actions : {})) {
+    if (isObject(action)) putTree(actions, actionId, actionLabels(action));
   }
   putTree(out, 'actions', actions);
   return out;
