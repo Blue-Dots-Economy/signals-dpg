@@ -39,6 +39,7 @@ import {
 } from '@/network_schema_cache';
 import { registerRawBodyCapture } from '@/plugins/raw_body';
 import { registerCompression } from '@/plugins/compression';
+import { registerErrorHandler } from '@/plugins/error_handler';
 
 const pkg = createRequire(import.meta.url)('../package.json') as {
   version: string;
@@ -223,6 +224,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   registerRouteAccess(app);
 
   registerRequestIdEcho(app);
+  registerErrorHandler(app);
 
   // UI_HOST_BINDINGS is parsed at module load, before a logger exists, so its
   // warnings surface here. Malformed entries were already dropped; this is the
