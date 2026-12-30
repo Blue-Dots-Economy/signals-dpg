@@ -182,6 +182,44 @@ describe('useInfiniteBrowseItems', () => {
     expect(fetchDiscover).toHaveBeenCalled();
   });
 
+  // Discover leaves out a record it cannot serve (a malformed copy from another
+  // exchange), so a page mid-list can come back short. The next page starts at
+  // the server's offset + limit; only an empty page or the total ends the list.
+  it('keeps paging discover past a page that came back short, from offset + limit', async () => {
+    vi.mocked(fetchDiscover).mockImplementation(async (q) => {
+      const offset = q.offset ?? 0;
+      const pages: Record<number, Item[]> = { 0: [item('a')], 2: [item('c'), item('d')], 4: [item('e')] };
+      return { items: pages[offset] ?? [], meta: { total: 5, limit: 2, offset, source: 'signals_search' as const, degraded: false, anchor_applied: false, sort_applied: 'relevance' } };
+    });
+    const { result } = renderHook(
+      () => useInfiniteBrowseItems(network, domain, null, { q: 'x' }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.items.length).toBe(1));
+    expect(result.current.hasNextPage).toBe(true);
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.items.length).toBe(3));
+    expect(fetchDiscover).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 2 }), expect.anything());
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.items.map((i) => i.item_id)).toEqual(['a', 'c', 'd', 'e']));
+    expect(result.current.hasNextPage).toBe(false);
+  });
+
+  it('ends discover paging on an empty page even when meta.total says more remain', async () => {
+    vi.mocked(fetchDiscover).mockImplementation(async (q) => {
+      const offset = q.offset ?? 0;
+      return { items: offset === 0 ? [item('a'), item('b')] : [], meta: { total: 9, limit: 2, offset, source: 'native_fallback' as const, degraded: true, anchor_applied: false, sort_applied: 'relevance' } };
+    });
+    const { result } = renderHook(
+      () => useInfiniteBrowseItems(network, domain, null, { q: 'x' }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.hasNextPage).toBe(false));
+    expect(result.current.items.length).toBe(2);
+  });
+
   it('surfaces source and degraded from the discover response (native_fallback case)', async () => {
     vi.mocked(fetchDiscover).mockResolvedValue({
       items: [item('a')],

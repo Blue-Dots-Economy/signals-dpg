@@ -443,7 +443,8 @@ describe('GET /api/v1/network/item/markers — other exchanges\' records', () =>
 
     const body = JSON.parse(res.body);
     expect(body.markers).toEqual(OWN_RESULT.markers);
-    expect(body.meta.total).toBe(OWN_RESULT.meta.total + 3);
+    // None of them is a pin, so none is counted.
+    expect(body.meta.total).toBe(OWN_RESULT.meta.total);
   });
 
   it('reads no copies without EXCHANGE_NETWORK_ID, without an item type, or for one record', async () => {
@@ -660,5 +661,24 @@ describe('GET /api/v1/network/item/markers — review fixes', () => {
     expect(res.statusCode).toBe(200);
     const ids = JSON.parse(res.body).markers.map((m: { item_id: string }) => m.item_id);
     expect(ids).toEqual([OWN_ID, GOOD]);
+  });
+
+  it('counts only the copies it shows: dropped and duplicate copies are not in the total', async () => {
+    searchCfg.exchange_network_id = NET;
+    fetchMarkersAcrossInstancesMock.mockResolvedValue(ownPage(1));
+    fetchLocalItemsMock.mockResolvedValue({
+      items: [
+        copy(GOOD),
+        copy(OWN_ID),
+        copy('55555555-5555-4555-8555-555555555555', { item_instance_url: 'not a url' }),
+      ],
+      meta: { total: 3 },
+    });
+
+    const res = await app.inject({ method: 'GET', url: query({ item_type: ITEM_TYPE }) });
+
+    const body = JSON.parse(res.body);
+    expect(body.markers.map((m: { item_id: string }) => m.item_id)).toEqual([OWN_ID, GOOD]);
+    expect(body.meta.total).toBe(2);
   });
 });

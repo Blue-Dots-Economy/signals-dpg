@@ -1,9 +1,10 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { organization, member } from '../../db/postgres/schema/auth.js';
 import { authConfig } from '@/config';
 import { ACTING_ORG_WILDCARD } from '@/utils/keycloak_token';
+import { EXCHANGE_ADAPTER_ORG_SLUG } from '@/utils/exchange_adapter_caller';
 
 const ALLOWED_ORG_TYPES = ['aggregator', 'network_service'] as const;
 type AllowedOrgType = (typeof ALLOWED_ORG_TYPES)[number];
@@ -126,7 +127,10 @@ export const acting_org_preHandler = async (
   // A participant without a `member` row is refused here. Which users the org
   // may reach is checked downstream, per route.
   const member_rows = await db
-    .select({ id: member.id })
+    .select({
+      id: member.id,
+      org_slug: sql<string | null>`(SELECT ${organization.slug} FROM ${organization} WHERE ${organization.id} = ${member.organizationId})`,
+    })
     .from(member)
     .where(eq(member.userId, service_user_id))
     .limit(1);
@@ -135,6 +139,17 @@ export const acting_org_preHandler = async (
     reply.code(403).send({
       error: 'SERVICE_USER_NOT_REGISTERED',
       message: 'service user is not a member of any org',
+    });
+    return;
+  }
+
+  // The Exchange Adapter reads records and relays actions users make
+  // themselves. Acting for an org would give it network-wide reach (e.g. pause
+  // or retire any user's record), so it never acts for one.
+  if (member_rows[0]?.org_slug === EXCHANGE_ADAPTER_ORG_SLUG) {
+    reply.code(403).send({
+      error: 'ACTING_ORG_NOT_ALLOWED',
+      message: 'the Exchange Adapter cannot act for an org',
     });
     return;
   }

@@ -680,7 +680,7 @@ actions. The Adapter is not on this path (web app through the Adapter is a
 later phase).
 With `EXCHANGE_NETWORK_ID=blue_dot` in `.env.search`, signals-api's fallback (signals-search down or not set) also shows the copies, by the same rule as `/v2/discover`.
 
-**Exchange-only domains (R1.8).** A stack can serve only some domains (`SERVED_DOMAINS`, for example `blue_dot/seeker`) and still show another domain of the exchange network (`provider`) as other exchanges' copies. With `EXCHANGE_NETWORK_ID` set, every unserved domain of that network is exchange-only: its list, map and record views return copies only, read-only; creating records there stays refused, and the profile form does not offer it. `GET /api/v1/auth/config` lists them as `exchangeOnlyDomains`.
+**Exchange-only domains (R1.8).** A stack can serve only some domains (`SERVED_DOMAINS`, for example `blue_dot/seeker`) and still show another domain of the exchange network (`provider`) as other exchanges' copies. With `EXCHANGE_NETWORK_ID` set, every unserved domain of that network is exchange-only: its list, map and record views return copies only, read-only; creating records there stays refused, and the profile form does not offer it. `GET /api/v1/auth/config` lists them as `exchangeOnlyDomains`. Exchange expects one instance per network: a domain another instance of the network serves is still exchange-only here.
 
 For the two-stack checks in `EXCHANGE_VERIFY.md`, A is the source and B stores
 copies: A runs the search API (a sync needs no embeddings), B runs the API, the

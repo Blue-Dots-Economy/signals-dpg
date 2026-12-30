@@ -191,7 +191,7 @@ Each of these also clears the cached `/v2/discover` pages.
 | Map | Own markers, then copies, as one list paged by `limit` and `offset`; `total` counts both. Copies are read from Postgres with the same filters and `q` as own markers, only when `EXCHANGE_NETWORK_ID` is the browsed network |
 | Opening a copy | `GET /api/v1/network/item/fetch` with the copy's own `item_network` returns a live, unexpired copy |
 | Exchange-only domain | A domain of the exchange network this instance does not serve (`SERVED_DOMAINS`): browsable as copies only; writes rejected. Listed in `GET /api/v1/auth/config` as `exchangeOnlyDomains` |
-| Malformed copy | A copy whose id, URL or location the response cannot carry is left out of the list and the map, with a warning in the log |
+| Malformed copy | A copy whose id, URL or location the response cannot carry is left out of the list and the map, with a warning in the log. The map count leaves it out too; the list keeps loading past the short page |
 | Read-only | Lifecycle changes and edits to a copy return 404, also for an admin. The portal shows a globe icon with "from <exchange id>" and no actions |
 | Exchange Adapter as caller | Gets this exchange's own records only, never copies. If its key cannot be checked, the request answers without copies |
 
@@ -207,7 +207,7 @@ Each of these also clears the cached `/v2/discover` pages.
 | `EXCHANGE_NETWORK_ID` | signals-search | `blue_dot` | The one network that takes part; copies belong to it |
 | `EXCHANGE_NETWORK_ID` | signals-dpg | unset | Copies in the Postgres fallback and item fetch; unset keeps the previous behaviour |
 
-Releases go in this order: signals-search, then signals-dpg, then exchange-adapter. signals-search's database user must own `items` to create copy partitions.
+Releases go in this order: signals-search, then signals-dpg, then exchange-adapter. A signals-dpg released before signals-search still searches, without ranking, until signals-search is updated. signals-search's database user must own `items` to create copy partitions.
 
 ## Known limits
 
@@ -217,6 +217,7 @@ Releases go in this order: signals-search, then signals-dpg, then exchange-adapt
 | Mapping cache | A changed mapping file at the same URL is used after an Adapter restart, or up to an hour later. A new file name, admitted again, is used immediately |
 | Discover cache | A changed (not deleted) copy can show its old values for up to `CACHE_TTL_SECONDS` (45 s) |
 | One exchange network | Only `EXCHANGE_NETWORK_ID` takes part; other networks are neither synced nor stored as copies |
+| One instance per network | With `EXCHANGE_NETWORK_ID` set, a domain this instance does not serve shows copies only, even when another instance of the network serves it |
 
 ## Next
 
