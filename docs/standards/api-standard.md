@@ -160,6 +160,8 @@ Every PR in each repo runs two checks on the committed `openapi.json`:
 
 The check is `.github/scripts/api-standard-check.sh`; it runs in the `API standard` workflow on every PR. The files `.spectral.yaml`, `.github/spectral-functions/` and `.github/scripts/api-standard-check.*` are copied identically into each repo.
 
+Operations marked `deprecated: true` skip `bd-error-problem-json` and `bd-no-offset-paging`, because they keep an old shape for old clients until they are removed. A new call must not be marked deprecated to skip them.
+
 What the lint checks:
 
 | Rule                    | Checks                                                                       |

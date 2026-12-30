@@ -5,9 +5,9 @@ functionsDir: .github/spectral-functions
 functions: [idempotencyHeader]
 rules:
   bd-error-problem-json:
-    description: 4xx and 5xx responses use application/problem+json.
+    description: 4xx and 5xx responses use application/problem+json (deprecated operations, kept only for old clients, excepted).
     severity: error
-    given: $.paths[*][*].responses[?(@property.match(/^[45]/))].content
+    given: $.paths[*][?(@ && !@.deprecated)].responses[?(@property.match(/^[45]/))].content
     then:
       field: application/problem+json
       function: truthy
@@ -57,9 +57,9 @@ rules:
       functionOptions:
         match: "^[a-z0-9]+(_[a-z0-9]+)*$"
   bd-no-offset-paging:
-    description: Paging is cursor-based; no page, offset, page_size or per_page.
+    description: Paging is cursor-based; no page, offset, page_size or per_page (deprecated operations, kept only for old clients, excepted).
     severity: error
-    given: $.paths[*][*].parameters[?(@.in == 'query')].name
+    given: $.paths[*][?(@ && !@.deprecated)].parameters[?(@.in == 'query')].name
     then:
       function: pattern
       functionOptions:
