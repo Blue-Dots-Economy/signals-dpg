@@ -142,7 +142,7 @@ describeIf('old organisation id (integration)', () => {
       role: 'service',
       createdAt: new Date(),
     });
-    // An old aggregator organisation also lists the service account that called for it.
+    // Gives the service a membership in the old organisation: `include_actions` requires one.
     await db.insert(auth.member).values({
       id: `mem_old_a_${run}`,
       organizationId: OLD_ID_A,

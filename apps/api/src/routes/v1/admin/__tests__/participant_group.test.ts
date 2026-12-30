@@ -803,6 +803,25 @@ describe('participant_read_handler — item + consent projection', () => {
     expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []], ['i2', []]]);
   });
 
+  it("reads no actions for a minor's account when an aggregator asks", async () => {
+    readActionsForItems.mockResolvedValueOnce(new Map());
+    rowQueue.push(withAge(onboarded, 17));
+    rowQueue.push([itemRow({ item_id: 'i1' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(reply.statusCode).toBe(200);
+    expect(readActionsForItems).toHaveBeenCalledWith([]);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []]]);
+  });
+
   it('refuses include_actions with 403 ACTING_ORG_NOT_MEMBER when the caller is not a member of the acting org', async () => {
     isOrgMember.mockResolvedValueOnce(false);
 
