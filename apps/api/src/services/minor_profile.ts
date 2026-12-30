@@ -48,9 +48,9 @@ export function isMinorProfile(item: { subject_birth_year: number | null }, now:
 }
 
 /**
- * Which of these items are about a minor: a minor's profile held by a guardian,
- * or the own profile of an account whose stored age is a minor's. An age that
- * is not on file does not count.
+ * Which of these items are about a minor: by the profile's own birth year, or
+ * by its owner's stored age. Either is enough, as in `guardianActionGate`. An
+ * age that is not on file does not count.
  */
 export async function minorItemIds(itemIds: readonly string[], exec: DbOrTx = db): Promise<Set<string>> {
   if (itemIds.length === 0) return new Set();
@@ -60,7 +60,7 @@ export async function minorItemIds(itemIds: readonly string[], exec: DbOrTx = db
     .leftJoin(users, eq(users.id, items.created_by))
     .where(inArray(items.item_id, [...itemIds]));
   const isMinors = (row: (typeof rows)[number]) =>
-    row.subject_birth_year === null ? row.owner_age !== null && isMinor(row.owner_age) : isMinorProfile(row);
+    isMinorProfile(row) || (row.owner_age !== null && isMinor(row.owner_age));
   return new Set(rows.filter(isMinors).map((row) => row.item_id));
 }
 

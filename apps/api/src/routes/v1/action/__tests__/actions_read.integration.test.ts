@@ -442,6 +442,18 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       expect((await fetchFor(a.employer)).json().actions).toMatchObject([{ source_item_name: 'Sita Devi' }]);
     });
 
+    it.each([
+      { why: 'an adult birth year but a minor account age', age: 15, birthYear: 1990, shown: 'S***' },
+      { why: "an adult's profile held by an adult guardian", age: 45, birthYear: 1990, shown: 'Sita Devi' },
+    ])('$why: the name reads $shown', async ({ age, birthYear, shown }) => {
+      const a = await application({
+        status: 'accepted',
+        seeker: { state: { name: 'S***' }, secret: { name: 'Sita Devi' }, birthYear },
+      });
+      await db.update(users).set({ age }).where(eq(users.id, a.seeker));
+      expect((await fetchFor(a.employer)).json().actions).toMatchObject([{ source_item_name: shown }]);
+    });
+
     it('accepts the person id in upper case', async () => {
       const a = await application();
       const res = await fetchFor(a.employer.toUpperCase(), `&item_id=${a.targetId}`);
