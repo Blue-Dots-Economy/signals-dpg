@@ -1,8 +1,11 @@
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { sendProblem } from '@/utils/problem';
 
-const isErrorStatus = (status: unknown): status is number =>
-  typeof status === 'number' && status >= 400 && status <= 599;
+/** The status as a number when it is a 4xx or 5xx. Fastify also takes one given as text. */
+function errorStatus(status: unknown): number | undefined {
+  const code = typeof status === 'string' ? Number(status) : status;
+  return typeof code === 'number' && code >= 400 && code <= 599 ? code : undefined;
+}
 
 /**
  * Answers an unexpected error on a route without its own `errorHandler` with
@@ -14,8 +17,8 @@ const isErrorStatus = (status: unknown): status is number =>
  */
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler<Partial<FastifyError> & { status?: unknown }>(async (error, request, reply) => {
-    // The order Fastify takes the status in. Anything can be thrown, so `error` may not be an object.
-    const status = [error?.statusCode, error?.status, reply.statusCode].find(isErrorStatus) ?? 500;
+    // The order Fastify takes the status in. Anything can be thrown, so `error` may be null.
+    const status = errorStatus(error?.statusCode) ?? errorStatus(error?.status) ?? errorStatus(reply.statusCode) ?? 500;
     if (status < 500) throw error;
 
     request.log.error({ err: error }, 'request failed unexpectedly');

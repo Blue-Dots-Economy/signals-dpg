@@ -27,51 +27,60 @@ const databaseCode = (err: Error): string | undefined => {
   return code !== undefined && /^[0-9A-Z]{5}$/.test(code) && !('errno' in err) ? code : undefined;
 };
 
+/**
+ * Error classes about the server itself: connection, sign-in, unknown database,
+ * resources, shutdown or cancel. Their messages name roles, databases and
+ * limits, never a value a query was sent (COPY, which we do not use, can).
+ */
+const SERVER_ERROR = /^(08|28|3D|53|57)/;
+
 /** The error, the errors it groups and its causes, outermost first. */
 function errorChain(err: unknown, seen = new Set<Error>()): Error[] {
   if (!(err instanceof Error) || seen.has(err)) return [];
   seen.add(err);
-  const grouped: unknown[] = err instanceof AggregateError ? err.errors : [];
+  const grouped: unknown[] = err instanceof AggregateError && Array.isArray(err.errors) ? err.errors : [];
   return [err, ...[...grouped, err.cause].flatMap((inner) => errorChain(inner, seen))];
 }
 
-/** The text to log in place of a message that can hold a query's values; undefined when the message is safe. */
-function replacementMessage(err: Error): string | undefined {
+const isQueryError = (err: Error): boolean => err instanceof DrizzleQueryError || databaseCode(err) !== undefined;
+
+/** The error's message, or a text in its place when the message can hold a query's values. */
+function safeMessage(err: Error): string {
   if (err instanceof DrizzleQueryError) return 'Database query failed';
   const code = databaseCode(err);
-  return code === undefined ? undefined : `Database error ${code}`;
+  return code === undefined || SERVER_ERROR.test(code) ? err.message : `Database error ${code}`;
 }
 
 function stackWithoutValues(err: Error): string {
-  const message = replacementMessage(err);
-  if (message === undefined) return err.stack ?? '';
+  if (!isQueryError(err)) return err.stack ?? '';
   // A stack starts with `name: message`. Without that, no part of it is known to be safe.
   const stack = err.stack ?? '';
   const header = `: ${err.message}`;
   const at = err.message === '' ? -1 : stack.indexOf(header);
   const frames = at === -1 ? '' : stack.slice(at + header.length);
-  return `${err.constructor.name}: ${message}${frames}`;
+  return `${err.constructor.name}: ${safeMessage(err)}${frames}`;
 }
 
 /**
  * What to log for an error that is, groups or was caused by a failed query:
- * never the query, its values, or the database's own message and detail, which
- * repeat them. Undefined for any other error, which is logged as it is.
+ * never the query, its values, or the database's detail and any message that
+ * can repeat them. Undefined for any other error, which is logged as it is.
  */
 function describeFailedQuery(err: unknown) {
   const chain = errorChain(err);
   const [first] = chain;
-  if (first === undefined || chain.every((e) => replacementMessage(e) === undefined)) return undefined;
+  if (first === undefined || !chain.some(isQueryError)) return undefined;
   const source = chain.find((e) => databaseCode(e) !== undefined);
   const details = {
     type: first.constructor.name,
     message: chain
-      .map((e) => replacementMessage(e) ?? e.message)
+      .map(safeMessage)
       .filter((message) => message !== '')
       .join(': '),
     stack: chain.map(stackWithoutValues).join('\ncaused by: '),
     code: source ? databaseCode(source) : chain.map((e) => textField(e, 'code')).find((code) => code !== undefined),
     table: source && textField(source, 'table'),
+    column: source && textField(source, 'column'),
     constraint: source && textField(source, 'constraint'),
   };
   // Pino's `err` serializer takes the type from `constructor`, then from `name`.
@@ -81,21 +90,37 @@ function describeFailedQuery(err: unknown) {
 type LoggerOptions = Exclude<FastifyServerOptions['logger'], boolean | undefined>;
 type LogMethod = NonNullable<NonNullable<LoggerOptions['hooks']>['logMethod']>;
 
-/** Describes each failed query in a log call's fields, and in the message when that is the error's own. */
+const UNDESCRIBED = 'The error could not be described';
+
+/**
+ * Describes each failed query in a log call's fields, and in the message when
+ * that is the error's own. Never throws into the code that logs: what cannot
+ * be described is logged as a fixed text.
+ */
 const logWithoutQueryValues: LogMethod = function (args, method) {
   const [first, message, ...rest]: unknown[] = args;
   const fields = first instanceof Error ? { err: first } : first;
   if (typeof fields !== 'object' || fields === null) return method.apply(this, args);
   const safe: Record<string, unknown> = {};
+  let changed = false;
   let text = message;
-  for (const [key, value] of Object.entries(fields)) {
-    const described = describeFailedQuery(value);
-    if (described === undefined) continue;
-    safe[key] = described;
-    if (value instanceof Error && message === value.message) text = described.message;
+  for (const key of Object.keys(fields)) {
+    try {
+      const value: unknown = Reflect.get(fields, key);
+      const ownMessage = value instanceof Error && message === value.message;
+      // Stays when describing the error fails.
+      if (ownMessage) text = UNDESCRIBED;
+      const described = describeFailedQuery(value);
+      if (ownMessage) text = described?.message ?? message;
+      safe[key] = described ?? value;
+      changed ||= described !== undefined;
+    } catch {
+      safe[key] = UNDESCRIBED;
+      changed = true;
+    }
   }
-  if (Object.keys(safe).length === 0) return method.apply(this, args);
-  Reflect.apply(method, this, [{ ...fields, ...safe }, text, ...rest]);
+  if (!changed) return method.apply(this, args);
+  Reflect.apply(method, this, [safe, text, ...rest]);
 };
 
 /**

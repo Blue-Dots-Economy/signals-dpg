@@ -155,6 +155,50 @@ describe('a failed query in the logs', () => {
     });
   });
 
+  it('leaves the stack out when the message was emptied', () => {
+    const err = uniqueViolation();
+    expect(err.stack).toContain('hidden-value');
+    err.message = '';
+    expect(logged((log) => log.error({ err }, 'x'))).toMatchObject({ err: { stack: 'DatabaseError: Database error 23505' } });
+  });
+
+  it('fills in the arguments of the message', () => {
+    expect(logged((log) => log.error({ err: failedQuery() }, 'save %s failed', 'one'))).toMatchObject({
+      msg: 'save one failed',
+      err: SAFE,
+    });
+  });
+
+  it('names the column', () => {
+    const err = Object.assign(new DatabaseError('null value, hidden-value', 10, 'error'), { code: '23502', column: 'name' });
+    expect(logged((log) => log.error({ err }, 'x'))).toMatchObject({ err: { code: '23502', column: 'name' } });
+  });
+
+  it.each([
+    ['08P01', 'invalid frontend message type 0'],
+    ['28P01', 'password authentication failed for user "api"'],
+    ['3D000', 'database "signals" does not exist'],
+    ['53300', 'sorry, too many clients already'],
+    ['57014', 'canceling statement due to statement timeout'],
+  ])('keeps what the server says about itself (%s), and still no detail', (code, message) => {
+    const cause = Object.assign(new DatabaseError(message, 10, 'error'), {
+      code,
+      detail: 'hidden-value',
+      where: 'parameter $1 = hidden-value',
+    });
+    expect(logged((log) => log.error({ err: failedQuery(cause) }, 'x'))).toMatchObject({
+      err: { code, message: `Database query failed: ${message}`, stack: expect.stringContaining(`DatabaseError: ${message}\n`) },
+    });
+    const alone = logged((log) => log.error({ err: cause }, 'x')) as { err: object };
+    expect(alone).toMatchObject({ err: { code, message } });
+    expect(Object.keys(alone.err).sort()).toEqual(['code', 'message', 'stack', 'type']);
+  });
+
+  it.each(['P0001', '22P02', '42501', '54000'])('drops the message of any other code (%s)', (code) => {
+    const err = Object.assign(new DatabaseError('hidden-value', 10, 'error'), { code });
+    expect(logged((log) => log.error({ err }, 'x'))).toMatchObject({ err: { code, message: `Database error ${code}` } });
+  });
+
   it('keeps why the database could not be reached', () => {
     const refused = Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'), { code: 'ECONNREFUSED', errno: -61 });
     expect(logged((log) => log.error({ err: failedQuery(refused) }, 'x'))).toMatchObject({
@@ -182,6 +226,55 @@ describe('a failed query in the logs', () => {
     expect(logged((log) => log.error({ err: failedQuery(timeout) }, 'x'))).toMatchObject({
       err: { message: 'Database query failed: timeout exceeded when trying to connect' },
     });
+  });
+});
+
+describe('an error that cannot be described', () => {
+  const UNDESCRIBED = 'The error could not be described';
+  const throwing = (key: string) =>
+    Object.defineProperty(failedQuery(), key, {
+      get: () => {
+        throw new Error('hidden-value');
+      },
+    });
+
+  it.each([
+    ['its code cannot be read', throwing('code')],
+    ['its message cannot be read', throwing('message')],
+    ['a cause cannot be read', new Error('hidden-value', { cause: throwing('cause') })],
+  ])('logs a fixed text and the rest of the line when %s', (_name, err) => {
+    expect(logged((log) => log.error({ err, op: 'save' }, 'save failed'))).toMatchObject({
+      msg: 'save failed',
+      op: 'save',
+      err: UNDESCRIBED,
+    });
+    expect(logged((log) => log.error(err))).toMatchObject({ err: UNDESCRIBED });
+  });
+
+  it('does not repeat its message as the text of the line', () => {
+    const err = throwing('code');
+    expect(logged((log) => log.error({ err }, err.message))).toMatchObject({ msg: UNDESCRIBED, err: UNDESCRIBED });
+  });
+
+  it('a field that cannot be read', () => {
+    const fields = Object.defineProperty({ op: 'save' }, 'err', {
+      enumerable: true,
+      get: () => {
+        throw new Error('hidden-value');
+      },
+    });
+    expect(logged((log) => log.error(fields, 'save failed'))).toMatchObject({ msg: 'save failed', op: 'save', err: UNDESCRIBED });
+  });
+
+  it('an AggregateError without its errors is described from its causes', () => {
+    const err = new AggregateError([], 'both failed', { cause: failedQuery() });
+    Reflect.deleteProperty(err, 'errors');
+    expect(logged((log) => log.error({ err }, 'x'))).toMatchObject({
+      err: { type: 'AggregateError', message: `both failed: ${SAFE.message}` },
+    });
+    const plain = new AggregateError([], 'both failed');
+    Reflect.deleteProperty(plain, 'errors');
+    expect(logged((log) => log.error({ err: plain }, 'x'))).toMatchObject({ err: { message: 'both failed' } });
   });
 });
 

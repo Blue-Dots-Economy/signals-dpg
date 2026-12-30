@@ -53,6 +53,10 @@ function appWith(standard: boolean) {
     });
   throwing('/status-code', Object.assign(new Error('No such thing'), { statusCode: 404, code: 'NO_THING' }));
   throwing('/status', Object.assign(new Error('Taken'), { status: 409 }));
+  throwing('/text-status-code', Object.assign(new Error('No such thing'), { statusCode: '404' }));
+  throwing('/text-status', Object.assign(new Error('Taken'), { status: '409' }));
+  throwing('/text-503', Object.assign(new Error('internal text'), { statusCode: '503' }));
+  throwing('/null', null);
   throwing('/headers', Object.assign(new Error('Slow down'), { statusCode: 429, headers: { 'retry-after': '7' } }));
   throwing('/not-an-error', { statusCode: 422, message: 'Plain object' });
   throwing('/boom', new Error('internal text'));
@@ -62,6 +66,14 @@ function appWith(standard: boolean) {
   app.get('/reply-code', async (_request, reply) => {
     reply.code(404);
     throw new Error('Set by the route');
+  });
+  app.get('/reply-404-error-500', async (_request, reply) => {
+    reply.code(404);
+    throw Object.assign(new Error('internal text'), { statusCode: 500 });
+  });
+  app.get('/reply-503-error-404', async (_request, reply) => {
+    reply.code(503);
+    throw Object.assign(new Error('No such thing'), { statusCode: 404 });
   });
   app.get('/reply-201', async (_request, reply) => {
     reply.code(201);
@@ -167,6 +179,24 @@ describe('4xx answers are the ones Fastify gives', () => {
       { statusCode: 404, error: 'Not Found', message: 'Set by the route' },
     ],
     [
+      'the 4xx of the error, over a 5xx the route set first',
+      { url: '/reply-503-error-404' },
+      404,
+      { statusCode: 404, error: 'Not Found', message: 'No such thing' },
+    ],
+    [
+      'an error with a statusCode in text',
+      { url: '/text-status-code' },
+      404,
+      { statusCode: 404, error: 'Not Found', message: 'No such thing' },
+    ],
+    [
+      'an error with a status in text',
+      { url: '/text-status' },
+      409,
+      { statusCode: 409, error: 'Conflict', message: 'Taken' },
+    ],
+    [
       'a thrown object that is not an Error',
       { url: '/not-an-error' },
       422,
@@ -188,7 +218,10 @@ describe('an unexpected error answers the standard 500 and is logged once', () =
     ['an error with no status', '/boom'],
     ['an error with a 5xx statusCode', '/503'],
     ['an error with a 5xx status', '/upstream'],
+    ['an error with a 5xx statusCode in text', '/text-503'],
+    ['the 5xx of the error, over a 4xx the route set first', '/reply-404-error-500'],
     ['a thrown string', '/thrown-text'],
+    ['a thrown null', '/null'],
     ['a success status set before the error', '/reply-201'],
     ['a route whose 500 has another shape', '/other-500'],
     ['a route whose 5xx has another shape', '/other-5xx'],
