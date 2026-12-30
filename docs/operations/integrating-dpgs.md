@@ -306,8 +306,9 @@ not name the caller's number. In `log` each call logs
 that code. A bot must move to the new voice calls before its instance switches
 to `enforce`.
 
-Turn on `enforce` only after a release in `log` shows no unexpected refusals,
-the caller-number source is decided, and the voice clients exist in Keycloak
+Turn on `enforce` only after a release in `log` shows no unexpected refusals
+(leave out the `voice_fence_would_refuse` lines of the three routes above: each
+call to them logs one until the bot moves), the caller-number source is decided, and the voice clients exist in Keycloak
 (bluedots-automation#419).
 
 ## Organization types
@@ -1136,6 +1137,10 @@ unchanged and is not deprecated.
   id, when the service account is a member of the organisation it sends. A new
   aggregator id always gets `403 ACTING_ORG_NOT_MEMBER`, so a bot that changes
   ids must move to the new voice call.
+- **Role in the old organisation:** any role except `service`. An `x-api-key`
+  owner must have the role `service` in one organisation only. With two, Signals
+  cannot tell which service it is, so the voice settings, the per-minute limit
+  included, do not apply to it, and it cannot record platform consent again.
 
 ### Listing and answering requests
 
