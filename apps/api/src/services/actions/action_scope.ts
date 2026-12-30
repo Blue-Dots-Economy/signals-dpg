@@ -73,6 +73,19 @@ export async function actionReadScope(caller: Caller, log: FastifyBaseLogger): P
 }
 
 /**
+ * The sides a service reads for one participant: the profiles their account
+ * owns, never a minor's profile it holds as guardian.
+ */
+export function participantScope(userId: string): ActionScope {
+  const owner = ownerScope(userId);
+  const adult = heldScope(null);
+  return {
+    source: and(owner.source, adult.source) ?? owner.source,
+    target: and(owner.target, adult.target) ?? owner.target,
+  };
+}
+
+/**
  * A child session reads from the guardian's profiles linked to its identity
  * row only: never a sibling's or the guardian's other profiles.
  */

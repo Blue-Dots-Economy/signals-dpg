@@ -82,7 +82,7 @@ describe('OpenAPI spec generation', () => {
     await app.ready();
     const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
     const legacy = paths.filter((p) => p.startsWith('/api/v1/item/') || p.startsWith('/api/v1/action/'));
-    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/perform']);
+    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/fetch', '/api/v1/action/perform']);
     expect(paths).toEqual(
       expect.arrayContaining(['/api/v1/items', '/api/v1/items/{item_id}', '/api/v1/items/{item_id}/custodian', '/api/v1/actions']),
     );
@@ -98,7 +98,6 @@ describe('OpenAPI spec generation', () => {
       ['POST', '/api/v1/item/custodian'],
       ['POST', '/api/v1/action/perform/bulk'],
       ['POST', '/api/v1/action/update-status'],
-      ['GET', '/api/v1/action/fetch'],
       ['GET', '/api/v1/action/00000000-0000-0000-0000-000000000000/contact-details'],
     ] as const) {
       const res = await app.inject({ method, url, payload: method === 'GET' || method === 'DELETE' ? undefined : {} });

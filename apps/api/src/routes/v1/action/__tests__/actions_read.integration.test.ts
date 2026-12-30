@@ -293,6 +293,7 @@ const auditRows = (actionId: string) =>
   db.select().from(pii_reveal_audit).where(eq(pii_reveal_audit.actionId, actionId));
 
 let serviceAccountId = '';
+let serviceOrgId = '';
 
 describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => {
   beforeAll(async () => {
@@ -300,10 +301,10 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
     serviceAccountId = randomUUID();
     await seedAccount(serviceAccountId, { accountType: 'service' });
     accountIds.push(serviceAccountId);
-    const serviceOrg = await seedOrg(SERVICE_CLIENT, 'network_service');
+    serviceOrgId = await seedOrg(SERVICE_CLIENT, 'network_service');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
-      organizationId: serviceOrg,
+      organizationId: serviceOrgId,
       userId: serviceAccountId,
       role: 'service',
       createdAt: new Date(),
@@ -346,6 +347,90 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
     await Promise.all(accountIds.map((id) => deleteAccount(id)));
     if (orgIds.length > 0) await db.delete(organization).where(inArray(organization.id, orgIds));
+  });
+
+  // The old voice call (#1266): a bot lists one named person's requests.
+  describe('GET /action/fetch', () => {
+    const asBot = async (org = serviceOrgId): Promise<Caller> => ({
+      authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['signals-api'])}`,
+      'x-acting-org-id': org,
+    });
+    const fetchFor = async (person: string, query = '') =>
+      get(await asBot(), `/api/v1/action/fetch?acting_as_user_id=${person}${query}`);
+
+    it("a bot lists the named person's requests and none of another person's", async () => {
+      const a = await application({ status: 'accepted' });
+      const b = await application();
+      await db
+        .update(item_actions)
+        .set({ performed_by_coordinator_id: COORDINATOR })
+        .where(eq(item_actions.action_id, a.actionId));
+
+      const res = await fetchFor(a.employer, '&include=counts');
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers).toHaveProperty('deprecation');
+      const json = res.json();
+      expect(json.actions).toHaveLength(1);
+      // Accepted and live, so the other side's name shows.
+      expect(json.actions[0]).toMatchObject({
+        action_id: a.actionId,
+        ownership_roles: ['received'],
+        source_item_name: 'Sita Devi',
+        target_item_name: 'Acme Works',
+      });
+      expect(json.meta).toMatchObject({ total: 1, counts: { all: 1 } });
+      expect(res.body).not.toContain(b.actionId);
+      // Only the name: the employer's own private fields are never in the answer.
+      expect(res.body).not.toContain('Ravi Kumar');
+      expect(json.actions[0]).not.toHaveProperty('performed_by_coordinator_id');
+      expect(res.body).not.toContain(COORDINATOR);
+
+      const others = await fetchFor(a.employer, `&item_id=${b.targetId}`);
+      expect(others.statusCode, others.body).toBe(403);
+      expect(others.json()).toMatchObject({ error: 'FORBIDDEN_ITEM' });
+    });
+
+    it("masks the other side's name before acceptance and when that profile is paused", async () => {
+      const open = await application();
+      const paused = await application({
+        status: 'accepted',
+        seeker: { state: { name: 'S***' }, secret: { name: 'Sita Devi' }, lifecycle: 'paused' },
+      });
+      for (const { employer } of [open, paused]) {
+        const res = await fetchFor(employer);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().actions).toMatchObject([{ source_item_name: 'S***' }]);
+        expect(res.body).not.toContain('Sita Devi');
+      }
+    });
+
+    it('refuses a signed-in person', async () => {
+      const mine = await application();
+      const res = await get(await ownerSession(mine.seeker), `/api/v1/action/fetch?acting_as_user_id=${mine.seeker}`);
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.body).not.toContain(mine.actionId);
+    });
+
+    it("leaves a child's requests out of the guardian's list, total and counts", async () => {
+      const guardian = await participant(40);
+      const own = await seedItem(SEEKER, guardian);
+      const childs = await seedItem(SEEKER, guardian, { birthYear: new Date().getUTCFullYear() - 12 });
+      const employer = await participant();
+      const posting = await seedItem(PROVIDER, employer);
+      const ownAction = await seedAction(own, guardian, posting, employer);
+      await seedAction(childs, guardian, posting, employer);
+
+      const res = await fetchFor(guardian, '&include=counts');
+      expect(res.statusCode, res.body).toBe(200);
+      const json = res.json();
+      expect(json.actions.map((x: { action_id: string }) => x.action_id)).toEqual([ownAction]);
+      expect(json.meta).toMatchObject({ total: 1, counts: { all: 1 } });
+      expect(res.body).not.toContain(childs);
+
+      const named = await fetchFor(guardian, `&item_id=${childs}`);
+      expect(named.statusCode, named.body).toBe(403);
+      expect(named.json()).toMatchObject({ error: 'FORBIDDEN_ITEM' });
+    });
   });
 
   describe('GET /actions (X4)', () => {
@@ -721,10 +806,9 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
 
   // signals-dpg#1105: the old reads are gone; GET /actions replaces them.
   describe('old routes', () => {
-    it('GET /action/fetch and /action/{id}/contact-details answer 404', async () => {
+    it('GET /action/{id}/contact-details answers 404', async () => {
       const app1 = await application({ status: 'accepted' });
       const headers = await ownerSession(app1.employer);
-      expect((await get(headers, '/api/v1/action/fetch?limit=5')).statusCode).toBe(404);
       expect((await get(headers, `/api/v1/action/${app1.actionId}/contact-details`)).statusCode).toBe(404);
     });
   });

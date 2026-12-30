@@ -255,6 +255,11 @@ export const FetchOwnedActionsQuerySchema = FetchOwnedRecordsQuerySchemaBase.ext
     .transform((v) => asArray(v) ?? []),
 });
 
+/** `GET /api/v1/action/fetch`: `FetchOwnedActionsQuerySchema` for the participant a voice bot names. */
+export const FetchParticipantActionsQuerySchema = FetchOwnedActionsQuerySchema.extend({
+  acting_as_user_id: z.string().min(1).optional(),
+});
+
 /**
  * Request-shape bounds for `POST /api/v1/action/export`.
  * `EXPORT_ACTION_IDS_MAX` is the hard ceiling of one export; the configured
