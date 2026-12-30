@@ -1,4 +1,6 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   fetchSchemaEntries,
   networkConfigIn,
@@ -9,6 +11,8 @@ import { resolveNetworkRefs } from '@/engine/schema/resolve-schema';
 import { apiConfig } from '@/lib/api-config';
 import type { DotNetworkSchema } from '@/engine/types';
 import { queryKeys } from '@/lib/query-keys';
+import { fetchNetworkLabels, localizeNetwork } from '@/lib/network-labels';
+import type { LabelTree } from '@dpg/schemas/network_labels';
 
 interface UseNetworkConfigResult {
   data: DotNetworkSchema | null;
@@ -30,8 +34,50 @@ export function fetchSharedSchemaEntries(queryClient: QueryClient): Promise<Cach
   });
 }
 
-/** One network's config (config tier, 5 minutes), read from the shared schema entries. */
+/** Stable across renders, so `useQueries` returns the same array while nothing changed. */
+function labelsOf(results: { data?: { labels: LabelTree } }[]): (LabelTree | null)[] {
+  return results.map((r) => r.data?.labels ?? null);
+}
+
+/** The app's current language, as the labels endpoint expects it. */
+function useLocale(): string {
+  const { i18n } = useTranslation();
+  return i18n.resolvedLanguage ?? i18n.language ?? 'en';
+}
+
+function labelsQuery(networkId: string, locale: string) {
+  return {
+    queryKey: queryKeys.networkLabels(networkId, locale, apiConfig.getUrl()),
+    queryFn: () => fetchNetworkLabels(networkId, locale),
+    staleTime: CONFIG_STALE_TIME,
+    // Labels only improve the text; a failed fetch leaves the config in English.
+    retry: 1,
+  };
+}
+
+/**
+ * A network's labels in the current language (signals-dpg#809). `null` while
+ * loading or when the fetch failed, so callers keep the English config.
+ */
+export function useNetworkLabels(networkId: string | null) {
+  const locale = useLocale();
+  const { data } = useQuery({
+    ...labelsQuery(networkId ?? '', locale),
+    enabled: !!networkId,
+  });
+  return data?.labels ?? null;
+}
+
+/** One network's config in the current language (config tier, 5 minutes). */
 export function useNetworkConfig(networkId: string | null): UseNetworkConfigResult {
+  const raw = useRawNetworkConfig(networkId);
+  const labels = useNetworkLabels(networkId);
+  const data = useMemo(() => (raw.data ? localizeNetwork(raw.data, labels) : null), [raw.data, labels]);
+  return { ...raw, data };
+}
+
+/** One network's config as served, untranslated, read from the shared schema entries. */
+function useRawNetworkConfig(networkId: string | null): UseNetworkConfigResult {
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: networkId ? queryKeys.networkConfig(networkId) : ['network-config', null],
@@ -62,13 +108,22 @@ interface UseNetworkConfigsResult {
 
 /** Fetches the list of network configs this deployment serves (config tier). */
 export function useNetworkConfigs(): UseNetworkConfigsResult {
+  const locale = useLocale();
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.networkSchemas(),
     queryFn: fetchSchemaEntries,
     staleTime: CONFIG_STALE_TIME,
     select: networkConfigsIn,
   });
-  return { data: data ?? null, isLoading, isError };
+  const labels = useQueries({
+    queries: (data ?? []).map((network) => labelsQuery(network.id, locale)),
+    combine: labelsOf,
+  });
+  const localized = useMemo(
+    () => data?.map((network, i) => localizeNetwork(network, labels[i])) ?? null,
+    [data, labels],
+  );
+  return { data: localized, isLoading, isError };
 }
 
 interface UseResolvedNetworkResult {
@@ -82,11 +137,13 @@ interface UseResolvedNetworkResult {
  * `useNetworkConfig`'s cache; the resolved one is keyed by API base URL too.
  */
 export function useResolvedNetwork(networkId: string | null): UseResolvedNetworkResult {
+  // Resolve the untranslated config: the resolved cache key has no language.
   const {
     data: rawConfig,
     isLoading: rawLoading,
     isError: rawError,
-  } = useNetworkConfig(networkId);
+  } = useRawNetworkConfig(networkId);
+  const labels = useNetworkLabels(networkId);
   const apiBaseUrl = apiConfig.getUrl();
 
   const { data, isLoading, isError } = useQuery({
@@ -103,8 +160,10 @@ export function useResolvedNetwork(networkId: string | null): UseResolvedNetwork
     staleTime: 5 * 60 * 1000,
   });
 
+  const localized = useMemo(() => (data ? localizeNetwork(data, labels) : null), [data, labels]);
+
   return {
-    data: data ?? null,
+    data: localized,
     // Loading while the raw config loads, or while resolution runs after it.
     isLoading: rawLoading || (!!rawConfig && isLoading),
     isError: rawError || isError,

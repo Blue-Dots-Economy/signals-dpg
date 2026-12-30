@@ -15,11 +15,26 @@ export interface EnumFilterField {
   label: string;
   /** All possible option values for this field (unioned across schemas). */
   options: string[];
+  /** Display label per option value, from `enumNames` (translated when the network has labels). */
+  optionLabels?: Record<string, string>;
   /**
    * `true` when the field is `type:"array"` with `items.enum` (multi-value
    * per item). `false` when it is a simple `enum` (single value per item).
    */
   isArray: boolean;
+}
+
+/** `enumNames` keyed by option value, when it names every option. */
+function optionLabelsOf(schema: RJSFSchema): Record<string, string> | undefined {
+  const names: unknown = Reflect.get(schema, 'enumNames');
+  const values = schema.enum;
+  if (!Array.isArray(values) || !Array.isArray(names) || names.length !== values.length) return undefined;
+  const out: Record<string, string> = {};
+  values.forEach((v, i) => {
+    const name: unknown = names[i];
+    if ((typeof v === 'string' || typeof v === 'number') && typeof name === 'string') out[String(v)] = name;
+  });
+  return out;
 }
 
 /** Converts a snake_case or camelCase key to Title Case ("looking_for" → "Looking For"). */
@@ -58,6 +73,7 @@ function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
           key,
           label: typeof prop.title === 'string' && prop.title.trim() ? prop.title.trim() : humanizeKey(key),
           options,
+          optionLabels: optionLabelsOf(prop),
           isArray: false,
         });
       }
@@ -80,6 +96,7 @@ function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
             key,
             label: typeof prop.title === 'string' && prop.title.trim() ? prop.title.trim() : humanizeKey(key),
             options,
+            optionLabels: optionLabelsOf(items),
             isArray: true,
           });
         }
@@ -98,7 +115,7 @@ function extractEnumFields(schema: RJSFSchema): EnumFilterField[] {
 export function getEnumFilterFields(schemas: RJSFSchema[]): EnumFilterField[] {
   const byKey = new Map<
     string,
-    { label: string; optionsSet: Set<string>; options: string[]; isArray: boolean }
+    { label: string; optionsSet: Set<string>; options: string[]; optionLabels: Record<string, string>; isArray: boolean }
   >();
 
   for (const schema of schemas) {
@@ -109,9 +126,12 @@ export function getEnumFilterFields(schemas: RJSFSchema[]): EnumFilterField[] {
           label: field.label,
           optionsSet: new Set(field.options),
           options: [...field.options],
+          optionLabels: { ...field.optionLabels },
           isArray: field.isArray,
         });
       } else {
+        // The first schema to label an option wins, like `label`.
+        existing.optionLabels = { ...field.optionLabels, ...existing.optionLabels };
         for (const opt of field.options) {
           if (!existing.optionsSet.has(opt)) {
             existing.optionsSet.add(opt);
@@ -122,10 +142,11 @@ export function getEnumFilterFields(schemas: RJSFSchema[]): EnumFilterField[] {
     }
   }
 
-  return Array.from(byKey.entries()).map(([key, { label, options, isArray }]) => ({
+  return Array.from(byKey.entries()).map(([key, { label, options, optionLabels, isArray }]) => ({
     key,
     label,
     options,
+    ...(Object.keys(optionLabels).length > 0 ? { optionLabels } : {}),
     isArray,
   }));
 }

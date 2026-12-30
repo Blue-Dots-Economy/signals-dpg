@@ -259,6 +259,15 @@ function resolveLocalRef(schema: RJSFSchema, ref: string): RJSFSchema | undefine
   return curr as RJSFSchema;
 }
 
+/** A schema's `enumNames` when it names every `enum` value, in order. */
+function enumDisplayNames(schema: unknown): string[] | undefined {
+  if (typeof schema !== 'object' || schema === null) return undefined;
+  const values: unknown = Reflect.get(schema, 'enum');
+  const names: unknown = Reflect.get(schema, 'enumNames');
+  if (!Array.isArray(values) || !Array.isArray(names) || names.length !== values.length) return undefined;
+  return names.every((n): n is string => typeof n === 'string') ? names : undefined;
+}
+
 function generateUiSchema(
   schema: RJSFSchema,
   mode: 'full' | 'compact',
@@ -336,6 +345,17 @@ function generateUiSchema(
         ...(uiSchema[key] as object),
         'ui:placeholder': fieldPlaceholder,
       };
+    }
+
+    // Option labels: RJSF reads only `ui:enumNames` (a single select from the
+    // field, a multi-select from `items`). `enumNames` holds the network's
+    // labels, translated when the network has them (signals-dpg#809).
+    const optionNames = enumDisplayNames(typed);
+    if (optionNames) uiSchema[key] = { ...(uiSchema[key] as object), 'ui:enumNames': optionNames };
+    const itemOptionNames = enumDisplayNames(typed.items);
+    if (itemOptionNames) {
+      const existing = (uiSchema[key] as Record<string, unknown>) ?? {};
+      uiSchema[key] = { ...existing, items: { ...(existing.items as object), 'ui:enumNames': itemOptionNames } };
     }
 
     // `x-reference-source`: an autocomplete over a reference dataset, so large

@@ -106,13 +106,36 @@ function stringValue(value: unknown): string | undefined {
   return String(value);
 }
 
+/** `enum` value → its `enumNames` label, when `enumNames` names every option. */
+function labelFor(schema: unknown, value: unknown): unknown {
+  if (typeof schema !== 'object' || schema === null) return value;
+  const values: unknown = Reflect.get(schema, 'enum');
+  const names: unknown = Reflect.get(schema, 'enumNames');
+  if (!Array.isArray(values) || !Array.isArray(names) || names.length !== values.length) return value;
+  const i = values.indexOf(value);
+  return i >= 0 && typeof names[i] === 'string' ? names[i] : value;
+}
+
+/**
+ * A stored option shown by its label (translated when the network has labels,
+ * signals-dpg#809); arrays of options label each entry. Anything else is unchanged.
+ */
+export function optionLabel(prop: RJSFSchema | undefined, value: unknown): unknown {
+  if (!prop) return value;
+  if (Array.isArray(value)) {
+    const items: unknown = prop.items;
+    return value.map((v) => labelFor(items, v));
+  }
+  return labelFor(prop, value);
+}
+
 function makeRow(
   key: string,
   props: Record<string, RJSFSchema>,
   data: Record<string, unknown>
 ): CardRow {
   const prop = props[key];
-  const value = data[key];
+  const value = optionLabel(prop, data[key]);
   return {
     key,
     label: prop?.title ?? humaniseFieldKey(key),

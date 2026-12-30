@@ -333,6 +333,25 @@ describe('SchemaForm placeholder derivation', () => {
     expect(container).toHaveTextContent('Select...');
   });
 
+  it('shows a chosen option by its enumNames label, not its stored value (signals-dpg#809)', () => {
+    const schema = {
+      type: 'object',
+      properties: { gender: { type: 'string', title: 'लिंग', enum: ['Male', 'Female'], enumNames: ['पुरुष', 'महिला'] } },
+    } as RJSFSchema;
+    const { container } = render(<SchemaForm schema={schema} formData={{ gender: 'Female' }} onSubmit={vi.fn()} />);
+    expect(container).toHaveTextContent('महिला');
+    expect(container).not.toHaveTextContent('Female');
+  });
+
+  it('shows the stored value when enumNames does not name every option', () => {
+    const schema = {
+      type: 'object',
+      properties: { edu: { type: 'string', enum: ['School', 'PU College'], enumNames: ['School'] } },
+    } as RJSFSchema;
+    const { container } = render(<SchemaForm schema={schema} formData={{ edu: 'PU College' }} onSubmit={vi.fn()} />);
+    expect(container).toHaveTextContent('PU College');
+  });
+
   it('keeps a property literally NAMED "placeholder" as a real field', () => {
     // The strip guard is `typeof value === 'string'`, so a property whose NAME
     // is "placeholder" (value = a schema object) must survive.
