@@ -281,7 +281,8 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
     const res = await app.inject({ method: 'POST', url: '/perform', payload: VALID_BODY });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: 'service_caller_required', error: 'SERVICE_CALLER_REQUIRED' });
-    expect(res.headers.deprecation).toMatch(/^@\d+$/);
+    expect(res.headers.deprecation).toBe(`@${Date.UTC(2026, 11, 28) / 1000}`);
+    expect(res.headers.sunset).toBe('Sun, 28 Mar 2027 00:00:00 GMT');
     expect(fetchCalls).toHaveLength(0);
   });
 

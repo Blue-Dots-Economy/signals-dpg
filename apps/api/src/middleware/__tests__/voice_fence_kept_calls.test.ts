@@ -116,6 +116,7 @@ describe.each(CALLS)('%s from a voice bot', (_name, call) => {
     const { res } = await send(call);
     expect(res.statusCode).toBe(429);
     expect(res.json()).toMatchObject({ error: 'RATE_LIMITED' });
+    expect(res.headers['retry-after']).toBe('60');
   });
 
   it('passes when Redis is down, with a warning', async () => {

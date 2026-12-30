@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { createHash, createHmac } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
@@ -59,6 +59,8 @@ vi.mock('@/services/accounts/onboard_account', () => ({
   findAccountByContact: vi.fn(async () => st.account),
 }));
 
+import { redis } from '@api/db/secondary/redis';
+import { incrWithinWindowAtomic } from '@/utils/rate_window';
 import { voice_fence_onSend, voice_fence_preHandler } from '../voice_fence.js';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
@@ -139,6 +141,7 @@ describe('voice_fence_preHandler', () => {
     expect(st.rlKeys).toEqual(['voice:rl:raya-voice-bot', 'voice:rl:raya-voice-bot']);
     expect(reply.statusCode).toBe(429);
     expect(reply.body).toMatchObject({ code: 'rate_limited', error: 'RATE_LIMITED' });
+    expect(reply.header).toHaveBeenCalledWith('retry-after', '60');
     expect(request.log.warn).not.toHaveBeenCalledWith(expect.anything(), 'voice_fence_would_refuse');
   });
 
@@ -193,6 +196,74 @@ describe('voice_fence_preHandler', () => {
     await voice_fence_preHandler(request, reply);
     expect(reply.send).not.toHaveBeenCalled();
     expect(request.log.warn).toHaveBeenCalledWith(expect.anything(), 'voice_numbers_count_unavailable');
+  });
+
+  describe.each([
+    ['the rate counter', 'voice_rate_limit_unavailable', () => vi.mocked(incrWithinWindowAtomic)],
+    ['the numbers counter', 'voice_numbers_count_unavailable', () => vi.mocked(redis.pfadd)],
+  ] as const)('when %s is slow or fails', (_name, warning, counter) => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const warnings = (request: { log: { warn: ReturnType<typeof vi.fn> } }) =>
+      request.log.warn.mock.calls.filter((call) => call[1] === warning);
+
+    it('passes after 300 ms when it never answers', async () => {
+      counter().mockImplementationOnce(() => new Promise<never>(() => {}));
+      const request = makeRequest('GET', '/api/v1/admin/participant');
+      const reply = makeReply();
+      let done = false;
+      const call = voice_fence_preHandler(request, reply).then(() => {
+        done = true;
+      });
+      await vi.advanceTimersByTimeAsync(299);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await call;
+      expect(reply.send).not.toHaveBeenCalled();
+      expect(warnings(request)).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('ignores a failure after the time limit', async () => {
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        counter().mockImplementationOnce(
+          () =>
+            new Promise<never>((_resolve, reject) => {
+              setTimeout(() => reject(new Error('late')), 1000);
+            }),
+        );
+        const request = makeRequest('GET', '/api/v1/admin/participant');
+        const call = voice_fence_preHandler(request, makeReply());
+        await vi.advanceTimersByTimeAsync(300);
+        await call;
+        await vi.advanceTimersByTimeAsync(700);
+        vi.useRealTimers();
+        // Node reports an unhandled rejection after the microtasks drain.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(warnings(request)).toHaveLength(1);
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
+
+    it('logs only the name and message of the error', async () => {
+      const failure = Object.assign(new Error('refused'), { command: { name: 'auth', args: ['a-password'] } });
+      counter().mockRejectedValueOnce(failure);
+      const request = makeRequest('GET', '/api/v1/admin/participant');
+      await voice_fence_preHandler(request, makeReply());
+      expect(warnings(request)).toEqual([
+        [{ err: { name: 'Error', message: 'refused' }, principal: 'raya-voice-bot' }, warning],
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   describe('POST /admin/participant', () => {

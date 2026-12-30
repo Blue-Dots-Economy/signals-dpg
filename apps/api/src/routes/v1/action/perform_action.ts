@@ -9,7 +9,7 @@ import {
 } from './_resolve_acting_actor.js';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import { performActions } from '@/services/actions/perform_actions';
-import { ACTION_WRITES_DEPRECATED_AT, ACTION_WRITES_SUNSET_AT, deprecatedRoute } from '@/utils/deprecation';
+import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
 import { resolveCaller } from '@/services/authz/caller';
 import { checkProfileReach } from '@/services/authz/profile_reach';
 import { requestActor } from '@/utils/audit_actor';
@@ -19,8 +19,8 @@ import { isServiceCaller } from '@/utils/service_caller';
 // Replaced by POST /api/v1/actions; kept for service callers only (the voice
 // bot), which send `acting_as_user_id` (signals-dpg#1060 decision 11, #1105).
 const deprecated = deprecatedRoute({
-  deprecatedAt: ACTION_WRITES_DEPRECATED_AT,
-  sunsetAt: ACTION_WRITES_SUNSET_AT,
+  deprecatedAt: STANDARD_ROUTES_DEPRECATED_AT,
+  sunsetAt: STANDARD_ROUTES_SUNSET_AT,
   successor: '/api/v1/actions',
 });
 
