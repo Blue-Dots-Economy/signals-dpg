@@ -2005,6 +2005,7 @@ function BrowseHomePage() {
         />
       )}
       <ActionHandler
+          domains={network?.domains}
           // A child's profile on a guardian-gated domain: confirm before the
           // guardian OTP is dispatched (the server issues it on the first submit).
           guardianConfirmRequired={

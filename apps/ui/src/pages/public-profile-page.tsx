@@ -301,6 +301,7 @@ function ProfileActionRow({
     <>
       <ActionHandler
         onActionSubmit={onActionSubmit}
+        domains={net?.domains}
         // Confirm before the guardian OTP only when the active profile is a
         // child's and its domain requires guardian consent.
         guardianConfirmRequired={
