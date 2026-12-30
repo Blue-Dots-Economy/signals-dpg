@@ -12,7 +12,8 @@ import {
 import { requestActor } from '@/utils/audit_actor';
 import { logWithoutQueryValues } from '@/utils/log_without_query_values';
 
-type ItemLifecycleRequest = FastifyRequest<{ Body: ItemLifecycleBody }>;
+const PauseBody = ItemLifecycleBody.extend({ action: ItemLifecycleBody.shape.action.exclude(['retire']) });
+type ItemLifecycleRequest = FastifyRequest<{ Body: z.infer<typeof PauseBody> }>;
 
 const LifecycleConflictResponse = z.object({
   error: z.string(),
@@ -22,10 +23,10 @@ const LifecycleConflictResponse = z.object({
 });
 
 /**
- * POST /api/v1/item/lifecycle: pauses, unpauses or retires an item, for a voice
- * bot acting for a `network_service` org. Kept in its old shape until the
- * rollover ends (signals-dpg#1266); everyone else uses
- * `POST /items/{item_id}/lifecycle`.
+ * POST /api/v1/item/lifecycle: pauses or unpauses an item, for a voice bot
+ * acting for a `network_service` org. Kept in its old shape until the rollover
+ * ends (signals-dpg#1266), except that a bot may not retire; everyone else
+ * uses `POST /items/{item_id}/lifecycle`.
  */
 export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
@@ -39,10 +40,10 @@ export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
     schema: {
       operationId: 'changeItemLifecycleDeprecated',
       tags: ['item'],
-      summary: 'Pause, unpause or retire an item (voice bots only)',
+      summary: 'Pause or unpause an item (voice bots only)',
       deprecated: true,
       security: [{ apiKeyAuth: [] }],
-      body: ItemLifecycleBody,
+      body: PauseBody,
       response: {
         200: ItemLifecycleResponse,
         400: ProblemOrLegacyResponse,

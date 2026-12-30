@@ -168,16 +168,21 @@ describe('POST /item/lifecycle — answers of the last release', () => {
       log.warn({ err: failed() }, 'from the service');
       throw failed();
     });
-    expect((await post({ item_id: ITEM_ID, action: 'retire' })).statusCode).toBe(500);
+    expect((await post()).statusCode).toBe(500);
     const lines = logged.split('\n').filter((line) => line.includes('"err"')).map((line) => JSON.parse(line));
     expect(lines).toMatchObject([
       { msg: 'from the service', err: { code: '40001' } },
-      { msg: 'Failed to update item lifecycle', item_id: ITEM_ID, action: 'retire', err: { code: '40001' } },
+      { msg: 'Failed to update item lifecycle', item_id: ITEM_ID, action: 'pause', err: { code: '40001' } },
     ]);
     expect(logged).not.toContain('a private value');
   });
 
-  it.each([{ item_id: 'nope', action: 'pause' }, { item_id: ITEM_ID, action: 'live' }])('400 for %j', async (payload) => {
+  it.each([
+    { item_id: 'nope', action: 'pause' },
+    { item_id: ITEM_ID, action: 'live' },
+    // The last release retired; a bot may only pause and unpause.
+    { item_id: ITEM_ID, action: 'retire' },
+  ])('400 for %j', async (payload) => {
     expect((await post(payload)).statusCode).toBe(400);
     expect(changeItemLifecycle).not.toHaveBeenCalled();
   });

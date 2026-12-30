@@ -6904,7 +6904,7 @@
     "/api/v1/item/lifecycle": {
       "post": {
         "operationId": "changeItemLifecycleDeprecated",
-        "summary": "Pause, unpause or retire an item (voice bots only)",
+        "summary": "Pause or unpause an item (voice bots only)",
         "tags": [
           "item"
         ],
@@ -6924,8 +6924,7 @@
                     "type": "string",
                     "enum": [
                       "pause",
-                      "unpause",
-                      "retire"
+                      "unpause"
                     ]
                   }
                 },
@@ -6961,8 +6960,7 @@
                       "enum": [
                         "draft",
                         "live",
-                        "paused",
-                        "retired"
+                        "paused"
                       ]
                     }
                   },

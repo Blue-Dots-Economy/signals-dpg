@@ -722,18 +722,13 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect((await published(itemId)).slice(before)).toEqual(['upsert', 'upsert']);
     });
 
-    it('retires a listing for good, and takes it out of the search index', async () => {
+    it('does not retire a listing: 400, still live, nothing sent to the search index', async () => {
       const itemId = await createAsOwner(await seededParticipant());
       const before = (await published(itemId)).length;
       const res = await change(await asBot(), itemId, 'retire');
-      expect(res.statusCode, res.body).toBe(200);
-      expect(res.json()).toEqual({ item_id: itemId, lifecycle_status: 'retired' });
-
-      const again = await change(await asBot(), itemId, 'unpause');
-      expect(again.statusCode, again.body).toBe(409);
-      expect(again.json()).toMatchObject({ error: 'INVALID_LIFECYCLE_ACTION' });
-      expect(await statusOf(itemId)).toBe('retired');
-      expect((await published(itemId)).slice(before)).toEqual(['delete']);
+      expect(res.statusCode, res.body).toBe(400);
+      expect(await statusOf(itemId)).toBe('live');
+      expect((await published(itemId)).slice(before)).toEqual([]);
     });
 
     it('refuses a signed-in person, on their own listing too', async () => {
