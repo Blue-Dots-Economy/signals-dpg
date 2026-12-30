@@ -21,6 +21,8 @@ export type Caller =
       via: OrgVia;
       /** Which of the org's profiles the call reaches; unused by a network-wide service. */
       scope: CoordinatorScope;
+      /** Set when the call sent an aggregator's old org id (`request.acting_org.old_org`). */
+      old_org?: { id: string; coordinator_id: string };
     };
 
 export type CustodyCheck = 'ok' | 'not_found' | 'unavailable';
@@ -41,7 +43,14 @@ export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' 
   }
   const org = request.acting_org;
   if (!org) return { kind: 'none' };
-  return { kind: 'org', org_id: org.org_id, org_type: org.org_type, via: channel, scope: coordinatorScope(request) };
+  return {
+    kind: 'org',
+    org_id: org.org_id,
+    org_type: org.org_type,
+    via: channel,
+    scope: coordinatorScope(request),
+    ...(org.old_org && { old_org: org.old_org }),
+  };
 }
 
 /**

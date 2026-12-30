@@ -1,7 +1,7 @@
 /**
- * A service call that sends an aggregator's old organisation id, through
- * `/admin/participant` and against Postgres: it reaches, and creates for, the
- * one coordinator that id stood for.
+ * A service call that sends an aggregator's old organisation id, through the
+ * participant, account and consent record routes and against Postgres: it
+ * reaches, and creates for, the one coordinator that id stood for.
  *
  *   pnpm --filter api test:integration src/__tests__/old_org_id.integration.test.ts
  */
@@ -80,6 +80,34 @@ describeIf('old organisation id (integration)', () => {
     return res.json().items.map((item: { item_id: string }) => item.item_id);
   };
 
+  const call = (method: 'GET' | 'POST' | 'PATCH', url: string, headers: Record<string, string>, payload?: object) =>
+    app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: { 'x-api-key': RAW_KEY, ...headers },
+      ...(payload === undefined ? {} : { payload }),
+    });
+
+  /** What a refused call must leave as it was: the account row and its consent. */
+  const stateOf = async (userId: string) => {
+    const { consent_record } = await import('@api/db/postgres/schema');
+    return {
+      account: await accounts.findAccountById(userId),
+      consents: (await db.select().from(consent_record).where(eq(consent_record.userId, userId))).length,
+    };
+  };
+
+  const accountWrite = (phone: string) => ({
+    phone_number: phone,
+    name: 'Integration Person',
+    age: 41,
+    compliance: ['user_terms', 'user_privacy'].map((key) => ({ key, value: true })),
+    channel: 'voice',
+    source_id: `old_org_id_${run}`,
+    network: binding.network,
+    domain: binding.domain,
+  });
+
   beforeAll(async () => {
     db = (await import('@api/db/postgres/drizzle_config')).db;
     auth = await import('@api/db/postgres/schema/auth');
@@ -133,6 +161,10 @@ describeIf('old organisation id (integration)', () => {
     app.setSerializerCompiler(serializerCompiler);
     const { admin_routes } = await import('@/routes/v1/admin/admin_routes');
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
+    const accounts_routes = (await import('@/routes/v1/accounts/accounts_routes')).default;
+    await app.register(accounts_routes, { prefix: '/api/v1/accounts', legacy: true });
+    const consent_records_routes = (await import('@/routes/v1/consent_records/consent_records_routes')).default;
+    await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
     await app.ready();
   });
 
@@ -172,6 +204,69 @@ describeIf('old organisation id (integration)', () => {
     expect(
       itemIdsOf(await lookUp(a.phone, { 'x-acting-org-id': ORG, 'x-acting-coordinator-id': COORDINATOR_A })),
     ).toEqual([a.itemId]);
+  });
+
+  it.each([
+    ['no coordinator header', {}],
+    ["the other coordinator's header", { 'x-acting-coordinator-id': COORDINATOR_B }],
+  ])("does not reach an account another coordinator brought in: %s", async (_case, extra) => {
+    const b = await onboard(OLD_ID_B);
+    const asOldA = { 'x-acting-org-id': OLD_ID_A, ...extra };
+    const before = await stateOf(b.userId);
+    expect(before.consents).toBeGreaterThan(0);
+
+    const unrelated = await lookUp(b.phone, { 'x-acting-org-id': randomUUID(), 'x-acting-coordinator-id': COORDINATOR_B });
+    const read = await lookUp(b.phone, asOldA);
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json()).toEqual(unrelated.json());
+
+    const write = await call('POST', '/admin/participant', asOldA, accountWrite(b.phone));
+    expect(write.statusCode, write.body).toBe(200);
+    expect(write.json()).toMatchObject({ owned_elsewhere: true, items: [] });
+
+    expect((await call('GET', `/accounts/${b.userId}`, asOldA)).statusCode).toBe(404);
+    const patch = await call('PATCH', `/accounts/${b.userId}`, { ...asOldA, 'if-match': '*' }, { age: 42 });
+    expect(patch.statusCode, patch.body).toBe(404);
+
+    expect((await call('GET', `/consent-records?account_id=${b.userId}`, asOldA)).statusCode).toBe(404);
+    const consent = await call('POST', '/consent-records', asOldA, {
+      account_id: b.userId,
+      network: binding.network,
+      category: 'platform_terms',
+      version: 1,
+    });
+    expect(consent.statusCode, consent.body).toBe(404);
+
+    expect(await stateOf(b.userId)).toEqual(before);
+  });
+
+  it("reaches the account of the old id's own person on the same calls", async () => {
+    const a = await onboard(OLD_ID_A);
+    const asOldA = { 'x-acting-org-id': OLD_ID_A };
+
+    const read = await lookUp(a.phone, asOldA);
+    const unrelated = await lookUp(a.phone, { 'x-acting-org-id': randomUUID(), 'x-acting-coordinator-id': COORDINATOR_A });
+    expect(read.json().compliance).not.toEqual(unrelated.json().compliance);
+
+    const write = await call('POST', '/admin/participant', asOldA, accountWrite(a.phone));
+    expect(write.statusCode, write.body).toBe(200);
+    expect(write.json().owned_elsewhere).not.toBe(true);
+    expect((await accounts.findAccountById(a.userId))?.age).toBe(41);
+
+    expect((await call('GET', `/accounts/${a.userId}`, asOldA)).statusCode).toBe(200);
+    const patch = await call('PATCH', `/accounts/${a.userId}`, { ...asOldA, 'if-match': '*' }, { age: 42 });
+    expect(patch.statusCode, patch.body).toBe(200);
+    expect((await accounts.findAccountById(a.userId))?.age).toBe(42);
+
+    const records = await call('GET', `/consent-records?account_id=${a.userId}`, asOldA);
+    expect(records.statusCode, records.body).toBe(200);
+    const consent = await call('POST', '/consent-records', asOldA, {
+      account_id: a.userId,
+      network: binding.network,
+      category: 'platform_terms',
+      version: 1,
+    });
+    expect([200, 201], consent.body).toContain(consent.statusCode);
   });
 
   it('refuses an old id that has no new ids', async () => {
