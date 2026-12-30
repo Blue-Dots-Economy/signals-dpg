@@ -7,6 +7,7 @@ vi.mock('@/config', () => ({
 
 const checkOrgReach = vi.fn();
 vi.mock('../org_reach', () => ({
+  ORG_NOT_IN_TREE: 'org is not in the tree',
   checkOrgReach: (...args: unknown[]) => checkOrgReach(...args),
 }));
 
@@ -33,7 +34,10 @@ const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as Fasti
 const ORG = '11111111-1111-4111-8111-111111111111';
 const OTHER_ORG = '22222222-2222-4222-8222-222222222222';
 const AGGREGATOR = { org_id: ORG, org_type: 'aggregator' as const, service_user_id: 'usr_svc' };
-const FORWARDED = { sub: 'kc-1', user_id: 'usr_c1', azp: 'aggregator-portal', roles: ['coordinator'] };
+const COORDINATOR = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01';
+const OTHER_COORDINATOR = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c02';
+const SCOPE = { kind: 'coordinator' as const, coordinator_id: COORDINATOR };
+const FORWARDED = { sub: 'kc-1', user_id: COORDINATOR, azp: 'aggregator-portal', roles: ['coordinator'] };
 
 // A partial request: these helpers read only the auth fields.
 const requestWith = (fields: Record<string, unknown>): FastifyRequest =>
@@ -76,12 +80,18 @@ describe('resolveCaller', () => {
     ['service', { service_client_id: 'aggregator-dpg' }],
     ['service', { api_key_user_id: 'usr_svc' }],
   ])('makes a %s caller an org caller from acting_org', (via, fields) => {
-    const request = requestWith({ user: { id: 'usr_svc' }, acting_org: AGGREGATOR, ...fields });
+    const request = requestWith({
+      user: { id: 'usr_svc' },
+      acting_org: AGGREGATOR,
+      headers: { 'x-acting-coordinator-id': COORDINATOR },
+      ...fields,
+    });
     expect(resolveCaller(request)).toEqual({
       kind: 'org',
       org_id: ORG,
       org_type: 'aggregator',
       via,
+      scope: SCOPE,
     });
   });
 
@@ -94,10 +104,11 @@ describe('resolveCaller', () => {
     const request = requestWith({
       user: { id: 'usr_svc' },
       acting_org: AGGREGATOR,
+      headers: {},
       service_client_id: 'aggregator-dpg',
       subject_scope: { identity_id: 'idn_child' },
     });
-    expect(resolveCaller(request)).toEqual({ kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service' });
+    expect(resolveCaller(request)).toEqual({ kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service', scope: { kind: 'missing' } });
   });
 
   it('gives none for a service caller acting for no org', () => {
@@ -112,14 +123,16 @@ describe('resolveCaller', () => {
 
 describe('assertCustody', () => {
   const owner: Caller = { kind: 'owner', account_id: 'usr_1' };
-  const aggregator: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'forwarded' };
+  const aggregator: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'forwarded', scope: { kind: 'org' } };
+  const coordinator: Caller = { ...aggregator, scope: SCOPE };
   const networkService: Caller = {
     kind: 'org',
     org_id: ORG,
     org_type: 'network_service',
     via: 'service',
+    scope: { kind: 'org' },
   };
-  const item = { custodian_org_id: OTHER_ORG, created_by: 'usr_1' };
+  const item = { custodian_org_id: OTHER_ORG, custodian_coordinator_id: COORDINATOR, created_by: 'usr_1' };
 
   it('lets the owner reach their own item', async () => {
     expect(await assertCustody(owner, item, log)).toBe('ok');
@@ -162,6 +175,15 @@ describe('assertCustody', () => {
     expect(await assertCustody(aggregator, item, log)).toBe('unavailable');
   });
 
+  it("lets a coordinator reach only their own profiles, not a colleague's", async () => {
+    const own = { ...item, custodian_org_id: ORG };
+    expect(await assertCustody(coordinator, own, log)).toBe('ok');
+    expect(await assertCustody(coordinator, { ...own, custodian_coordinator_id: OTHER_COORDINATOR }, log)).toBe('not_found');
+    expect(await assertCustody(coordinator, item, log)).toBe('not_found');
+    expect(await assertCustody({ ...aggregator, scope: { kind: 'missing' } }, own, log)).toBe('not_found');
+    expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+
   it('hides an item with no custodian from an aggregator', async () => {
     expect(await assertCustody(aggregator, { ...item, custodian_org_id: null }, log)).toBe('not_found');
     expect(checkOrgReach).not.toHaveBeenCalled();
@@ -170,7 +192,7 @@ describe('assertCustody', () => {
 
 describe('assertCustody for a named contact', () => {
   const named: Caller = { kind: 'owner', account_id: 'usr_named' };
-  const profile = { item_id: 'itm_job', custodian_org_id: null, created_by: 'usr_owner' };
+  const profile = { item_id: 'itm_job', custodian_org_id: null, custodian_coordinator_id: null, created_by: 'usr_owner' };
 
   it('lets the person named on a profile reach it', async () => {
     namedOn.set('itm_job', 'usr_named');
@@ -189,7 +211,7 @@ describe('assertCustody for a named contact', () => {
 
   it('never reaches a record that names no item, nor through a child session', async () => {
     namedOn.set('itm_job', 'usr_named');
-    expect(await assertCustody(named, { custodian_org_id: null, created_by: 'usr_owner' }, log)).toBe('not_found');
+    expect(await assertCustody(named, { custodian_org_id: null, custodian_coordinator_id: null, created_by: 'usr_owner' }, log)).toBe('not_found');
     const child: Caller = { kind: 'owner', account_id: 'usr_named', subject_identity_id: 'idn_x' };
     expect(await assertCustody(child, profile, log)).toBe('not_found');
   });
@@ -199,7 +221,7 @@ describe('assertCustody for a child session', () => {
   const CHILD = 'idn_child';
   const SIBLING = 'idn_sibling';
   const scoped: Caller = { kind: 'owner', account_id: 'usr_guardian', subject_identity_id: CHILD };
-  const profile = (item_id: string, created_by = 'usr_guardian') => ({ item_id, custodian_org_id: null, created_by });
+  const profile = (item_id: string, created_by = 'usr_guardian') => ({ item_id, custodian_org_id: null, custodian_coordinator_id: null, created_by });
 
   it('scoped owner reaches only profiles linked to its identity', async () => {
     subjectLinks.set('itm_child', CHILD);
@@ -226,6 +248,6 @@ describe('assertCustody for a child session', () => {
   });
 
   it('refuses a record that names no item', async () => {
-    expect(await assertCustody(scoped, { custodian_org_id: null, created_by: 'usr_guardian' }, log)).toBe('not_found');
+    expect(await assertCustody(scoped, { custodian_org_id: null, custodian_coordinator_id: null, created_by: 'usr_guardian' }, log)).toBe('not_found');
   });
 });

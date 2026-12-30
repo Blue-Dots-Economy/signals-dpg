@@ -40,6 +40,7 @@ const row = (over: Partial<ItemReadRow> = {}): ItemReadRow => ({
   verified_fields: [],
   source_id: null,
   custodian_org_id: 'org-custodian',
+  custodian_coordinator_id: null,
   updated_by: null,
   version: 4,
   subject_birth_year: null,
@@ -48,8 +49,8 @@ const row = (over: Partial<ItemReadRow> = {}): ItemReadRow => ({
 });
 
 const owner: Caller = { kind: 'owner', account_id: OWNER };
-const aggregator: Caller = { kind: 'org', org_id: 'org-agg', org_type: 'aggregator', via: 'service' };
-const networkService: Caller = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'service' };
+const aggregator: Caller = { kind: 'org', org_id: 'org-agg', org_type: 'aggregator', via: 'service', scope: { kind: 'org' } };
+const networkService: Caller = { kind: 'org', org_id: 'org-ns', org_type: 'network_service', via: 'service', scope: { kind: 'missing' } };
 
 type Options = { adminBypass?: boolean; networkServiceBypass?: boolean };
 

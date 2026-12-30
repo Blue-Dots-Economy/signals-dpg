@@ -56,7 +56,7 @@ function ActionRowFixture(owners: { source_item_owner: string | null; target_ite
 
 const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as FastifyBaseLogger;
 const OWNER = { kind: 'owner' as const, account_id: 'acct-1' };
-const ORG = { kind: 'org' as const, org_id: 'org-1', org_type: 'aggregator' as const, via: 'service' as const };
+const ORG = { kind: 'org' as const, org_id: 'org-1', org_type: 'aggregator' as const, via: 'service' as const, scope: { kind: 'org' as const } };
 const SOURCE = { item_network: 'blue_dot', item_domain: 'seeker', item_id: 'item-1' };
 
 describe('actorFromSource', () => {

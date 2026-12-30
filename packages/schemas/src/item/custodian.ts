@@ -6,11 +6,12 @@ export const MoveCustodianBody = z.object({
   item_domain: z.string().min(1),
   item_type: z.string().min(1),
   item_id: z.uuid(),
-  to_org_id: z.string().min(1),
+  to_org_id: z.uuid(),
+  to_coordinator_id: z.uuid(),
 });
 
-/** `POST /items/{item_id}/custodian`: the org that takes custody. */
-export const ItemCustodianBody = z.object({ org_id: z.string().min(1) });
+/** `POST /items/{item_id}/custodian`: the aggregator's organisation and the coordinator in it who takes over. */
+export const ItemCustodianBody = z.object({ org_id: z.uuid(), coordinator_id: z.uuid() });
 
 export const MoveCustodianResponse = z.object({
   item_id: z.uuid(),

@@ -19,22 +19,11 @@ export const organization = pgTable('organization', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   metadata: text('metadata'),
   type: text('type'),
-  // Served-domain bindings ("<network>/<domain>", e.g.
-  // 'blue_dot/seeker') for which this org is the DEFAULT aggregator — the one
-  // that inherits users arriving with no aggregator of their own.
-  //
-  // An array because one aggregator may be the default for several domains
-  // (seeker AND provider is the expected launch shape). Postgres cannot
-  // unique-index an array element, so "one org per binding" is enforced by the
-  // `organization_default_binding_exclusive` trigger (migration 0014), which
-  // rejects a nomination for a binding another org already holds.
-  //
-  // Not indexed: `organization` holds tens to hundreds of rows, where a
-  // sequential scan beats GIN and GIN would tax every upsert.
+  // Unused since #1264: the default aggregator is `DEFAULT_AGGREGATORS` config.
+  // Kept until pods that still read it are gone, then dropped with its triggers
+  // and `aggregator_default_audit`.
   defaultForBindings: text('default_for_bindings').array(),
-  // Reference-copy bookkeeping (table standard). synced_at is stamped by
-  // POST /admin/aggregator/upsert; source_version stays null until
-  // aggregator-dpg sends its org version.
+  // Reference-copy bookkeeping of the aggregator rows written before #1264.
   sourceVersion: integer('source_version'),
   syncedAt: timestamp('synced_at', { withTimezone: true }),
 }, (table) => [
@@ -55,12 +44,6 @@ export const organization = pgTable('organization', {
     'organization_type_allowed',
     sql`${table.type} IS NULL OR ${table.type} IN ('aggregator', 'network_service')`,
   ),
-  // Several orgs may hold defaults, one per binding. That is safe because PII
-  // access follows each profile's custodian (`items.custodian_org_id`), set to
-  // the default of that profile's own binding, not the account's onboarding
-  // org. Per-binding exclusivity is enforced by the
-  // `organization_default_binding_exclusive` trigger (migration 0014), since
-  // Postgres cannot unique-index an array element.
 ]);
 
 export const member = pgTable('member', {

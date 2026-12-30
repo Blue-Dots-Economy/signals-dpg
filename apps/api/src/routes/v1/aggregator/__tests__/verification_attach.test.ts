@@ -75,7 +75,7 @@ describe('POST /item/verification/attach', () => {
     expect(res.headers.deprecation).toMatch(/^@\d+$/);
     expect(res.headers.link).toContain('/api/v1/items/{item_id}/verification');
     expect(attachVerification).toHaveBeenCalledWith(
-      expect.objectContaining({ actor: 'service:aggregator-dpg', actingOrgId: 'org-1', itemId: ITEM_ID, source: 'bulk_upload', uploadId: 'u1' }),
+      expect.objectContaining({ actor: 'service:aggregator-dpg', verifiedBy: 'org-1', itemId: ITEM_ID, source: 'bulk_upload', uploadId: 'u1' }),
     );
     expect(invalidateItemFetchCache).toHaveBeenCalledWith('blue_dot', 'seeker');
   });

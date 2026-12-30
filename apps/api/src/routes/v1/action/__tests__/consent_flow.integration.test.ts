@@ -91,8 +91,9 @@ describeIf(`consent flow integration (purple_dot/connect)${
   const base_url = `http://localhost:${listen_port}`;
 
   // Aggregator service org — used to onboard alice (seeker) and bob (provider).
+  const COORDINATOR = randomUUID();
   const agg = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
@@ -160,16 +161,16 @@ describeIf(`consent flow integration (purple_dot/connect)${
 
     // Seed aggregator org + service user + member + apikey.
     await db.insert(organization).values({
-      id: agg.org_id,
+      id: `org_${agg.slug}`,
       slug: agg.slug,
-      name: `${agg.slug} (integration aggregator)`,
-      type: 'aggregator',
+      name: `${agg.slug} (integration service org)`,
+      type: 'network_service',
       createdAt: now,
     });
     await seedAccount(agg.user_id, { accountType: 'participant', email: agg.user_email, name: agg.slug });
     await db.insert(member).values({
       id: agg.member_id,
-      organizationId: agg.org_id,
+      organizationId: `org_${agg.slug}`,
       userId: agg.user_id,
       role: 'service',
       createdAt: now,
@@ -199,6 +200,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       headers: {
         'x-api-key': agg.raw_key,
         'x-acting-org-id': agg.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -250,6 +252,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       headers: {
         'x-api-key': agg.raw_key,
         'x-acting-org-id': agg.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -362,7 +365,7 @@ describeIf(`consent flow integration (purple_dot/connect)${
       await Promise.all([agg.user_id].map((id) => deleteAccount(id)));
       await db
         .delete(organization)
-        .where(inArray(organization.id, [agg.org_id]));
+        .where(inArray(organization.id, [`org_${agg.slug}`]));
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('integration test cleanup failed:', err);

@@ -75,7 +75,7 @@ const row = (item_id: string, over: Partial<ItemReadRow> = {}): ItemReadRow => (
   verification_status: 'pending',
   verified_fields: [],
   source_id: null,
-  custodian_org_id: null,
+  custodian_org_id: null, custodian_coordinator_id: null,
   updated_by: null,
   version: 3,
   subject_birth_year: null,

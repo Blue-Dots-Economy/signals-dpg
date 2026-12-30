@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS items (
 
   item_locations JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_by UUID NOT NULL CONSTRAINT items_created_by_users_id_fk REFERENCES users (id),
-  custodian_org_id TEXT CONSTRAINT items_custodian_org_id_organization_id_fk REFERENCES organization (id),
+  custodian_org_id TEXT,
+  custodian_coordinator_id UUID,
 
   lifecycle_status TEXT NOT NULL DEFAULT 'draft',
 
@@ -88,11 +89,15 @@ ALTER TABLE items DROP CONSTRAINT IF EXISTS items_lifecycle_status_chk;
 CREATE INDEX IF NOT EXISTS items_lifecycle_idx
   ON items (item_network, item_domain, lifecycle_status);
 
--- Custodian org per profile (signals-dpg#1045, drizzle/0034_items_custodian_org.sql).
-ALTER TABLE items ADD COLUMN IF NOT EXISTS custodian_org_id TEXT
-  CONSTRAINT items_custodian_org_id_organization_id_fk REFERENCES organization (id);
+-- Custodian per profile: aggregator-dpg's organisation and coordinator ids, with no
+-- local row to reference (drizzle/0034, drizzle/0056_items_custodian_coordinator.sql).
+ALTER TABLE items ADD COLUMN IF NOT EXISTS custodian_org_id TEXT;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS custodian_coordinator_id UUID;
+ALTER TABLE items DROP CONSTRAINT IF EXISTS items_custodian_org_id_organization_id_fk;
 CREATE INDEX IF NOT EXISTS items_custodian_org_idx
   ON items (custodian_org_id, item_domain);
+CREATE INDEX IF NOT EXISTS items_custodian_coordinator_idx
+  ON items (custodian_coordinator_id, item_domain);
 
 -- Table-standard columns (signals-dpg#1093, drizzle/0038_item_tables_standard_columns.sql).
 ALTER TABLE items ADD COLUMN IF NOT EXISTS updated_by TEXT;
@@ -390,17 +395,5 @@ ON action_events (target_item_owner, created_at DESC);
 CREATE INDEX IF NOT EXISTS action_events_payload_gin_idx
 ON action_events USING GIN (event_payload);
 
--- Plan A: FK audit column -> organization. No cascade per spec —
--- keep audit even if the voice org is deleted.
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'item_actions_performed_by_org_id_organization_id_fk'
-  ) THEN
-    ALTER TABLE item_actions
-      ADD CONSTRAINT item_actions_performed_by_org_id_organization_id_fk
-      FOREIGN KEY (performed_by_org_id) REFERENCES "organization"(id);
-  END IF;
-END
-$$;
+-- performed_by_org_id holds aggregator-dpg organisation ids, which have no local row (#1264).
+ALTER TABLE item_actions DROP CONSTRAINT IF EXISTS item_actions_performed_by_org_id_organization_id_fk;

@@ -198,18 +198,6 @@ ON action_events (target_item_owner, created_at DESC);
 CREATE INDEX IF NOT EXISTS action_events_payload_gin_idx
 ON action_events USING GIN (event_payload);
 
--- Plan A: FK audit column -> organization. No cascade per spec —
--- keep audit even if the voice org is deleted.
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'item_actions_performed_by_org_id_organization_id_fk'
-  ) THEN
-    ALTER TABLE item_actions
-      ADD CONSTRAINT item_actions_performed_by_org_id_organization_id_fk
-      FOREIGN KEY (performed_by_org_id) REFERENCES "organization"(id);
-  END IF;
-END
-$$;
+-- performed_by_org_id holds aggregator-dpg organisation ids, which have no local row (#1264).
+ALTER TABLE item_actions DROP CONSTRAINT IF EXISTS item_actions_performed_by_org_id_organization_id_fk;
 

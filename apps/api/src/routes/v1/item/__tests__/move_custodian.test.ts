@@ -39,7 +39,9 @@ const { move_custodian } = await import('../move_custodian.js');
 
 const ITEM_ID = '0b4396c3-1dd2-4fb8-ad20-28364249871a';
 const KEY = { item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0', item_id: ITEM_ID };
-const BODY = { org_id: 'org_b' };
+const TO = '0b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a0b';
+const COORDINATOR = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01';
+const BODY = { org_id: TO, coordinator_id: COORDINATOR };
 const STORED = { ...KEY, created_at_key: '' };
 
 async function buildApp() {
@@ -114,6 +116,12 @@ describe('POST /items/{item_id}/custodian', () => {
     expect(moveCustodian).not.toHaveBeenCalled();
   });
 
+  it('answers 400 when the body names no coordinator', async () => {
+    const res = await post(SERVICE, { org_id: TO });
+    expect(res.statusCode).toBe(400);
+    expect(moveCustodian).not.toHaveBeenCalled();
+  });
+
   it('answers an unexpected failure as 500 problem details without the cause', async () => {
     vi.mocked(moveCustodian).mockRejectedValue(new Error('connection reset by db-7'));
     const res = await post(SERVICE);
@@ -132,7 +140,6 @@ describe('POST /items/{item_id}/custodian', () => {
   it.each([
     [{ kind: 'not_found' }, 404, 'item_not_found'],
     [{ kind: 'retired' }, 409, 'item_retired'],
-    [{ kind: 'unknown_org' }, 422, 'target_org_not_found'],
   ] as const)('maps %o to %i problem details', async (outcome, status, code) => {
     vi.mocked(moveCustodian).mockResolvedValue(outcome);
     const res = await post(SERVICE);
@@ -148,19 +155,19 @@ describe('POST /items/{item_id}/custodian', () => {
   });
 
   it('answers 200 changed:false without an event when the profile is already with the target', async () => {
-    vi.mocked(moveCustodian).mockResolvedValue({ kind: 'unchanged', from_org_id: 'org_b' });
+    vi.mocked(moveCustodian).mockResolvedValue({ kind: 'unchanged', from_org_id: TO });
     const res = await post(SERVICE);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ item_id: ITEM_ID, from_org_id: 'org_b', to_org_id: 'org_b', changed: false });
+    expect(res.json()).toEqual({ item_id: ITEM_ID, from_org_id: TO, to_org_id: TO, changed: false });
     expect(publishItemEvent).not.toHaveBeenCalled();
   });
 
   it('answers 200 changed:true and publishes an item upsert after a move', async () => {
-    vi.mocked(moveCustodian).mockResolvedValue({ kind: 'moved', from_org_id: 'org_a', to_org_id: 'org_b' });
+    vi.mocked(moveCustodian).mockResolvedValue({ kind: 'moved', from_org_id: 'org_a', to_org_id: TO });
     const res = await post(SERVICE);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ item_id: ITEM_ID, from_org_id: 'org_a', to_org_id: 'org_b', changed: true });
-    expect(moveCustodian).toHaveBeenCalledWith({ ...KEY, to_org_id: 'org_b' }, 'service:aggregator-dpg');
+    expect(res.json()).toEqual({ item_id: ITEM_ID, from_org_id: 'org_a', to_org_id: TO, changed: true });
+    expect(moveCustodian).toHaveBeenCalledWith({ ...KEY, to_org_id: TO, to_coordinator_id: COORDINATOR }, 'service:aggregator-dpg');
     expect(publishItemEvent).toHaveBeenCalledWith(
       { item_network: 'blue_dot', item_domain: 'seeker', item_type: 'profile_1.0', item_id: ITEM_ID, op: 'upsert' },
       expect.anything(),

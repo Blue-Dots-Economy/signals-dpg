@@ -94,6 +94,13 @@ vi.mock('@/services/consent/ledger', async () => {
   };
 });
 
+vi.mock('@/services/aggregator/default_aggregator', () => ({
+  tagUserWithDefaultAggregator: async () => {
+    order.push('tag');
+    return { tagged: false };
+  },
+}));
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     // No `select` mock: the route runs no SELECT of its own. The domain-lock
@@ -109,12 +116,8 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
             txInsertValues(v);
           },
         }),
-        // SS-3 (#640): the default-aggregator tag is one raw UPDATE whose
-        // IS NULL guard short-circuits the org lookup. No rows = nothing to
-        // tag, which is what these tests exercise.
         execute: async (q: unknown) => {
           txExecuted.push(q);
-          if (JSON.stringify(q).includes('onboarded_by_org_id')) order.push('tag');
           return { rows: [] };
         },
       };
@@ -374,12 +377,12 @@ describe('createProfile — storage and server-owned fields', () => {
   it('passes custodian, source and the child identity through to the insert', async () => {
     guardianConsentRequired.mockReturnValue(true);
     await create(baseBody({ subject_birth_year: THIS_YEAR - 12, subject_contact: { phone: '+919999999999' } }), {
-      custodianOrgId: 'org-1',
+      custodian: { org_id: 'org-1', coordinator_id: 'c-1' },
       sourceId: 'src-1',
       subjectIdentity: { identityId: 'id-1', contactId: 'c-1' },
     });
     expect(createPayload()).toMatchObject({
-      acting_aggregator_org_id: 'org-1',
+      custodian: { org_id: 'org-1', coordinator_id: 'c-1' },
       source_id: 'src-1',
       subject_birth_year: THIS_YEAR - 12,
       subject_contact: { phone: '+919999999999' },

@@ -8,15 +8,15 @@ import {
 /**
  * Multi-domain unit tests for GET /api/v1/aggregator/dashboard.
  *
- * Covers the multi-domain shape: when org.metadata.domains has more than
- * one entry, by_domain contains one block per domain, staleness is checked
+ * Covers the multi-domain shape: when the instance serves more than
+ * one domain, by_domain contains one block per domain, staleness is checked
  * per domain (in parallel via Promise.all), and the top-level
  * last_computed_at is the earliest across the per-domain timestamps.
  *
  * build_domain_block calls db.execute twice per domain:
  *   1st: rollup aggregate row
  *   2nd: mode-wise counts
- * db.select is used for the org lookup, count query, and list rows only.
+ * db.select is used for the count query and list rows only.
  */
 
 interface StalenessOutcome {
@@ -50,9 +50,8 @@ const state = {
     refreshed: false,
     last_computed_at: new Date('2026-06-01T00:00:00Z'),
   } as StalenessOutcome,
-  org_metadata: JSON.stringify({
-    domains: ['seeker', 'provider'],
-  }) as string | null,
+  /** The domains this instance serves. */
+  served: ['seeker', 'provider'],
   // Per-domain rollup row fixtures (single row per domain).
   rollup_row_by_domain: {} as Record<string, RollupRow>,
   // Per-domain mode rows fixtures.
@@ -72,6 +71,19 @@ const state = {
     counter: 0,
   },
 };
+
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return {
+    ...actual,
+    apiConfig: {
+      ...actual.apiConfig,
+      get served_domains() {
+        return state.served.map((domain) => ({ network: 'blue_dot', domain }));
+      },
+    },
+  };
+});
 
 vi.mock('@/services/metrics/staleness', () => ({
   check_and_refresh_if_stale: vi.fn(
@@ -116,13 +128,11 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     db: {
       select: vi.fn((projection?: Record<string, unknown>) => {
         const keys = Object.keys(projection ?? {});
-        let mode: 'org' | 'count' | 'list';
-        if (keys.length === 1 && keys[0] === 'metadata') mode = 'org';
-        else if (keys.length === 1 && keys[0] === 'n') mode = 'count';
+        let mode: 'count' | 'list';
+        if (keys.length === 1 && keys[0] === 'n') mode = 'count';
         else mode = 'list';
 
         return makeChain(async () => {
-          if (mode === 'org') return [{ metadata: state.org_metadata }];
           if (mode === 'count') {
             const d = nextDomain('count');
             return [{ n: state.total_matching_by_domain[d] ?? 0 }];
@@ -152,11 +162,16 @@ import { aggregator_dashboard } from '../dashboard.js';
 const buildApp = async (acting?: {
   org_id?: string;
   org_type?: 'aggregator' | 'network_service';
+  coordinator?: string | null;
 }) => {
   const app = Fastify();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
+    req.user = { id: 'svc_aggregator_dpg', email: 'svc@example.org', name: 'svc' };
+    req.service_client_id = 'aggregator-dpg';
+    const coordinator = acting?.coordinator === undefined ? '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01' : acting.coordinator;
+    if (coordinator !== null) req.headers['x-acting-coordinator-id'] = coordinator;
     (req as unknown as { acting_org: unknown }).acting_org = {
       org_id: acting?.org_id ?? 'org_multi',
       org_type: acting?.org_type ?? 'aggregator',
@@ -220,7 +235,7 @@ const resetState = () => {
     refreshed: false,
     last_computed_at: new Date('2026-06-01T00:00:00Z'),
   };
-  state.org_metadata = JSON.stringify({ domains: ['seeker', 'provider'] });
+  state.served = ['seeker', 'provider'];
   state.rollup_row_by_domain = {};
   state.mode_rows_by_domain = {};
   state.total_matching_by_domain = {};
@@ -241,7 +256,7 @@ describe('GET /aggregator/dashboard — multi-domain', () => {
     resetState();
   });
 
-  it('200 by_domain has both seeker and provider keys when org has both configured', async () => {
+  it('200 by_domain has both seeker and provider keys when the instance serves both', async () => {
     seedTwoDomains(['seeker', 'provider'], {
       seeker: new Date('2026-06-01T00:00:00Z'),
       provider: new Date('2026-06-01T00:00:00Z'),
@@ -259,8 +274,7 @@ describe('GET /aggregator/dashboard — multi-domain', () => {
     seedTwoDomains(['seeker'], {
       seeker: new Date('2026-06-01T00:00:00Z'),
     });
-    // metadata still configures both
-    state.org_metadata = JSON.stringify({ domains: ['seeker', 'provider'] });
+    state.served = ['seeker', 'provider'];
     state.select_cycle.domain_order = ['seeker'];
     state.execute_cycle.domain_order = ['seeker'];
     const app = await buildApp();

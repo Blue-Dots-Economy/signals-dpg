@@ -5,7 +5,7 @@ import type {
 } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { item_metrics } from '../../../../db/postgres/schema/metrics.js';
-import { readConfiguredDomains } from '@/utils/org_metadata';
+import { dashboardScope } from './_dashboard_scope';
 import { eq, and, sql, desc, getTableColumns, inArray, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
@@ -32,15 +32,14 @@ import { loadCurrentRows, type VerificationRow } from '@/services/verification/r
  * GET /api/v1/aggregator/dashboard
  *
  * Returns a per-domain rollup + paginated items list for the acting
- * aggregator. The set of in-scope domains is determined by
- * `organization.metadata.domains` (a JSON string column); callers
- * can narrow to one with `?domain=`.
+ * aggregator: a coordinator's own profiles, or the owner's whole org. Covers
+ * every served domain; callers can narrow to one with `?domain=`.
  *
  * Auth/acting_org resolution happens upstream in aggregator_routes'
  * preHandler chain. This handler enforces:
  *   - acting org_type === 'aggregator'           → 403 NOT_AGGREGATOR
- *   - org.metadata.domains is non-empty array    → 400 NO_DOMAINS_CONFIGURED
- *   - ?domain= (when present) is in that set     → 400 DOMAIN_NOT_CONFIGURED
+ *   - a coordinator, or the org's owner          → 400 COORDINATOR_REQUIRED
+ *   - ?domain= (when present) is served          → 400 DOMAIN_NOT_CONFIGURED
  *
  * Per-domain staleness is refreshed in parallel via Promise.all. The
  * top-level metadata.last_computed_at is the earliest across all scoped
@@ -85,40 +84,19 @@ export const aggregator_dashboard_handler = async (
   request: DashboardRequest,
   reply: FastifyReply,
 ) => {
-  const acting = request.acting_org;
-  if (!acting || acting.org_type !== 'aggregator') {
-    return reply.code(403).send({
-      error: 'NOT_AGGREGATOR',
-      message: 'caller must act on behalf of an aggregator org',
-    });
-  }
-
-  const configured_domains = await readConfiguredDomains(acting.org_id);
-  if (configured_domains.length === 0) {
-    return reply.code(400).send({
-      error: 'NO_DOMAINS_CONFIGURED',
-      message: 'org.metadata.domains is empty — re-upsert with domains array',
-    });
-  }
-
   const { page, limit, domain: requested_domain, status, refresh, lifecycle, verification, joined_on_from, joined_on_to } =
     request.query;
-  let scope: string[] = configured_domains;
-  if (requested_domain) {
-    if (!configured_domains.includes(requested_domain)) {
-      return reply.code(400).send({
-        error: 'DOMAIN_NOT_CONFIGURED',
-        message: `?domain=${requested_domain} is not in org.metadata.domains`,
-      });
-    }
-    scope = [requested_domain];
+  const covered = dashboardScope(request, requested_domain);
+  if ('error' in covered) {
+    return reply.code(covered.status).send({ error: covered.error, message: covered.message });
   }
+  const scope = covered.domains;
 
   // Parallel staleness check per (org, domain) — each has its own
   // advisory-lock key (see services/metrics/staleness.ts), so domains
   // can refresh concurrently without blocking each other.
   const staleness = await Promise.all(
-    scope.map((d) => check_and_refresh_if_stale(acting.org_id, d, refresh)),
+    scope.map((d) => check_and_refresh_if_stale(covered.org_id, d, refresh)),
   );
   const earliest_last_computed = staleness
     .map((s) => s.last_computed_at)
@@ -138,7 +116,7 @@ export const aggregator_dashboard_handler = async (
     log: request.log,
   };
   for (const d of scope) {
-    by_domain[d] = await build_domain_block(acting.org_id, d, blockOptions); // NOSONAR typescript:S9382 domains run one at a time to bound DB load
+    by_domain[d] = await build_domain_block(covered.rows, d, blockOptions); // NOSONAR typescript:S9382 domains run one at a time to bound DB load
   }
 
   return {
@@ -167,7 +145,7 @@ function verificationTabWhere(verificationOn: boolean, tab: DomainBlockOptions['
   return tab === 'verified' ? verified : needsReview;
 }
 
-async function build_domain_block(org_id: string, domain: string, options: DomainBlockOptions) {
+async function build_domain_block(rows: SQL | undefined, domain: string, options: DomainBlockOptions) {
   const { page, limit, status, lifecycle, verificationTab, log } = options;
   const network = apiConfig.served_domains.find((b) => b.domain === domain)?.network;
   const settings = network ? await getVerificationSettings(network, domain) : null;
@@ -186,7 +164,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
   const lifecycleList = sql.join(lifecycleFilter.map((s) => sql`${s}`), sql`, `);
 
   const base_where = and(
-    eq(item_metrics.onboardedByOrgId, org_id),
+    rows,
     eq(item_metrics.itemDomain, domain),
     inArray(item_metrics.lifecycleStatus, lifecycleFilter),
   );
@@ -232,7 +210,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
       COUNT(*) FILTER (WHERE ${needsReview} AND ${listScope})::int AS v_needs_review,
       COUNT(*) FILTER (WHERE ${verified} AND ${listScope})::int AS v_verified
     FROM ${item_metrics}
-    WHERE ${item_metrics.onboardedByOrgId} = ${org_id}
+    WHERE ${rows}
       AND ${item_metrics.itemDomain} = ${domain}
       AND ${item_metrics.lifecycleStatus} IN (${lifecycleList});
   `);
@@ -243,7 +221,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
   const modeRes: unknown = await db.execute(sql`
     SELECT ${item_metrics.onboardedVia} AS via, COUNT(*)::int AS n
     FROM ${item_metrics}
-    WHERE ${item_metrics.onboardedByOrgId} = ${org_id}
+    WHERE ${rows}
       AND ${item_metrics.itemDomain} = ${domain}
       AND ${item_metrics.lifecycleStatus} IN (${lifecycleList})
     GROUP BY ${item_metrics.onboardedVia};
@@ -305,7 +283,7 @@ async function build_domain_block(org_id: string, domain: string, options: Domai
     .offset((page - 1) * limit);
 
   // Every row here is a participant this aggregator onboarded
-  // (filter_where pins onboarded_by_org_id), so revealing the private
+  // (filter_where pins the caller's rows), so revealing the private
   // display name needs no further authorization — same entitlement rule
   // as GET /admin/participant.
   const private_names = await resolve_private_display_names(list_rows, log);

@@ -111,9 +111,14 @@ let domain = '';
 let itemType = '';
 let itemState: Record<string, unknown> = {};
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -160,10 +165,18 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
 const asNarrowed = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await mint({ azp: NARROWED_CLIENT }, ['account'])}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -390,7 +403,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       const outside = await patchItem(await asCoordinator(aggB), itemId, { item_state: itemState }, { 'if-match': etag });
       expect(outside.statusCode, outside.body).toBe(404);
       treeDown = true;
-      const down = await patchItem(await asCoordinator(aggB), itemId, { item_state: itemState }, { 'if-match': etag });
+      const down = await patchItem(await asOrgOwner(aggB), itemId, { item_state: itemState }, { 'if-match': etag });
       expect(down.statusCode, down.body).toBe(503);
       expect(down.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
       expect((await readRow(itemId))?.version).toBe(Number(etag.slice(1, -1)));
