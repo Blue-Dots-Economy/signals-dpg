@@ -357,6 +357,23 @@ describe('SchemaForm placeholder derivation', () => {
     expect(screen.getByText('Where you live')).toBeInTheDocument();
   });
 
+  it('hides a dropdown\'s description once an option is chosen, and keeps it while empty', () => {
+    const schema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        edu: { type: 'string', title: 'Education', description: 'Select your education', enum: ['School', 'College'] },
+        langs: { type: 'array', title: 'Languages', description: 'Select languages', items: { type: 'string', enum: ['Hindi', 'Odia'] } },
+        shift: { type: 'string', title: 'Shift', description: 'Select a shift', enum: ['Day', 'Night'] },
+        note: { type: 'string', title: 'Note', description: 'Anything else' },
+      },
+    };
+    render(<SchemaForm schema={schema} formData={{ edu: 'School', langs: ['Hindi'], note: 'x' }} onSubmit={vi.fn()} />);
+    expect(screen.queryByText('Select your education')).not.toBeInTheDocument();
+    expect(screen.queryByText('Select languages')).not.toBeInTheDocument();
+    expect(screen.getByText('Select a shift')).toBeInTheDocument();
+    expect(screen.getByText('Anything else')).toBeInTheDocument();
+  });
+
   it('shows the stored value when enumNames does not name every option', () => {
     const schema = {
       type: 'object',
