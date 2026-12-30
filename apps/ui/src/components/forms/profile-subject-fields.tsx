@@ -1,43 +1,22 @@
 import { useTranslation } from 'react-i18next';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { PhoneInput, isAcceptedPhone, storedPhone } from '@/components/auth/phone-input';
 import { BirthYearSelect } from '@/components/consent/u18/birth-year-select';
-import { hasEmailShape } from '@/lib/email-shape';
 import { MINOR_MAX_AGE, birthYearFromAge } from '@/lib/guardian-consent';
 
 /** Who a new profile is for: the signed-in person, or their child. */
 export type ProfileSubject =
   | { kind: 'self' }
-  | { kind: 'child'; birthYear: number | undefined; phone: string; email: string };
+  | { kind: 'child'; birthYear: number | undefined };
 
 export const SELF_SUBJECT: ProfileSubject = { kind: 'self' };
 
 export function childSubject(birthYear?: number): ProfileSubject {
-  return { kind: 'child', birthYear, phone: '', email: '' };
+  return { kind: 'child', birthYear };
 }
 
-/** Field problems for the child's details, by field; empty when ready to send. */
-export function subjectErrors(subject: ProfileSubject): { birthYear?: true; phone?: true; email?: true } {
-  if (subject.kind === 'self') return {};
-  return {
-    ...(subject.birthYear === undefined ? { birthYear: true as const } : {}),
-    ...(subject.phone && !isAcceptedPhone(subject.phone) ? { phone: true as const } : {}),
-    ...(subject.email && !hasEmailShape(subject.email.trim()) ? { email: true as const } : {}),
-  };
-}
-
-/** The create-body fields for a child's profile; empty for the person's own. */
-export function subjectPayload(
-  subject: ProfileSubject,
-): { subject_birth_year?: number; subject_contact?: { phone?: string; email?: string } } {
-  if (subject.kind === 'self' || subject.birthYear === undefined) return {};
-  const phone = (subject.phone && storedPhone(subject.phone)) || undefined;
-  const email = subject.email.trim() || undefined;
-  return {
-    subject_birth_year: subject.birthYear,
-    ...(phone || email ? { subject_contact: { ...(phone ? { phone } : {}), ...(email ? { email } : {}) } } : {}),
-  };
+/** A child's profile still missing the year of birth. */
+export function missingBirthYear(subject: ProfileSubject): boolean {
+  return subject.kind === 'child' && subject.birthYear === undefined;
 }
 
 export interface ProfileSubjectFieldsProps {
@@ -56,7 +35,6 @@ export interface ProfileSubjectFieldsProps {
  */
 export function ProfileSubjectFields({ value, onChange, showErrors, disabled }: Readonly<ProfileSubjectFieldsProps>) {
   const { t } = useTranslation();
-  const errors = showErrors ? subjectErrors(value) : {};
 
   return (
     <fieldset className="mb-6 rounded-xl border p-4" disabled={disabled}>
@@ -105,39 +83,8 @@ export function ProfileSubjectFields({ value, onChange, showErrors, disabled }: 
                   birthYear: age === undefined ? undefined : birthYearFromAge(age),
                 })
               }
-              error={errors.birthYear ? t('profile.subject_child_birth_year_required', "Pick your child's year of birth.") : null}
+              error={showErrors && missingBirthYear(value) ? t('profile.subject_child_birth_year_required', "Pick your child's year of birth.") : null}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="child-phone">{t('profile.subject_child_phone', "Child's phone number (optional)")}</Label>
-            <PhoneInput
-              id="child-phone"
-              value={value.phone}
-              onChange={(phone) => onChange({ ...value, phone })}
-              invalid={errors.phone === true}
-              describedBy={errors.phone ? 'child-phone-error' : undefined}
-            />
-            {errors.phone && (
-              <p id="child-phone-error" className="text-sm text-destructive">
-                {t('profile.subject_child_phone_invalid', 'Enter a valid phone number, or leave it empty.')}
-              </p>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="child-email">{t('profile.subject_child_email', "Child's email (optional)")}</Label>
-            <Input
-              id="child-email"
-              type="email"
-              value={value.email}
-              onChange={(e) => onChange({ ...value, email: e.target.value })}
-              aria-invalid={errors.email === true}
-              aria-describedby={errors.email ? 'child-email-error' : undefined}
-            />
-            {errors.email && (
-              <p id="child-email-error" className="text-sm text-destructive">
-                {t('profile.subject_child_email_invalid', 'Enter a valid email, or leave it empty.')}
-              </p>
-            )}
           </div>
         </div>
       )}
