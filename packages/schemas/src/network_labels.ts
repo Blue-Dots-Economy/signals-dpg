@@ -112,11 +112,15 @@ function propertyLabels(property: unknown): LabelTree {
   return out;
 }
 
-/** Option label per stored value: the matching `enumNames` entry, else the value itself. */
+/**
+ * Option label per stored value: the matching `enumNames` entry, else the value
+ * itself. `enumNames` is used only when it names every option: a shorter list
+ * would attach names to the wrong options.
+ */
 function enumLabels(property: JsonObject): LabelTree {
   const out: LabelTree = {};
   if (!Array.isArray(property.enum)) return out;
-  const names = Array.isArray(property.enumNames) ? property.enumNames : [];
+  const names = Array.isArray(property.enumNames) && property.enumNames.length === property.enum.length ? property.enumNames : [];
   property.enum.forEach((value, i) => {
     if (typeof value !== 'string') return;
     const name = names[i];

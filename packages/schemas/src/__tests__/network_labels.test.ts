@@ -43,6 +43,14 @@ describe('buildEnglishLabels', () => {
     expect(at(en, 'actions', 'apply', 'interactions', 'seeker->provider', 'requirement_schema', 'title')).toBe('Job Application Requirement');
   });
 
+  it('ignores enumNames that do not name every option, so no option gets another one\'s name', () => {
+    const en = buildEnglishLabels({
+      id: 'n',
+      domains: [{ id: 'seeker', item_schemas: { 'p_1.0': { properties: { edu: { enum: ['School', 'PU College', 'College'], enumNames: ['School', 'College'] } } } } }],
+    });
+    expect(at(en, 'schemas', 'seeker/p_1.0', 'properties', 'edu', 'enum')).toEqual({ School: 'School', 'PU College': 'PU College', College: 'College' });
+  });
+
   it('skips empty text instead of emitting blank labels', () => {
     expect(buildEnglishLabels({ id: 'x', description: '  ', domains: [] })).toEqual({});
   });
