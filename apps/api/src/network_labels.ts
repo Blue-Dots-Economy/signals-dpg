@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 import { loadNetworkLocale } from '@dpg/config';
 import {
   buildEnglishLabels,
+  consentLabels,
   localeFileLabels,
   mergeLabels,
+  pickTranslated,
   type LabelTree,
   type NetworkConfigDocument,
 } from '@dpg/schemas';
 import { apiConfig } from '@/config';
+import { getConsentConfigs } from '@/consent_configs';
 import { getNetworkConfigs } from '@/network_configs';
 
 const ENGLISH = 'en';
@@ -28,21 +31,59 @@ function withEtag(labels: LabelTree): LocaleLabels {
   return { labels, etag: `"${hash}"` };
 }
 
+const SUPPORT_EMAIL_PLACEHOLDER = '__SUPPORT_EMAIL__';
+
+function withSupportEmail(tree: LabelTree): LabelTree {
+  return Object.fromEntries(
+    Object.entries(tree).map(([key, value]) => [
+      key,
+      typeof value === 'string'
+        ? value.split(SUPPORT_EMAIL_PLACEHOLDER).join(apiConfig.consent_support_email)
+        : withSupportEmail(value),
+    ]),
+  );
+}
+
+/**
+ * Translated consent text (signals-dpg#1277) from `locales/consent.<locale>.json`,
+ * kept only where it matches a document version in the network's own consent.json.
+ * Consent config is read from disk only, so remote mode has none.
+ */
+async function loadConsentLabels(network: NetworkConfigDocument, locale: string): Promise<LabelTree | null> {
+  if (apiConfig.consent_config_source !== 'local') return null;
+  const consent = (await getConsentConfigs()).find((c) => c.network === network.id && c.brand === null);
+  if (!consent) return null;
+  const file = await loadNetworkLocale({
+    source: 'local',
+    networkLocalFile: apiConfig.network_config_local_file,
+    locale,
+    file: `consent.${locale}.json`,
+  });
+  if (!file) return null;
+  const picked = pickTranslated(consentLabels(consent.config), withSupportEmail(localeFileLabels(file)));
+  return Object.keys(picked).length > 0 ? picked : null;
+}
+
 async function loadForNetwork(network: NetworkConfigDocument): Promise<Map<string, LocaleLabels>> {
   const english = buildEnglishLabels(network);
   const sets = new Map<string, LocaleLabels>([[ENGLISH, withEtag(english)]]);
   const locales = (network.languages?.supported ?? []).filter((l) => l !== ENGLISH);
   const files = await Promise.all(
     locales.map((locale) =>
-      loadNetworkLocale(
-        apiConfig.network_config_source === 'local'
-          ? { source: 'local', networkLocalFile: apiConfig.network_config_local_file, locale }
-          : { source: 'remote', networkSourceUrl: network.source_url, locale },
-      ).then((file) => [locale, file] as const),
+      Promise.all([
+        loadNetworkLocale(
+          apiConfig.network_config_source === 'local'
+            ? { source: 'local', networkLocalFile: apiConfig.network_config_local_file, locale }
+            : { source: 'remote', networkSourceUrl: network.source_url, locale },
+        ),
+        loadConsentLabels(network, locale),
+      ]).then(([file, consent]) => [locale, file, consent] as const),
     ),
   );
-  for (const [locale, file] of files) {
-    if (file) sets.set(locale, withEtag(mergeLabels(english, localeFileLabels(file))));
+  for (const [locale, file, consent] of files) {
+    if (!file && !consent) continue;
+    const labels = file ? mergeLabels(english, localeFileLabels(file)) : english;
+    sets.set(locale, withEtag(consent ? { ...labels, consent } : labels));
   }
   return sets;
 }

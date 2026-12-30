@@ -9,6 +9,7 @@ export * from './item/lifecycle.js';
 export * from './item/custodian.js';
 export * from './api/problem.js';
 export * from './network_labels';
+export * from './consent_labels';
 export * from './api/network_labels_schemas';
 export * from './api/account_schemas';
 export * from './api/consent_record_schemas';

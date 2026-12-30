@@ -23,6 +23,19 @@ describe('loadNetworkLocale', () => {
       expect(await loadNetworkLocale({ source: 'local', networkLocalFile: networkLocalFile(), locale: 'hi' })).toEqual(hi);
     });
 
+    it('reads another file in locales/ when one is named', async () => {
+      const consent = { documents: { terms: { '1': { title: 'ನಿಯಮಗಳು' } } } };
+      await mkdir(join(dir, 'locales'), { recursive: true });
+      await writeFile(join(dir, 'locales', 'consent.kn.json'), JSON.stringify(consent));
+      expect(
+        await loadNetworkLocale({ source: 'local', networkLocalFile: networkLocalFile(), locale: 'kn', file: 'consent.kn.json' }),
+      ).toEqual(consent);
+      await writeFile(join(dir, 'locales', 'consent.te.json'), '{ not json');
+      await expect(
+        loadNetworkLocale({ source: 'local', networkLocalFile: networkLocalFile(), locale: 'te', file: 'consent.te.json' }),
+      ).rejects.toThrow();
+    });
+
     it('returns null when that language has no file', async () => {
       expect(await loadNetworkLocale({ source: 'local', networkLocalFile: networkLocalFile(), locale: 'mr' })).toBeNull();
     });
