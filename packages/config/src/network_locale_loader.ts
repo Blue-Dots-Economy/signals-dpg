@@ -28,10 +28,7 @@ async function fetchRemote(networkSourceUrl: string | undefined, locale: string,
 }
 
 /**
- * Loads `locales/<locale>.json` from beside `network.json` (signals-dpg#809):
- * from disk in local mode, from the network URL's folder in remote mode.
- *
- * Returns `null` when there is no file (that language falls back to English).
+ * Loads `locales/<locale>.json` beside `network.json` (signals-dpg#809): `null` when absent, so English is used.
  * Throws when the file cannot be read or fetched, is not valid JSON, or does not match the schema.
  */
 export async function loadNetworkLocale(opts: LoadNetworkLocaleOptions): Promise<NetworkLocaleFile | null> {

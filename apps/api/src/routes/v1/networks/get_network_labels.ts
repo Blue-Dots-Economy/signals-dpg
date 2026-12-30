@@ -10,9 +10,8 @@ type LabelsRequest = FastifyRequest<{ Params: NetworkLabelsParams }>;
 const CACHE_CONTROL = 'public, max-age=300';
 
 /**
- * GET /api/v1/networks/{network_id}/labels (signals-dpg#809): the network's
- * form and card text in the language `Accept-Language` asks for, English when
- * the network has no file for it. Public: labels hold no personal data.
+ * GET /api/v1/networks/{network_id}/labels (signals-dpg#809): network text in the `Accept-Language` language, else English.
+ * Public: labels hold no personal data.
  */
 export const get_network_labels: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({

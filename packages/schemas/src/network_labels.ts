@@ -1,17 +1,7 @@
 import { z } from 'zod';
 
-/**
- * Network labels (signals-dpg#809): the text a network's configuration shows
- * users, keyed the same way as `network.json`, one file per language
- * (`locales/<lang>.json` beside `network.json`). English is built from
- * `network.json` itself by {@link buildEnglishLabels}, so it can never drift.
- *
- * Shape:
- * - `network`: `display_name`, `description`
- * - `domains.<domain>`: `description`, `label`, `my_items_label`, `profile_completion_prompt.{heading,body}`
- * - `schemas.<domain>/<item_type>`: {@link SchemaLabels}
- * - `actions.<action>`: `description`, `interactions.<from_domain>-><to_domain>.{requirement_schema,event_schema}`
- */
+// Network labels (signals-dpg#809): user-facing network text keyed like `network.json`, one `locales/<lang>.json` per
+// language. English is built from `network.json` itself (`buildEnglishLabels`), so it cannot drift.
 
 /** ISO 639 language code, lower case: `en`, `hi`, `kok`. */
 export const LocaleCode = z.string().regex(/^[a-z]{2,3}$/, 'expected a lower-case ISO 639 language code');
@@ -60,8 +50,17 @@ export function localeFileLabels(file: NetworkLocaleFile): LabelTree {
 }
 
 type JsonObject = Record<string, unknown>;
-const isObject = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isTree = (v: unknown): v is LabelTree => isObject(v);
+export const isObject = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
+// Any object node is a group; strings are checked where they are read.
+export const isTree = (v: unknown): v is LabelTree => isObject(v);
+
+/** A property's `enumNames`, only when it names every `enum` option with a string; else a name would land on the wrong option. */
+export function enumNamesOf(property: unknown): string[] | null {
+  if (!isObject(property) || !Array.isArray(property.enum) || !Array.isArray(property.enumNames)) return null;
+  const names: unknown[] = property.enumNames;
+  if (names.length !== property.enum.length) return null;
+  return names.every((n): n is string => typeof n === 'string') ? names : null;
+}
 
 function put(target: LabelTree, key: string, value: unknown): void {
   if (typeof value === 'string' && value.trim() !== '') target[key] = value;
@@ -112,19 +111,13 @@ function propertyLabels(property: unknown): LabelTree {
   return out;
 }
 
-/**
- * Option label per stored value: the matching `enumNames` entry, else the value
- * itself. `enumNames` is used only when it names every option: a shorter list
- * would attach names to the wrong options.
- */
+/** Option label per stored value: its `enumNames` entry ({@link enumNamesOf}), else the value itself. */
 function enumLabels(property: JsonObject): LabelTree {
   const out: LabelTree = {};
   if (!Array.isArray(property.enum)) return out;
-  const names = Array.isArray(property.enumNames) && property.enumNames.length === property.enum.length ? property.enumNames : [];
+  const names = enumNamesOf(property) ?? [];
   property.enum.forEach((value, i) => {
-    if (typeof value !== 'string') return;
-    const name = names[i];
-    put(out, value, typeof name === 'string' ? name : value);
+    if (typeof value === 'string') put(out, value, names[i] ?? value);
   });
   return out;
 }
@@ -188,11 +181,7 @@ export function buildEnglishLabels(network: unknown): LabelTree {
   return out;
 }
 
-/**
- * `over` laid on `base`: a translation wins where it has a non-empty string,
- * and the result keeps `base`'s shape. A key `base` lacks (a field since
- * removed from `network.json`) is dropped, so a stale label never reaches users.
- */
+/** `over` laid on `base`: a non-empty translation wins. Keeps `base`'s shape, so a label for a removed field is dropped. */
 export function mergeLabels(base: LabelTree, over: LabelTree): LabelTree {
   const out: LabelTree = { ...base };
   for (const [key, current] of Object.entries(base)) {

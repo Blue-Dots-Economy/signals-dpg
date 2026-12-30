@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildEnglishLabels,
+  enumNamesOf,
   localeFileLabels,
   mergeLabels,
   NetworkConfigSchema,
@@ -53,6 +54,16 @@ describe('buildEnglishLabels', () => {
 
   it('skips empty text instead of emitting blank labels', () => {
     expect(buildEnglishLabels({ id: 'x', description: '  ', domains: [] })).toEqual({});
+  });
+});
+
+describe('enumNamesOf', () => {
+  it('returns enumNames only when it names every option with a string', () => {
+    expect(enumNamesOf({ enum: ['a', 'b'], enumNames: ['A', 'B'] })).toEqual(['A', 'B']);
+    expect(enumNamesOf({ enum: ['a', 'b'], enumNames: ['A'] })).toBeNull();
+    expect(enumNamesOf({ enum: ['a', 'b'], enumNames: ['A', 2] })).toBeNull();
+    expect(enumNamesOf({ enum: ['a'] })).toBeNull();
+    expect(enumNamesOf(undefined)).toBeNull();
   });
 });
 
