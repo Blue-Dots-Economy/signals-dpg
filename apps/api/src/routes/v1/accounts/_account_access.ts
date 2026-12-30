@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger, FastifyError, FastifyReply, FastifyRequest } from 'fastify';
-import type { AccountConsent } from '@dpg/schemas';
+import type { AccountConsent, ProblemError } from '@dpg/schemas';
 import type { AccountRow } from '@/services/accounts/account_store';
 import { assertCustody, type Caller, type CustodyCheck } from '@/services/authz/caller';
 import { readHeldItems, type CustodyFilter, type HeldItemScope } from '@/services/accounts/account_summary';
@@ -19,10 +19,11 @@ export interface Refusal {
   status: number;
   error: string;
   message: string;
+  errors?: ProblemError[];
 }
 
 export const sendRefusal = (request: FastifyRequest, reply: FastifyReply, r: Refusal) =>
-  sendProblem(request, reply, r.status, r.error, r.message);
+  sendProblem(request, reply, r.status, r.error, r.message, r.errors);
 
 export const ACCOUNT_NOT_FOUND: Refusal = {
   status: 404,

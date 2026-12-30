@@ -10,7 +10,9 @@ const {
   getNetworkConfigById,
   getOrFetchSchemaByUrl,
   decryptItemPrivate,
-  hasAcceptedProfileConsent,
+  latestProfileConsentDecision,
+  accountConsentWithdrawn,
+  executed,
   classify_item,
   buildRetiredItemState,
   cancelItemConnections,
@@ -51,7 +53,10 @@ const {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   decryptItemPrivate: vi.fn((..._a: any[]) => ({ mergedState: { name: 'Ada' } })),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  hasAcceptedProfileConsent: vi.fn(async (..._a: any[]) => true),
+  latestProfileConsentDecision: vi.fn(async (..._a: any[]): Promise<string | null> => 'given'),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  accountConsentWithdrawn: vi.fn(async (..._a: any[]) => false),
+  executed: vi.fn(),
   classify_item: vi.fn(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (..._a: any[]): { lifecycle_status: string; failed_gates?: string[] } => ({
@@ -78,6 +83,10 @@ function nextRows() {
 }
 
 const fakeTx = {
+  // Only the owner lock runs raw SQL here.
+  execute: async (query: unknown) => {
+    executed(query);
+  },
   select: () => ({
     from: () => ({
       where: () => {
@@ -170,7 +179,12 @@ vi.mock('@/utils/item_decrypt', () => ({
 
 vi.mock('@/services/consent_acceptance', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  hasAcceptedProfileConsent: (...a: any[]) => hasAcceptedProfileConsent(...a),
+  latestProfileConsentDecision: (...a: any[]) => latestProfileConsentDecision(...a),
+}));
+
+vi.mock('@/services/consent/account_consent_gate', () => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  accountConsentWithdrawn: (...a: any[]) => accountConsentWithdrawn(...a),
 }));
 
 vi.mock('@/services/items/classifier', () => ({
@@ -262,7 +276,8 @@ beforeEach(() => {
   getNetworkConfigById.mockResolvedValue({ pause_enabled: true });
   getOrFetchSchemaByUrl.mockResolvedValue({ required: ['name'], properties: { name: {} } });
   decryptItemPrivate.mockReturnValue({ mergedState: { name: 'Ada' } });
-  hasAcceptedProfileConsent.mockResolvedValue(true);
+  latestProfileConsentDecision.mockResolvedValue('given');
+  accountConsentWithdrawn.mockResolvedValue(false);
   classify_item.mockReturnValue({ lifecycle_status: 'live' });
   buildRetiredItemState.mockReturnValue({ scrubbed: true });
   cancelItemConnections.mockResolvedValue([]);
@@ -435,7 +450,7 @@ describe('changeItemLifecycle — pause / unpause', () => {
 
   it('unpause of an incomplete or unconsented profile lands back in draft', async () => {
     rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
-    hasAcceptedProfileConsent.mockResolvedValue(false);
+    latestProfileConsentDecision.mockResolvedValue(null);
     classify_item.mockReturnValue({ lifecycle_status: 'draft' });
     await expect(change('unpause')).resolves.toMatchObject({ lifecycle_status: 'draft' });
     expect(classify_item).toHaveBeenCalledWith(expect.objectContaining({ consent_accepted: false }));
@@ -453,6 +468,60 @@ describe('changeItemLifecycle — pause / unpause', () => {
     const onChanged = vi.fn(async () => undefined);
     await changeItemLifecycle({ item_id: ITEM_ID, action: 'pause', actor: 'a', mayChange: () => true, onChanged, log });
     expect(onChanged).toHaveBeenCalledWith(fakeTx, expect.objectContaining({ lifecycle_status: 'paused' }));
+  });
+});
+
+describe('changeItemLifecycle — consent withdrawn (#1283)', () => {
+  it('unpause is refused while the profile consent is withdrawn', async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
+    latestProfileConsentDecision.mockResolvedValue('withdrawn');
+    expect(await change('unpause')).toEqual({ consentWithdrawn: 'profile' });
+    expect(latestProfileConsentDecision).toHaveBeenCalledWith(fakeTx, ITEM_ID);
+    expect(updates).toHaveLength(0);
+    expect(publishItemEvent).not.toHaveBeenCalled();
+  });
+
+  it("unpause is refused while the owner account's terms or privacy is withdrawn", async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused', created_by: 'guardian-1' })]);
+    accountConsentWithdrawn.mockResolvedValue(true);
+    expect(await change('unpause', () => true)).toEqual({ consentWithdrawn: 'account' });
+    expect(accountConsentWithdrawn).toHaveBeenCalledWith('guardian-1', 'blue_dot', fakeTx);
+    expect(updates).toHaveLength(0);
+  });
+
+  it('names the account first when both are withdrawn: profile consent needs it', async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
+    accountConsentWithdrawn.mockResolvedValue(true);
+    latestProfileConsentDecision.mockResolvedValue('withdrawn');
+    expect(await change('unpause')).toEqual({ consentWithdrawn: 'account' });
+  });
+
+  it('unpause is allowed when no consent was ever recorded', async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
+    latestProfileConsentDecision.mockResolvedValue(null);
+    await expect(change('unpause')).resolves.toMatchObject({ lifecycle_status: 'live' });
+  });
+
+  it('takes the owner lock before it reads consent', async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
+    await change('unpause');
+    expect(executed).toHaveBeenCalled();
+    expect(executed.mock.invocationCallOrder[0]).toBeLessThan(accountConsentWithdrawn.mock.invocationCallOrder[0]!);
+    expect(executed.mock.invocationCallOrder[0]).toBeLessThan(latestProfileConsentDecision.mock.invocationCallOrder[0]!);
+  });
+
+  it('fetches the schema before it takes the owner lock', async () => {
+    rowQueue.push([existingItem({ lifecycle_status: 'paused' })]);
+    await change('unpause');
+    expect(executed).toHaveBeenCalled();
+    expect(getOrFetchSchemaByUrl.mock.invocationCallOrder[0]).toBeLessThan(executed.mock.invocationCallOrder[0]!);
+  });
+
+  it.each(['pause', 'retire'] as const)('%s is still allowed', async (action) => {
+    rowQueue.push([existingItem()]);
+    accountConsentWithdrawn.mockResolvedValue(true);
+    latestProfileConsentDecision.mockResolvedValue('withdrawn');
+    await expect(change(action)).resolves.toHaveProperty('lifecycle_status');
   });
 });
 

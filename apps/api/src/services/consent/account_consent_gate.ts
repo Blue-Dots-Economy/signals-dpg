@@ -17,6 +17,13 @@ export const CONSENT_WITHDRAWN = {
   message: 'Platform terms or privacy consent was withdrawn on this network; give it again before making changes.',
 };
 
+/** The profile's own consent was withdrawn, so it cannot be made live (#1283). */
+export const PROFILE_CONSENT_WITHDRAWN = {
+  status: 422 as const,
+  error: 'CONSENT_REQUIRED',
+  message: 'Consent for this profile was withdrawn; give it again before resuming the profile.',
+};
+
 /** Whether the latest terms or privacy row of the account on this network is a withdrawal. */
 export async function accountConsentWithdrawn(accountId: string, network: string, exec: DbOrTx = db): Promise<boolean> {
   const latest = await exec
