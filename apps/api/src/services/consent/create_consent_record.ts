@@ -14,7 +14,7 @@ import { assertCustody, type Caller } from '@/services/authz/caller';
 import { findAccountById, type AccountRow } from '@/services/accounts/account_store';
 import { accountAccess } from '@/routes/v1/accounts/_account_access';
 import { readItemById, type ItemReadRow } from '@/services/items/item_list_query';
-import { isMinorProfile } from '@/services/minor_profile';
+import { isMinorProfile, lockProfileOwner } from '@/services/minor_profile';
 import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { getNetworkConfigById } from '@/network_configs';
 import type { NetworkConfigDocument } from '@dpg/schemas';
@@ -363,6 +363,11 @@ export async function createConsentRecord(
   // A savepoint inside the request's transaction: a failed entry of a batch
   // undoes only its own rows.
   return exec.transaction(async (tx): Promise<ConsentRecorded> => {
+    // An unpause takes the same lock before it reads consent, so it either sees
+    // this withdrawal or has committed and is paused again below.
+    if (item && body.category === 'profile_creation' && body.decision === 'withdrawn') {
+      await lockProfileOwner(tx, item.created_by);
+    }
     const [recorded] = await recordConsent(tx, [row], {
       actor: ctx.actor,
       onBehalfOrgId: ctx.caller.kind === 'org' ? ctx.caller.org_id : null,
@@ -379,8 +384,8 @@ export async function createConsentRecord(
     };
     if (body.decision === 'withdrawn') {
       // Withdrawing profile consent hides the profile at once; it can be given again.
-      const paused = item.lifecycle_status === 'live' &&
-        (await writePauseTransition(tx, item.item_id, 'live', 'paused', ctx.actor)) === null;
+      // The write matches a live profile only; the status read above may be stale.
+      const paused = (await writePauseTransition(tx, item.item_id, 'live', 'paused', ctx.actor)) === null;
       return { ok: true, row: recorded, ...(paused ? { changed: key } : {}) };
     }
     const promotion = await promoteItemOnProfileConsent(tx, item.item_id, ctx.actor);

@@ -79,3 +79,31 @@ describe('ProfileRowActions — unpause refused by the live profile limit', () =
     );
   });
 });
+
+describe('ProfileRowActions — unpause refused by withdrawn consent (#1283)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const refusal = (errors?: unknown) =>
+    httpError(422, { error: 'CONSENT_REQUIRED', code: 'consent_required', message: 'Consent was withdrawn.', errors });
+
+  it.each([
+    ['profile_consent_withdrawn', /can't be resumed because consent for it was withdrawn\. Contact support for help\.$/],
+    ['account_consent_withdrawn', /terms or privacy policy.*reload this page/i],
+  ])('says which consent is missing and what to do: %s', async (code, text) => {
+    vi.mocked(setItemLifecycle).mockRejectedValue(refusal([{ code }]));
+    await resume();
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(text)));
+  });
+
+  it.each([[undefined], [[{ code: 'something_new' }]]])('shows the server message when the kind is not known: %j', async (errors) => {
+    vi.mocked(setItemLifecycle).mockRejectedValue(refusal(errors));
+    await resume();
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('Consent was withdrawn.'));
+  });
+
+  it.each(['en', 'hi', 'kn'])('has both messages in %s', async (language) => {
+    const { default: messages } = await import(`../../../i18n/locales/${language}.json`);
+    expect(messages).toHaveProperty(['profile.error_profile_consent_withdrawn']);
+    expect(messages).toHaveProperty(['profile.error_account_consent_withdrawn']);
+  });
+});

@@ -116,6 +116,8 @@ PATCH /api/v1/items/{item_id} removed the request property `item_schema_url`
 # Additive: a create or edit lists the named-contact roles given no access because their phone and email belong to two accounts (signals-dpg#1240). Optional; absent when there are none.
 POST /api/v1/items added the optional property `contacts_to_check` to the response with the `201` status
 PATCH /api/v1/items/{item_id} added the optional property `contacts_to_check` to the response with the `200` status
+# Additive: a refused unpause names the withdrawn consent in the standard `errors[]` (signals-dpg#1283). Absent on any other 422.
+POST /api/v1/items/{item_id}/lifecycle added the optional property `errors` to the response with the `422` status
 # Profile verification v2 (signals-dpg#1182): additive response fields and the pending status; aggregator-dpg and apps/ui ship with the change, problem details keep error/message.
 GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/can_revoke` to the response with the `200` status
 GET /api/v1/network/item/markers added the required property `markers/items/verification_status` to the response with the `200` status

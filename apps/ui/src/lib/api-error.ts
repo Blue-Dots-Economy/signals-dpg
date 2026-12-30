@@ -12,6 +12,8 @@ export interface ApiErrorInfo {
   message?: string;
   /** Per-field messages (`INVALID_ITEM_STATE`'s `fields`), keyed by dotted path. */
   fields?: Record<string, string>;
+  /** The code of the first `errors[]` entry of a problem body: which rule failed. */
+  reason?: string;
   /** True when the server was never reached (offline, DNS, CORS, timeout). */
   network: boolean;
   /** The API's `x-request-id`, quoted to support for a server fault. */
@@ -24,6 +26,7 @@ export function readApiError(err: unknown): ApiErrorInfo {
   )?.response;
   if (!response) return { network: isConnectionError(err) };
   const data = (response.data ?? {}) as Record<string, unknown>;
+  const reason = firstErrorCode(data.errors);
   const fields = fieldsOf(data.fields) ?? problemFields(data.errors) ?? requestSchemaFields(data.message);
   return {
     status: response.status,
@@ -31,10 +34,17 @@ export function readApiError(err: unknown): ApiErrorInfo {
     message: typeof data.message === 'string' ? data.message : undefined,
     fields,
     network: false,
+    ...(reason === undefined ? {} : { reason }),
     ...(typeof response.headers?.['x-request-id'] === 'string'
       ? { requestId: response.headers['x-request-id'] }
       : {}),
   };
+}
+
+function firstErrorCode(errors: unknown): string | undefined {
+  const first: unknown = Array.isArray(errors) ? errors[0] : undefined;
+  if (typeof first !== 'object' || first === null || !('code' in first)) return undefined;
+  return typeof first.code === 'string' ? first.code : undefined;
 }
 
 /** Whether a request with no response never reached the server. */

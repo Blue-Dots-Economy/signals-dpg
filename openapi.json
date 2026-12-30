@@ -5159,7 +5159,7 @@
             }
           },
           "422": {
-            "description": "Default Response",
+            "description": "A rule failed. `consent_required` on unpause: consent was withdrawn and must be given again first. `errors[0].code` says which: `profile_consent_withdrawn` for this profile, `account_consent_withdrawn` for the platform terms or privacy of the account that owns it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5190,6 +5190,30 @@
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "errors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "pointer": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "item_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [

@@ -661,6 +661,8 @@
   "profile.toast_unpaused_live": "Profile resumed — discoverable in the network again.",
   "profile.toast_unpaused_draft": "Profile resumed, but it needs completing before it goes live.",
   "profile.toast_lifecycle_failed": "Could not update profile status. Try again.",
+  "profile.error_profile_consent_withdrawn": "This profile can't be resumed because consent for it was withdrawn. Contact support for help.",
+  "profile.error_account_consent_withdrawn": "Consent to the terms or privacy policy was withdrawn, so this profile stays paused. The account holder needs to reload this page and accept them again. You can then resume the profile.",
   "profile.btn_edit": "Edit profile",
   "profile.btn_retire": "Retire profile",
   "profile.retire_confirm_title": "Retire this profile?",

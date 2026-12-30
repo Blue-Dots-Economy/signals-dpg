@@ -10,7 +10,8 @@ import cookie from '@fastify/cookie';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
+import type { DbOrTx } from '@/services/db_types';
 import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
@@ -85,7 +86,10 @@ const { items, ensureItemPartition } = await import('@dpg/database');
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
 const { deleteAccount } = await import('@/services/accounts/account_store');
 const { createSession } = await import('@/services/auth/browser_session');
-const { keycloakConfig, apiConfig } = await import('@/config');
+const { keycloakConfig, apiConfig, getCurrentApiBaseUrl } = await import('@/config');
+const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
+const { createConsentRecord } = await import('@/services/consent/create_consent_record');
+const { changeItemLifecycle } = await import('@/services/items/change_lifecycle');
 const { isolateSchemaCache } = await import('@/routes/v1/__tests__/isolated_schema_cache');
 const { default: consent_records_routes } = await import('../consent_records_routes');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
@@ -223,6 +227,47 @@ const seedItem = async (
     .returning({ item_id: items.item_id });
   if (!row) throw new Error('item seed failed');
   return row.item_id;
+};
+
+/** A complete profile, so an unpause makes it live and not a draft. */
+const seedCompleteItem = async (accountId: string, lifecycle: 'live' | 'paused', subjectBirthYear?: number) => {
+  const itemId = await seedItem(accountId, { lifecycle, subjectBirthYear });
+  const { primary } = await resolveBindings();
+  await db
+    .update(items)
+    .set({
+      item_type: primary.item_type,
+      item_schema_url: `${getCurrentApiBaseUrl()}/api/v1/network/schema/${network}/${domain}/${encodeURIComponent(primary.item_type)}`,
+      item_state: generateMinimalItemState(primary.schema),
+    })
+    .where(eq(items.item_id, itemId));
+  return itemId;
+};
+
+const lifecycleOf = async (itemId: string) => {
+  const [row] = await db.select({ s: items.lifecycle_status }).from(items).where(eq(items.item_id, itemId));
+  return row?.s;
+};
+
+const changeLifecycle = (headers: Caller, itemId: string, action: string, extra: Caller = {}) =>
+  send('POST', `/${itemId}/lifecycle`, { ...headers, ...extra }, { action }, '/api/v1/items');
+
+const profileConsent = (itemId: string, extra: Record<string, unknown> = {}) => ({
+  network,
+  category: 'profile_creation',
+  item_id: itemId,
+  version: 1,
+  ...extra,
+});
+const WITHDRAWN = { decision: 'withdrawn', version: undefined };
+
+/** Resolves once a session waits for an advisory lock, or after a second. */
+const lockWait = async () => {
+  for (let i = 0; i < 50; i += 1) {
+    const res = await db.execute(sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`);
+    if (res.rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 };
 
 const terms = (extra: Record<string, unknown> = {}) => ({ network, category: 'platform_terms', version: 1, ...extra });
@@ -405,6 +450,144 @@ describeIf('consent-records resource (integration, #1061)', () => {
       const back = await send('POST', '', headers, terms());
       expect(back.statusCode, back.body).toBe(201);
       expect((await patch()).json().code).not.toBe('consent_required');
+    });
+
+    describe('unpause after a withdrawal (#1283)', () => {
+      /** An owner with every consent given and a live, complete profile. */
+      const consentedProfile = async (subjectBirthYear?: number) => {
+        const owner = await seedParticipant({ age: 40 });
+        const headers = await ownerSession(owner);
+        const itemId = await seedCompleteItem(owner, 'live', subjectBirthYear);
+        const given = await send('POST', '', headers, [terms(), privacy(), profileConsent(itemId)]);
+        expect(given.json().summary, given.body).toMatchObject({ succeeded: 3 });
+        return { owner, headers, itemId };
+      };
+
+      const expectRefused = (res: Awaited<ReturnType<typeof changeLifecycle>>, kind: string, message: RegExp) => {
+        expect(res.statusCode, res.body).toBe(422);
+        expect(res.headers['content-type']).toContain('application/problem+json');
+        expect(res.json()).toMatchObject({ code: 'consent_required', error: 'CONSENT_REQUIRED', errors: [{ code: kind }] });
+        expect(res.json().message).toMatch(message);
+      };
+
+      it('withdrawn profile consent: refused until given again, with the same Idempotency-Key', async () => {
+        const { headers, itemId } = await consentedProfile();
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        const key = { 'idempotency-key': randomUUID() };
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause', key), 'profile_consent_withdrawn', /this profile/);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        // Giving it again leaves the profile paused; resuming is the owner's step.
+        expect((await send('POST', '', headers, profileConsent(itemId))).statusCode).toBe(201);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+        const resumed = await changeLifecycle(headers, itemId, 'unpause', key);
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(resumed.headers['idempotent-replayed']).toBeUndefined();
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it.each([
+        ['terms', terms],
+        ['privacy', privacy],
+      ])('withdrawn %s: refused until given again', async (_name, record) => {
+        const { headers, itemId } = await consentedProfile();
+        await changeLifecycle(headers, itemId, 'pause');
+        await send('POST', '', headers, record(WITHDRAWN));
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause'), 'account_consent_withdrawn', /terms or privacy/);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        await send('POST', '', headers, record());
+        expect((await changeLifecycle(headers, itemId, 'unpause')).statusCode).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it("a child's profile: the guardian's withdrawal counts, for the profile and for the account", async () => {
+        const { headers, itemId } = await consentedProfile(new Date().getFullYear() - 12);
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        const [row] = await db
+          .select()
+          .from(consent_record)
+          .where(eq(consent_record.itemId, itemId))
+          .orderBy(desc(consent_record.seq))
+          .limit(1);
+        expect(row).toMatchObject({ decision: 'withdrawn', givenBy: 'guardian' });
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause'), 'profile_consent_withdrawn', /this profile/);
+
+        await send('POST', '', headers, profileConsent(itemId));
+        await send('POST', '', headers, terms(WITHDRAWN));
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause'), 'account_consent_withdrawn', /terms or privacy/);
+        await send('POST', '', headers, terms());
+        expect((await changeLifecycle(headers, itemId, 'unpause')).statusCode).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it('a paused profile with no consent record can still be unpaused', async () => {
+        const owner = await seedParticipant({ age: 40 });
+        const itemId = await seedCompleteItem(owner, 'paused');
+        const res = await changeLifecycle(await ownerSession(owner), itemId, 'unpause');
+        expect(res.statusCode, res.body).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it('pause and retire stay allowed after a withdrawal', async () => {
+        const { headers, itemId } = await consentedProfile();
+        await send('POST', '', headers, terms(WITHDRAWN));
+        expect((await changeLifecycle(headers, itemId, 'pause')).statusCode).toBe(200);
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        expect((await changeLifecycle(headers, itemId, 'retire')).statusCode).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('retired');
+      });
+
+      /** The two services as the routes call them, so a test can hold one's transaction open. */
+      const withdraw = (owner: string, itemId: string, exec: DbOrTx = db) =>
+        createConsentRecord(
+          { network, category: 'profile_creation', item_id: itemId, decision: 'withdrawn' },
+          { caller: { kind: 'owner', account_id: owner }, actor: `account:${owner}`, guardianApproved: false, idempotencyKey: null, log: app.log, exec },
+        );
+      const unpause = (owner: string, itemId: string, onChanged?: () => Promise<void>) =>
+        changeItemLifecycle({ item_id: itemId, action: 'unpause', actor: `account:${owner}`, mayChange: () => true, onChanged, log: app.log });
+
+      it('an unpause sent while a withdrawal is being recorded is refused', async () => {
+        const { owner, headers, itemId } = await consentedProfile();
+        await changeLifecycle(headers, itemId, 'pause');
+        const { resumed } = await db.transaction(async (tx) => {
+          expect(await withdraw(owner, itemId, tx)).toMatchObject({ ok: true });
+          const pending = unpause(owner, itemId);
+          await Promise.race([pending, lockWait()]);
+          return { resumed: pending };
+        });
+        expect(await resumed).toEqual({ consentWithdrawn: 'profile' });
+        expect(await lifecycleOf(itemId)).toBe('paused');
+      });
+
+      it('a withdrawal sent while an unpause is being written pauses the profile again', async () => {
+        const { owner, headers, itemId } = await consentedProfile();
+        await changeLifecycle(headers, itemId, 'pause');
+        let withdrawal: ReturnType<typeof withdraw> | undefined;
+        const resumed = await unpause(owner, itemId, async () => {
+          withdrawal = withdraw(owner, itemId);
+          await Promise.race([withdrawal, lockWait()]);
+        });
+        expect(resumed).toMatchObject({ lifecycle_status: 'live' });
+        expect(await withdrawal).toMatchObject({ ok: true, changed: { item_id: itemId } });
+        expect(await lifecycleOf(itemId)).toBe('paused');
+      });
+
+      it('sent together over HTTP, the profile never ends live', async () => {
+        const { headers, itemId } = await consentedProfile();
+        for (let i = 0; i < 5; i += 1) {
+          await changeLifecycle(headers, itemId, 'pause');
+          await Promise.all([
+            send('POST', '', headers, profileConsent(itemId, WITHDRAWN)),
+            changeLifecycle(headers, itemId, 'unpause'),
+          ]);
+          expect(await lifecycleOf(itemId)).toBe('paused');
+          await send('POST', '', headers, profileConsent(itemId));
+          await changeLifecycle(headers, itemId, 'unpause');
+        }
+      });
     });
 
     it('refuses to withdraw action consent (422)', async () => {

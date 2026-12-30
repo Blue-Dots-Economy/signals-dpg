@@ -1,15 +1,18 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import z, {
+  ALSO_LEGACY_JSON,
   CreatedItemResponse,
   GetItemParams,
   ItemLifecycleBody,
   PreconditionRequiredResponse,
+  ProblemError,
   ProblemOrLegacyResponse,
   ProblemResponse,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { findStoredResponse, saveResponse, sendStored, type IdempotencyScope } from '@/services/idempotency';
+import { CONSENT_WITHDRAWN, PROFILE_CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { LIVE_LIMIT_UNPAUSE_MESSAGE, WARD_LIMIT_MESSAGE } from '@/services/item_service';
@@ -30,6 +33,11 @@ import { writableItem } from './_item_write';
 const LifecycleChangeBody = ItemLifecycleBody.pick({ action: true });
 type LifecycleChangeBody = z.infer<typeof LifecycleChangeBody>;
 type LifecycleRequest = FastifyRequest<{ Params: GetItemParams; Body: LifecycleChangeBody }>;
+
+/** 422 with the withdrawn consent named in `errors[]`; shared middleware still answers the older shape. */
+const LifecycleRuleProblem = ProblemOrLegacyResponse.extend({ errors: z.array(ProblemError).optional() }).meta({
+  [ALSO_LEGACY_JSON]: true,
+});
 
 const ReplayedItem = z.object({ version: z.number().int() });
 
@@ -58,7 +66,11 @@ export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
         403: ProblemOrLegacyResponse,
         404: ProblemResponse,
         409: ProblemOrLegacyResponse,
-        422: ProblemOrLegacyResponse,
+        422: LifecycleRuleProblem.describe(
+          'A rule failed. `consent_required` on unpause: consent was withdrawn and must be given again first. ' +
+            '`errors[0].code` says which: `profile_consent_withdrawn` for this profile, ' +
+            '`account_consent_withdrawn` for the platform terms or privacy of the account that owns it.',
+        ),
         428: PreconditionRequiredResponse,
         429: ProblemOrLegacyResponse,
         500: ProblemOrLegacyResponse,
@@ -120,6 +132,11 @@ const refuse = (request: FastifyRequest, reply: FastifyReply) => (status: number
   sendProblem(request, reply, status, error, message);
 
 function lifecycleRefusal(result: LifecycleRefusal): Refusal {
+  if ('consentWithdrawn' in result) {
+    return result.consentWithdrawn === 'profile'
+      ? { ...PROFILE_CONSENT_WITHDRAWN, errors: [{ code: 'profile_consent_withdrawn' }] }
+      : { ...CONSENT_WITHDRAWN, errors: [{ code: 'account_consent_withdrawn' }] };
+  }
   if ('liveLimitReached' in result) {
     return { status: 409, error: 'PROFILE_LIMIT_REACHED', message: LIVE_LIMIT_UNPAUSE_MESSAGE };
   }
