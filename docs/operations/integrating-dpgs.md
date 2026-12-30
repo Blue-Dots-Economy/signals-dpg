@@ -1091,7 +1091,7 @@ Do not build anything new on them.
 
 - They are for service callers only. A browser session gets
   `403 SERVICE_CALLER_REQUIRED`, except on the lookup, where the acting-org check
-  refuses it first (`MISSING_ACTING_ORG` or `SERVICE_USER_NOT_REGISTERED`).
+  refuses it first (`400 MISSING_ACTING_ORG` or `403 SERVICE_USER_NOT_REGISTERED`).
 - They answer `Deprecation`, `Sunset` and `Link` headers. The `/api/v1/voice/*`
   calls that `Link` names are not available yet.
 - Each use logs `rollover_call` with the calling service, method and route. A

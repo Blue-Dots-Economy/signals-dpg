@@ -20,7 +20,7 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
 export const acting_org_preHandler_optional = async (
   request: FastifyRequest,
   reply: FastifyReply,
-): Promise<void> => {
+): Promise<FastifyReply | undefined> => {
   const acting_org_id = get_header_value(
     request.headers['x-acting-org-id'] as string | string[] | undefined,
   );
@@ -29,7 +29,7 @@ export const acting_org_preHandler_optional = async (
     request.forwarded_user === undefined &&
     callerChannel(request) !== 'narrowed'
   ) {
-    return;
+    return undefined;
   }
-  await acting_org_preHandler(request, reply);
+  return acting_org_preHandler(request, reply);
 };

@@ -30,13 +30,16 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
  * users the org may reach; routes do that.
  * Design: docs/architecture/api-middleware-acting-org-scope.md.
  *
+ * A refusal returns the reply, so Fastify waits for it. Without that, the next
+ * hook can start while a route's onSend is still running.
+ *
  * A plain async function rather than `preHandlerAsyncHookHandler` so unit
  * tests can call it without binding a FastifyInstance `this`.
  */
 export const acting_org_preHandler = async (
   request: FastifyRequest,
   reply: FastifyReply,
-): Promise<void> => {
+): Promise<FastifyReply | undefined> => {
   /**
    * The header selects the org in every mode; `ACTING_ORG_SOURCE` controls
    * whether it must fall inside the token's `signals_acting_orgs` grant.
@@ -51,20 +54,18 @@ export const acting_org_preHandler = async (
   const claim_enforced = authConfig.acting_org_claim_enforced || forwarded;
 
   if (forwarded && (grant?.length !== 1 || grant_is_wildcard)) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_CLAIM_MISSING',
       message: 'a forwarded user token must grant exactly one acting org',
     });
-    return;
   }
 
   if (authConfig.acting_org_claim_required && grant === undefined) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_CLAIM_MISSING',
       message:
         'this token carries no acting-org grant; ACTING_ORG_SOURCE=claim_required',
     });
-    return;
   }
 
   let acting_org_id = get_header_value(
@@ -77,11 +78,10 @@ export const acting_org_preHandler = async (
   }
 
   if (!acting_org_id) {
-    reply.code(400).send({
+    return reply.code(400).send({
       error: 'MISSING_ACTING_ORG',
       message: 'x-acting-org-id header is required',
     });
-    return;
   }
 
   // Under claim enforcement, an asserted org outside the grant is refused.
@@ -95,20 +95,18 @@ export const acting_org_preHandler = async (
       { asserted_org_id: acting_org_id, grant },
       'acting-org assertion refused: outside the token grant',
     );
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_NOT_GRANTED',
       message: `this token may not act for org ${acting_org_id}`,
     });
-    return;
   }
 
   const service_user_id = (request.user as { id?: string } | undefined)?.id;
   if (!service_user_id) {
-    reply.code(401).send({
+    return reply.code(401).send({
       error: 'UNAUTHENTICATED',
       message: 'service apikey is required',
     });
-    return;
   }
 
   const org_rows = await db
@@ -126,11 +124,10 @@ export const acting_org_preHandler = async (
   // unknown id matches no profile.
   const org_type_raw = org_row?.type ?? (isAccountId(acting_org_id) ? 'aggregator' : undefined);
   if (org_type_raw === undefined) {
-    reply.code(404).send({
+    return reply.code(404).send({
       error: 'ACTING_ORG_NOT_FOUND',
       message: `org ${acting_org_id} does not exist`,
     });
-    return;
   }
 
   // A forwarded coordinator and a narrowed service client act only for an
@@ -138,11 +135,10 @@ export const acting_org_preHandler = async (
   const aggregator_only = forwarded || channel === 'narrowed';
   const org_type = org_row !== undefined && new_ids === null ? 'network_service' : 'aggregator';
   if (org_type_raw !== org_type || (aggregator_only && org_type !== 'aggregator')) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',
       message: `org type ${org_type_raw} cannot be asserted as acting org`,
     });
-    return;
   }
 
   // A participant without a `member` row is refused here. Which users the org
@@ -154,11 +150,10 @@ export const acting_org_preHandler = async (
     .limit(1);
 
   if (member_rows.length === 0) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'SERVICE_USER_NOT_REGISTERED',
       message: 'service user is not a member of any org',
     });
-    return;
   }
 
   request.acting_org = {
@@ -168,4 +163,5 @@ export const acting_org_preHandler = async (
     ...(new_ids && { old_org: { id: acting_org_id, coordinator_id: new_ids.coordinator_id } }),
   };
   if (new_ids) logOldOrgId(request);
+  return undefined;
 };
