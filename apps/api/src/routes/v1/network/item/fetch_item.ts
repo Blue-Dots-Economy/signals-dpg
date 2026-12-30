@@ -153,7 +153,7 @@ const fetch_network_item_handler = async (
     return reply.code(200).send(result);
   } catch (err) {
     request.log.error(
-      { err, query: request.query },
+      { err, item_network, item_domain },
       'Failed to fetch items across network instances'
     );
 

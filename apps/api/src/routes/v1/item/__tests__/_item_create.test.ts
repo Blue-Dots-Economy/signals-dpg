@@ -533,9 +533,11 @@ describe('createProfile — consent capture and U18 gating', () => {
   });
 
   it('ConsentWriteError (item rolled back) when the consent insert throws', async () => {
-    dbState.consentInsertFailWith = new Error('insert failed');
+    const cause = new Error('insert failed');
+    dbState.consentInsertFailWith = cause;
     const out = await create(baseBody(consent));
     expect(out.ok === false && out.reason === 'error' && out.err).toBeInstanceOf(ConsentWriteError);
+    expect(out).toMatchObject({ err: { message: 'consent write failed', cause } });
     expect(publishItemEvent).not.toHaveBeenCalled();
   });
 
@@ -558,15 +560,17 @@ describe('createProfile — consent capture and U18 gating', () => {
   });
 
   it('a failed participant consent write rolls the item back', async () => {
-    recordParticipantConsent.mockRejectedValue(new Error('ledger down'));
+    const cause = new Error('ledger down');
+    recordParticipantConsent.mockRejectedValue(cause);
     const out = await create(baseBody(consent), { consent: { kind: 'participant', channel: 'voice' } as never });
     expect(out.ok === false && out.reason === 'error' && out.err).toBeInstanceOf(ConsentWriteError);
+    expect(out).toMatchObject({ err: { message: 'consent write failed', cause } });
   });
 });
 
 describe('mapCreateItemError', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const map = (err: unknown) => mapCreateItemError(err, log as any, { b: 1 });
+  const map = (err: unknown) => mapCreateItemError(err, log as any);
 
   it('500 CONSENT_WRITE_FAILED for a consent write failure', () => {
     expect(map(new ConsentWriteError('x'))).toMatchObject({ status: 500, body: { error: 'CONSENT_WRITE_FAILED' } });
@@ -591,6 +595,12 @@ describe('mapCreateItemError', () => {
     ['anything else', new Error('boom')],
   ])('500 INTERNAL_SERVER_ERROR for %s (logged)', (_n, err) => {
     expect(map(err)).toMatchObject({ status: 500, body: { error: 'INTERNAL_SERVER_ERROR' } });
-    expect(log.error).toHaveBeenCalledWith({ err, body: { b: 1 } }, 'Failed to create item');
+    expect(log.error).toHaveBeenCalledWith({ err }, 'Failed to create item');
+  });
+
+  it('logs the error only, whatever else it is given', () => {
+    const err = new Error('boom');
+    Reflect.apply(mapCreateItemError, undefined, [err, log, { item_state: { name: 'Asha' } }]);
+    expect(log.error).toHaveBeenCalledExactlyOnceWith({ err }, 'Failed to create item');
   });
 });

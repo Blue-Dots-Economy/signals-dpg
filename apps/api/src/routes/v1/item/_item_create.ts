@@ -79,7 +79,6 @@ function notifyCreated(
 export function mapCreateItemError(
   err: unknown,
   log: FastifyRequest['log'],
-  body: unknown,
 ): { status: number; body: { error: string; message: string } & Record<string, unknown> } {
   if (err instanceof ConsentWriteError) {
     log.error({ err }, 'consent write failed; item creation rolled back (fail-closed)');
@@ -122,7 +121,7 @@ export function mapCreateItemError(
       };
     }
   }
-  log.error({ err, body }, 'Failed to create item');
+  log.error({ err }, 'Failed to create item');
   return { status: 500, body: { error: 'INTERNAL_SERVER_ERROR', message: 'Failed to create item' } };
 }
 
@@ -446,7 +445,7 @@ async function recordCreateConsent<B>(
       });
       return { blockedByConsentPromotion: recorded.blockedByLiveLimit, promotedByConsent: recorded.promoted };
     } catch (err) {
-      throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
+      throw new ConsentWriteError('consent write failed', { cause: err });
     }
   }
   if (consent && input.consent.kind === 'self') await recordSelfConsent(tx, input, itemId, consent.brand, ledger);
@@ -487,6 +486,6 @@ async function recordSelfConsent<B>(
       ledger,
     );
   } catch (err) {
-    throw new ConsentWriteError(err instanceof Error ? err.message : 'consent write failed');
+    throw new ConsentWriteError('consent write failed', { cause: err });
   }
 }

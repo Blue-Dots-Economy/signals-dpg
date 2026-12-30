@@ -308,6 +308,7 @@ export const perform_network_action_handler = async (
   // write endpoint every perform funnels through, under a pair-scoped advisory
   // lock so concurrent submits cannot both land.
   let capExceeded = false;
+  let consentError: ConsentWriteError | undefined;
   const created = await db
     .transaction(async (tx) => {
       await assertPairCapAvailable(tx, {
@@ -402,9 +403,7 @@ export const perform_network_action_handler = async (
             },
           );
         } catch (err) {
-          throw new ConsentWriteError(
-            err instanceof Error ? err.message : 'consent write failed',
-          );
+          throw new ConsentWriteError('consent write failed', { cause: err });
         }
       }
 
@@ -415,7 +414,10 @@ export const perform_network_action_handler = async (
         capExceeded = true;
         return null;
       }
-      if (err instanceof ConsentWriteError) return null;
+      if (err instanceof ConsentWriteError) {
+        consentError = err;
+        return null;
+      }
       throw err;
     });
 
@@ -428,7 +430,7 @@ export const perform_network_action_handler = async (
 
   if (created === null) {
     request.log.error(
-      { action_type: body.action_type },
+      { err: consentError, action_type: body.action_type },
       'initiate consent write failed; action rolled back (fail-closed)',
     );
     return reply.code(500).send({

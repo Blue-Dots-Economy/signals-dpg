@@ -13,6 +13,7 @@
  * direct-mapping/order/error-passthrough behavior fast and unconditionally.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Writable } from 'node:stream';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -85,8 +86,8 @@ import { discover, resolveDiscoverSort } from '../discover.js';
 import { SignalsSearchError } from '@/services/signals_search_client';
 import { signalsSearchConfig } from '@/config';
 
-function buildApp(): FastifyInstance {
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
+function buildApp(stream?: Writable): FastifyInstance {
+  const app = Fastify({ logger: stream ? { stream } : false }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.register(discover, { prefix: '/api/v1/network' });
@@ -829,6 +830,29 @@ describe('POST /api/v1/network/item/discover — native fallback (#203 List PR, 
 
     expect(res.statusCode).toBe(500);
     expect(res.json()).toMatchObject({ error: 'INTERNAL_SERVER_ERROR' });
+  });
+
+  it('logs which list failed, never the search text or filters', async () => {
+    searchSignalsMock.mockRejectedValueOnce(new Error('signals-search unreachable'));
+    fetchItemsAcrossInstancesMock.mockRejectedValueOnce(new Error('db unreachable'));
+    const written: string[] = [];
+    const logged = buildApp(new Writable({ write: (chunk, _encoding, done) => (written.push(String(chunk)), done()) }));
+
+    const res = await logged.inject({
+      method: 'POST',
+      url: '/api/v1/network/item/discover',
+      payload: baseBody({ q: 'hidden-value' }),
+    });
+
+    expect(res.statusCode).toBe(500);
+    const lines = written.map((line): unknown => JSON.parse(line));
+    for (const message of ['signals-search unreachable', 'db unreachable']) {
+      expect(lines).toContainEqual(
+        expect.objectContaining({ err: expect.objectContaining({ message }), item_network: NET, item_domain: DOMAIN }),
+      );
+    }
+    expect(written.join('')).not.toContain('hidden-value');
+    await logged.close();
   });
 });
 
