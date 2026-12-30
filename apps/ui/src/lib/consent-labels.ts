@@ -2,11 +2,8 @@ import type { ConsentConfigDocument } from '@dpg/schemas';
 import type { LabelTree } from '@dpg/schemas/network_labels';
 import { group, withText } from '@/lib/network-labels';
 
-/**
- * Consent text in the user's language (signals-dpg#1277). `labels.consent`
- * holds translations by document version; a version without one stays in
- * English. Versions, dates and what gets recorded never change.
- */
+// Consent text in the user's language (signals-dpg#1277), translated per document version; an untranslated
+// version stays English. Versions, dates and what gets recorded never change.
 
 type Version = { version: number; title?: string; content?: string; statement?: string };
 type Doc<V extends Version> = { current_version: number; versions: V[] };
@@ -16,11 +13,7 @@ function translateVersion<V extends Version>(version: V, labels: LabelTree | und
   return withText(version, labels, ['title', 'content', 'statement']);
 }
 
-/**
- * `fallback` finds a translation made for an identical English text elsewhere:
- * the under-18 terms and privacy usually repeat the adult ones word for word,
- * so the locale files carry them once.
- */
+/** `fallback` reuses a translation of identical English text: under-18 documents usually repeat the adult ones. */
 function translateDoc<V extends Version>(
   doc: Doc<V>,
   labels: LabelTree | undefined,
