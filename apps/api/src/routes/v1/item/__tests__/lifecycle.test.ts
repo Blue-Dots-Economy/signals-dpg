@@ -4,7 +4,8 @@
  * change_lifecycle.test.ts; the two together in items_update.integration.test.ts.
  */
 import { Writable } from 'node:stream';
-import Fastify, { type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyRequest } from 'fastify';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -159,6 +160,21 @@ describe('POST /item/lifecycle — answers of the last release', () => {
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({ error: 'INTERNAL_SERVER_ERROR', message: 'Failed to update item lifecycle' });
     expect(logged).toContain('Failed to update item lifecycle');
+  });
+
+  it('logs a failed query without its values, from the route and from the service', async () => {
+    const failed = () => new DrizzleQueryError('update items', ['a private value'], Object.assign(new Error('gone'), { code: '40001' }));
+    changeItemLifecycle.mockImplementation(async ({ log }: { log: FastifyBaseLogger }) => {
+      log.warn({ err: failed() }, 'from the service');
+      throw failed();
+    });
+    expect((await post({ item_id: ITEM_ID, action: 'retire' })).statusCode).toBe(500);
+    const lines = logged.split('\n').filter((line) => line.includes('"err"')).map((line) => JSON.parse(line));
+    expect(lines).toMatchObject([
+      { msg: 'from the service', err: { code: '40001' } },
+      { msg: 'Failed to update item lifecycle', item_id: ITEM_ID, action: 'retire', err: { code: '40001' } },
+    ]);
+    expect(logged).not.toContain('a private value');
   });
 
   it.each([{ item_id: 'nope', action: 'pause' }, { item_id: ITEM_ID, action: 'live' }])('400 for %j', async (payload) => {

@@ -3,7 +3,6 @@ import z, {
   ProblemOrLegacyResponse,
   UpdateParticipantActionStatusSchema,
 } from '@dpg/schemas';
-import { DrizzleQueryError } from 'drizzle-orm';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
@@ -20,6 +19,7 @@ import { guardianGateFailure } from '@/services/guardian_action_gate';
 import { minorItemIds } from '@/services/minor_profile';
 import { requestActor } from '@/utils/audit_actor';
 import { BulkItemFailure, runBulk } from '@/utils/bulk_runner';
+import { logWithoutQueryValues } from '@/utils/log_without_query_values';
 import { is_org_member, lookup_participant_age, resolve_service_participant } from './_resolve_service_participant.js';
 
 type UpdateStatusRequest = FastifyRequest<{ Body: unknown[] | Record<string, unknown> }>;
@@ -167,18 +167,3 @@ async function partyOf(userId: string, action: ActionRow, side: PartySide): Prom
 
 const minorBlocked = (): BulkItemFailure =>
   guardianGateFailure({ status: 'external_minor_blocked', reason: 'minor' })!;
-
-/** A failed query's error lists its values, the remarks included: log only what kind it was. */
-function logWithoutQueryValues(log: FastifyBaseLogger): FastifyBaseLogger {
-  return log.child(
-    {},
-    {
-      serializers: {
-        err: (err: Error) =>
-          err instanceof DrizzleQueryError
-            ? { type: err.name, code: (err.cause as { code?: string } | undefined)?.code }
-            : { type: err.name, message: err.message, stack: err.stack },
-      },
-    },
-  );
-}

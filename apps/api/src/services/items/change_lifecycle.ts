@@ -143,8 +143,9 @@ export interface LifecycleChange {
 }
 
 /**
- * Pause, unpause or retire one item, for `POST /items/{item_id}/lifecycle`. `mayChange` decides on the owner id read
- * inside the transaction. After commit it invalidates the fetch caches,
+ * Pause, unpause or retire one item, for `POST /items/{item_id}/lifecycle` and
+ * the deprecated `POST /item/lifecycle`. `mayChange` decides on the owner id
+ * read inside the transaction. After commit it invalidates the fetch caches,
  * publishes the item event and sends the notices, so a route only maps the
  * outcome to a response. `onChanged` runs inside the transaction after a
  * change is written (an idempotent response is stored there), so its failure

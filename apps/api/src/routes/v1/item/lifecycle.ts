@@ -10,6 +10,7 @@ import {
   type LifecycleRefusal,
 } from '@/services/items/change_lifecycle';
 import { requestActor } from '@/utils/audit_actor';
+import { logWithoutQueryValues } from '@/utils/log_without_query_values';
 
 type ItemLifecycleRequest = FastifyRequest<{ Body: ItemLifecycleBody }>;
 
@@ -22,9 +23,9 @@ const LifecycleConflictResponse = z.object({
 
 /**
  * POST /api/v1/item/lifecycle: pauses, unpauses or retires an item, for a voice
- * bot acting for a `network_service` org, which reaches every item, as on
- * `POST /items/{item_id}/lifecycle`. Kept in its old shape until the rollover
- * ends (signals-dpg#1266); everyone else uses that route.
+ * bot acting for a `network_service` org. Kept in its old shape until the
+ * rollover ends (signals-dpg#1266); everyone else uses
+ * `POST /items/{item_id}/lifecycle`.
  */
 export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
@@ -60,13 +61,14 @@ export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
 
 async function item_lifecycle_handler(request: ItemLifecycleRequest, reply: FastifyReply) {
   const { item_id, action } = request.body;
+  const log = logWithoutQueryValues(request.log);
   try {
     const result = await changeItemLifecycle({
       item_id,
       action,
       actor: requestActor(request),
       mayChange: () => request.acting_org?.org_type === 'network_service',
-      log: request.log,
+      log,
     });
     if (!('lifecycle_status' in result)) {
       const { status, ...body } = refusal(result);
@@ -74,7 +76,7 @@ async function item_lifecycle_handler(request: ItemLifecycleRequest, reply: Fast
     }
     return reply.code(200).send({ item_id: result.item_id, lifecycle_status: result.lifecycle_status });
   } catch (err) {
-    request.log.error({ err, item_id, action }, 'Failed to update item lifecycle');
+    log.error({ err, item_id, action }, 'Failed to update item lifecycle');
     return reply.code(500).send({
       error: 'INTERNAL_SERVER_ERROR',
       message: 'Failed to update item lifecycle',

@@ -722,6 +722,20 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect((await published(itemId)).slice(before)).toEqual(['upsert', 'upsert']);
     });
 
+    it('retires a listing for good, and takes it out of the search index', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const before = (await published(itemId)).length;
+      const res = await change(await asBot(), itemId, 'retire');
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toEqual({ item_id: itemId, lifecycle_status: 'retired' });
+
+      const again = await change(await asBot(), itemId, 'unpause');
+      expect(again.statusCode, again.body).toBe(409);
+      expect(again.json()).toMatchObject({ error: 'INVALID_LIFECYCLE_ACTION' });
+      expect(await statusOf(itemId)).toBe('retired');
+      expect((await published(itemId)).slice(before)).toEqual(['delete']);
+    });
+
     it('refuses a signed-in person, on their own listing too', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);
@@ -753,8 +767,8 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect(await statusOf(itemId)).toBe('live');
     });
 
-    // As on POST /items/{item_id}/lifecycle: a network_service org reaches a
-    // minor's listing, and the guardian's limit holds on the way back.
+    // For a network_service org, as on POST /items/{item_id}/lifecycle: the
+    // guardian's limit holds on the way back.
     it('a minor’s listing: paused; unpaused only within the guardian’s limit', async () => {
       const guardianId = await seededParticipant();
       const itemId = await createMinorAsOwner(guardianId);
