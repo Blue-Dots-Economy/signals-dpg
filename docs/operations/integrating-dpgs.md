@@ -274,9 +274,10 @@ to the caller on the line. It is **off by default** and ships for `log` first.
 
 For a voice caller:
 
-- **Routes.** Only `GET /admin/participant`, `POST /admin/participant` and
-  `POST /action/perform` answer it. Any other route is
-  `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
+- **Routes.** Only `GET /admin/participant`, `POST /admin/participant`,
+  `POST /action/perform` and the calls
+  [kept until 28 March 2027](#kept-until-28-march-2027) answer it. Any other
+  route is `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
 - **Caller number.** Today it is the number the request already names, read
   from exactly the field the route's handler reads: the phone of the body's
   `acting_as_user_id` account on `POST /action/perform`, the body's
@@ -295,6 +296,12 @@ For a voice caller:
 - **Rate limit.** Past `VOICE_RATE_LIMIT_PER_MINUTE` for the bot's key it is
   `429 RATE_LIMITED`, in `log` as well as `enforce`, on every route open to a
   voice caller. Set it above the bot's real peak before switching to `log`.
+
+`GET /action/fetch`, `POST /action/update-status` and `POST /item/lifecycle` do
+not name the caller's number. In `log` each call logs
+`VOICE_CALLER_NUMBER_MISSING` and goes through; in `enforce` each is refused with
+that code. A bot must move to the new voice calls before its instance switches
+to `enforce`.
 
 Turn on `enforce` only after a release in `log` shows no unexpected refusals,
 the caller-number source is decided, and the voice clients exist in Keycloak
@@ -982,7 +989,9 @@ type retired by #518 — is rejected with `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
 Status changes go to `PATCH /api/v1/actions/{action_id}` (see
 [Status changes](#status-changes)). They take no `acting_as_user_id`: an org
-changes the status of an action on a profile in its custody.
+changes the status of an action on a profile in its custody. The old
+`POST /api/v1/action/update-status` still takes it, for voice bots only (see
+[Kept until 28 March 2027](#kept-until-28-march-2027)).
 
 ### Required headers + body (perform)
 
@@ -1064,6 +1073,122 @@ custody holds that party's profile.
 `POST /api/v1/actions/{action_id}/status` and `POST /api/v1/actions/status-changes`
 (with `action_status` in place of `status`) still work until their sunset and
 answer `Deprecation` and `Sunset` headers. Move to the `PATCH` routes (#1178).
+
+## Kept until 28 March 2027
+
+These calls keep the shape of the last release for the voice bots that use them.
+Do not build anything new on them.
+
+| Call | What it does |
+|---|---|
+| `GET /api/v1/admin/participant?include_actions=true` | The lookup, with each profile's requests |
+| `GET /api/v1/action/fetch` | One participant's requests, as a list |
+| `POST /api/v1/action/update-status` | Accept, reject or withdraw requests for a participant |
+| `POST /api/v1/item/lifecycle` | Pause or unpause a listing |
+
+- They are for service callers only. A browser session gets
+  `403 SERVICE_CALLER_REQUIRED`.
+- They answer `Deprecation`, `Sunset` and `Link` headers. The `/api/v1/voice/*`
+  calls that `Link` names are not available yet.
+- Each use logs `rollover_call` with the calling service, method and route. A
+  call refused earlier (bad key, unknown organisation, invalid request) writes
+  no such line.
+- The per-minute limit of the [voice fence](#voice-fence-1050) applies.
+
+### Requests in the lookup (`include_actions=true`)
+
+Each profile in `items` gains `actions`. Without the flag the response is
+unchanged and is not deprecated.
+
+```json
+"actions": [
+  {
+    "action_id": "...",
+    "action_type": "apply",
+    "action_status": "accepted",
+    "direction": "sent",
+    "counterparty_item": {
+      "item_network": "blue_dot",
+      "item_domain": "provider",
+      "item_type": "profile_1.0",
+      "item_id": "...",
+      "item_instance_url": "..."
+    },
+    "remarks": null,
+    "created_at": "...",
+    "updated_at": "..."
+  }
+],
+"actions_truncated": true
+```
+
+- Every status, both directions, newest `updated_at` first, at most 100 per
+  profile. `actions_truncated` is present only when there are more.
+- `direction` is `sent` when the profile started the request, else `received`.
+- No name or contact details of the other side.
+- `actions` is `[]` for a minor's profile, and for a profile in a guardian domain
+  whose owner has no age on file.
+- **Who can use it:** a `network_service` org, or an old aggregator organisation
+  id, when the service account is a member of the organisation it sends. A new
+  aggregator id always gets `403 ACTING_ORG_NOT_MEMBER`, so a bot that changes
+  ids must move to the new voice call.
+
+### Listing and answering requests
+
+Both need `x-acting-org-id` naming a `network_service` org the service account is
+a member of, and `acting_as_user_id` naming the participant.
+
+**List:** `GET /api/v1/action/fetch?acting_as_user_id=<user id>&ownership_role=all`,
+with the old filters, `limit` and `offset`.
+
+- The other side's private name shows once the request is accepted, as before, if
+  their profile is live. A minor's private name always stays masked.
+- Requests on a deleted profile, and on a minor's profile the participant holds,
+  are not listed.
+
+**Answer:** `POST /api/v1/action/update-status`, one object or a list. Entries
+are checked one by one: a failing entry does not fail the others.
+
+```json
+{
+  "action_id": "...",
+  "action_status": "accepted",
+  "acting_as_user_id": "<user id>",
+  "consent": { "acknowledged": true, "version": 1 }
+}
+```
+
+- `action_status` is the new status: `accepted` or `rejected` by the receiver,
+  `cancelled` by the sender before the receiver answers.
+- Repeating a change that finished succeeds and changes nothing. A repeat sent
+  while the first call is still running gives `ACTION_CONFLICT`.
+- `CONSENT_REQUIRED` means one of two things, and the message says which: the
+  accept carried no `consent`, or the participant withdrew the platform terms or
+  privacy consent and must give it again before accepting or rejecting.
+
+| Case | `fetch` | `update-status` (per entry) |
+|---|---|---|
+| No `acting_as_user_id` | `400 ACTING_AS_REQUIRED` | `ACTING_AS_REQUIRED` |
+| No `x-acting-org-id` | `400 CANNOT_OVERRIDE_SELF` | `CANNOT_OVERRIDE_SELF` |
+| Acting org is an aggregator | `403 ACTING_ORG_TYPE_NOT_ALLOWED` | `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| Service account not a member of the acting org | `403 ACTING_ORG_NOT_MEMBER` | `ACTING_ORG_NOT_MEMBER` |
+| Participant not found | `404 USER_NOT_FOUND` | `USER_NOT_FOUND` |
+| Participant under 18 | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| No age on file, guardian domain | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| `item_id` not the participant's | `403 FORBIDDEN_ITEM` | n/a |
+| Not the receiver, or not the sender | n/a | `NOT_TARGET_ITEM_OWNER`, `NOT_SOURCE_ITEM_OWNER` |
+| Withdrawing after the receiver answered | n/a | `RECEIVER_ALREADY_ACTED` |
+
+### Pausing a listing
+
+`POST /api/v1/item/lifecycle` with `{ "item_id": "...", "action": "pause" }` or
+`"unpause"`, for a `network_service` acting org. It answers `item_id` and
+`lifecycle_status`.
+
+- `retire` was accepted in the last release and is now a 400. A person can still
+  retire their own listing in the app.
+- Unpausing will be refused with `CONSENT_REQUIRED` when the person has withdrawn
+  consent. They must give it again first.
 
 ## Moving a profile to another custodian (`POST /api/v1/items/{item_id}/custodian`)
 
