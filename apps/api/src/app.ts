@@ -29,6 +29,7 @@ import v1_routes from '@/routes/v1/v1_routes';
 import { apiCorsOptions } from '@/plugins/cors';
 import { registerRouteAccess } from '@/plugins/route_access';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
+import { requestLogOptions } from '@/request_log';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
 import { getFeatureConfig } from '@/feature_configs';
@@ -210,7 +211,8 @@ function asProblemContent(response: unknown): unknown {
  */
 export async function buildApp(): Promise<FastifyInstance> {
   const app = fastify({
-    logger: true,
+    // Logs each request's path, never its query string (see @/request_log).
+    ...requestLogOptions,
     trustProxy: true,
     // Honours and length-caps an inbound `x-request-id`, mints one when
     // absent, and logs it as `reqId` (see @/request_id).
