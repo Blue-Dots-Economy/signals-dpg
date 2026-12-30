@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { currentLanguage } from '@/i18n';
 import {
   fetchSchemaEntries,
   networkConfigIn,
@@ -41,8 +42,9 @@ function labelsOf(results: { data?: { labels: LabelTree } }[]): (LabelTree | nul
 
 /** The app's current language, as the labels endpoint expects it. */
 function useLocale(): string {
-  const { i18n } = useTranslation();
-  return i18n.resolvedLanguage ?? i18n.language ?? 'en';
+  // Subscribes to language changes so the caller re-renders.
+  useTranslation();
+  return currentLanguage();
 }
 
 function labelsQuery(networkId: string, locale: string) {

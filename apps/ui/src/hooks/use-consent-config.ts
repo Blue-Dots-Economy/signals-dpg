@@ -1,8 +1,10 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConsentConfigDocument } from '@dpg/schemas';
-import { consentConfigsIn } from '@/lib/consent-api';
+import type { LabelTree } from '@dpg/schemas/network_labels';
+import { consentConfigsIn, type ConsentConfigEntry } from '@/lib/consent-api';
 import { localizeConsentConfig } from '@/lib/consent-labels';
+import { group } from '@/lib/network-labels';
 import { fetchSharedSchemaEntries, useNetworkLabels } from './use-network-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { queryKeys } from '@/lib/query-keys';
@@ -42,6 +44,22 @@ function mergeU18Documents(
   };
 }
 
+/**
+ * The network default in the labels' language, then the brand's override.
+ * Translations belong to the network's own text, so brand documents stay in English.
+ */
+export function resolveConsentConfig(
+  entries: readonly ConsentConfigEntry[],
+  brand: string | null,
+  labels: LabelTree | null,
+): ConsentConfigDocument | null {
+  const networkDefault = entries.find((e) => e.brand === null);
+  if (!networkDefault) return null;
+  const brandEntry = brand ? entries.find((e) => e.brand === brand) : undefined;
+  const localized = localizeConsentConfig(networkDefault.schema, group(labels?.consent));
+  return mergeConsentConfig(localized, brandEntry?.schema);
+}
+
 interface UseConsentConfigResult {
   config: ConsentConfigDocument | null;
   isLoading: boolean;
@@ -53,26 +71,16 @@ export function useConsentConfig(): UseConsentConfigResult {
 
   const labels = useNetworkLabels(themeId);
 
-  const { data, isLoading } = useQuery({
+  const { data: entries, isLoading } = useQuery({
     queryKey: queryKeys.consentConfig(themeId, brand),
-    queryFn: async () => {
-      const entries = consentConfigsIn(await fetchSharedSchemaEntries(queryClient), themeId);
-      const networkDefault = entries.find((e) => e.brand === null);
-      if (!networkDefault) return null;
-      const brandEntry = brand ? entries.find((e) => e.brand === brand) : undefined;
-      return { networkDefault: networkDefault.schema, brandOverride: brandEntry?.schema };
-    },
+    queryFn: async () => consentConfigsIn(await fetchSharedSchemaEntries(queryClient), themeId),
     staleTime: 5 * 60 * 1000,
   });
 
-  // Translations belong to the network's own text, so they are laid on before
-  // a brand override, whose documents stay in English.
-  const config = React.useMemo(() => {
-    if (!data) return null;
-    const consent = labels?.consent;
-    const localized = localizeConsentConfig(data.networkDefault, typeof consent === 'object' ? consent : null);
-    return mergeConsentConfig(localized, data.brandOverride);
-  }, [data, labels]);
+  const config = React.useMemo(
+    () => (entries ? resolveConsentConfig(entries, brand, labels) : null),
+    [entries, brand, labels],
+  );
 
   return { config, isLoading };
 }

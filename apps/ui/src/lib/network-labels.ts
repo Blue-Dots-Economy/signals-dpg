@@ -24,11 +24,11 @@ export async function fetchNetworkLabels(networkId: string, locale: string): Pro
 }
 
 type JsonObject = Record<string, unknown>;
-const group = (v: unknown): LabelTree | undefined => (isTree(v) ? v : undefined);
+export const group = (v: unknown): LabelTree | undefined => (isTree(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
 
 /** A copy of `target` with each listed string field taken from `labels` where it has one. */
-function withText<T extends object>(target: T, labels: LabelTree | undefined, keys: readonly string[]): T {
+export function withText<T extends object>(target: T, labels: LabelTree | undefined, keys: readonly string[]): T {
   const patch: Record<string, string> = {};
   for (const key of keys) {
     const value = text(labels?.[key]);

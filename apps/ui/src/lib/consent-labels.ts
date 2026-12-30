@@ -1,5 +1,6 @@
 import type { ConsentConfigDocument } from '@dpg/schemas';
 import type { LabelTree } from '@dpg/schemas/network_labels';
+import { group, withText } from '@/lib/network-labels';
 
 /**
  * Consent text in the user's language (signals-dpg#1277). `labels.consent`
@@ -7,21 +8,12 @@ import type { LabelTree } from '@dpg/schemas/network_labels';
  * English. Versions, dates and what gets recorded never change.
  */
 
-const isTree = (v: unknown): v is LabelTree => typeof v === 'object' && v !== null && !Array.isArray(v);
-const group = (v: unknown): LabelTree | undefined => (isTree(v) ? v : undefined);
-const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
-
 type Version = { version: number; title?: string; content?: string; statement?: string };
 type Doc<V extends Version> = { current_version: number; versions: V[] };
 
 function translateVersion<V extends Version>(version: V, labels: LabelTree | undefined): V {
   if (!labels) return version;
-  const out = { ...version };
-  for (const field of ['title', 'content', 'statement'] as const) {
-    const value = text(labels[field]);
-    if (value !== undefined && typeof version[field] === 'string') out[field] = value;
-  }
-  return out;
+  return withText(version, labels, ['title', 'content', 'statement']);
 }
 
 /**

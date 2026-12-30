@@ -13,7 +13,7 @@ import type {
 
 const apiClient = createApiClient();
 
-interface ConsentConfigEntry {
+export interface ConsentConfigEntry {
   brand: string | null;
   schema: ConsentConfigDocument;
 }

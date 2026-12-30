@@ -8,10 +8,9 @@
  * @module lib/consent-gate
  */
 import type { ConsentConfigDocument, ConsentRecord } from '@dpg/schemas';
-import i18n from '@/i18n';
-import { mergeConsentConfig } from '@/hooks/use-consent-config';
+import { currentLanguage } from '@/i18n';
+import { resolveConsentConfig } from '@/hooks/use-consent-config';
 import { fetchConsentConfigs, listConsent, recordConsent, staleConsentVersion } from '@/lib/consent-api';
-import { localizeConsentConfig } from '@/lib/consent-labels';
 import { fetchNetworkLabels } from '@/lib/network-labels';
 
 /** Which document set a user's consent applies to. Mirrors the API's type. */
@@ -144,16 +143,13 @@ export async function loadOutstandingConsent(network: string, brand: string | nu
     listConsent({ network, categories: ['platform_terms', 'privacy'], latest: true }),
     fetchConsentConfigs(network),
     // Translations only change the text shown; without them the gate opens in English.
-    fetchNetworkLabels(network, i18n.resolvedLanguage ?? i18n.language ?? 'en').catch(() => null),
+    fetchNetworkLabels(network, currentLanguage()).catch(() => null),
   ]);
-  const networkDefault = configEntries.find((e) => e.brand === null);
-  if (!networkDefault) return null;
   const b = brandOrNull(brand);
-  const brandEntry = b ? configEntries.find((e) => e.brand === b) : undefined;
-  const consent = labels?.labels.consent;
-  const localized = localizeConsentConfig(networkDefault.schema, typeof consent === 'object' ? consent : null);
+  const config = resolveConsentConfig(configEntries, b, labels?.labels ?? null);
+  if (!config) return null;
   return buildOutstandingConsent({
-    config: mergeConsentConfig(localized, brandEntry?.schema),
+    config,
     network,
     brand: b,
     accepted: acceptedGateVersions(rows, network),
