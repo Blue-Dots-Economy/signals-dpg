@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import { apiConfig } from './api-config';
 
 /**
@@ -102,6 +103,8 @@ export function startBffLogin(returnTo: string): void {
   // The API may be on another origin (locally :2742 vs :3000), so it needs to be
   // told where to return. It checks this against its CORS allowlist.
   target.searchParams.set('appOrigin', window.location.origin);
+  // Keycloak shows its sign-in pages in this language when the realm offers it.
+  target.searchParams.set('ui_locales', i18n.resolvedLanguage ?? i18n.language ?? 'en');
   window.location.href = target.toString();
 }
 
