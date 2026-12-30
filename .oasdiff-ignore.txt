@@ -137,3 +137,6 @@ POST /api/v1/admin/aggregator/upsert API path removed without deprecation
 POST /api/v1/items/{item_id}/custodian added the new required request property `coordinator_id`
 POST /api/v1/items/{item_id}/custodian added the pattern `^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$` to the request property `org_id`
 POST /api/v1/items/{item_id}/custodian the `org_id` request property `format` changed from `none` to `uuid`
+# A participant's requests in the lookup, for voice bots until the rollover ends (signals-dpg#1266). Additive only: both fields appear only when the caller sends include_actions=true.
+GET /api/v1/admin/participant added the optional property `items/items/actions` to the response with the `200` status
+GET /api/v1/admin/participant added the optional property `items/items/actions_truncated` to the response with the `200` status

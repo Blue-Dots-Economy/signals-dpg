@@ -41,6 +41,7 @@ describeIf('old organisation id (integration)', () => {
   let accounts: typeof import('@/services/accounts/account_store');
   let binding: ResolvedBinding;
   const people: string[] = [];
+  const actionIds: string[] = [];
 
   const onboard = async (oldId: string) => {
     const phone = `+9199${randomInt(10_000_000, 99_999_999)}`;
@@ -141,6 +142,14 @@ describeIf('old organisation id (integration)', () => {
       role: 'service',
       createdAt: new Date(),
     });
+    // An old aggregator organisation also lists the service account that called for it.
+    await db.insert(auth.member).values({
+      id: `mem_old_a_${run}`,
+      organizationId: OLD_ID_A,
+      userId: SERVICE_USER,
+      role: 'service',
+      createdAt: new Date(),
+    });
     await db.insert(auth.apikey).values({
       id: `key_${run}`,
       name: `old-org-id-${run}`,
@@ -169,6 +178,9 @@ describeIf('old organisation id (integration)', () => {
   });
 
   afterAll(async () => {
+    if (actionIds.length > 0) {
+      await db.delete(database.item_actions).where(inArray(database.item_actions.action_id, actionIds));
+    }
     if (people.length > 0) {
       const { consent_record } = await import('@api/db/postgres/schema');
       await deleteConsentRecords(inArray(consent_record.userId, people));
@@ -267,6 +279,87 @@ describeIf('old organisation id (integration)', () => {
       version: 1,
     });
     expect([200, 201], consent.body).toContain(consent.statusCode);
+  });
+
+  it("returns the requests of the old id's own coordinator's profile only", async () => {
+    const a = await onboard(OLD_ID_A);
+    const profile = (item_id: string, coordinator: string) => ({
+      item_network: binding.network,
+      item_domain: binding.domain,
+      item_type: binding.item_type,
+      item_id,
+      item_instance_url: 'http://source.local',
+      item_schema_url: 'http://source.local/schema',
+      item_state: generateMinimalItemState(binding.schema),
+      item_locations: [],
+      created_by: a.userId,
+      custodian_org_id: ORG,
+      custodian_coordinator_id: coordinator,
+      lifecycle_status: 'live',
+    });
+    const { itemId: counterpartyId } = await onboard(OLD_ID_B);
+    // The same person's other profile, held by coordinator B.
+    const otherItemId = randomUUID();
+    await db.insert(database.items).values(profile(otherItemId, COORDINATOR_B));
+
+    await database.ensureActionPartition(db, binding.network, 'connect');
+    const request = async (sourceId: string, targetId: string) => {
+      const action_id = randomUUID();
+      await db.insert(database.item_actions).values({
+        action_id,
+        action_type: 'connect',
+        partition_network: binding.network,
+        action_status: 'created',
+        source_item_network: binding.network,
+        source_item_domain: binding.domain,
+        source_item_type: binding.item_type,
+        source_item_id: sourceId,
+        source_item_instance_url: 'http://source.local',
+        source_item_owner: a.userId,
+        target_item_network: binding.network,
+        target_item_domain: binding.domain,
+        target_item_type: binding.item_type,
+        target_item_id: targetId,
+        target_item_instance_url: 'http://source.local',
+        target_item_owner: a.userId,
+        performed_by_org_id: ORG,
+        performed_by_coordinator_id: COORDINATOR_B,
+      });
+      actionIds.push(action_id);
+      return action_id;
+    };
+    const sent = await request(a.itemId, counterpartyId);
+    const received = await request(counterpartyId, a.itemId);
+    const otherSent = await request(otherItemId, counterpartyId);
+    const otherReceived = await request(counterpartyId, otherItemId);
+
+    const withRequests = (headers: Record<string, string>) =>
+      call('GET', `/admin/participant?phone_number=${encodeURIComponent(a.phone)}&include_actions=true`, headers);
+
+    const extras: Record<string, string>[] = [{}, { 'x-acting-coordinator-id': COORDINATOR_B }];
+    for (const extra of extras) {
+      const res = await withRequests({ 'x-acting-org-id': OLD_ID_A, ...extra });
+      expect(itemIdsOf(res)).toEqual([a.itemId]);
+      const ids = res.json().items[0].actions.map((action: { action_id: string }) => action.action_id);
+      expect(ids.sort()).toEqual([sent, received].sort());
+      expect(res.body).not.toContain(otherSent);
+      expect(res.body).not.toContain(otherReceived);
+      expect(res.body).not.toContain('performed_by');
+      expect(res.body).not.toContain(COORDINATOR_B);
+      expect(res.headers.deprecation).toBeDefined();
+      expect(res.headers.sunset).toBe('Sun, 28 Mar 2027 00:00:00 GMT');
+    }
+
+    const plain = await lookUp(a.phone, { 'x-acting-org-id': OLD_ID_A });
+    expect(itemIdsOf(plain)).toEqual([a.itemId]);
+    expect(plain.json().items[0]).not.toHaveProperty('actions');
+    expect(plain.headers).not.toHaveProperty('deprecation');
+    expect(plain.headers).not.toHaveProperty('sunset');
+
+    // The service account is not a member of coordinator B's old organisation.
+    const refused = await withRequests({ 'x-acting-org-id': OLD_ID_B });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toBe('ACTING_ORG_NOT_MEMBER');
   });
 
   it('refuses an old id that has no new ids', async () => {
