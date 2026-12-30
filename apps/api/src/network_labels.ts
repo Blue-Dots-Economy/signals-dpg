@@ -54,26 +54,22 @@ async function load(): Promise<NetworkLabelSets> {
   return new Map(entries);
 }
 
-/**
- * The served networks' labels (signals-dpg#809), loaded once per process.
- * Awaited at startup, so an unreadable or invalid locale file fails the boot.
- */
+/** The served networks' labels (signals-dpg#809), cached until refreshed. Awaited at boot, so a bad locale file fails it. */
 export function getNetworkLabels(): Promise<NetworkLabelSets> {
-  if (!labelsPromise) {
-    const pending = load();
-    pending.catch(() => {
-      if (labelsPromise === pending) labelsPromise = null;
-    });
-    labelsPromise = pending;
-  }
-  return labelsPromise;
+  return labelsPromise ?? refreshNetworkLabels();
 }
 
-/**
- * The best language for an `Accept-Language` header among `available`: tags in
- * q order, a region tag (`hi-IN`) matching its base language. English when
- * nothing matches.
- */
+/** Rebuilds the labels from the current network configs; called when those configs are refreshed. */
+export function refreshNetworkLabels(): Promise<NetworkLabelSets> {
+  const pending = load();
+  pending.catch(() => {
+    if (labelsPromise === pending) labelsPromise = null;
+  });
+  labelsPromise = pending;
+  return pending;
+}
+
+/** Best `Accept-Language` match in `available`, by q order; `hi-IN` matches `hi`. English when nothing matches. */
 export function pickLocale(acceptLanguage: string | undefined, available: ReadonlySet<string>): string {
   const wanted = (acceptLanguage ?? '')
     .split(',')

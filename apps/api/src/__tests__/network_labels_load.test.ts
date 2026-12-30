@@ -74,6 +74,21 @@ describe('getNetworkLabels', () => {
     expect(first?.get('en')?.etag).not.toBe(first?.get('hi')?.etag);
   });
 
+  it('serves renamed English text and a new ETag after a refresh', async () => {
+    const renamed = network('blue_dot');
+    const profile = renamed.domains.find((d) => d.id === 'seeker')?.item_schemas['profile_1.0'];
+    vi.mocked(getNetworkConfigs).mockResolvedValueOnce([network('blue_dot')]).mockResolvedValueOnce([
+      { ...renamed, domains: renamed.domains.map((d) => (d.id === 'seeker' ? { ...d, item_schemas: { ...d.item_schemas, 'profile_1.0': { ...profile, title: 'Renamed Profile' } } } : d)) },
+    ]);
+    const { getNetworkLabels, refreshNetworkLabels } = await import('@/network_labels');
+    const before = (await getNetworkLabels()).get('blue_dot')?.get('en');
+    await refreshNetworkLabels();
+    const after = (await getNetworkLabels()).get('blue_dot')?.get('en');
+    expect(at(before?.labels ?? {}, 'schemas', 'seeker/profile_1.0', 'title')).toBe('Job Seeker Profile 1.0');
+    expect(at(after?.labels ?? {}, 'schemas', 'seeker/profile_1.0', 'title')).toBe('Renamed Profile');
+    expect(after?.etag).not.toBe(before?.etag);
+  });
+
   it('fails when a locale file is invalid, so the boot fails', async () => {
     vi.mocked(getNetworkConfigs).mockResolvedValue([network('blue_dot', ['en', 'hi'])]);
     vi.mocked(loadNetworkLocale).mockRejectedValue(new Error('locales/hi.json: invalid'));
