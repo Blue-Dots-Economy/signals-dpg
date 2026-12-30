@@ -569,7 +569,7 @@ async function writeStatusChange(
       return { kind: 'ok' as const, updatedAction: row };
     })
     .catch((err: unknown) => {
-      if (err instanceof ConsentWriteError) return { kind: 'consentFailed' as const };
+      if (err instanceof ConsentWriteError) return { kind: 'consentFailed' as const, err };
       throw err;
     });
 
@@ -580,6 +580,10 @@ async function writeStatusChange(
     );
   }
   if (txOutcome.kind === 'consentFailed') {
+    ctx.options.log.error(
+      { err: txOutcome.err, action_id: existingAction.action_id },
+      'accept consent write failed; status change rolled back (fail-closed)',
+    );
     throw new BulkItemFailure(
       'CONSENT_WRITE_FAILED',
       'Failed to record consent; the status change was not applied.',
@@ -629,9 +633,7 @@ async function recordAcceptConsent(
       consentContext,
     );
   } catch (err) {
-    throw new ConsentWriteError(
-      err instanceof Error ? err.message : 'consent write failed',
-    );
+    throw new ConsentWriteError('consent write failed', { cause: err });
   }
 }
 
@@ -676,9 +678,7 @@ async function recordGuardianAcceptConsent(
       consentContext,
     );
   } catch (err) {
-    throw new ConsentWriteError(
-      err instanceof Error ? err.message : 'guardian consent write failed',
-    );
+    throw new ConsentWriteError('guardian consent write failed', { cause: err });
   }
 }
 

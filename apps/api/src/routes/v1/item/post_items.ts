@@ -179,7 +179,7 @@ async function postItemsHandler(
       message: 'Failed to prepare storage for item type',
     });
   }
-  const mapped = mapCreateItemError(outcome.err, request.log, body);
+  const mapped = mapCreateItemError(outcome.err, request.log);
   const { status, errors } = toResourceError(mapped.status, mapped.body);
   return sendProblem(request, reply, status, mapped.body.error, mapped.body.message, errors);
 }

@@ -362,7 +362,7 @@ const discover_items_handler = async (
 
     const fallBackToNative = async (logErr: unknown) => {
       request.log.warn(
-        { err: logErr, body },
+        { err: logErr, item_network: body.item_network, item_domain: body.item_domain },
         'signals-search unavailable; falling back to native item fetch for discover (search/filters applied natively, no ranking)'
       );
 
@@ -515,7 +515,7 @@ const discover_items_handler = async (
     }
   } catch (err) {
     request.log.error(
-      { err, body },
+      { err, item_network: body.item_network, item_domain: body.item_domain },
       'Failed to discover items'
     );
 

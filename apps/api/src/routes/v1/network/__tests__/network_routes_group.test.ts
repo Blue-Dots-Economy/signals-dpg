@@ -799,7 +799,8 @@ describe('perform_network_action_handler — write path', () => {
   });
 
   it('500 CONSENT_WRITE_FAILED when the consent insert itself throws', async () => {
-    dbState.consentInsertFailWith = new Error('unique violation');
+    const cause = new Error('unique violation');
+    dbState.consentInsertFailWith = cause;
 
     const reply = await call(perform_network_action_handler, {
       body: actionBody({ consent: { acknowledged: true } }),
@@ -808,6 +809,10 @@ describe('perform_network_action_handler — write path', () => {
     expect(reply.statusCode).toBe(500);
     expect((reply.body as { error: string }).error).toBe(
       'CONSENT_WRITE_FAILED',
+    );
+    expect(log.error).toHaveBeenCalledWith(
+      { err: expect.objectContaining({ message: 'consent write failed', cause }), action_type: expect.any(String) },
+      'initiate consent write failed; action rolled back (fail-closed)',
     );
     expect(insertActionEvent).not.toHaveBeenCalled();
   });
@@ -982,7 +987,11 @@ describe('GET /network/item/fetch (inter-instance aggregate)', () => {
     expect((reply.body as { error: string }).error).toBe(
       'INTERNAL_SERVER_ERROR',
     );
-    expect(log.error).toHaveBeenCalled();
+    // Which list failed, never the search text or filters.
+    expect(log.error).toHaveBeenCalledWith(
+      { err: expect.any(Error), item_network: query.item_network, item_domain: query.item_domain },
+      'Failed to fetch items across network instances',
+    );
   });
 
   it('500 INTERNAL_SERVER_ERROR when the network config cannot be loaded', async () => {

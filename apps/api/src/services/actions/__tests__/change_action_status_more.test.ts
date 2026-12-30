@@ -462,6 +462,26 @@ describe('changeActionStatuses — uncovered branches', () => {
     });
   });
 
+  it.each([
+    ['adult', 0, 'consent write failed'],
+    ['guardian', 1, 'guardian consent write failed'],
+  ])('logs the cause of a failed %s consent write', async (_name, insertFailAt, message) => {
+    interactionMock.mockReturnValue({ ...GATED_INTERACTION });
+    vi.mocked(guardianActionGate).mockResolvedValue({ status: 'verified' });
+    dbState.insertFailAt = insertFailAt;
+    const error = vi.fn();
+
+    await changeAsSelf([{ ...ACCEPT_BODY, guardian_otp: '123456' }], TARGET_OWNER, { info() {}, error } as never);
+
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      {
+        err: expect.objectContaining({ message, cause: new Error('consent_record unique violation') }),
+        action_id: KNOWN_ACTION_ID,
+      },
+      'accept consent write failed; status change rolled back (fail-closed)',
+    );
+  });
+
   describe('U18 verified accept writes the guardian consent row', () => {
     it('writes both the adult action row and the guardian u18 row on a verified gate', async () => {
       interactionMock.mockReturnValue({ ...GATED_INTERACTION });
