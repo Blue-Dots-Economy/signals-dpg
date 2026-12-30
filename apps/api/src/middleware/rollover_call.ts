@@ -36,7 +36,7 @@ export function rolloverCall(input: {
         );
       }
       await markDeprecated(request, reply);
-      const principal = await resolveServicePrincipal(request);
+      const principal = await resolveServicePrincipal(request).catch(() => null);
       request.log.info({ principal, method: request.method, route: request.routeOptions.url }, 'rollover_call');
     },
   ];

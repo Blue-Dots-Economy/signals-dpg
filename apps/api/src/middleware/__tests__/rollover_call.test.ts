@@ -25,6 +25,7 @@ const CHANNELS: Record<string, object> = {
 };
 
 const info = vi.fn();
+const handler = vi.fn(async () => ({ ok: true }));
 
 /** One route behind the gate, called as `channel`. */
 async function call(channel: string, when?: (request: FastifyRequest) => boolean) {
@@ -33,9 +34,7 @@ async function call(channel: string, when?: (request: FastifyRequest) => boolean
     Object.assign(request, CHANNELS[channel]);
     request.log.info = info;
   });
-  app.post('/old/:id', { preHandler: rolloverCall({ successor: SUCCESSOR, when }) }, async () => ({
-    ok: true,
-  }));
+  app.post('/old/:id', { preHandler: rolloverCall({ successor: SUCCESSOR, when }) }, handler);
   const res = await app.inject({ method: 'POST', url: '/old/123' });
   await app.close();
   return res;
@@ -43,6 +42,7 @@ async function call(channel: string, when?: (request: FastifyRequest) => boolean
 
 beforeEach(() => {
   info.mockReset();
+  handler.mockClear();
   resolveServicePrincipal.mockReset().mockResolvedValue('aggregator-dpg');
 });
 
@@ -52,6 +52,7 @@ describe('rolloverCall', () => {
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ error: 'SERVICE_CALLER_REQUIRED' });
     expect(info).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('passes a service caller, marks the response and logs the call', async () => {
@@ -62,6 +63,18 @@ describe('rolloverCall', () => {
     expect(res.headers.link).toBe(`<${SUCCESSOR}>; rel="successor-version"`);
     expect(info.mock.calls).toEqual([
       [{ principal: 'aggregator-dpg', method: 'POST', route: '/old/:id' }, 'rollover_call'],
+    ]);
+  });
+
+  it('still passes a service caller, with no principal, when the lookup fails', async () => {
+    resolveServicePrincipal.mockRejectedValue(new Error('db down'));
+    const res = await call('service');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers.deprecation).toMatch(/^@\d+$/);
+    expect(res.headers.sunset).toBe('Sun, 28 Mar 2027 00:00:00 GMT');
+    expect(res.headers.link).toBe(`<${SUCCESSOR}>; rel="successor-version"`);
+    expect(info.mock.calls).toEqual([
+      [{ principal: null, method: 'POST', route: '/old/:id' }, 'rollover_call'],
     ]);
   });
 
