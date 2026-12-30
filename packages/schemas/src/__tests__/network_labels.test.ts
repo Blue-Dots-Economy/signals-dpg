@@ -1,0 +1,81 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  buildEnglishLabels,
+  localeFileLabels,
+  mergeLabels,
+  NetworkConfigSchema,
+  NetworkLanguagesSchema,
+  NetworkLocaleFileSchema,
+  type LabelTree,
+} from '../index';
+
+const blueDot: unknown = JSON.parse(
+  readFileSync(new URL('../../../../examples/schemas/blue_dot/network.json', import.meta.url), 'utf8'),
+);
+
+const at = (tree: LabelTree, ...path: string[]): unknown =>
+  path.reduce<unknown>((node, key) => (typeof node === 'object' && node !== null && key in node ? Object(node)[key] : undefined), tree);
+
+describe('buildEnglishLabels', () => {
+  const en = buildEnglishLabels(blueDot);
+
+  it('takes field titles, descriptions and section titles from each item schema', () => {
+    expect(at(en, 'schemas', 'seeker/profile_1.0', 'properties', 'gender', 'title')).toBe('Gender');
+    expect(at(en, 'schemas', 'seeker/profile_1.0', 'properties', 'educationCategory', 'description')).toBe('Select your education category');
+    expect(at(en, 'schemas', 'seeker/profile_1.0', 'sections', 'Personal Details')).toBe('Personal Details');
+  });
+
+  it('labels each option by its stored value, using enumNames when present', () => {
+    expect(at(en, 'schemas', 'seeker/profile_1.0', 'properties', 'gender', 'enum', 'Female')).toBe('Female');
+    expect(at(en, 'schemas', 'seeker/profile_1.0', 'properties', 'educationCategory', 'enum', 'ITI')).toBe('ITI');
+  });
+
+  it('covers array options, domain text and action forms', () => {
+    expect(at(en, 'schemas', 'seeker/profile_1.0', 'properties', 'languageSpoken', 'items', 'enum', 'Hindi')).toBe('Hindi (हिन्दी)');
+    expect(at(en, 'domains', 'seeker', 'description')).toBe('People looking for jobs.');
+    expect(at(en, 'domains', 'seeker', 'profile_completion_prompt', 'heading')).toBe('Complete your profile to get discovered');
+    expect(at(en, 'actions', 'apply', 'interactions', 'seeker->provider', 'requirement_schema', 'title')).toBe('Job Application Requirement');
+  });
+
+  it('skips empty text instead of emitting blank labels', () => {
+    expect(buildEnglishLabels({ id: 'x', description: '  ', domains: [] })).toEqual({});
+  });
+});
+
+describe('mergeLabels', () => {
+  const base: LabelTree = { title: 'Gender', enum: { Male: 'Male', Female: 'Female' } };
+
+  it('lays translations over English and keeps English where a translation is missing or empty', () => {
+    expect(mergeLabels(base, { title: 'लिंग', enum: { Female: 'महिला', Male: '' } })).toEqual({
+      title: 'लिंग',
+      enum: { Male: 'Male', Female: 'महिला' },
+    });
+  });
+
+  it('drops a translated key that network.json no longer has', () => {
+    expect(mergeLabels(base, { removedField: 'x', enum: { Other: 'अन्य' } })).toEqual(base);
+  });
+});
+
+describe('locale file and languages schemas', () => {
+  it('accepts a nested label file with a review list, and strips the list for users', () => {
+    const file = NetworkLocaleFileSchema.parse({ schemas: { 'seeker/profile_1.0': { title: 'प्रोफ़ाइल' } }, _review: { pending: ['schemas'] } });
+    expect(localeFileLabels(file)).toEqual({ schemas: { 'seeker/profile_1.0': { title: 'प्रोफ़ाइल' } } });
+  });
+
+  it('rejects a label that is not text', () => {
+    expect(NetworkLocaleFileSchema.safeParse({ schemas: { x: { title: 3 } } }).success).toBe(false);
+  });
+
+  it('requires the default language to be supported, in lower-case codes', () => {
+    expect(NetworkLanguagesSchema.safeParse({ default: 'en', supported: ['en', 'hi'] }).success).toBe(true);
+    expect(NetworkLanguagesSchema.safeParse({ default: 'hi', supported: ['en'] }).success).toBe(false);
+    expect(NetworkLanguagesSchema.safeParse({ default: 'en', supported: ['EN'] }).success).toBe(false);
+  });
+
+  it('lets network.json declare its languages', () => {
+    const parsed = NetworkConfigSchema.parse({ id: 'n', languages: { default: 'en', supported: ['en', 'mr'] } });
+    expect(parsed.languages?.supported).toEqual(['en', 'mr']);
+  });
+});
