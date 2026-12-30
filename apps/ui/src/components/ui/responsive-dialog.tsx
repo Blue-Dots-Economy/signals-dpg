@@ -41,9 +41,9 @@ export function ResponsiveDialog({
   onEscapeKeyDown,
 }: ResponsiveDialogProps): React.JSX.Element {
   const isMobile = useIsMobile();
+  const { t } = useTranslation();
 
   if (isMobile) {
-  const { t } = useTranslation();
     return (
       <Drawer open={open} onOpenChange={onOpenChange} dismissible={dismissible}>
         <DrawerContent
