@@ -1,15 +1,8 @@
 import type { ConsentConfigDocument, PartialConsentConfig } from './consent_config';
 import type { LabelTree } from './network_labels';
 
-/**
- * Consent text as labels (signals-dpg#1277): every document and action
- * statement by version, so a translation is tied to the version it was made
- * for and never shows against newer English text.
- *
- *   { documents: { terms: { "2": { title, content } } },
- *     u18_documents: { … },
- *     actions: { apply: { initiate: { "2": { statement } } } } }
- */
+// Consent text as labels (signals-dpg#1277), keyed by version (`documents.terms."2".title`), so a translation
+// is tied to the version it was made for and never shows against newer English text.
 
 type VersionText = { version: number; title?: string; content?: string; statement?: string };
 type VersionedDocument = { versions: readonly VersionText[] };
@@ -48,11 +41,7 @@ export function consentLabels(config: ConsentConfigDocument | PartialConsentConf
   return out;
 }
 
-/**
- * The parts of `translated` that match text in `english`. Unknown documents,
- * versions and fields are dropped, and nothing is filled in from English, so
- * the result holds only real translations.
- */
+/** The parts of `translated` that match text in `english`; unknown keys are dropped and nothing is filled from English. */
 export function pickTranslated(english: LabelTree, translated: LabelTree): LabelTree {
   const out: LabelTree = {};
   for (const [key, value] of Object.entries(translated)) {

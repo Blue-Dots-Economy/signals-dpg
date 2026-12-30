@@ -43,9 +43,8 @@ function treeWithSupportEmail(tree: LabelTree): LabelTree {
 }
 
 /**
- * Translated consent text (signals-dpg#1277) from `locales/consent.<locale>.json`,
- * kept only where it matches a document version in the network's own consent.json.
- * Consent config is read from disk only, so remote mode has none.
+ * Translated consent text (signals-dpg#1277) from `locales/consent.<locale>.json`, kept only where it matches a
+ * version in the network's consent.json. Consent config is read from disk only, so remote mode has none.
  */
 async function loadConsentLabels(network: NetworkConfigDocument, locale: string): Promise<LabelTree | null> {
   if (apiConfig.consent_config_source !== 'local') return null;

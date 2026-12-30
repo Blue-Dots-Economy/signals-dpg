@@ -94,4 +94,20 @@ describe('getNetworkLabels consent text (#1277)', () => {
     expect(hi).toBeDefined();
     expect(at(hi, 'consent')).toBeUndefined();
   });
+
+  it('serves a translation for a new consent version after the labels are refreshed', async () => {
+    vi.mocked(loadNetworkLocale).mockImplementation(async (opts) =>
+      opts.file === 'consent.kn.json' ? { documents: { terms: { '3': { title: 'ಹೊಸ ನಿಯಮಗಳು' } } } } : null,
+    );
+    const { getNetworkLabels, refreshNetworkLabels } = await import('@/network_labels');
+    const before = (await getNetworkLabels()).get('blue_dot')?.get('kn');
+    vi.mocked(getConsentConfigs).mockResolvedValue([
+      { network: 'blue_dot', brand: null, config: parseConsentConfigDocument({ ...consent, documents: { ...consent.documents, terms: doc(3, [1, 2, 3]) } }) },
+    ]);
+    await refreshNetworkLabels();
+    const after = (await getNetworkLabels()).get('blue_dot')?.get('kn');
+    expect(before).toBeUndefined();
+    expect(at(after?.labels, 'consent', 'documents', 'terms', '3', 'title')).toBe('ಹೊಸ ನಿಯಮಗಳು');
+    expect(after?.etag).toMatch(/^"[\w-]+"$/);
+  });
 });
