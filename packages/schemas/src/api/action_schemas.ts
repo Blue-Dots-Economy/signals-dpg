@@ -52,6 +52,9 @@ export const PerformNetworkActionBodySchema = z.object({
   // per-action requirements are still enforced.
   requirements_snapshot: z.record(z.string(), z.unknown()).default({}),
   performed_by_org_id: z.string().min(1).nullable().optional(),
+  // Stored only with `performed_by_org_id`. Absent from an instance that predates it.
+  // `guid`, not `uuid`: the coordinator header is accepted without an RFC version digit.
+  performed_by_coordinator_id: z.guid().nullable().optional(),
   performed_by_service_user_id: z.string().min(1).nullable().optional(),
   // Who made the create on the sending instance, taken there from the
   // verified caller; stored as the action's created_by. Absent: `service:peer`.
@@ -328,7 +331,7 @@ const itemOwnerColumns = {
 export const ItemActionSelectSchema = createSelectSchema(item_actions, {
   ...itemOwnerColumns,
   performed_by_service_user_id: z.string().nullable(),
-}).omit({ created_by: true, updated_by: true, version: true });
+}).omit({ performed_by_coordinator_id: true, created_by: true, updated_by: true, version: true });
 export const ActionEventSelectSchema = createSelectSchema(action_events, itemOwnerColumns);
 
 export const OwnedItemActionSchema = ItemActionSelectSchema.extend({

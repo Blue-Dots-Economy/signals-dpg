@@ -77,6 +77,7 @@ async function runPerformActions(
         lookup_target: lookup_target_for_acting,
         check_custody: async (profile) =>
           caller.kind === 'org' ? checkProfileReach(caller, profile, request.log) : 'not_found',
+        scope: caller.kind === 'org' ? caller.scope : { kind: 'missing' },
       });
       if (!actor.ok) {
         return { ok: false, failure: new BulkItemFailure(actor.error, action_error_messages[actor.error]) };

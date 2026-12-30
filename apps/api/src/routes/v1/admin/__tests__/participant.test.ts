@@ -1119,6 +1119,7 @@ describe('POST /admin/participant', () => {
     expect(dbState.userInserts).toHaveLength(1);
     expect(dbState.userInserts[0]).toMatchObject({
       onboardedByOrgId: null,
+      onboardedByCoordinatorId: null,
       onboardedByDefault: false,
       onboardedVia: 'bulk',
     });
@@ -1150,6 +1151,7 @@ describe('POST /admin/participant', () => {
     const written = (dbState.updates[0]?.set ?? dbState.userInserts[0]) as Record<string, unknown>;
     expect(written).toMatchObject({
       onboardedByOrgId: DEFAULT_OWNER.org_id,
+      onboardedByCoordinatorId: DEFAULT_OWNER.coordinator_id,
       onboardedByDefault: true,
       onboardedVia: 'voice',
     });
@@ -1170,6 +1172,7 @@ describe('POST /admin/participant', () => {
     expect(res.statusCode).toBe(200);
     expect(dbState.userInserts[0]).toMatchObject({
       onboardedByOrgId: DEFAULT_OWNER.org_id,
+      onboardedByCoordinatorId: DEFAULT_OWNER.coordinator_id,
       onboardedByDefault: true,
     });
     expect(res.json()).toMatchObject({
@@ -1227,6 +1230,7 @@ describe('POST /admin/participant', () => {
     expect(dbState.userInserts).toHaveLength(1);
     expect(dbState.userInserts[0]).toMatchObject({
       onboardedByOrgId: 'org_agg_1',
+      onboardedByCoordinatorId: COORDINATOR,
       onboardedByDefault: false,
       onboardedVia: 'bulk',
     });

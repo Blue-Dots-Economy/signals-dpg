@@ -36,7 +36,8 @@ afterAll(async () => {
 describe('account columns on users (integration)', () => {
   it('default-aggregator tagging writes onboarded_by_org_id on users', async () => {
     const orgId = randomUUID();
-    apiConfig.default_aggregators = new Map([[`net_${run}/dom_${run}`, { org_id: orgId, coordinator_id: randomUUID() }]]);
+    const coordinatorId = randomUUID();
+    apiConfig.default_aggregators = new Map([[`net_${run}/dom_${run}`, { org_id: orgId, coordinator_id: coordinatorId }]]);
     const id = await account();
     const before = await findAccountById(id);
 
@@ -45,6 +46,7 @@ describe('account columns on users (integration)', () => {
 
     expect(first.tagged).toBe(true);
     expect(after?.onboardedByOrgId).toBe(orgId);
+    expect(after?.onboardedByCoordinatorId).toBe(coordinatorId);
     expect(after?.onboardedByDefault).toBe(true);
     expect(after?.onboardedVia).toBe('self');
     expect(after?.onboardedAt).toBeInstanceOf(Date);

@@ -246,6 +246,7 @@ const EXISTING_ACTION = {
   target_item_owner: TARGET_OWNER,
   requirements_snapshot: {},
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
 };
 

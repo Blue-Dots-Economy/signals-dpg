@@ -1026,6 +1026,10 @@ caller:
 - `aggregator` org_id → counsellor / aggregator-DPG-driven action.
 - `NULL` → self-acted (UI session or apikey-as-self).
 
+`item_actions.performed_by_coordinator_id` is the coordinator an `aggregator`
+call was made for. It is `NULL` for an organisation-wide call, a
+`network_service` call and a self-acted one, and no route returns it.
+
 These columns identify the **tier**, not the service: every integrating DPG
 holds a `network_service` org, so `performed_by_org_id` cannot by itself tell
 the voice bot from aggregator-dpg. On the client-credentials path that

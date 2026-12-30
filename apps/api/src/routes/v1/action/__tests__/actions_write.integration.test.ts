@@ -403,6 +403,7 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
       expect(row).toMatchObject({
         source_item_owner: seeker,
         performed_by_org_id: aggA,
+        performed_by_coordinator_id: COORDINATOR,
         created_by: `account:${COORDINATOR}`,
         updated_by: `account:${COORDINATOR}`,
       });

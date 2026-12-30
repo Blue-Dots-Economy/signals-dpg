@@ -16533,6 +16533,12 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "performed_by_coordinator_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                  },
                   "performed_by_service_user_id": {
                     "nullable": true,
                     "type": "string",

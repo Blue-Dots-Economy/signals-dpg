@@ -74,6 +74,7 @@ const row = (n: number, over: Partial<Row> = {}): Row => ({
   target_item_instance_url: 'http://localhost',
   target_item_owner: null,
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
   requirements_snapshot: {},
   remarks: null,

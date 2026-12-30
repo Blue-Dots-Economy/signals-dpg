@@ -1,0 +1,5 @@
+-- Custom migration: item_actions is a partitioned parent that Drizzle cannot manage.
+-- Both columns hold aggregator-dpg users.id, which has no row here, so no foreign key.
+ALTER TABLE "item_actions" ADD COLUMN IF NOT EXISTS "performed_by_coordinator_id" uuid;--> statement-breakpoint
+COMMENT ON COLUMN "item_actions"."performed_by_coordinator_id" IS 'The aggregator-dpg coordinator (users.id) who made the request for performed_by_org_id; written once, null when no coordinator is known.';--> statement-breakpoint
+COMMENT ON COLUMN "users"."onboarded_by_coordinator_id" IS 'The aggregator-dpg coordinator (users.id) in onboarded_by_org_id who brought the person in; written once, null when no coordinator is known.';

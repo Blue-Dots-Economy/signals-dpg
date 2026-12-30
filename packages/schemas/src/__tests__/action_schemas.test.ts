@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ConsentAckSchema,
+  ItemActionSelectSchema,
   PerformActionBodySchema,
   PerformNetworkActionBodySchema,
   UpdateActionStatusBodySchema,
@@ -154,6 +155,23 @@ describe('requirements_snapshot is optional (defaults to {})', () => {
     const a = PerformActionBodySchema.parse(base);
     const b = PerformActionBodySchema.parse(base);
     expect(a.requirements_snapshot).not.toBe(b.requirements_snapshot);
+  });
+});
+
+describe('performed_by_coordinator_id', () => {
+  const item = { item_network: 'n', item_domain: 'd', item_type: 't', item_id: UUID_A, item_instance_url: 'http://s.example.com' };
+  const body = { action_type: 'connect', source_item: item, target_item: { ...item, item_id: UUID_B }, source_item_owner: 'usr_1' };
+
+  it('is optional on the internal perform call and takes any id the coordinator header takes', () => {
+    expect(PerformNetworkActionBodySchema.parse(body).performed_by_coordinator_id).toBeUndefined();
+    // Hex groups with no RFC version digit pass the header check, so they must pass here too.
+    const id = '12345678-1234-0234-0234-123456789abc';
+    expect(PerformNetworkActionBodySchema.parse({ ...body, performed_by_coordinator_id: id }).performed_by_coordinator_id).toBe(id);
+    expect(PerformNetworkActionBodySchema.safeParse({ ...body, performed_by_coordinator_id: 'x' }).success).toBe(false);
+  });
+
+  it('is not part of an action a route returns', () => {
+    expect(ItemActionSelectSchema.shape).not.toHaveProperty('performed_by_coordinator_id');
   });
 });
 

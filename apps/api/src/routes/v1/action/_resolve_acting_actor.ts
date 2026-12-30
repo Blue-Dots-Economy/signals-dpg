@@ -3,7 +3,7 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
 import { findAccountById } from '@/services/accounts/account_store';
 import type { CustodyCheck } from '@/services/authz/caller';
-import type { ProfileCustody } from '@/services/authz/profile_reach';
+import { performingCoordinator, type CoordinatorScope, type ProfileCustody } from '@/services/authz/profile_reach';
 
 export type ActingOrg = {
   org_id: string;
@@ -13,6 +13,7 @@ export type ActingOrg = {
 
 export type Audit = {
   performed_by_org_id: string | null;
+  performed_by_coordinator_id: string | null;
   performed_by_service_user_id: string | null;
 };
 
@@ -55,6 +56,8 @@ export type ResolveActingActorInput = {
   ) => Promise<ProfileCustody | null>;
   /** Whether the call reaches a profile with this custodian (`checkProfileReach`). */
   check_custody: (profile: ProfileCustody) => Promise<CustodyCheck>;
+  /** The coordinator scope of the org call; unused when self-acted. */
+  scope: CoordinatorScope;
 };
 
 /**
@@ -73,7 +76,7 @@ export type ResolveActingActorInput = {
 export const resolve_acting_actor = async (
   input: ResolveActingActorInput,
 ): Promise<ResolveActingActorResult> => {
-  const { acting_org, request_user_id, acting_as_user_id, source_item, lookup_target, check_custody } = input;
+  const { acting_org, request_user_id, acting_as_user_id, source_item, lookup_target, check_custody, scope } = input;
 
   // 1. Self-acted (no acting_org).
   if (!acting_org) {
@@ -83,7 +86,7 @@ export const resolve_acting_actor = async (
     return {
       ok: true,
       effective_user_id: request_user_id,
-      audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+      audit: { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
     };
   }
 
@@ -121,6 +124,7 @@ export const resolve_acting_actor = async (
     effective_user_id: acting_as_user_id,
     audit: {
       performed_by_org_id: acting_org.org_id,
+      performed_by_coordinator_id: performingCoordinator({ org_type: acting_org.org_type, scope }),
       performed_by_service_user_id: acting_org.service_user_id,
     },
   };

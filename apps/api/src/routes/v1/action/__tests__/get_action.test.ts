@@ -92,6 +92,7 @@ const ACTION: ActionViewRow = {
   target_item_instance_url: 'http://localhost',
   target_item_owner: PROVIDER_OWNER,
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
   requirements_snapshot: {},
   remarks: null,

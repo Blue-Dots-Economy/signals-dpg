@@ -42,6 +42,7 @@ function ActionRowFixture(owners: { source_item_owner: string | null; target_ite
     target_item_id: 'item-2',
     target_item_instance_url: 'http://localhost',
     performed_by_org_id: null,
+    performed_by_coordinator_id: null,
     performed_by_service_user_id: null,
     requirements_snapshot: {},
     remarks: null,
@@ -88,7 +89,7 @@ describe('actorFromSource', () => {
     expect(actor).toEqual({
       ok: true,
       effective_user_id: 'acct-1',
-      audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+      audit: { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
     });
   });
 
@@ -105,6 +106,20 @@ describe('actorFromSource', () => {
     expect(withoutUser).toMatchObject({ audit: { performed_by_org_id: 'org-1', performed_by_service_user_id: null } });
   });
 
+  it('records the coordinator of an aggregator call, and none for an organisation-wide or network service call', async () => {
+    const coordinator_id = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01';
+    const scope = { kind: 'coordinator' as const, coordinator_id };
+    vi.mocked(assertCustody).mockResolvedValue('ok');
+    const recorded = async (caller: Parameters<typeof actorFromSource>[0]) => {
+      rows.push([{ created_by: 'acct-2', custodian_org_id: 'org-1' }]);
+      const actor = await actorFromSource(caller, { service_user_id: 'svc' }, log)({ source_item: SOURCE });
+      return actor.ok ? actor.audit.performed_by_coordinator_id : actor;
+    };
+    expect(await recorded({ ...ORG, scope })).toBe(coordinator_id);
+    expect(await recorded(ORG)).toBeNull();
+    expect(await recorded({ ...ORG, org_type: 'network_service', scope })).toBeNull();
+  });
+
   it('lets a named contact start an action from the profile, as its owner', async () => {
     rows.push([{ created_by: 'acct-2', custodian_org_id: null }], [{ created_by: 'acct-2', custodian_org_id: null }]);
     vi.mocked(namedContactReach).mockResolvedValueOnce('ok').mockResolvedValueOnce('not_found');
@@ -112,7 +127,7 @@ describe('actorFromSource', () => {
     expect(named).toEqual({
       ok: true,
       effective_user_id: 'acct-2',
-      audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+      audit: { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
     });
     const stranger = await actorFromSource(OWNER, undefined, log)({ source_item: SOURCE });
     expect(!stranger.ok && stranger.failure.errorCode).toBe('ITEM_NOT_FOUND');

@@ -311,6 +311,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
     expect(fetchCalls[0].body).toMatchObject({
       source_item_owner: 'usr_agg_owned',
       performed_by_org_id: null,
+      performed_by_coordinator_id: null,
       performed_by_service_user_id: null,
       created_by: 'service:svc-voice',
     });
@@ -463,6 +464,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
     expect(fetchCalls[0].body).toMatchObject({
       source_item_owner: 'usr_agg_owned',
       performed_by_org_id: 'org_agg_1',
+      performed_by_coordinator_id: COORDINATOR,
       performed_by_service_user_id: 'svc_agg_1',
     });
   });
@@ -640,6 +642,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
       expect(fetchCalls[0].body).toMatchObject({
         source_item_owner: 'usr_voice_owned',
         performed_by_org_id: 'org_signals',
+        performed_by_coordinator_id: null,
         performed_by_service_user_id: 'svc_ns',
       });
     });

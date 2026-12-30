@@ -135,3 +135,11 @@ export function custodianOfNewProfile(caller: {
   if (caller.scope.kind === 'coordinator') return { org_id: caller.org_id, coordinator_id: caller.scope.coordinator_id };
   return caller.org_type === 'network_service' ? { org_id: caller.org_id, coordinator_id: null } : null;
 }
+
+/** The coordinator recorded on a request an org call makes; null for an organisation-wide call or a network service. */
+export function performingCoordinator(caller: {
+  org_type: 'aggregator' | 'network_service';
+  scope: CoordinatorScope;
+}): string | null {
+  return caller.org_type === 'aggregator' && caller.scope.kind === 'coordinator' ? caller.scope.coordinator_id : null;
+}

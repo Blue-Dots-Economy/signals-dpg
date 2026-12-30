@@ -96,6 +96,12 @@ describe('tagUserWithDefaultAggregator', () => {
     expect(stmt).toContain(DEFAULT.coordinator_id);
   });
 
+  it("records the default's coordinator on the account in the same guarded UPDATE", async () => {
+    dbState.taggedRows = [{ id: 'user_1' }];
+    await tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'seeker', 'account:user_1');
+    expect(JSON.stringify(dbState.executed[0])).toContain('onboarded_by_coordinator_id = ');
+  });
+
   it('writes nothing when the binding has no default', async () => {
     await expect(
       tagUserWithDefaultAggregator(db, 'user_1', 'blue_dot', 'provider', 'account:user_1'),

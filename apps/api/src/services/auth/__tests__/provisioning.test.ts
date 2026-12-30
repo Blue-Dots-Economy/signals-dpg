@@ -134,6 +134,7 @@ function account(overrides: Record<string, unknown> = {}) {
     banExpires: null,
     tags: {},
     onboardedByOrgId: null,
+    onboardedByCoordinatorId: null,
     onboardedByDefault: false,
     onboardedVia: null,
     onboardedSourceId: null,

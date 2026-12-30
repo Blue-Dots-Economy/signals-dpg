@@ -118,6 +118,7 @@ const buildOnboardingSet = (f: OnboardingFields) => ({
   // ledger.
   age: f.age ?? null,
   onboardedByOrgId: f.owner?.org_id ?? null,
+  onboardedByCoordinatorId: f.owner?.coordinator_id ?? null,
   onboardedByDefault: f.onboarded_by_default,
   onboardedVia: f.channel,
   onboardedSourceId: f.source_id ?? null,
