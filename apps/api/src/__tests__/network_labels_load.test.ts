@@ -10,7 +10,10 @@ vi.mock('@/config', () => ({
   },
 }));
 vi.mock('@/network_configs', () => ({ getNetworkConfigs: vi.fn() }));
-vi.mock('@dpg/config', () => ({ loadNetworkLocale: vi.fn() }));
+vi.mock('@dpg/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@dpg/config')>()),
+  loadNetworkLocale: vi.fn(),
+}));
 
 const { getNetworkConfigs } = await import('@/network_configs');
 const { loadNetworkLocale } = await import('@dpg/config');

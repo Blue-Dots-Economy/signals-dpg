@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { resolve } from 'node:path';
-import { loadConsentConfigs } from '../consent_config_loader';
+import { loadConsentConfigs, withSupportEmail } from '../consent_config_loader';
 
 // examples/ lives at repo root; tests run from packages/config, so go up two levels.
 const blueNetworkFile = resolve(__dirname, '../../../../examples/schemas/blue_dot/network.json');
@@ -24,6 +24,13 @@ describe('loadConsentConfigs (local)', () => {
     expect(upsdm!.config.documents.privacy).toBeDefined();
     expect(upsdm!.config.documents.terms.current_version).toBe(1);
     expect(upsdm!.config.documents.privacy.current_version).toBe(1);
+  });
+
+  it('withSupportEmail fills every placeholder, with the default address when none is given', () => {
+    expect(withSupportEmail('Write to __SUPPORT_EMAIL__ or __SUPPORT_EMAIL__.', 'help@example.org')).toBe(
+      'Write to help@example.org or help@example.org.',
+    );
+    expect(withSupportEmail('__SUPPORT_EMAIL__')).toBe('hello@bluedotseconomy.org');
   });
 
   it('renders the __SUPPORT_EMAIL__ placeholder to the configured address', async () => {

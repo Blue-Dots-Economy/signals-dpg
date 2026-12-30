@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { loadNetworkLocale } from '@dpg/config';
+import { loadNetworkLocale, withSupportEmail } from '@dpg/config';
 import {
   buildEnglishLabels,
   consentLabels,
@@ -31,15 +31,13 @@ function withEtag(labels: LabelTree): LocaleLabels {
   return { labels, etag: `"${hash}"` };
 }
 
-const SUPPORT_EMAIL_PLACEHOLDER = '__SUPPORT_EMAIL__';
-
-function withSupportEmail(tree: LabelTree): LabelTree {
+function treeWithSupportEmail(tree: LabelTree): LabelTree {
   return Object.fromEntries(
     Object.entries(tree).map(([key, value]) => [
       key,
       typeof value === 'string'
-        ? value.split(SUPPORT_EMAIL_PLACEHOLDER).join(apiConfig.consent_support_email)
-        : withSupportEmail(value),
+        ? withSupportEmail(value, apiConfig.consent_support_email)
+        : treeWithSupportEmail(value),
     ]),
   );
 }
@@ -60,7 +58,7 @@ async function loadConsentLabels(network: NetworkConfigDocument, locale: string)
     file: `consent.${locale}.json`,
   });
   if (!file) return null;
-  const picked = pickTranslated(consentLabels(consent.config), withSupportEmail(localeFileLabels(file)));
+  const picked = pickTranslated(consentLabels(consent.config), treeWithSupportEmail(localeFileLabels(file)));
   return Object.keys(picked).length > 0 ? picked : null;
 }
 
