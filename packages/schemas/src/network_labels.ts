@@ -8,7 +8,7 @@ import { z } from 'zod';
  *
  * Shape:
  * - `network`: `display_name`, `description`
- * - `domains.<domain>`: `description`, `profile_completion_prompt.{heading,body}`
+ * - `domains.<domain>`: `description`, `label`, `my_items_label`, `profile_completion_prompt.{heading,body}`
  * - `schemas.<domain>/<item_type>`: {@link SchemaLabels}
  * - `actions.<action>`: `description`, `interactions.<from_domain>-><to_domain>.{requirement_schema,event_schema}`
  */
@@ -120,6 +120,8 @@ function enumLabels(property: JsonObject): LabelTree {
 function domainLabels(domain: JsonObject): LabelTree {
   const labels: LabelTree = {};
   put(labels, 'description', domain.description);
+  put(labels, 'label', domain.label);
+  put(labels, 'my_items_label', domain.my_items_label);
   if (isObject(domain.profile_completion_prompt)) {
     const prompt: LabelTree = {};
     put(prompt, 'heading', domain.profile_completion_prompt.heading);

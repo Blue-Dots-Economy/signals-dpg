@@ -35,6 +35,10 @@ describe('buildEnglishLabels', () => {
     expect(at(en, 'schemas', 'seeker/profile_1.0', 'properties', 'languageSpoken', 'items', 'enum', 'Hindi')).toBe('Hindi (हिन्दी)');
     expect(at(en, 'domains', 'seeker', 'description')).toBe('People looking for jobs.');
     expect(at(en, 'domains', 'seeker', 'profile_completion_prompt', 'heading')).toBe('Complete your profile to get discovered');
+    expect(at(buildEnglishLabels({ id: 'n', domains: [{ id: 'provider', label: 'Service Provider', my_items_label: 'My Services' }] }), 'domains', 'provider')).toEqual({
+      label: 'Service Provider',
+      my_items_label: 'My Services',
+    });
     expect(at(en, 'actions', 'apply', 'interactions', 'seeker->provider', 'requirement_schema', 'title')).toBe('Job Application Requirement');
   });
 
