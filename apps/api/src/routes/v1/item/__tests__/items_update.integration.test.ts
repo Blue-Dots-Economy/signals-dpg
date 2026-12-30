@@ -93,10 +93,12 @@ const { items } = await import('@dpg/database');
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
 const { deleteAccount } = await import('@/services/accounts/account_store');
 const { createSession } = await import('@/services/auth/browser_session');
-const { keycloakConfig } = await import('@/config');
+const { apiConfig, databasesConfig, keycloakConfig } = await import('@/config');
+const { redis } = await import('@api/db/secondary/redis');
 const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../items_routes');
+const { default: legacy_item_routes } = await import('../legacy_item_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 const orgIds: string[] = [];
@@ -319,6 +321,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     registerRouteAccess(app);
     await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -686,16 +689,105 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     });
   });
 
+  // signals-dpg#1266: kept for voice bots until the rollover ends.
+  describe('POST /item/lifecycle (voice bots)', () => {
+    const asBot = async (org = serviceOrg): Promise<Caller> => ({
+      authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+      'x-acting-org-id': org,
+    });
+    const change = (headers: Caller, itemId: string, action: string) =>
+      app.inject({ method: 'POST', url: '/api/v1/item/lifecycle', headers, payload: { item_id: itemId, action } });
+    const statusOf = async (itemId: string) => (await readRow(itemId))?.lifecycle_status;
+    /** The operations published to the search index for the item, oldest first. */
+    const published = async (itemId: string) =>
+      (await redis.xrange(databasesConfig.ingest_stream, '-', '+'))
+        .map(([, fields]) => fields)
+        .filter((fields) => fields[fields.indexOf('item_id') + 1] === itemId)
+        .map((fields) => fields[fields.indexOf('op') + 1]);
+
+    it('pauses, then unpauses, a person’s listing, and tells the search index each time', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const before = (await published(itemId)).length;
+
+      const paused = await change(await asBot(), itemId, 'pause');
+      expect(paused.statusCode, paused.body).toBe(200);
+      expect(paused.json()).toEqual({ item_id: itemId, lifecycle_status: 'paused' });
+      expect(await readRow(itemId)).toMatchObject({ lifecycle_status: 'paused', updated_by: `service:${SERVICE_CLIENT}` });
+      expect((await published(itemId)).slice(before)).toEqual(['upsert']);
+
+      const resumed = await change(await asBot(), itemId, 'unpause');
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json()).toEqual({ item_id: itemId, lifecycle_status: 'live' });
+      expect(await statusOf(itemId)).toBe('live');
+      expect((await published(itemId)).slice(before)).toEqual(['upsert', 'upsert']);
+    });
+
+    it('refuses a signed-in person, on their own listing too', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const res = await change(await ownerSession(ownerId), itemId, 'pause');
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toMatchObject({ error: 'SERVICE_CALLER_REQUIRED' });
+      expect(await statusOf(itemId)).toBe('live');
+    });
+
+    it('refuses an aggregator, on a listing it holds too', async () => {
+      const itemId = await createAsOrg(aggA, await accountVia(await asCoordinator(aggA)), { consent });
+      const coordinator = { 'x-acting-coordinator-id': COORDINATOR };
+      for (const headers of [{ ...(await asBot(aggA)), ...coordinator }, await asBot(aggB)]) {
+        const res = await change(headers, itemId, 'retire');
+        expect(res.statusCode, res.body).toBe(403);
+        expect(res.json()).toMatchObject({ error: 'ITEM_NOT_OWNED_BY_USER' });
+      }
+      const forwarded = await change(await asCoordinator(aggA), itemId, 'retire');
+      expect(forwarded.statusCode, forwarded.body).toBe(403);
+      expect(await statusOf(itemId)).not.toBe('retired');
+    });
+
+    it('refuses a service that names no org', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const { authorization } = await asBot();
+      const res = await change({ authorization: authorization ?? '' }, itemId, 'pause');
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toMatchObject({ error: 'ITEM_NOT_OWNED_BY_USER' });
+      expect(await statusOf(itemId)).toBe('live');
+    });
+
+    // As on POST /items/{item_id}/lifecycle: a network_service org reaches a
+    // minor's listing, and the guardian's limit holds on the way back.
+    it('a minor’s listing: paused; unpaused only within the guardian’s limit', async () => {
+      const guardianId = await seededParticipant();
+      const itemId = await createMinorAsOwner(guardianId);
+      await db.update(items).set({ lifecycle_status: 'live' }).where(eq(items.item_id, itemId));
+      expect((await change(await asBot(), itemId, 'pause')).json()).toEqual({ item_id: itemId, lifecycle_status: 'paused' });
+
+      const cap = apiConfig.max_wards_per_guardian;
+      await createMinorAsOwner(guardianId);
+      Object.assign(apiConfig, { max_wards_per_guardian: 1 });
+      try {
+        const full = await change(await asBot(), itemId, 'unpause');
+        expect(full.statusCode, full.body).toBe(409);
+        expect(full.json()).toMatchObject({ error: 'GUARDIAN_WARD_LIMIT' });
+        expect(await statusOf(itemId)).toBe('paused');
+      } finally {
+        Object.assign(apiConfig, { max_wards_per_guardian: cap });
+      }
+
+      const resumed = await change(await asBot(), itemId, 'unpause');
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(await statusOf(itemId)).toBe('live');
+    });
+  });
+
   // signals-dpg#1105, #1177: the old /item routes are gone.
   describe('/item routes removed', () => {
-    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle and /item/custodian answer 404', async () => {
+    it('PATCH, DELETE /item/:itemId and POST /item/custodian answer 404', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);
       const headers = await ownerSession(ownerId);
       for (const [method, url] of [
         ['PATCH', `/api/v1/item/${itemId}`],
         ['DELETE', `/api/v1/item/${itemId}`],
-        ['POST', '/api/v1/item/lifecycle'],
         ['POST', '/api/v1/item/custodian'],
       ] as const) {
         const res = await app.inject({ method, url, headers, payload: method === 'DELETE' ? undefined : { item_id: itemId } });

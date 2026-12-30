@@ -53,8 +53,8 @@ GET /api/v1/item/fetch API path removed without deprecation
 PATCH /api/v1/item/{itemId} API path removed without deprecation
 # Replaced by DELETE /api/v1/items/{item_id}.
 DELETE /api/v1/item/{itemId} API path removed without deprecation
-# Replaced by POST /api/v1/items/{item_id}/lifecycle.
-POST /api/v1/item/lifecycle API path removed without deprecation
+# Replaced by POST /api/v1/items/{item_id}/lifecycle; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+POST /api/v1/item/lifecycle the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Replaced by GET /api/v1/actions; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
 GET /api/v1/action/fetch the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Replaced by GET /api/v1/actions/{action_id}?reveal=contact.

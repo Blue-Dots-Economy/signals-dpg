@@ -82,7 +82,7 @@ describe('OpenAPI spec generation', () => {
     await app.ready();
     const paths = Object.keys((app.swagger() as { paths: Record<string, unknown> }).paths);
     const legacy = paths.filter((p) => p.startsWith('/api/v1/item/') || p.startsWith('/api/v1/action/'));
-    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/fetch', '/api/v1/action/perform', '/api/v1/action/update-status']);
+    expect(legacy.sort()).toEqual(['/api/v1/action/export', '/api/v1/action/fetch', '/api/v1/action/perform', '/api/v1/action/update-status', '/api/v1/item/lifecycle']);
     expect(paths).toEqual(
       expect.arrayContaining(['/api/v1/items', '/api/v1/items/{item_id}', '/api/v1/items/{item_id}/custodian', '/api/v1/actions']),
     );
@@ -94,7 +94,6 @@ describe('OpenAPI spec generation', () => {
       ['GET', '/api/v1/item/fetch'],
       ['PATCH', '/api/v1/item/00000000-0000-0000-0000-000000000000'],
       ['DELETE', '/api/v1/item/00000000-0000-0000-0000-000000000000'],
-      ['POST', '/api/v1/item/lifecycle'],
       ['POST', '/api/v1/item/custodian'],
       ['POST', '/api/v1/action/perform/bulk'],
       ['GET', '/api/v1/action/00000000-0000-0000-0000-000000000000/contact-details'],
