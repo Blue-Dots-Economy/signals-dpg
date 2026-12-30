@@ -9,7 +9,7 @@ import { PgDialect, QueryBuilder } from 'drizzle-orm/pg-core';
 //   3. items     — awaited directly off `.where(...)` (resolveItemNames)
 // so a single FIFO result queue is enough, and `dbState.calls` records the
 // where/orderBy/limit/offset of each so the filter permutations can be asserted.
-const { dbState, getNetworkConfigById, decryptItemPrivate, findAccountById, isOrgMember, holdsGuardianDomainProfile } = vi.hoisted(() => ({
+const { dbState, getNetworkConfigById, decryptItemPrivate, findAccountById, isOrgMember, holdsGuardianDomainProfile, minorItemIds } = vi.hoisted(() => ({
   dbState: {
     queue: [] as unknown[][],
     calls: [] as Array<{
@@ -29,6 +29,7 @@ const { dbState, getNetworkConfigById, decryptItemPrivate, findAccountById, isOr
   findAccountById: vi.fn(),
   isOrgMember: vi.fn(),
   holdsGuardianDomainProfile: vi.fn(),
+  minorItemIds: vi.fn(),
 }));
 
 vi.mock('../_resolve_service_participant.js', async (importOriginal) => ({
@@ -125,6 +126,11 @@ vi.mock('@/utils/item_decrypt', () => ({
 
 vi.mock('@/services/accounts/account_store', () => ({
   findAccountById: (id: string) => findAccountById(id),
+}));
+
+vi.mock('@/services/minor_profile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/minor_profile')>()),
+  minorItemIds: (ids: string[]) => minorItemIds(ids),
 }));
 
 import { fetch_actions } from '../fetch_actions';
@@ -336,7 +342,8 @@ beforeEach(() => {
   dbState.failAtCall = null;
   for (const k of Object.keys(ciphers)) delete ciphers[k];
   vi.clearAllMocks();
-  findAccountById.mockReset().mockResolvedValue({ age: 30 });
+  findAccountById.mockReset().mockImplementation(async (id: string) => ({ id, age: 30 }));
+  minorItemIds.mockReset().mockResolvedValue(new Set());
   isOrgMember.mockReset().mockResolvedValue(true);
   holdsGuardianDomainProfile.mockReset().mockResolvedValue(false);
   getNetworkConfigById.mockResolvedValue(NETWORK_CONFIG);
@@ -399,7 +406,7 @@ describe('fetch_actions_handler — acting_as_user_id', () => {
   });
 
   it('400 U18_NOT_ALLOWED for a participant with no age on file and a guardian-domain profile', async () => {
-    findAccountById.mockResolvedValueOnce({ age: null });
+    findAccountById.mockResolvedValueOnce({ id: OTHER, age: null });
     holdsGuardianDomainProfile.mockResolvedValueOnce(true);
 
     const reply = await call({ acting_as_user_id: OTHER }, { id: BOT }, SERVICE_ORG);
@@ -436,7 +443,7 @@ describe('fetch_actions_handler — acting_as_user_id', () => {
   });
 
   it('400 U18_NOT_ALLOWED for a minor participant', async () => {
-    findAccountById.mockResolvedValueOnce({ age: 15 });
+    findAccountById.mockResolvedValueOnce({ id: OTHER, age: 15 });
 
     const reply = await call({ acting_as_user_id: OTHER }, { id: BOT }, SERVICE_ORG);
 
@@ -446,7 +453,7 @@ describe('fetch_actions_handler — acting_as_user_id', () => {
   });
 
   it("scopes the query to the participant, not the calling service user", async () => {
-    findAccountById.mockResolvedValueOnce({ age: 30 });
+    findAccountById.mockResolvedValueOnce({ id: OTHER, age: 30 });
     primeDb('0', []);
 
     const reply = await call({ acting_as_user_id: OTHER }, { id: BOT }, SERVICE_ORG);
@@ -793,6 +800,20 @@ describe('fetch_actions_handler — display names & PII gating', () => {
     );
   });
 
+  it("keeps a minor's private name masked after acceptance, never decrypts it, and still shows a public name", async () => {
+    ciphers['cipher-src-1'] = { beneficiary_name: 'Meera Kumari' };
+    minorItemIds.mockResolvedValue(new Set(['src-1', 'tgt-1']));
+    primeDb(1, [actionRow({ action_status: 'accepted' })], [seekerItem(), providerItem()]);
+
+    const reply = await call({});
+
+    expect(minorItemIds).toHaveBeenCalledTimes(1);
+    expect(minorItemIds).toHaveBeenCalledWith(['src-1', 'tgt-1']);
+    expect(bodyOf(reply).actions[0].source_item_name).toBe('M***');
+    expect(bodyOf(reply).actions[0].target_item_name).toBe('Mobility World India');
+    expect(decryptItemPrivate).not.toHaveBeenCalled();
+  });
+
   it('returns null (not the item_id) when no name field resolves at all', async () => {
     primeDb(1, [actionRow()], [
       seekerItem({ item_state: { unrelated: 'x' } }),
@@ -933,6 +954,18 @@ describe('fetch_actions_handler — search on unmasked names only', () => {
 
     expect(reply.statusCode).toBe(200);
     expect(bodyOf(reply).meta.total).toBe(1);
+  });
+
+  it("never matches a minor's private name, even at a reveal status", async () => {
+    ciphers['cipher-src-1'] = { beneficiary_name: 'Meera Kumari' };
+    minorItemIds.mockResolvedValue(new Set(['src-1']));
+    dbState.queue.push([received('accepted')], [seekerItem(), providerItem()]);
+
+    const reply = await call({ q: 'meera' });
+
+    expect(reply.statusCode).toBe(200);
+    expect(bodyOf(reply).meta.total).toBe(0);
+    expect(decryptItemPrivate).not.toHaveBeenCalled();
   });
 
   it('never matches a name that is still masked — not even by its mask', async () => {

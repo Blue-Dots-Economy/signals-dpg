@@ -62,7 +62,11 @@ vi.mock('../_resolve_service_participant.js', async (importOriginal) => ({
   is_org_member: async () => true,
   holds_guardian_domain_profile: async () => false,
 }));
-vi.mock('@/services/accounts/account_store', () => ({ findAccountById: async () => ({ age: 30 }) }));
+vi.mock('@/services/accounts/account_store', () => ({ findAccountById: async (id: string) => ({ id, age: 30 }) }));
+vi.mock('@/services/minor_profile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/minor_profile')>()),
+  minorItemIds: async () => new Set<string>(),
+}));
 vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => 'voice-bot' }));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({

@@ -17,7 +17,7 @@ import { participantScope } from '@/services/actions/action_scope';
 import { buildActionView, type ActionViewRow } from '@/services/actions/action_view';
 import { countScopedActionsForViews } from '@/services/actions/owned_action_counts';
 import { buildScopedActionsWhere, scopedItemIds } from '@/services/actions/owned_actions';
-import { isMinorProfile } from '@/services/minor_profile';
+import { isMinorProfile, minorItemIds } from '@/services/minor_profile';
 import {
   holds_guardian_domain_profile,
   is_org_member,
@@ -191,8 +191,9 @@ async function listActions(request: FetchActionsRequest, userId: string, itemIds
   const view = await buildActionView(rows, {
     sidesOf: (row) => ({ source: row.source_item_owner === userId, target: row.target_item_owner === userId }),
     // As in the last release: a private name shows once the status reveals it
-    // and that profile is live.
+    // and that profile is live. A minor's never shows.
     revealPrivateNames: true,
+    alwaysMaskedItemIds: await minorItemIds([...new Set(rows.flatMap((r) => [r.source_item_id, r.target_item_id]))]),
     facets,
     q,
     log,

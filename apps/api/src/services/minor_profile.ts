@@ -6,6 +6,7 @@
 import { and, count, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
+import { users } from '@api/db/postgres/schema';
 import type { DbOrTx } from '@/services/db_types';
 import { isMinor } from '@/services/minor';
 
@@ -44,6 +45,23 @@ export function isMinorBirthYear(birthYear: number, now: Date = new Date()): boo
  */
 export function isMinorProfile(item: { subject_birth_year: number | null }, now: Date = new Date()): boolean {
   return typeof item.subject_birth_year === 'number' && isMinorBirthYear(item.subject_birth_year, now);
+}
+
+/**
+ * Which of these items are about a minor: a minor's profile held by a guardian,
+ * or the own profile of an account whose stored age is a minor's. An age that
+ * is not on file does not count.
+ */
+export async function minorItemIds(itemIds: readonly string[], exec: DbOrTx = db): Promise<Set<string>> {
+  if (itemIds.length === 0) return new Set();
+  const rows = await exec
+    .select({ item_id: items.item_id, subject_birth_year: items.subject_birth_year, owner_age: users.age })
+    .from(items)
+    .leftJoin(users, eq(users.id, items.created_by))
+    .where(inArray(items.item_id, [...itemIds]));
+  const isMinors = (row: (typeof rows)[number]) =>
+    row.subject_birth_year === null ? row.owner_age !== null && isMinor(row.owner_age) : isMinorProfile(row);
+  return new Set(rows.filter(isMinors).map((row) => row.item_id));
 }
 
 /** The owner's live and draft minor profiles. */

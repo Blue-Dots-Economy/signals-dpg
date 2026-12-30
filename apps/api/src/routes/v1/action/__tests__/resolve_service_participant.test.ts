@@ -19,7 +19,10 @@ const aggregator = {
 };
 
 const lookup = (rows: Record<string, { age: number | null }>) =>
-  vi.fn(async (uid: string) => rows[uid] ?? null);
+  vi.fn(async (uid: string) => {
+    const row = rows[uid];
+    return row ? { id: uid, ...row } : null;
+  });
 
 const member = vi.fn(async () => true);
 
@@ -70,6 +73,17 @@ describe('resolve_service_participant', () => {
       age_unknown: false,
       audit: { performed_by_org_id: 'org_signals', performed_by_service_user_id: 'svc_ns' },
     });
+  });
+
+  it('returns the stored id, not the id as typed', async () => {
+    const id = 'a1b2c3d4-0000-4000-8000-000000000001';
+    const result = await resolve_service_participant({
+      acting_org: network_service,
+      acting_as_user_id: id.toUpperCase(),
+      is_org_member: member,
+      lookup_participant: vi.fn(async () => ({ id, age: 30 })),
+    });
+    expect(result).toMatchObject({ ok: true, user_id: id });
   });
 
   it('flags a minor', async () => {

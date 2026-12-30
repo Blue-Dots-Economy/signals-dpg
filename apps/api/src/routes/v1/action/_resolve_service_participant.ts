@@ -37,7 +37,7 @@ const fail = (status: 400 | 403 | 404, error: ResolveErrorCode): ResolveServiceP
 export const resolve_service_participant = async (input: {
   acting_org: ActingOrg | undefined;
   acting_as_user_id: string;
-  lookup_participant: (user_id: string) => Promise<{ age: number | null } | null>;
+  lookup_participant: (user_id: string) => Promise<{ id: string; age: number | null } | null>;
   is_org_member: (user_id: string, org_id: string) => Promise<boolean>;
 }): Promise<ResolveServiceParticipantResult> => {
   const { acting_org, acting_as_user_id, lookup_participant, is_org_member } = input;
@@ -52,7 +52,8 @@ export const resolve_service_participant = async (input: {
 
   return {
     ok: true,
-    user_id: acting_as_user_id,
+    // The stored id: the id as typed can differ in letter case.
+    user_id: participant.id,
     is_minor: participant.age !== null && isMinor(participant.age),
     age_unknown: participant.age === null,
     audit: {
@@ -64,9 +65,9 @@ export const resolve_service_participant = async (input: {
 
 export const lookup_participant_age = async (
   user_id: string,
-): Promise<{ age: number | null } | null> => {
+): Promise<{ id: string; age: number | null } | null> => {
   const account = await findAccountById(user_id);
-  return account ? { age: account.age } : null;
+  return account ? { id: account.id, age: account.age } : null;
 };
 
 export const is_org_member = async (user_id: string, org_id: string): Promise<boolean> => {

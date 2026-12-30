@@ -404,6 +404,51 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       }
     });
 
+    /** An accepted request from a minor, whose live profile has a private name. */
+    const fromMinor = async (how: 'own account' | 'held by a guardian') => {
+      const owner = await participant(how === 'own account' ? 15 : 40);
+      const employer = await participant();
+      const source = await seedItem(SEEKER, owner, {
+        state: { name: 'S***' },
+        secret: { name: 'Sita Devi' },
+        birthYear: how === 'own account' ? undefined : new Date().getUTCFullYear() - 12,
+      });
+      const posting = await seedItem(PROVIDER, employer, { state: { jobProviderName: 'Acme Works' } });
+      return { employer, actionId: await seedAction(source, owner, posting, employer, { status: 'accepted' }) };
+    };
+
+    it.each(['own account', 'held by a guardian'] as const)(
+      "masks a minor's name after acceptance (%s); the person still sees it in the app",
+      async (how) => {
+        const { employer, actionId } = await fromMinor(how);
+
+        const res = await fetchFor(employer);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().actions).toMatchObject([
+          { action_id: actionId, source_item_name: 'S***', target_item_name: 'Acme Works' },
+        ]);
+        expect(res.body).not.toContain('Sita Devi');
+        expect((await fetchFor(employer, '&q=sita')).json().actions).toEqual([]);
+
+        const session = await ownerSession(employer);
+        expect((await get(session, '/api/v1/actions')).json().data).toMatchObject([{ source_item_name: 'Sita Devi' }]);
+        expect((await get(session, `/api/v1/actions/${actionId}`)).json()).toMatchObject({ source_item_name: 'Sita Devi' });
+      },
+    );
+
+    it('shows the name when the age is not on file', async () => {
+      const a = await application({ status: 'accepted' });
+      await db.update(users).set({ age: null }).where(eq(users.id, a.seeker));
+      expect((await fetchFor(a.employer)).json().actions).toMatchObject([{ source_item_name: 'Sita Devi' }]);
+    });
+
+    it('accepts the person id in upper case', async () => {
+      const a = await application();
+      const res = await fetchFor(a.employer.toUpperCase(), `&item_id=${a.targetId}`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().actions).toMatchObject([{ action_id: a.actionId, ownership_roles: ['received'] }]);
+    });
+
     it('refuses a signed-in person', async () => {
       const mine = await application();
       const res = await get(await ownerSession(mine.seeker), `/api/v1/action/fetch?acting_as_user_id=${mine.seeker}`);

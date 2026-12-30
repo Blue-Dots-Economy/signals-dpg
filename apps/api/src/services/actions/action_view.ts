@@ -37,6 +37,8 @@ export interface ActionViewOptions {
    * an org sees names masked, so an org list never carries private data.
    */
   revealPrivateNames: boolean;
+  /** Items whose private name stays masked at every status; none by default. */
+  alwaysMaskedItemIds?: ReadonlySet<string>;
   facets: ReadonlyArray<FacetSelection & { domain?: string }>;
   q?: string;
   log: FastifyBaseLogger;
@@ -180,6 +182,11 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     return value;
   };
 
+  const privateNameVisible = (id: string, actionId: string, status: string, lifecycleStatus: string): boolean =>
+    revealPrivateNames &&
+    !options.alwaysMaskedItemIds?.has(id) &&
+    privateNameShown(revealStatusesByAction.get(actionId) ?? [], status, lifecycleStatus);
+
   // The name as this caller may see it on this row: a public name, or a
   // private one revealed by this action's status on a live profile. null for
   // a name that stays masked — search only ever matches these.
@@ -187,7 +194,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     const entry = resolvedNames.get(id);
     if (!entry) return null;
     if (entry.kind === 'public') return entry.value;
-    if (revealPrivateNames && privateNameShown(revealStatusesByAction.get(actionId) ?? [], status, entry.lifecycle_status)) {
+    if (privateNameVisible(id, actionId, status, entry.lifecycle_status)) {
       return unmask(id);
     }
     return null;
@@ -204,7 +211,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     // Private field: reveal only when this action's status is in
     // reveals_pii_on_status and the named profile is live (as the
     // contact-details gate does); a paused/draft profile stays masked.
-    if (revealPrivateNames && privateNameShown(revealStatusesByAction.get(actionId) ?? [], status, entry.lifecycle_status)) {
+    if (privateNameVisible(id, actionId, status, entry.lifecycle_status)) {
       return unmask(id) ?? entry.masked;
     }
     return entry.masked;

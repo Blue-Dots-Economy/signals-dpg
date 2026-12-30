@@ -74,7 +74,9 @@ export async function actionReadScope(caller: Caller, log: FastifyBaseLogger): P
 
 /**
  * The sides a service reads for one participant: the profiles their account
- * owns, never a minor's profile it holds as guardian.
+ * owns, never a minor's profile it holds as guardian. Requests on a deleted
+ * profile are not listed: its row, and so its birth year, is gone (the last
+ * release still listed them).
  */
 export function participantScope(userId: string): ActionScope {
   const owner = ownerScope(userId);
