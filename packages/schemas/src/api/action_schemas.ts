@@ -255,6 +255,11 @@ export const FetchOwnedActionsQuerySchema = FetchOwnedRecordsQuerySchemaBase.ext
     .transform((v) => asArray(v) ?? []),
 });
 
+/** `POST /api/v1/action/update-status` entry: the old fields, for the participant a voice bot names. */
+export const UpdateParticipantActionStatusSchema = UpdateActionStatusBodySchema.omit({ version: true }).extend({
+  acting_as_user_id: z.string().min(1).optional(),
+});
+
 /** `GET /api/v1/action/fetch`: `FetchOwnedActionsQuerySchema` for the participant a voice bot names. */
 export const FetchParticipantActionsQuerySchema = FetchOwnedActionsQuerySchema.extend({
   acting_as_user_id: z.string().min(1).optional(),

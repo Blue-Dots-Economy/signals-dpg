@@ -40,3 +40,9 @@ export const BulkPerformActionResponseSchema = bulkEnvelope({
   target_item_id: z.string(),
 });
 
+export const BulkUpdateActionStatusResponseSchema = bulkEnvelope({
+  action_id: z.string(),
+  action_type: z.string(),
+  action_status: z.string(),
+  update_count: z.number().int().nonnegative(),
+});
