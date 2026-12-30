@@ -168,6 +168,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
 
     const { admin_routes } = await import('../admin_routes.js');
     const network_routes_mod = await import('../../network/network_routes.js');
+    const { default: legacy_item_routes } = await import('../../item/legacy_item_routes.js');
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
@@ -177,6 +178,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // item_state validation, so the network scope has to be reachable on
     // the same listening port (see apiConfig.served_domains → instance_url).
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.register(network_routes_mod.default, { prefix: '/api/v1/network' });
 
     try {
@@ -1154,6 +1156,68 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     );
     expect(regivenCompliance).toMatchObject({ user_terms: true, user_privacy: true });
     authConfig.voice_client_ids.splice(0);
+  });
+
+  it("a voice bot saves a listing's consent again, then unpauses it (#1266)", async () => {
+    const headers = { 'x-api-key': voice.raw_key, 'x-acting-org-id': ns.org_id, 'content-type': 'application/json' };
+    const post = (url: string, payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: `/api/v1${url}`, headers, payload });
+    const person = {
+      name: 'Voice Caller',
+      phone_number: `+9198${String(randomInt(10_000_000, 99_999_999))}`,
+      channel: 'voice',
+      network: primary.network,
+    };
+    const consentTo = (...keys: string[]) => keys.map((key) => ({ key, value: true }));
+    authConfig.voice_client_ids.push(ns.slug);
+    try {
+      const saved = await post('/admin/participant', {
+        ...person,
+        age: 25,
+        compliance: consentTo('user_terms', 'user_privacy', 'profile_creation'),
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      const { user_id, items: [item] } = saved.json();
+      onboarded_user_ids.push(user_id);
+      expect(item.lifecycle_status).toBe('live');
+      const statusOf = async () => {
+        const [row] = await db
+          .select({ status: itemsTable.lifecycle_status })
+          .from(itemsTable)
+          .where(eq(itemsTable.item_id, item.item_id));
+        return row?.status;
+      };
+      const unpause = () => post('/item/lifecycle', { item_id: item.item_id, action: 'unpause' });
+
+      const { createConsentRecord } = await import('@/services/consent/create_consent_record');
+      const withdrawn = await createConsentRecord(
+        { network: primary.network, category: 'profile_creation', item_id: item.item_id, decision: 'withdrawn' },
+        { caller: { kind: 'owner', account_id: user_id }, actor: `account:${user_id}`, guardianApproved: false, idempotencyKey: null, log: app.log },
+      );
+      expect(withdrawn).toMatchObject({ ok: true });
+      expect(await statusOf()).toBe('paused');
+      const refused = await unpause();
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json()).toMatchObject({ error: 'CONSENT_REQUIRED' });
+
+      const again = await post('/admin/participant', {
+        ...person,
+        item_id: item.item_id,
+        compliance: consentTo('profile_creation'),
+      });
+      expect(again.statusCode, again.body).toBe(200);
+      expect(again.json()).toMatchObject({ user_id, consent_recorded: 1 });
+      expect(await statusOf()).toBe('paused');
+
+      const resumed = await unpause();
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json()).toEqual({ item_id: item.item_id, lifecycle_status: 'live' });
+    } finally {
+      authConfig.voice_client_ids.splice(0);
+    }
   });
 
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {
