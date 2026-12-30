@@ -79,7 +79,7 @@ export const participant_read: FastifyPluginAsync = async (app) => {
   });
 };
 
-/** `include_actions=true`, read from the validated query. */
+/** `include_actions=true`, read from the validated query; kept until #1270. */
 function asksForActions(query: unknown): boolean {
   return typeof query === 'object' && query !== null && 'include_actions' in query && query.include_actions === true;
 }
@@ -109,7 +109,7 @@ export const participant_read_handler = async (
   const acting_org = orgCheck.acting_org;
   if (
     request.query.include_actions &&
-    // Memberships are still under the old id when the call sent one.
+    // Memberships are still under the old id when the call sent one (until #1270).
     !(await is_org_member(acting_org.service_user_id, acting_org.old_org?.id ?? acting_org.org_id))
   ) {
     return reply.code(403).send({

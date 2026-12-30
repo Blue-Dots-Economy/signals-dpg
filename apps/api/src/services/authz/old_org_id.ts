@@ -11,7 +11,7 @@ const NewIdsSchema = z.object({
  * The aggregator-dpg organisation and coordinator an old aggregator
  * `organization` row stands for, from its `metadata` text; null when the row
  * does not name both. An old id stood for one coordinator, so an organisation
- * without its coordinator is not enough. Never log the metadata.
+ * without its coordinator is not enough. Never log the metadata. Goes with #1270.
  */
 export function newIdsOf(metadata: string | null): { org_id: string; coordinator_id: string } | null {
   if (metadata === null) return null;

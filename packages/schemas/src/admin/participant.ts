@@ -110,7 +110,7 @@ export const UpsertParticipantRequest = z
 export const PARTICIPANT_ITEMS_ORDER =
   'Ordered newest first by `created_at` (ties broken by `item_id`), so a caller that reads only the head of the list gets the participant\'s most recent profile.';
 
-/** Most actions `GET /admin/participant?include_actions=true` returns per item. */
+/** Most actions `GET /admin/participant?include_actions=true` returns per item; kept until #1270. */
 export const PARTICIPANT_ACTIONS_MAX = 100;
 
 export const ParticipantActionSnapshot = z.object({

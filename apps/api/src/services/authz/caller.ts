@@ -21,7 +21,7 @@ export type Caller =
       via: OrgVia;
       /** Which of the org's profiles the call reaches; unused by a network-wide service. */
       scope: CoordinatorScope;
-      /** Set when the call sent an aggregator's old org id (`request.acting_org.old_org`). */
+      /** Set when the call sent an aggregator's old org id (`request.acting_org.old_org`; until #1270). */
       old_org?: { id: string; coordinator_id: string };
     };
 

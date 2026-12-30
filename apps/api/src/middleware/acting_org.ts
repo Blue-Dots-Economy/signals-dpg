@@ -25,7 +25,7 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
  * token (`request.forwarded_user`, #1054), is a `network_service` org known here
  * or an aggregator-dpg org id, and that the user is a member of some
  * org. A service call may also send an aggregator's old org id, which is
- * replaced by the new one and its coordinator (`old_org`). On success attaches
+ * replaced by the new one and its coordinator (`old_org`, until #1270). On success attaches
  * `request.acting_org`; otherwise sends an error reply. It does not check which
  * users the org may reach; routes do that.
  * Design: docs/architecture/api-middleware-acting-org-scope.md.
@@ -117,7 +117,7 @@ export const acting_org_preHandler = async (
   const org_row = org_rows[0];
   const channel = callerChannel(request);
   // An aggregator's old id has a row here. Only a service may still send one,
-  // and only when the row names the new ids.
+  // and only when the row names the new ids (until #1270).
   const new_ids = channel === 'service' && org_row?.type === 'aggregator' ? newIdsOf(org_row.metadata) : null;
   // Every other accepted row is a network_service org. aggregator-dpg owns its
   // orgs, so any other uuid is one of those, whether or not it exists: an

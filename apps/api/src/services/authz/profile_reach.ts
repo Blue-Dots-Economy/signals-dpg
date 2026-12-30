@@ -44,7 +44,8 @@ const scopeOf = (id: unknown): CoordinatorScope => {
  * The coordinator scope of an org call. A forwarded token is limited to the
  * coordinator it names; one that names none is the owner's login, and reaches
  * the whole org only with an owner role. A service must name the coordinator,
- * except with an old org id, which is limited to the coordinator it stood for.
+ * except with an old org id, which is limited to the coordinator it stood for
+ * (until #1270).
  * Anything else is `missing`, never the whole org.
  */
 export function coordinatorScope(request: FastifyRequest): CoordinatorScope {

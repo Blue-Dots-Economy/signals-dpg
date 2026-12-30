@@ -32,7 +32,7 @@ declare module 'fastify' {
      * - `old_org`          — set only when the call sent an aggregator's old
      *                        organisation id: that id, and the one coordinator
      *                        it stood for, which is all the call may reach.
-     *                        `org_id` then holds the new id.
+     *                        `org_id` then holds the new id. Until #1270.
      */
     acting_org?: {
       org_id: string;
