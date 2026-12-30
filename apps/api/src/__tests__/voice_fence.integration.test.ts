@@ -9,7 +9,7 @@
  *   SERVED_DOMAINS=blue_dot/seeker pnpm --filter api test:integration src/__tests__/voice_fence.integration.test.ts
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type InjectOptions } from 'fastify';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { inArray } from 'drizzle-orm';
@@ -54,6 +54,7 @@ const { resolveVoiceCallerNumber } = await import('@/services/authz/voice_caller
 const { registerRouteAccess } = await import('@/plugins/route_access');
 const { admin_routes } = await import('../routes/v1/admin/admin_routes');
 const { default: action_routes } = await import('../routes/v1/action/action_routes');
+const { default: legacy_item_routes } = await import('../routes/v1/item/legacy_item_routes');
 
 const hashKey = (raw: string) => createHash('sha256').update(raw).digest('base64url');
 const PHONE_A = `+9198${String(Date.now()).slice(-8)}`;
@@ -177,6 +178,7 @@ describeIf('voice fence (integration)', () => {
     registerRouteAccess(app);
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
     await app.register(action_routes, { prefix: '/api/v1/action' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -420,6 +422,46 @@ describeIf('voice fence (integration)', () => {
         expect(String(res.json().code ?? '')).not.toMatch(/^voice_/);
       } finally {
         authConfig.voice_fence_mode = 'enforce';
+      }
+    });
+  });
+
+  // They carry no caller number: `log` lets them through, `enforce` refuses.
+  describe('calls kept until the rollover ends', () => {
+    const calls = (): InjectOptions[] => [
+      { method: 'GET', url: `/api/v1/action/fetch?acting_as_user_id=${accountA}` },
+      { method: 'POST', url: '/api/v1/action/update-status', payload: { action_id: randomUUID(), action_status: 'cancelled', acting_as_user_id: accountA } },
+      // An id no item has, so the profile the other tests use is not changed.
+      { method: 'POST', url: '/api/v1/item/lifecycle', payload: { item_id: randomUUID(), action: 'pause' } },
+    ];
+    const send = async () => Promise.all(calls().map((call) => app.inject({ ...call, headers: headers() })));
+
+    it('reach their handlers in log mode, up to the per-minute limit', async () => {
+      const limit = authConfig.voice_rate_limit_per_minute;
+      authConfig.voice_fence_mode = 'log';
+      await redis.del(`voice:rl:${VOICE_SLUG}`);
+      authConfig.voice_rate_limit_per_minute = 3;
+      try {
+        const [list, update, lifecycle] = await send();
+        expect(list?.statusCode).toBe(200);
+        expect(list?.json().meta.total).toBe(0);
+        expect(update?.json().results[0].error).toBe('ACTION_NOT_FOUND');
+        expect(lifecycle?.json().error).toBe('ITEM_NOT_FOUND');
+        for (const res of await send()) {
+          expect(res.statusCode).toBe(429);
+          expect(res.json().error).toBe('RATE_LIMITED');
+        }
+      } finally {
+        authConfig.voice_fence_mode = 'enforce';
+        authConfig.voice_rate_limit_per_minute = limit;
+        await redis.del(`voice:rl:${VOICE_SLUG}`);
+      }
+    });
+
+    it('are refused in enforce mode', async () => {
+      for (const res of await send()) {
+        expect(res.statusCode).toBe(403);
+        expect(res.json().code).toBe('voice_caller_number_missing');
       }
     });
   });

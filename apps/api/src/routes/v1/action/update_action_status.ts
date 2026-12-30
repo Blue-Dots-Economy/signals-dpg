@@ -33,7 +33,7 @@ type UpdateStatusRequest = FastifyRequest<{ Body: unknown[] | Record<string, unk
 export const update_action_status: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
     url: '/update-status',
-    config: { rbac: { access: 'service' } },
+    config: { rbac: { access: 'service' }, voice_allowed: true },
     method: 'POST',
     preHandler: [
       auth_middleware_if_enabled,

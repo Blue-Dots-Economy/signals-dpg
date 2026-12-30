@@ -30,7 +30,7 @@ const LifecycleConflictResponse = z.object({
 export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
     url: '/lifecycle',
-    config: { rbac: { access: 'service' } },
+    config: { rbac: { access: 'service' }, voice_allowed: true },
     method: 'POST',
     preHandler: [
       auth_middleware_if_enabled,

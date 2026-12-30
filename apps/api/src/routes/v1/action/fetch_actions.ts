@@ -54,7 +54,7 @@ const FetchActionsResponseSchema = z.object({
 export const fetch_actions: FastifyPluginAsyncZod = function (fastify) {
   fastify.route({
     url: '/fetch',
-    config: { rbac: { access: 'service' } },
+    config: { rbac: { access: 'service' }, voice_allowed: true },
     method: 'GET',
     preHandler: [auth_middleware_if_enabled, ...rolloverCall({ successor: '/api/v1/voice/caller' })],
     schema: {

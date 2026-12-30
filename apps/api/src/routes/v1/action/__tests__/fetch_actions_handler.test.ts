@@ -368,7 +368,7 @@ describe('fetch_actions route registration', () => {
     expect(routes[0].method).toBe('GET');
     // Auth, then the service-only gate of a rollover call.
     expect(routes[0].preHandler).toHaveLength(2);
-    expect(routes[0].config).toEqual({ rbac: { access: 'service' } });
+    expect(routes[0].config).toEqual({ rbac: { access: 'service' }, voice_allowed: true });
     expect(routes[0].schema.tags).toEqual(['action']);
     expect(routes[0].schema.response[200]).toBeDefined();
   });
