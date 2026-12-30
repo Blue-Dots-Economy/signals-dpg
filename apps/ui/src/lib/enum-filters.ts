@@ -1,4 +1,5 @@
 import type { RJSFSchema } from '@rjsf/utils';
+import { enumNamesOf } from '@dpg/schemas/network_labels';
 import type { DotNetworkDomain } from '@/engine/types';
 
 /**
@@ -24,15 +25,14 @@ export interface EnumFilterField {
   isArray: boolean;
 }
 
-/** `enumNames` keyed by option value, when it names every option. */
+/** `enumNames` keyed by option value, when it names every option ({@link enumNamesOf}). */
 function optionLabelsOf(schema: RJSFSchema): Record<string, string> | undefined {
-  const names: unknown = Reflect.get(schema, 'enumNames');
-  const values = schema.enum;
-  if (!Array.isArray(values) || !Array.isArray(names) || names.length !== values.length) return undefined;
+  const names = enumNamesOf(schema);
+  if (!names || !Array.isArray(schema.enum)) return undefined;
   const out: Record<string, string> = {};
-  values.forEach((v, i) => {
-    const name: unknown = names[i];
-    if ((typeof v === 'string' || typeof v === 'number') && typeof name === 'string') out[String(v)] = name;
+  schema.enum.forEach((v, i) => {
+    const name = names[i];
+    if ((typeof v === 'string' || typeof v === 'number') && name !== undefined) out[String(v)] = name;
   });
   return out;
 }

@@ -55,10 +55,7 @@ function labelsQuery(networkId: string, locale: string) {
   };
 }
 
-/**
- * A network's labels in the current language (signals-dpg#809). `null` while
- * loading or when the fetch failed, so callers keep the English config.
- */
+/** A network's labels in the current language (signals-dpg#809); `null` while loading or on failure, so English stays. */
 export function useNetworkLabels(networkId: string | null) {
   const locale = useLocale();
   const { data } = useQuery({

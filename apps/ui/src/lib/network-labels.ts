@@ -1,14 +1,17 @@
 import type { RJSFSchema } from '@rjsf/utils';
-import { NetworkLabelsBodySchema, type LabelTree, type NetworkLabelsBody } from '@dpg/schemas/network_labels';
+import {
+  enumNamesOf,
+  isObject,
+  isTree,
+  NetworkLabelsBodySchema,
+  type LabelTree,
+  type NetworkLabelsBody,
+} from '@dpg/schemas/network_labels';
 import type { DotNetworkAction, DotNetworkDomain, DotNetworkSchema } from '@/engine/types';
 import { createApiClient } from './api-client';
 
-/**
- * Network labels (signals-dpg#809): the network's own text (field names,
- * options, headings, domain text) in the user's language, laid over a copy of
- * the network config so every screen that reads the config shows it.
- * Stored values (`enum`) never change; only what is displayed does.
- */
+// Network labels (signals-dpg#809): the network's text in the user's language, laid over a copy of the config.
+// Stored values (`enum`) never change; only what is displayed does.
 
 const client = createApiClient();
 
@@ -21,9 +24,6 @@ export async function fetchNetworkLabels(networkId: string, locale: string): Pro
 }
 
 type JsonObject = Record<string, unknown>;
-const isObject = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
-// Labels arrive validated by NetworkLabelsBodySchema, so any object node is a label group.
-const isTree = (v: unknown): v is LabelTree => isObject(v);
 const group = (v: unknown): LabelTree | undefined => (isTree(v) ? v : undefined);
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
 
@@ -44,9 +44,7 @@ function localizeProperty(property: unknown, labels: LabelTree | undefined): unk
   const out = withText(property, labels, PROPERTY_TEXT);
   const options = group(labels.enum);
   if (Array.isArray(property.enum) && options) {
-    // Fall back to `enumNames` only when it names every option, else a name lands on the wrong option.
-    const names: unknown[] =
-      Array.isArray(property.enumNames) && property.enumNames.length === property.enum.length ? property.enumNames : [];
+    const names = enumNamesOf(property) ?? [];
     out.enumNames = property.enum.map((value, i) => text(options[String(value)]) ?? text(names[i]) ?? String(value));
   }
   if (isObject(property.items)) out.items = localizeProperty(property.items, group(labels.items));

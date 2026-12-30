@@ -13,6 +13,7 @@ import type {
   FieldErrorProps,
 } from '@rjsf/utils';
 import { applyUriPatterns, collectUriFieldKeys, URI_FIELD_MARKER } from '@dpg/schemas/uri_fields';
+import { enumNamesOf, isObject } from '@dpg/schemas/network_labels';
 import { DatePickerWidget } from './custom-widgets/date-picker-widget';
 import { PhoneWidget } from './custom-widgets/phone-widget';
 import { acceptsListedPhone, isPhoneFieldName } from '@/components/auth/phone-input';
@@ -259,15 +260,6 @@ function resolveLocalRef(schema: RJSFSchema, ref: string): RJSFSchema | undefine
   return curr as RJSFSchema;
 }
 
-/** A schema's `enumNames` when it names every `enum` value, in order. */
-function enumDisplayNames(schema: unknown): string[] | undefined {
-  if (typeof schema !== 'object' || schema === null) return undefined;
-  const values: unknown = Reflect.get(schema, 'enum');
-  const names: unknown = Reflect.get(schema, 'enumNames');
-  if (!Array.isArray(values) || !Array.isArray(names) || names.length !== values.length) return undefined;
-  return names.every((n): n is string => typeof n === 'string') ? names : undefined;
-}
-
 function generateUiSchema(
   schema: RJSFSchema,
   mode: 'full' | 'compact',
@@ -347,15 +339,19 @@ function generateUiSchema(
       };
     }
 
-    // Option labels: RJSF reads only `ui:enumNames` (a single select from the
-    // field, a multi-select from `items`). `enumNames` holds the network's
-    // labels, translated when the network has them (signals-dpg#809).
-    const optionNames = enumDisplayNames(typed);
-    if (optionNames) uiSchema[key] = { ...(uiSchema[key] as object), 'ui:enumNames': optionNames };
-    const itemOptionNames = enumDisplayNames(typed.items);
-    if (itemOptionNames) {
-      const existing = (uiSchema[key] as Record<string, unknown>) ?? {};
-      uiSchema[key] = { ...existing, items: { ...(existing.items as object), 'ui:enumNames': itemOptionNames } };
+    // RJSF shows option labels only from `ui:enumNames` (a multi-select's on `items`); `enumNames` holds the
+    // network's labels, translated when it has them (signals-dpg#809).
+    const optionNames = enumNamesOf(typed);
+    const itemOptionNames = enumNamesOf(typed.items);
+    if (optionNames || itemOptionNames) {
+      const current: unknown = uiSchema[key];
+      const existing = isObject(current) ? current : {};
+      const existingItems = isObject(existing.items) ? existing.items : {};
+      uiSchema[key] = {
+        ...existing,
+        ...(optionNames ? { 'ui:enumNames': optionNames } : {}),
+        ...(itemOptionNames ? { items: { ...existingItems, 'ui:enumNames': itemOptionNames } } : {}),
+      };
     }
 
     // `x-reference-source`: an autocomplete over a reference dataset, so large

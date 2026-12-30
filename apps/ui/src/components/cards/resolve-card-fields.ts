@@ -1,6 +1,7 @@
 import type { RJSFSchema } from '@rjsf/utils';
 import type { DotCardConfig } from '@/engine/types';
 import { isUriField } from '@dpg/schemas/uri_fields';
+import { enumNamesOf, isObject } from '@dpg/schemas/network_labels';
 import { isFieldVisible } from '@/lib/show-if';
 
 /** A single resolved card row. */
@@ -106,20 +107,14 @@ function stringValue(value: unknown): string | undefined {
   return String(value);
 }
 
-/** `enum` value → its `enumNames` label, when `enumNames` names every option. */
+/** `enum` value → its `enumNames` label ({@link enumNamesOf}), else the value. */
 function labelFor(schema: unknown, value: unknown): unknown {
-  if (typeof schema !== 'object' || schema === null) return value;
-  const values: unknown = Reflect.get(schema, 'enum');
-  const names: unknown = Reflect.get(schema, 'enumNames');
-  if (!Array.isArray(values) || !Array.isArray(names) || names.length !== values.length) return value;
-  const i = values.indexOf(value);
-  return i >= 0 && typeof names[i] === 'string' ? names[i] : value;
+  const names = enumNamesOf(schema);
+  if (!names || !isObject(schema) || !Array.isArray(schema.enum)) return value;
+  return names[schema.enum.indexOf(value)] ?? value;
 }
 
-/**
- * A stored option shown by its label (translated when the network has labels,
- * signals-dpg#809); arrays of options label each entry. Anything else is unchanged.
- */
+/** A stored option (or each entry of an array) shown by its label, translated when the network has labels (#809). */
 export function optionLabel(prop: RJSFSchema | undefined, value: unknown): unknown {
   if (!prop) return value;
   if (Array.isArray(value)) {
