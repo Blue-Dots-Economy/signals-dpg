@@ -1068,5 +1068,6 @@
   "verification.sent_desc_required": "అప్పటివరకు మీ ప్రొఫైల్‌పై \"ధృవీకరణ పెండింగ్‌లో ఉంది\" అని కనిపిస్తుంది.",
   "verification.recheck_note": "నవీకరించబడింది. మీ సమన్వయకర్త మళ్లీ తనిఖీ చేయడం కోసం వేచి ఉంది.",
   "verification.sent_desc_one": "మీరు {{fields}}ని మార్చారు. మీ సమన్వయకర్త దాన్ని మళ్లీ తనిఖీ చేస్తారు.",
-  "verification.sent_desc_other": "మీరు {{fields}}ని మార్చారు. మీ సమన్వయకర్త వాటిని మళ్లీ తనిఖీ చేస్తారు."
+  "verification.sent_desc_other": "మీరు {{fields}}ని మార్చారు. మీ సమన్వయకర్త వాటిని మళ్లీ తనిఖీ చేస్తారు.",
+  "actions.fallback_label": "చర్య"
 }

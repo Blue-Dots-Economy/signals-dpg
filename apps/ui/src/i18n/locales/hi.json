@@ -1068,5 +1068,6 @@
   "verification.sent_desc_required": "तब तक आपकी प्रोफ़ाइल पर \"सत्यापन लंबित\" दिखेगा।",
   "verification.recheck_note": "बदला गया। आपके समन्वयक के फिर से जाँचने की प्रतीक्षा है।",
   "verification.sent_desc_one": "आपने {{fields}} बदला है। आपके समन्वयक इसे फिर से जाँचेंगे।",
-  "verification.sent_desc_other": "आपने {{fields}} बदले हैं। आपके समन्वयक इन्हें फिर से जाँचेंगे।"
+  "verification.sent_desc_other": "आपने {{fields}} बदले हैं। आपके समन्वयक इन्हें फिर से जाँचेंगे।",
+  "actions.fallback_label": "क्रिया"
 }

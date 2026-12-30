@@ -1068,5 +1068,6 @@
   "verification.sent_desc_required": "Your profile shows \"Pending verification\" until then.",
   "verification.recheck_note": "Updated. Waiting for your coordinator to check it again.",
   "verification.sent_desc_one": "You updated {{fields}}. Your coordinator will check it again.",
-  "verification.sent_desc_other": "You updated {{fields}}. Your coordinator will check them again."
+  "verification.sent_desc_other": "You updated {{fields}}. Your coordinator will check them again.",
+  "actions.fallback_label": "Action"
 }

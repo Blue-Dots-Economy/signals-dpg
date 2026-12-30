@@ -1068,5 +1068,6 @@
   "verification.sent_desc_required": "ସେପର୍ଯ୍ୟନ୍ତ ଆପଣଙ୍କ ପ୍ରୋଫାଇଲରେ \"ଯାଞ୍ଚ ବାକି ଅଛି\" ଦେଖାଯିବ।",
   "verification.recheck_note": "ଅଦ୍ୟତନ ହୋଇଛି। ଆପଣଙ୍କ ସମନ୍ୱୟକାରୀ ପୁଣି ଯାଞ୍ଚ କରିବା ପାଇଁ ଅପେକ୍ଷା।",
   "verification.sent_desc_one": "ଆପଣ {{fields}} ବଦଳାଇଛନ୍ତି। ଆପଣଙ୍କ ସମନ୍ୱୟକାରୀ ଏହାକୁ ପୁଣି ଯାଞ୍ଚ କରିବେ।",
-  "verification.sent_desc_other": "ଆପଣ {{fields}} ବଦଳାଇଛନ୍ତି। ଆପଣଙ୍କ ସମନ୍ୱୟକାରୀ ସେଗୁଡ଼ିକୁ ପୁଣି ଯାଞ୍ଚ କରିବେ।"
+  "verification.sent_desc_other": "ଆପଣ {{fields}} ବଦଳାଇଛନ୍ତି। ଆପଣଙ୍କ ସମନ୍ୱୟକାରୀ ସେଗୁଡ଼ିକୁ ପୁଣି ଯାଞ୍ଚ କରିବେ।",
+  "actions.fallback_label": "କାର୍ଯ୍ୟ"
 }

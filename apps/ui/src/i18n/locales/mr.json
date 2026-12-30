@@ -1068,5 +1068,6 @@
   "verification.sent_desc_required": "तोपर्यंत तुमच्या प्रोफाइलवर \"सत्यापन बाकी\" दिसेल.",
   "verification.recheck_note": "बदलले. तुमचे समन्वयक पुन्हा तपासण्याची प्रतीक्षा आहे.",
   "verification.sent_desc_one": "तुम्ही {{fields}} बदलले. तुमचे समन्वयक ते पुन्हा तपासतील.",
-  "verification.sent_desc_other": "तुम्ही {{fields}} बदलले. तुमचे समन्वयक ते पुन्हा तपासतील."
+  "verification.sent_desc_other": "तुम्ही {{fields}} बदलले. तुमचे समन्वयक ते पुन्हा तपासतील.",
+  "actions.fallback_label": "क्रिया"
 }
