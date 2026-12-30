@@ -72,7 +72,7 @@ interface GuardianChallenge {
   formData: Record<string, unknown>;
 }
 
-export function ActionHandler({ children, onActionSubmit, guardianConfirmRequired, domains }: ActionHandlerProps) {
+export function ActionHandler({ children, onActionSubmit, guardianConfirmRequired, domains }: Readonly<ActionHandlerProps>) {
   const { t } = useTranslation();
   const { signOut } = useAuth();
   const [activeAction, setActiveAction] = React.useState<{

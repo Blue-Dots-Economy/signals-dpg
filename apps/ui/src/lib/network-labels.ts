@@ -34,7 +34,7 @@ function withText<T extends object>(target: T, labels: LabelTree | undefined, ke
     const value = text(labels?.[key]);
     if (value !== undefined && typeof Reflect.get(target, key) === 'string') patch[key] = value;
   }
-  return Object.assign({}, target, patch);
+  return { ...target, ...patch };
 }
 
 const PROPERTY_TEXT = ['title', 'description', 'placeholder', 'x-error-message'] as const;
