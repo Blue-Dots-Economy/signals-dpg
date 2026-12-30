@@ -1,0 +1,182 @@
+/**
+ * A service call that sends an aggregator's old organisation id, through
+ * `/admin/participant` and against Postgres: it reaches, and creates for, the
+ * one coordinator that id stood for.
+ *
+ *   pnpm --filter api test:integration src/__tests__/old_org_id.integration.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
+import { eq, inArray } from 'drizzle-orm';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
+import { generateMinimalItemState, resolveBindings, type ResolvedBinding } from '@/routes/v1/__tests__/integration_helpers';
+
+// No Keycloak here: the participant's realm identity is reported as created.
+vi.mock('@/services/auth/participant_identity', () => ({
+  createParticipantKeycloakIdentity: vi.fn(async () => ({ ok: true, created: true })),
+  resetParticipantIdentityState: vi.fn(),
+}));
+
+const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
+const describeIf = pg_url ? describe : describe.skip;
+
+const run = randomUUID().slice(0, 8);
+const ORG = randomUUID();
+const COORDINATOR_A = randomUUID();
+const COORDINATOR_B = randomUUID();
+const OLD_ID_A = `org_old_a_${run}`;
+const OLD_ID_B = `org_old_b_${run}`;
+const OLD_ID_UNMATCHED = `org_old_unmatched_${run}`;
+const SERVICE_ORG = `org_${randomUUID()}`;
+const SERVICE_USER = randomUUID();
+const RAW_KEY = `sk_signals_${randomBytes(24).toString('hex')}`;
+
+describeIf('old organisation id (integration)', () => {
+  let app: FastifyInstance;
+  let db: typeof import('@api/db/postgres/drizzle_config').db;
+  let auth: typeof import('@api/db/postgres/schema/auth');
+  let database: typeof import('@dpg/database');
+  let accounts: typeof import('@/services/accounts/account_store');
+  let binding: ResolvedBinding;
+  const people: string[] = [];
+
+  const onboard = async (oldId: string) => {
+    const phone = `+9199${randomInt(10_000_000, 99_999_999)}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/participant',
+      headers: { 'x-api-key': RAW_KEY, 'x-acting-org-id': oldId },
+      payload: {
+        phone_number: phone,
+        name: 'Integration Person',
+        age: 30,
+        compliance: ['user_terms', 'user_privacy', 'profile_creation'].map((key) => ({ key, value: true })),
+        channel: 'voice',
+        source_id: `old_org_id_${run}`,
+        network: binding.network,
+        domain: binding.domain,
+        item_type: binding.item_type,
+        item_state: generateMinimalItemState(binding.schema),
+      },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const userId: string = res.json().user_id;
+    people.push(userId);
+    const itemId: string = res.json().items[0].item_id;
+    return { phone, userId, itemId };
+  };
+
+  const lookUp = (phone: string, headers: Record<string, string>) =>
+    app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?phone_number=${encodeURIComponent(phone)}`,
+      headers: { 'x-api-key': RAW_KEY, ...headers },
+    });
+
+  const itemIdsOf = (res: Awaited<ReturnType<typeof lookUp>>): string[] => {
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json().items.map((item: { item_id: string }) => item.item_id);
+  };
+
+  beforeAll(async () => {
+    db = (await import('@api/db/postgres/drizzle_config')).db;
+    auth = await import('@api/db/postgres/schema/auth');
+    database = await import('@dpg/database');
+    accounts = await import('@/services/accounts/account_store');
+    const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
+    binding = (await resolveBindings()).primary;
+
+    const oldOrg = (id: string, coordinatorId: string | null) => ({
+      id,
+      slug: id,
+      name: 'old aggregator row',
+      type: 'aggregator',
+      metadata:
+        coordinatorId === null
+          ? null
+          : JSON.stringify({ aggregator_org_id: ORG, aggregator_coordinator_id: coordinatorId }),
+      createdAt: new Date(),
+    });
+    await db.insert(auth.organization).values([
+      { id: SERVICE_ORG, slug: `old-org-id-${run}`, name: 'old id service', type: 'network_service', createdAt: new Date() },
+      oldOrg(OLD_ID_A, COORDINATOR_A),
+      oldOrg(OLD_ID_B, COORDINATOR_B),
+      oldOrg(OLD_ID_UNMATCHED, null),
+    ]);
+    await seedAccount(SERVICE_USER, { accountType: 'service' });
+    await db.insert(auth.member).values({
+      id: `mem_${run}`,
+      organizationId: SERVICE_ORG,
+      userId: SERVICE_USER,
+      role: 'service',
+      createdAt: new Date(),
+    });
+    await db.insert(auth.apikey).values({
+      id: `key_${run}`,
+      name: `old-org-id-${run}`,
+      key: createHash('sha256').update(RAW_KEY).digest('base64url'),
+      userId: SERVICE_USER,
+      referenceId: SERVICE_USER,
+      configId: 'default',
+      start: RAW_KEY.slice(0, 6),
+      prefix: 'sk_signals_',
+      enabled: true,
+      rateLimitEnabled: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    const { admin_routes } = await import('@/routes/v1/admin/admin_routes');
+    await app.register(admin_routes, { prefix: '/api/v1/admin' });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    if (people.length > 0) {
+      const { consent_record } = await import('@api/db/postgres/schema');
+      await deleteConsentRecords(inArray(consent_record.userId, people));
+      await db.delete(database.items).where(inArray(database.items.created_by, people));
+    }
+    await Promise.all([...people, SERVICE_USER].map((id) => accounts.deleteAccount(id)));
+    await db
+      .delete(auth.organization)
+      .where(inArray(auth.organization.id, [SERVICE_ORG, OLD_ID_A, OLD_ID_B, OLD_ID_UNMATCHED]));
+    await app?.close();
+  });
+
+  it("creates for, and reaches, only the old id's own coordinator", async () => {
+    const a = await onboard(OLD_ID_A);
+    const b = await onboard(OLD_ID_B);
+
+    const [profile] = await db
+      .select({ org: database.items.custodian_org_id, coordinator: database.items.custodian_coordinator_id })
+      .from(database.items)
+      .where(eq(database.items.item_id, a.itemId));
+    expect(profile).toEqual({ org: ORG, coordinator: COORDINATOR_A });
+    expect(await accounts.findAccountById(a.userId)).toMatchObject({
+      onboardedByOrgId: ORG,
+      onboardedByCoordinatorId: COORDINATOR_A,
+      onboardedByDefault: false,
+    });
+
+    const asOldA = { 'x-acting-org-id': OLD_ID_A };
+    expect(itemIdsOf(await lookUp(a.phone, asOldA))).toEqual([a.itemId]);
+    expect(itemIdsOf(await lookUp(b.phone, asOldA))).toEqual([]);
+    expect(itemIdsOf(await lookUp(b.phone, { ...asOldA, 'x-acting-coordinator-id': COORDINATOR_B }))).toEqual([]);
+    // The new ids reach the same profile.
+    expect(
+      itemIdsOf(await lookUp(a.phone, { 'x-acting-org-id': ORG, 'x-acting-coordinator-id': COORDINATOR_A })),
+    ).toEqual([a.itemId]);
+  });
+
+  it('refuses an old id that has no new ids', async () => {
+    const res = await lookUp('+919900000000', { 'x-acting-org-id': OLD_ID_UNMATCHED });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('ACTING_ORG_TYPE_NOT_ALLOWED');
+  });
+});

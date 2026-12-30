@@ -6,6 +6,7 @@ import { authConfig } from '@/config';
 import { ACTING_ORG_WILDCARD } from '@/utils/keycloak_token';
 import { isAccountId } from '@/utils/account_id';
 import { callerChannel } from '@/services/authz/caller_channel';
+import { newIdsOf } from '@/services/authz/old_org_id';
 
 const get_header_value = (raw: string | string[] | undefined): string | undefined => {
   if (raw === undefined) return undefined;
@@ -22,8 +23,10 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
  * when `ACTING_ORG_SOURCE` enforces it or the caller is a forwarded user
  * token (`request.forwarded_user`, #1054), is a `network_service` org known here
  * or an aggregator-dpg org id, and that the user is a member of some
- * org. On success attaches `request.acting_org`; otherwise sends an error
- * reply. It does not check which users the org may reach; routes do that.
+ * org. A service call may also send an aggregator's old org id, which is
+ * replaced by the new one and its coordinator (`old_org`). On success attaches
+ * `request.acting_org`; otherwise sends an error reply. It does not check which
+ * users the org may reach; routes do that.
  * Design: docs/architecture/api-middleware-acting-org-scope.md.
  *
  * A plain async function rather than `preHandlerAsyncHookHandler` so unit
@@ -108,14 +111,19 @@ export const acting_org_preHandler = async (
   }
 
   const org_rows = await db
-    .select({ id: organization.id, type: organization.type })
+    .select({ id: organization.id, type: organization.type, metadata: organization.metadata })
     .from(organization)
     .where(eq(organization.id, acting_org_id))
     .limit(1);
-  // `organization` holds the network_service orgs only. aggregator-dpg owns its
+  const org_row = org_rows[0];
+  const channel = callerChannel(request);
+  // An aggregator's old id has a row here. Only a service may still send one,
+  // and only when the row names the new ids.
+  const new_ids = channel === 'service' && org_row?.type === 'aggregator' ? newIdsOf(org_row.metadata) : null;
+  // Every other accepted row is a network_service org. aggregator-dpg owns its
   // orgs, so any other uuid is one of those, whether or not it exists: an
   // unknown id matches no profile.
-  const org_type_raw = org_rows[0]?.type ?? (isAccountId(acting_org_id) ? 'aggregator' : undefined);
+  const org_type_raw = org_row?.type ?? (isAccountId(acting_org_id) ? 'aggregator' : undefined);
   if (org_type_raw === undefined) {
     reply.code(404).send({
       error: 'ACTING_ORG_NOT_FOUND',
@@ -126,8 +134,8 @@ export const acting_org_preHandler = async (
 
   // A forwarded coordinator and a narrowed service client act only for an
   // aggregator; network-admin powers through either wait for a decision (#1054).
-  const aggregator_only = forwarded || callerChannel(request) === 'narrowed';
-  const org_type = org_rows.length > 0 ? 'network_service' : 'aggregator';
+  const aggregator_only = forwarded || channel === 'narrowed';
+  const org_type = org_row !== undefined && new_ids === null ? 'network_service' : 'aggregator';
   if (org_type_raw !== org_type || (aggregator_only && org_type !== 'aggregator')) {
     reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',
@@ -153,8 +161,9 @@ export const acting_org_preHandler = async (
   }
 
   request.acting_org = {
-    org_id: acting_org_id,
+    org_id: new_ids?.org_id ?? acting_org_id,
     org_type,
     service_user_id,
+    ...(new_ids && { old_org: { id: acting_org_id, coordinator_id: new_ids.coordinator_id } }),
   };
 };
