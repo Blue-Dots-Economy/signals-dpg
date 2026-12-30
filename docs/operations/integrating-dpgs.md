@@ -1191,8 +1191,10 @@ are checked one by one: a failing entry does not fail the others.
 
 - `retire` was accepted in the last release and is now a 400. A person can still
   retire their own listing in the app.
-- Unpausing will be refused with `CONSENT_REQUIRED` when the person has withdrawn
-  consent. They must give it again first.
+- Unpausing is `422 CONSENT_REQUIRED` while consent is withdrawn: this profile's,
+  or the platform terms or privacy of the account that owns it. The message says
+  which. It must be given again first. That leaves the profile paused, so unpause
+  it afterwards. Pausing is not affected.
 
 ## Moving a profile to another custodian (`POST /api/v1/items/{item_id}/custodian`)
 
