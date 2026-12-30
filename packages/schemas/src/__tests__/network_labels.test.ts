@@ -5,6 +5,7 @@ import {
   localeFileLabels,
   mergeLabels,
   NetworkConfigSchema,
+  NetworkLabelsBodySchema,
   NetworkLanguagesSchema,
   NetworkLocaleFileSchema,
   type LabelTree,
@@ -66,6 +67,11 @@ describe('locale file and languages schemas', () => {
   it('accepts a nested label file with a review list, and strips the list for users', () => {
     const file = NetworkLocaleFileSchema.parse({ schemas: { 'seeker/profile_1.0': { title: 'प्रोफ़ाइल' } }, _review: { pending: ['schemas'] } });
     expect(localeFileLabels(file)).toEqual({ schemas: { 'seeker/profile_1.0': { title: 'प्रोफ़ाइल' } } });
+  });
+
+  it('parses a labels response body and rejects a malformed one', () => {
+    expect(NetworkLabelsBodySchema.safeParse({ network_id: 'blue_dot', locale: 'hi', labels: { network: { description: 'x' } } }).success).toBe(true);
+    expect(NetworkLabelsBodySchema.safeParse({ network_id: 'blue_dot', locale: 'hi', labels: { network: 1 } }).success).toBe(false);
   });
 
   it('rejects a label that is not text', () => {

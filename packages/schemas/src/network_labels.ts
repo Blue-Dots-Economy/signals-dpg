@@ -34,6 +34,14 @@ export const LabelTreeSchema: z.ZodType<LabelTree> = z.lazy(() =>
   z.record(z.string(), z.union([z.string(), LabelTreeSchema])),
 );
 
+/** Body of `GET /api/v1/networks/{network_id}/labels`, as a client reads it. */
+export const NetworkLabelsBodySchema = z.object({
+  network_id: z.string(),
+  locale: z.string(),
+  labels: LabelTreeSchema,
+});
+export type NetworkLabelsBody = z.infer<typeof NetworkLabelsBodySchema>;
+
 /** A `locales/<lang>.json` file. `_review.pending` lists machine-drafted label paths awaiting a reader's check. */
 export const NetworkLocaleFileSchema = z
   .object({
