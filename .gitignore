@@ -27,7 +27,8 @@ apps/ui/dist/
 .env.*
 !.env.example
 !.env.*.example
-# Stack B's local settings hold a key (local-setup/stack-b.env.example is the template)
+# Stack B's local settings from before the exchange demo moved to aggregator-dpg
+# (local-setup/exchange-demo there); they hold a key
 local-setup/stack-b.env
 
 # System Files

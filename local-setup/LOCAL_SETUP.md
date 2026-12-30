@@ -10,11 +10,12 @@ machine. Two tracks:
 | **A — Docker-only** | Just get signals running to explore/demo. One command.          | §1 → §2 → §3      |
 | **B — Hybrid dev**  | Write code with hot-reload; run the API/UI from source.         | §1 → §4 (2 steps) |
 | **+ search**        | Relevance-ranked discover and match scores, not recency order.  | §7 (opt-in)       |
-| **+ exchange**      | Signed messages between exchanges (Exchange Adapter, Vault, registry). | §8 (opt-in) |
+| **+ exchange**      | This instance's exchange (Exchange Adapter, front door, registry, Vault). | §8 (on by default) |
 
 This tooling (`docker-compose.yml`, `.env.example`, `infra/`) lives **inside the
-signals-dpg repo at `signals-dpg/local-setup/`** and builds only this repo — no
-sibling repos, no aggregator. Keycloak + Mailpit come from this same compose
+signals-dpg repo at `signals-dpg/local-setup/`** and builds this repo plus the
+Exchange Adapter from the exchange-adapter checkout next to it (§8) — no
+aggregator. Keycloak + Mailpit come from this same compose
 (`--profile keycloak`). Run everything from **`local-setup/`**
 (Track A) or the repo root (Track B).
 
@@ -548,27 +549,37 @@ To run signals-search from source instead, override the image with a local
 build: `SIGNALS_SEARCH_IMAGE=signals-search:local` in `.env.search` after
 building that repo's Dockerfile.
 
-## 8. Optional — exchange layer (Blue Dots Exchange)
+## 8. Exchange layer (Blue Dots Exchange) — on by default
 
-Adds this instance's exchange to the stack: Exchange Adapter (signs outgoing and
-verifies incoming messages), front door (TLS, published documents), Sunbird RC
-registry (the exchanges it trusts, database `registry` in this stack's Postgres)
-and Vault (dev mode, signing keys). The adapter caches registry lookups in this
-stack's Redis.
+Adds this instance's exchange to the stack, so a new install is ready for a
+handshake:
 
-To test two exchanges, a second full stack runs beside this one as its own
-Compose project, like a second deployment:
+| Service | Host port | Purpose |
+|---|---|---|
+| `exchange-adapter` | `8092` | Signs outgoing and verifies incoming messages; Operator APIs |
+| `exchange-edge` | `8443` | Front door: TLS, published documents, `https://exchange-a.local` |
+| `exchange-api-front` | `2744` | What the API host's ingress does in a deployment: actions go to the Adapter, the rest to signals-api |
+| `exchange-registry` | `8094` | Sunbird RC: the exchanges it trusts (database `registry` in this stack's Postgres) |
+| `exchange-vault` | `8200` | Signing keys (OpenBao, kept in the volume `exchange-vault-data`) |
+| `exchange-init` | – | First start: registers this exchange and publishes its signed descriptor |
 
-| Stack | Compose project | Exchange | Signals services |
-|---|---|---|---|
-| A (this one) | `signals-dpg` | `exchange-a.local` | postgres, redis, API, UI |
-| B | `signals-dpg-b`, settings in `stack-b.env` | `exchange-b.local` | postgres, redis, API, UI |
+The exchange needs Keycloak (the Adapter's token, client `exchange-adapter`)
+and signals-search (copies of other exchanges' records), so it is on when
+`.env` has:
 
-The stacks share only the Docker network `bluedots-exchanges` and the local CA
-in the volume `bluedots-exchange-tls`.
+```bash
+COMPOSE_PROFILES=keycloak,search,exchange
+```
 
-The services are defined in the exchange-adapter repository, cloned next to
-signals-dpg and signals-search:
+Remove `exchange` there for signals-dpg alone. There is no console here: the
+network admin's Exchange pages (connect, approve, suspend) are in aggregator-dpg,
+whose full stack (`aggregator-dpg/local-setup`) includes the same exchange. The
+two-exchange demo is in `aggregator-dpg/local-setup/exchange-demo/`.
+
+### 8.1 Before the first start
+
+The exchange services are defined in the exchange-adapter repository, cloned
+next to this one. Compose reads that file even with the exchange off:
 
 ```
 <parent>/signals-dpg
@@ -576,249 +587,72 @@ signals-dpg and signals-search:
 <parent>/exchange-adapter
 ```
 
-Cloned somewhere else, set `EXCHANGE_ADAPTER_DIR` to its path (relative to
-`signals-dpg/local-setup`, or absolute) before running `docker compose`.
+Cloned elsewhere, set `EXCHANGE_ADAPTER_DIR` (relative to
+`signals-dpg/local-setup`, or absolute).
 
-### 8.1 Bring it up
+signals-search needs its exchange settings in `.env.search.exchange`
+(`cp .env.search.exchange.example .env.search.exchange`):
+
+| Setting | Value |
+|---|---|
+| `EXCHANGE_ENABLED` | `true` |
+| `EXCHANGE_ID` | `exchange-a.local` |
+
+The compose file sets search's `KEYCLOAK_ISSUER_URL` and `KEYCLOAK_JWKS_URL`
+from `KEYCLOAK_BASE_URL`, the issuer Keycloak pins.
+
+The published signals-search `develop` image predates the exchange routes.
+Build it from the signals-search checkout and point the stack at it:
+
+```bash
+cd <parent>/signals-search && docker build -t signals-search:exchange .
+# in .env, or exported in the terminal that starts the stack:
+SIGNALS_SEARCH_IMAGE=signals-search:exchange
+SEARCH_PLATFORM=linux/arm64     # Apple Silicon: the local image is arm64; leave unset on amd64
+```
+
+### 8.2 Start and check
 
 ```bash
 cd signals-dpg/local-setup
-docker network create bluedots-exchanges                                    # once
-docker volume create bluedots-exchange-tls                                  # once
-cp stack-b.env.example stack-b.env                                          # once; set B's key (§8.4)
-docker compose -f docker-compose.exchange.yml build exchange-adapter        # adapter image, first time
-docker compose -f docker-compose.exchange.yml --profile keycloak up -d      # stack A, with Keycloak + Mailpit for sign-in
-B() { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
-B --profile keycloak up -d                                                  # stack B, the same
+docker compose up -d --build
+docker logs exchange-a-init                   # registered, then published
+curl -s localhost:8092/health                 # "service":"bluedots-exchange-adapter"
 ```
-
-`docker-compose.exchange.yml` includes `docker-compose.yml` and the exchange
-stack, so every command and profile from §2–§7 works with
-`-f docker-compose.exchange.yml` added (`--build` also rebuilds signals-api and
-signals-ui from source, as in §2). Stack B's containers are named `signals-b-*`
-and `exchange-b-*`; stop it with `B down`.
-
-| Service | Host port A / B | Purpose |
-|---|---|---|
-| Signals UI | `5173` / `3000` | Each UI calls its own stack's API (B: `ui-config.b.js`, served as `/config.js`) |
-| Signals API | `2742` / `2743` | |
-| Keycloak | `8080` / `8180` | Sign-in; each stack has its own realm |
-| Mailpit | `8025` / `8026` | Sign-in codes |
-| Postgres, Redis | `5432`, `5555` / `5433`, `5556` | |
-| `exchange-adapter` | `8092` / `8093` | The exchange |
-| `exchange-edge` | `8443` / `8444` | Front door, `https://exchange-a.local` / `https://exchange-b.local` |
-| `exchange-registry` | `8094` / `8095` | The exchanges it trusts |
-| `exchange-vault` | `8200` / `8201` | Signing keys (dev mode: in memory, recreated on restart) |
-
-Override a port with `EXCHANGE_PORT`, `EXCHANGE_EDGE_PORT`,
-`EXCHANGE_REGISTRY_PORT` or `EXCHANGE_VAULT_PORT` (in `.env` for A, in
-`stack-b.env` for B).
-
-Both UIs run on `localhost`, so they share cookies: sign in to A and B in
-separate browser profiles (or one in a private window).
 
 On Apple Silicon the registry image runs under amd64 emulation and takes about a
-minute to start.
+minute to start; `exchange-init` retries until it answers.
 
-### 8.2 Connect the two exchanges
+The new exchange trusts no other exchange: nothing is shared until a handshake
+is approved in the console.
 
-Exchanges trust each other only after a handshake on both sides, run with
-`handshake.py` in each stack:
+### 8.3 Settings
 
-```bash
-A() { docker compose -f docker-compose.exchange.yml run --rm exchange-handshake "$@"; }
-HB() { B run --rm exchange-handshake "$@"; }
-A register     # our own registry entry, from Vault; a schema pack per signals item schema
-HB register
-A publish      # signed documents at https://exchange-a.local/.well-known/exchange, schemas under /schemas/
-HB publish
-A admit  --network-id exchange-b.local --direction source    --schema-packs all
-A admit  --network-id exchange-b.local --direction requester --schema-packs all
-HB admit --network-id exchange-a.local --direction source    --schema-packs all
-HB admit --network-id exchange-a.local --direction requester --schema-packs all
-```
-
-Both stacks serve the same signals item schemas here, so no schema mapping is
-needed. `admit --map` (recording a mapping into our schema), `suspend`, `remove`
-and `list` are described in
-`exchange-adapter/docs/exchange/README.md` (Handshake).
-
-### 8.3 Check it
-
-```bash
-curl -s localhost:8092/health     # "service":"bluedots-exchange-adapter"
-curl -s localhost:8093/health     # B
-```
-
-The full checks (signatures, agreement, suspend, re-admit, remove) need both
-stacks and run from the exchange-adapter repository. They run the handshake
-themselves:
-
-```bash
-cd <parent>/exchange-adapter
-./deploy/exchange/test/run.sh
-```
-
-Step-by-step connection and checks for the two stacks: `EXCHANGE_VERIFY.md`.
-More detail: `exchange-adapter/docs/exchange/`.
-
-### 8.4 Records from other exchanges (signals-search)
-
-With exchange on, signals-search serves this exchange's shareable records to
-the Adapter (`/v2/discover` called with the Adapter key), stores records copied
-from other exchanges (`/v1/publish`), deletes them on purge, and includes them in
-`/v2/discover` results; `/v1/search` returns this exchange's records only.
-Copies are kept in `items` and `item_search`, with `item_network` set to the
-source exchange's id (one partition per exchange, created by signals-search on
-the first publish) and `created_by = 'system'`.
-
-The portal shows them: signals-api's discover calls signals-search
-`/v2/discover` with signals-api's own key (`SIGNALS_SEARCH_API_KEY`); the map
-reads the copies from Postgres when `EXCHANGE_NETWORK_ID` is the browsed
-network. The web app tags another exchange's record "from <exchange id>" and hides its
-actions. The Adapter is not on this path (web app through the Adapter is a
-later phase).
-With `EXCHANGE_NETWORK_ID=blue_dot` in `.env.search`, signals-api's fallback (signals-search down or not set) also shows the copies, by the same rule as `/v2/discover`.
-
-**Exchange-only domains (R1.8).** A stack can serve only some domains (`SERVED_DOMAINS`, for example `blue_dot/seeker`) and still show another domain of the exchange network (`provider`) as other exchanges' copies. With `EXCHANGE_NETWORK_ID` set, every unserved domain of that network is exchange-only: its list, map and record views return copies only, read-only; creating records there stays refused, and the profile form does not offer it. `GET /api/v1/auth/config` lists them as `exchangeOnlyDomains`. Exchange expects one instance per network: a domain another instance of the network serves is still exchange-only here.
-
-For the two-stack checks in `EXCHANGE_VERIFY.md`, A is the source and B stores
-copies: A runs the search API (a sync needs no embeddings), B runs the API, the
-worker and the embedding server. Give Docker Desktop 12 GB of memory or more
-(estimate): the bge-m3 embedding server needs about 4–5 GB while warming,
-emulated on Apple Silicon, and at 8 GB it restarts while warming up.
-
-**Image.** The published `develop` image predates these routes. Build
-signals-search from its `bluedots-exchange` branch, and keep these exports in
-the terminal that starts search:
-
-```bash
-cd <parent>/signals-search && git checkout bluedots-exchange && docker build -t signals-search:exchange .
-cd <parent>/signals-dpg/local-setup
-export SIGNALS_SEARCH_IMAGE=signals-search:exchange
-export SEARCH_PLATFORM=linux/arm64     # Apple Silicon: the local image is arm64; leave unset on amd64
-B() { docker compose -p signals-dpg-b --env-file .env --env-file stack-b.env -f docker-compose.exchange.yml "$@"; }
-```
-
-**Adapter token.** Only the Exchange Adapter may call sync, publish and purge,
-and it proves it with a Keycloak client-credentials token of the client
-`exchange-adapter` (no API key). The realm file creates the client with the
-secret `exchange-adapter-dev-secret-change-me`; signals-dpg maps it to the
-`exchange-adapter` service user that `db:seed:services` creates.
-
-The token's issuer must be the browser-facing Keycloak URL, which signals-dpg and
-signals-search check, also when the Adapter fetches the token from
-`http://keycloak:8080`. A Keycloak started from this compose file pins it
-(`KC_HOSTNAME`). A Keycloak that was already running keeps its data only while
-the container lives (no volume), so add the client and pin the issuer in place
-instead of recreating it:
-
-```bash
-kc() { docker exec "$1" /opt/keycloak/bin/kcadm.sh "${@:2}"; }
-for k in signals-keycloak:8080 signals-b-keycloak:8180; do
-  c=${k%%:*}; port=${k##*:}
-  kc $c config credentials --server http://localhost:8080 --realm master --user admin --password admin
-  kc $c create clients -r bluedots -s clientId=exchange-adapter -s publicClient=false \
-    -s serviceAccountsEnabled=true -s standardFlowEnabled=false -s directAccessGrantsEnabled=false \
-    -s secret=exchange-adapter-dev-secret-change-me
-  kc $c update realms/bluedots -s "attributes.frontendUrl=http://localhost:$port"
-done
-```
-
-`Conflict` on `create clients` means the client is already there.
-
-**Settings.** Each stack's search reads its own file: A `.env.search.exchange`,
-B `.env.search.exchange.b` (`SEARCH_EXCHANGE_ENV_FILE` in `stack-b.env`).
-`cp .env.search.exchange.example` to each, then set:
-
-| Setting | A | B | Use |
-|---|---|---|---|
-| `EXCHANGE_ENABLED` | `true` | `true` | Turns on publish, sync, purge and copies in discover (default `false`) |
-| `EXCHANGE_ID` | `exchange-a.local` | `exchange-b.local` | This exchange's id; publish refuses it as a source |
-| `KEYCLOAK_ISSUER_URL` | `http://localhost:8080/realms/bluedots` | `http://localhost:8180/realms/bluedots` | Issuer of the Adapter's token |
-| `KEYCLOAK_JWKS_URL` | `http://keycloak:8080/realms/bluedots/protocol/openid-connect/certs` | the same (B's own `keycloak`) | Where search reads the realm's keys |
-| `EXCHANGE_ADAPTER_CLIENT_ID` | `exchange-adapter` | `exchange-adapter` | Only this client may call sync, publish and purge |
-| `DISCOVER_RESULT_ORDER` | - | optional | `merged` (default): one ranking; `own_first`: local results, then copies |
-| `EMBEDDING_TIMEOUT_MS` | - | `60000` on Apple Silicon | At the 5 s default every emulated embed times out and copies stay unindexed |
-
-**Start.**
-
-```bash
-docker compose -f docker-compose.exchange.yml build signals-bootstrap     # once: carries the table definitions
-docker compose -f docker-compose.exchange.yml --profile search up -d signals-search-api   # stack A: search API
-B --profile search up -d                                                                 # stack B: search API, worker, embedding server
-```
-
-After rebuilding the image, add `--force-recreate` so running search containers
-take the new build.
-
-| Check | Command | Expected |
+| Setting (`.env`) | Default | What it is |
 |---|---|---|
-| A's search | `curl -s localhost:3100/health` | `{"status":"ok"}` |
-| B's search | `curl -s localhost:3101/health` | `{"status":"ok"}` |
-| Settings | `docker inspect signals-search-api -f '{{range .Config.Env}}{{println .}}{{end}}' \| grep ^EXCHANGE` (B: `signals-b-search-api`) | That stack's `EXCHANGE_ID`, `EXCHANGE_ENABLED=true` |
-| B's embedding server | `docker logs -f signals-b-tei-embeddings` | `Ready` after a few minutes |
+| `EXCHANGE_ID` | `exchange-a.local` | This exchange's id and front door host name |
+| `EXCHANGE_NAME` | `Exchange A` | Name in the published descriptor |
+| `EXCHANGE_ADAPTER_CLIENT_SECRET` | the local realm's dev secret | Secret of the Keycloak client `exchange-adapter` |
+| `EXCHANGE_PORT`, `EXCHANGE_EDGE_PORT`, `EXCHANGE_REGISTRY_PORT`, `EXCHANGE_VAULT_PORT`, `EXCHANGE_API_FRONT_PORT` | `8092`, `8443`, `8094`, `8200`, `2744` | Host ports |
+| `EXCHANGE_TOPOLOGY` | `solo` | `peer` only for the two-exchange demo |
 
-For a purge from `handshake.py` to reach a stack's signals-search, set
-`EXCHANGE_SIGNALS_SEARCH_URL=http://signals-search-api:3100` in the shell that
-runs it; the purge is sent with the Adapter's token. `run.sh` reads A's as
-`EXCHANGE_A_SIGNALS_SEARCH_URL`, and then also checks that `remove` on A
-deletes copies.
+signals-api accepts the Adapter's token because `KEYCLOAK_SERVICE_CLIENT_IDS`
+defaults to `exchange-adapter` and `signals-bootstrap` seeds its service user
+(`db:seed:services`).
 
-**Sync.** Each Adapter copies the other exchange's live records into its own
-search on a schedule (every 15 minutes, never later than half of `projectionTtl`).
-It needs the `exchange-adapter` client secret, which both stacks read from
-`.env`:
-
-| File | Line |
-|---|---|
-| `.env` | `EXCHANGE_ADAPTER_CLIENT_SECRET=exchange-adapter-dev-secret-change-me` |
-
-Without it the Adapter starts, and search refuses its calls: nothing is copied.
-After setting or changing it, recreate the Adapters:
-
-```bash
-docker compose -f docker-compose.exchange.yml up -d --no-deps --force-recreate exchange-adapter
-B up -d --no-deps --force-recreate exchange-adapter
-```
-
-To sync now instead of waiting, ask one exchange to copy the other:
-
-```bash
-curl -s -X POST localhost:8092/crawl/sync -H 'Content-Type: application/json' \
-  -d '{"exchangeId":"exchange-b.local"}'     # A copies B; B copies A on port 8093
-docker logs exchange-a-adapter 2>&1 | grep 'exchange synced'
-```
-
-A copy is stored at once and becomes discoverable once the storing stack's
-worker has embedded it, so a stack that stores copies needs its worker and
-embedding server running. With live job postings on B, `run.sh` also checks that
-A holds a copy of each.
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `pull access denied for signals-search` | Local image is arm64, compose asks for amd64 | `export SEARCH_PLATFORM=linux/arm64` |
-| A runs the published `develop` image | Search started without `SIGNALS_SEARCH_IMAGE` | Export it, start again with `--force-recreate` |
-| Embedding server restarts (`docker inspect signals-b-tei-embeddings -f '{{.RestartCount}}'` grows) | Not enough Docker memory | Docker Desktop memory 12 GB or more |
-| `UNAUTHORIZED` `valid bearer token required` from search | The token's issuer is not `KEYCLOAK_ISSUER_URL` (Keycloak issuer not pinned), the secret is wrong, or the token is another stack's | Pin the issuer (Adapter token, above); check `EXCHANGE_ADAPTER_CLIENT_SECRET` |
-| `FORBIDDEN_CALLER` from search | The call carried an API key, not the Adapter's token | Use the token |
-
-### 8.5 Stop, restart, reset
+### 8.4 Stop, restart, reset
 
 | Action | Command |
 |---|---|
-| Stop B | `B down` (data kept) |
-| Stop A | `docker compose -f docker-compose.exchange.yml down` (data kept) |
-| Start again | §8.1 |
+| Stop | `docker compose down` (data kept) |
+| Start again | `docker compose up -d` |
 
-Vault runs in dev mode and keeps keys in memory. When a stack's Vault container
-is recreated, it generates a new signing key that no longer matches the
-registry, and `handshake.py register` on that side fails. To reset that side
-(not yet verified):
+The signing keys are in OpenBao, which keeps its data in the volume
+`exchange-vault-data`: restarts and recreated containers keep them. `docker
+compose down -v` deletes them; the registry still holds the old key then, and
+`exchange-init` stops with "the key store was reset". To start the exchange afresh, stop its registry
+(`docker stop exchange-a-registry`), drop the `registry` database
+(`docker exec signals-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP DATABASE registry"'`)
+and start the stack again.
 
-| Step | Action |
-|---|---|
-| 1 | Stop its registry: `docker stop exchange-b-registry` (A: `exchange-a-registry`) |
-| 2 | Drop the registry database: `docker exec signals-b-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP DATABASE registry"'` (A: `signals-postgres`) |
-| 3 | Start the stack again (§8.1); on that side run `register`, `publish` and its `admit` lines (`EXCHANGE_VERIFY.md` steps 2, 3, 6) |
-| 4 | On the other side: `refresh --network-id <that exchange>` to take in the new key |
+More detail: `exchange-adapter/docs/exchange/`.

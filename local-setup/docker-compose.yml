@@ -9,14 +9,25 @@ name: signals-dpg
 #   Infra    postgres (pgvector + postgis), redis (password-protected)
 #   signals  signals-bootstrap (one-shot: schema + init) -> signals-api -> signals-ui
 #   search   signals-search api + worker + a TEI embedding server  (--profile search)
+#   exchange this instance's Blue Dots Exchange: Adapter, front door, registry,
+#            Vault  (--profile exchange; needs the keycloak and search profiles)
+#
+# The exchange is on by default: .env.example sets
+# COMPOSE_PROFILES=keycloak,search,exchange. Remove `exchange` there (and
+# `search`, `keycloak` if not wanted) for signals-dpg alone. Its services are
+# defined in the exchange-adapter repository, cloned next to this one
+# (EXCHANGE_ADAPTER_DIR overrides the path); see LOCAL_SETUP.md §8. The network
+# admin's console and the two-stack demo are in aggregator-dpg/local-setup.
 #
 # signals-search is OPT-IN behind `--profile search` rather than always-on. The
 # embedding server alone wants 3-8 GB (bge-m3 loads a ~2.3 GB ONNX model on CPU),
 # which would roughly double this stack's memory floor for a developer who only
 # wants the API and UI. See LOCAL_SETUP.md §7.
 #
-# This file lives at signals-dpg/local-setup/ and builds only THIS repo, so its
-# build contexts are `..` (the repo root). No sibling repos required.
+# This file lives at signals-dpg/local-setup/ and builds THIS repo (build
+# contexts `..`, the repo root) and the Exchange Adapter from the sibling
+# exchange-adapter checkout, which must be present even with the exchange off
+# (Compose reads every included file).
 #
 # LOCAL DEV ONLY — everything is exposed on plain-HTTP host ports. See
 # LOCAL_SETUP.md (next to this file) for the full walkthrough.
@@ -42,7 +53,15 @@ name: signals-dpg
 #   Mailpit UI    localhost:8025          (opt-in: catches email OTPs)
 #   Search API    localhost:3100          (opt-in: --profile search)
 #   Embeddings    (internal only)         (opt-in: --profile search)
+#   Exchange      Adapter 8092, front door 8443, registry 8094, Vault 8200,
+#                 API front 2744          (--profile exchange)
 # ═══════════════════════════════════════════════════════════════════════════
+
+include:
+  # EXCHANGE_TOPOLOGY: solo (one exchange) or peer (the two-stack demo).
+  - path:
+      - ${EXCHANGE_ADAPTER_DIR:-../../exchange-adapter}/deploy/exchange/docker-compose.yml
+      - ${EXCHANGE_ADAPTER_DIR:-../../exchange-adapter}/deploy/exchange/docker-compose.${EXCHANGE_TOPOLOGY:-solo}.yml
 
 services:
   # ───────────────────────────────────────────────────────────────────────
@@ -133,7 +152,9 @@ services:
       # Token issuer pinned to the browser-facing URL (the issuer signals-api
       # checks), also for a token a container fetches from http://keycloak:8080,
       # such as the Exchange Adapter's. Back-channel calls keep that host.
-      KC_HOSTNAME: ${KEYCLOAK_BASE_URL:-http://localhost:8080}
+      # KEYCLOAK_HOSTNAME overrides it for realms without their own frontendUrl:
+      # the two-exchange demo's console realm (aggregator-dpg/local-setup/exchange-demo).
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-${KEYCLOAK_BASE_URL:-http://localhost:8080}}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
       # Substituted into the realm JSON at boot (redirectUris, webOrigins,
@@ -286,14 +307,17 @@ services:
         pnpm --filter api exec drizzle-kit push --force
         echo "signals-bootstrap: initialising extensions + item/action/event tables (db:init)…"
         pnpm --filter api db:init
+        echo "signals-bootstrap: service users (db:seed:services, idempotent)…"
+        pnpm --filter api db:seed:services
         echo "signals-bootstrap: DONE."
     environment: &signals-env
       INSTANCE_NAME: ${INSTANCE_NAME:-signals-local}
       INSTANCE_ENV: development
       API_DOMAIN: http://localhost
       API_PORT: "2742"
-      # Extra browser origins (CORS and login callback). Stack B adds its own
-      # API and UI addresses in stack-b.env; empty keeps the localhost defaults.
+      # Extra browser origins (CORS and login callback). The two-exchange demo's
+      # stack B adds its own API and UI addresses in stack-b.env
+      # (aggregator-dpg/local-setup/exchange-demo); empty keeps the localhost defaults.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set in .env}
       AUTH_MIDDLEWARE_ENABLED: "true"
@@ -348,10 +372,10 @@ services:
       # Advertised to the UI via GET /api/v1/auth/config.
       KEYCLOAK_UI_CLIENT_ID: ${KEYCLOAK_UI_CLIENT_ID:-signals-ui}
       KEYCLOAK_API_CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET:-signals-api-dev-secret-change-me}
-      # Integrating DPGs allowed to use client-credentials service auth. Empty
-      # by default: service auth stays on x-api-key until named here. Each id
-      # must match the organization.slug seeded by db:seed:services.
-      KEYCLOAK_SERVICE_CLIENT_IDS: ${KEYCLOAK_SERVICE_CLIENT_IDS:-}
+      # Integrating DPGs allowed to use client-credentials service auth. Each id
+      # must match the organization.slug seeded by db:seed:services (run by
+      # signals-bootstrap). exchange-adapter: the Exchange Adapter (R2.1-R2.3).
+      KEYCLOAK_SERVICE_CLIENT_IDS: ${KEYCLOAK_SERVICE_CLIENT_IDS:-exchange-adapter}
     depends_on:
       postgres:
         condition: service_healthy
@@ -380,7 +404,8 @@ services:
     volumes:
       # The network config this stack serves. NETWORK_CONFIG_FILE (relative to
       # local-setup) gives each stack its own, e.g. the schema-transformation
-      # test (EXCHANGE_VERIFY.md step 28); unset, it is the repo's file.
+      # test (aggregator-dpg/local-setup/exchange-demo/EXCHANGE_VERIFY.md step 28);
+      # unset, it is the repo's file.
       - ${NETWORK_CONFIG_FILE:-../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json}:/app/examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:ro
     ports:
       - "${API_PORT:-2742}:2742"
@@ -410,14 +435,14 @@ services:
     environment:
       UI_VARIANT: signals
     ports:
-      # 5173 on the host (stack B: 3000, UI_PORT in stack-b.env) — the Signals
+      # 5173 on the host (the demo's stack B: 3000, UI_PORT in its stack-b.env) — the Signals
       # API's CORS allow-list is 3000/5173/2742 only. Container side stays 80: the hardened image runs
       # as uid 65532, which can still bind 80 because the hosts set
       # net.ipv4.ip_unprivileged_port_start=0 (see apps/ui/Dockerfile).
       - "${UI_PORT:-5173}:80"
     volumes:
       # Runtime config (window.__DPG_UI_CONFIG__). Default: empty, so the
-      # build-time API URL applies. Stack B points it at B's API (stack-b.env).
+      # build-time API URL applies. The demo's stack B points it at B's API (stack-b.env).
       - ${UI_CONFIG_JS:-./ui-config.js}:/usr/share/nginx/html/config.js:ro
     depends_on:
       signals-api:
@@ -508,11 +533,16 @@ services:
       API_PORT: "3100"
       # The reranker is off in production too, and would need its own ~4-6 GB.
       RERANK_DEFAULT: "false"
+      # The Exchange Adapter's token, checked when EXCHANGE_ENABLED is on
+      # (.env.search.exchange): the issuer Keycloak pins (KC_HOSTNAME, from
+      # KEYCLOAK_BASE_URL) and its keys, as this stack's containers reach them.
+      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_BASE_URL:-http://localhost:8080}/realms/${KEYCLOAK_REALM:-bluedots}
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/${KEYCLOAK_REALM:-bluedots}/protocol/openid-connect/certs
     # Blue Dots Exchange settings (EXCHANGE_*), only when running the exchange
     # layer: copy .env.search.exchange.example -> .env.search.exchange. A file,
     # not entries above, because an empty EXCHANGE_ID fails validation.
     env_file: &search-exchange-env
-      # Per stack: stack B sets SEARCH_EXCHANGE_ENV_FILE in stack-b.env.
+      # Per stack: the two-exchange demo's stack B sets SEARCH_EXCHANGE_ENV_FILE (aggregator-dpg/local-setup/exchange-demo/stack-b.env).
       - path: ${SEARCH_EXCHANGE_ENV_FILE:-.env.search.exchange}
         required: false
     volumes:
