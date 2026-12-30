@@ -164,6 +164,37 @@ describe('fetchAllItems', () => {
     expect(all.map((i) => i.item_id)).toEqual(['a', 'b', 'b']);
   });
 
+  it('keeps the pages already read when a later page fails', async () => {
+    const { api, get } = await loadItemApi();
+    get
+      .mockResolvedValueOnce({ data: { data: [item('a'), item('b')], next_cursor: 'c1' } })
+      .mockRejectedValueOnce(new Error('page 2 failed'));
+
+    const all = await api.fetchAllItems({ item_network: 'blue_dot' });
+
+    expect(all.map((i) => i.item_id)).toEqual(['a', 'b']);
+  });
+
+  it('throws when the first page fails', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockRejectedValueOnce(new Error('page 1 failed'));
+
+    await expect(api.fetchAllItems({ item_network: 'blue_dot' })).rejects.toThrow('page 1 failed');
+  });
+
+  it('throws when a later page fails because the read was cancelled', async () => {
+    const { api, get } = await loadItemApi();
+    const controller = new AbortController();
+    get
+      .mockResolvedValueOnce({ data: { data: [item('a')], next_cursor: 'c1' } })
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        throw new Error('canceled');
+      });
+
+    await expect(api.fetchAllItems({ item_network: 'blue_dot' }, controller.signal)).rejects.toThrow('canceled');
+  });
+
   it('stops after a fixed number of pages even if every cursor is new', async () => {
     const { api, get } = await loadItemApi();
     let n = 0;

@@ -595,7 +595,7 @@ export function ProfileFormPage() {
         // Plain edit (live, or no statement configured): refresh the lists now.
         refreshLists();
         if (updated.lifecycle_status === 'draft') {
-          toast.warning(t('profile.toast_saved_as_draft'), childDraftNote());
+          toast.warning(t('profile.toast_saved_as_draft', 'Saved as draft'), childDraftNote());
         } else {
           toast.success(t('profile.toast_updated'), {
             description: t('profile.toast_updated_desc'),
@@ -664,7 +664,7 @@ export function ProfileFormPage() {
         // domain's browse cache for this network.
         void queryClient.invalidateQueries({ queryKey: ['browse-items', network.id] });
         if (keptDraft) {
-          toast.warning(t('profile.toast_saved_as_draft'), childDraftNote());
+          toast.warning(t('profile.toast_saved_as_draft', 'Saved as draft'), childDraftNote());
         } else {
           toast.success(t('profile.toast_created'), {
             description: t('profile.toast_created_desc'),
