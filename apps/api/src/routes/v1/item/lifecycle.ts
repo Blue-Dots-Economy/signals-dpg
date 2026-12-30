@@ -11,7 +11,6 @@ import {
   type LifecycleRefusal,
 } from '@/services/items/change_lifecycle';
 import { requestActor } from '@/utils/audit_actor';
-import { logWithoutQueryValues } from '@/utils/log_without_query_values';
 
 const PauseBody = ItemLifecycleBody.extend({ action: ItemLifecycleBody.shape.action.exclude(['retire']) });
 type ItemLifecycleRequest = FastifyRequest<{ Body: z.infer<typeof PauseBody> }>;
@@ -67,14 +66,13 @@ export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
 
 async function item_lifecycle_handler(request: ItemLifecycleRequest, reply: FastifyReply) {
   const { item_id, action } = request.body;
-  const log = logWithoutQueryValues(request.log);
   try {
     const result = await changeItemLifecycle({
       item_id,
       action,
       actor: requestActor(request),
       mayChange: () => request.acting_org?.org_type === 'network_service',
-      log,
+      log: request.log,
     });
     if (!('lifecycle_status' in result)) {
       const { status, ...body } = refusal(result);
@@ -82,7 +80,7 @@ async function item_lifecycle_handler(request: ItemLifecycleRequest, reply: Fast
     }
     return reply.code(200).send({ item_id: result.item_id, lifecycle_status: result.lifecycle_status });
   } catch (err) {
-    log.error({ err, item_id, action }, 'Failed to update item lifecycle');
+    request.log.error({ err, item_id, action }, 'Failed to update item lifecycle');
     return reply.code(500).send({
       error: 'INTERNAL_SERVER_ERROR',
       message: 'Failed to update item lifecycle',

@@ -8,6 +8,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyRequest } from 'fastify';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestLogOptions } from '@/request_log';
 
 const { changeItemLifecycle, caller } = vi.hoisted(() => ({
   changeItemLifecycle: vi.fn(),
@@ -54,7 +55,8 @@ async function post(payload: object = { item_id: ITEM_ID, action: 'pause' }) {
       done();
     },
   });
-  const app = Fastify({ logger: { level: 'info', stream } });
+  // The log options of the real app.
+  const app = Fastify({ ...requestLogOptions, logger: { ...requestLogOptions.logger, stream } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   await app.register(legacy_item_routes, { prefix: '/item' });

@@ -4,7 +4,7 @@ import z, {
   UpdateParticipantActionStatusSchema,
 } from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { apiConfig } from '@/config';
 import { rolloverCall } from '@/middleware/rollover_call';
@@ -19,7 +19,6 @@ import { guardianGateFailure } from '@/services/guardian_action_gate';
 import { minorItemIds } from '@/services/minor_profile';
 import { requestActor } from '@/utils/audit_actor';
 import { BulkItemFailure, runBulk } from '@/utils/bulk_runner';
-import { logWithoutQueryValues } from '@/utils/log_without_query_values';
 import { is_org_member, lookup_participant_age, resolve_service_participant } from './_resolve_service_participant.js';
 
 type UpdateStatusRequest = FastifyRequest<{ Body: unknown[] | Record<string, unknown> }>;
@@ -64,12 +63,11 @@ export const update_action_status: FastifyPluginAsyncZod = function (fastify) {
 };
 
 async function update_action_status_handler(request: UpdateStatusRequest, reply: FastifyReply) {
-  const log = logWithoutQueryValues(request.log);
   const entries = Array.isArray(request.body) ? request.body : [request.body];
-  const outcome = await runBulk(entries, (raw, index) => changeOne(request, raw, index, log), {
+  const outcome = await runBulk(entries, (raw, index) => changeOne(request, raw, index), {
     okStatus: 200,
     maxItems: apiConfig.bulk_max_items,
-    onUnexpectedError: (err, index) => log.error({ err, index }, 'action update-status unexpected error'),
+    onUnexpectedError: (err, index) => request.log.error({ err, index }, 'action update-status unexpected error'),
   });
   if (outcome.requestError) {
     return reply.code(400).send({ error: outcome.requestError.code, message: outcome.requestError.message });
@@ -78,7 +76,7 @@ async function update_action_status_handler(request: UpdateStatusRequest, reply:
 }
 
 /** Changes one entry as the person it names. */
-async function changeOne(request: UpdateStatusRequest, raw: unknown, index: number, log: FastifyBaseLogger) {
+async function changeOne(request: UpdateStatusRequest, raw: unknown, index: number) {
   const parsed = UpdateParticipantActionStatusSchema.safeParse(raw);
   if (!parsed.success) {
     throw new BulkItemFailure(
@@ -108,7 +106,7 @@ async function changeOne(request: UpdateStatusRequest, raw: unknown, index: numb
     channel: 'external',
     actor: requestActor(request),
     consentContext: requestLedgerContext(request),
-    log,
+    log: request.log,
     repeatSucceeds: true,
     firstIndex: index,
     // Runs only when a change is written, so not for a repeat.
@@ -126,7 +124,7 @@ async function changeOne(request: UpdateStatusRequest, raw: unknown, index: numb
     );
   }
   if (changed) {
-    log.info(
+    request.log.info(
       {
         action_id: result.action_id,
         action_status: result.action_status,

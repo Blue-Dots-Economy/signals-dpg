@@ -9,6 +9,7 @@ import Fastify from 'fastify';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestLogOptions } from '@/request_log';
 import type { ActionRow, StatusChangeOptions } from '@/services/actions/change_action_status';
 
 const { changeActionStatuses, lookupParticipant, isOrgMember, minorItemIds } = vi.hoisted(() => ({
@@ -46,7 +47,8 @@ async function post(payload: unknown, caller: object = BOT) {
       done();
     },
   });
-  const app = Fastify({ logger: { level: 'info', stream } });
+  // The log options of the real app.
+  const app = Fastify({ ...requestLogOptions, logger: { ...requestLogOptions.logger, stream } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('onRequest', async (request) => {
@@ -197,12 +199,15 @@ describe('POST /action/update-status', () => {
   });
 
   it('logs who acted for whom, and never the remarks, even when a query fails', async () => {
+    // Logged by the service, then by the route when the service throws it.
     changeActionStatuses.mockImplementationOnce(async (_items: unknown[], options: StatusChangeOptions) => {
-      options.log.error({ err: new DrizzleQueryError('update x', ['my secret remark'], new Error('gone')) }, 'failed');
-      return { results: [{ index: 0, status: 'error', error: 'INTERNAL_SERVER_ERROR', message: 'x' }] };
+      const err = new DrizzleQueryError('update x', ['my secret remark'], new Error('gone'));
+      options.log.error({ err }, 'failed');
+      throw err;
     });
     await post([entry(A, { remarks: 'my secret remark' }), entry(B, { remarks: 'my secret remark' })]);
     expect(logged).toContain('"msg":"failed"');
+    expect(logged).toContain('"msg":"action update-status unexpected error"');
     expect(logged).toContain('"participant_user_id":"person-b"');
     expect(logged).not.toContain('"participant_user_id":"person-a"');
     expect(logged).not.toContain('my secret remark');
