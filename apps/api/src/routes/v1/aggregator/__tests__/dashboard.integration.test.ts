@@ -14,8 +14,7 @@
  *
  * The suite fully self-contains the world it exercises:
  *
- *   - Seeds one aggregator-type org with
- *     `metadata.domains = ['seeker', 'provider']` plus one
+ *   - Uses one aggregator org id (no row in Signals) plus one
  *     network_service-type org (needed to drive /admin/participant
  *     unrestricted onboarding for provider items). Both share one
  *     service user so cleanup is a one-row delete.
@@ -95,8 +94,9 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
   const ts = Date.now();
 
   // Aggregator with both seeker + provider domains configured.
+  const COORDINATOR = randomUUID();
   const agg = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -199,17 +199,6 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       : [primary.domain];
     await db.insert(organization).values([
       {
-        id: agg.org_id,
-        slug: agg.slug,
-        name: `${agg.slug} (integration aggregator multi-domain)`,
-        type: 'aggregator',
-        metadata: JSON.stringify({
-          external_id: `agg_b12_${ts}`,
-          domains: configured_domains,
-        }),
-        createdAt: now,
-      },
-      {
         id: ns.org_id,
         slug: ns.slug,
         name: `${ns.slug} (integration network_service)`,
@@ -219,13 +208,6 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
     ]);
 
     await db.insert(member).values([
-      {
-        id: agg.member_id,
-        organizationId: agg.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
       {
         id: ns.member_id,
         organizationId: ns.org_id,
@@ -402,7 +384,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
     // so hand the seeded profiles to the aggregator as well.
     await db
       .update(itemsTable)
-      .set({ custodian_org_id: agg.org_id })
+      .set({ custodian_org_id: agg.org_id, custodian_coordinator_id: COORDINATOR })
       .where(inArray(itemsTable.item_id, [...seeker_item_ids, ...provider_item_ids]));
   });
 
@@ -424,6 +406,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       headers: {
         'x-api-key': agg.raw_key,
         'x-acting-org-id': agg.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
       },
     });
     expect(res.statusCode).toBe(200);
@@ -499,6 +482,25 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
     expect(typeof body.metadata.ttl_seconds).toBe('number');
   });
 
+  it('a colleague sees none of the coordinator\'s profiles, and a call naming nobody is refused', async () => {
+    const dashboard = (coordinator?: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/aggregator/dashboard?lifecycle=draft,live,paused,retired',
+        headers: {
+          'x-api-key': agg.raw_key,
+          'x-acting-org-id': agg.org_id,
+          ...(coordinator ? { 'x-acting-coordinator-id': coordinator } : {}),
+        },
+      });
+    const colleague = await dashboard(randomUUID());
+    expect(colleague.statusCode).toBe(200);
+    expect(colleague.json().by_domain[primary.domain].rollup.total_items).toBe(0);
+    const nobody = await dashboard();
+    expect(nobody.statusCode).toBe(400);
+    expect(nobody.json().error).toBe('COORDINATOR_REQUIRED');
+  });
+
   it('force-stale via SQL bump → next /dashboard call recomputes again (refreshed=true)', async () => {
     await db.execute(sql`
       UPDATE item_metrics
@@ -511,6 +513,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       headers: {
         'x-api-key': agg.raw_key,
         'x-acting-org-id': agg.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
       },
     });
     expect(res.statusCode).toBe(200);
@@ -533,6 +536,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       headers: {
         'x-api-key': agg.raw_key,
         'x-acting-org-id': agg.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
       },
     });
     expect(res.statusCode).toBe(200);
@@ -570,7 +574,7 @@ describeIf(`GET /aggregator/dashboard by_domain (integration)${
       const res = await app.inject({
         method: 'GET',
         url: `/api/v1/aggregator/dashboard?domain=${primary.domain}&refresh=true${qs}`,
-        headers: { 'x-api-key': agg.raw_key, 'x-acting-org-id': agg.org_id },
+        headers: { 'x-api-key': agg.raw_key, 'x-acting-org-id': agg.org_id, 'x-acting-coordinator-id': COORDINATOR },
       });
       expect(res.statusCode).toBe(200);
       return res.json().by_domain[primary.domain] as {

@@ -42,13 +42,13 @@ import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
 import { getAccountAge } from '@/lib/account-api';
 import { accountPrefill } from '@/lib/account-prefill';
+import { childContact } from '@/lib/child-contact';
 import { takePendingChildBirthYear } from '@/lib/pending-child-profile';
 import {
   ProfileSubjectFields,
   SELF_SUBJECT,
   childSubject,
-  subjectErrors,
-  subjectPayload,
+  missingBirthYear,
   type ProfileSubject,
 } from '@/components/forms/profile-subject-fields';
 import { apiErrorMessage, isReadableServerMessage, readApiError } from '@/lib/api-error';
@@ -612,7 +612,11 @@ export function ProfileFormPage() {
         };
 
         createPayload.item_locations = item_locations;
-        if (childSelected) Object.assign(createPayload, subjectPayload(subject));
+        if (childSelected && childBirthYear !== undefined) {
+          createPayload.subject_birth_year = childBirthYear;
+          const contact = childContact(selectedDomainInfo, data, { phoneNumber: accountPhone, email: accountEmail });
+          if (contact) createPayload.subject_contact = contact;
+        }
         if (childSession && ownBirthYear !== undefined) createPayload.subject_birth_year = ownBirthYear;
 
         // A child's profile is created as a draft and signed off by the
@@ -841,7 +845,7 @@ export function ProfileFormPage() {
   const gateBlocked =
     consentPending ||
     (needsConsent && !consentChecked) ||
-    (childSelected && Object.keys(subjectErrors(subject)).length > 0) ||
+    (childSelected && missingBirthYear(subject)) ||
     (!isEdit && childSession !== null && ownBirthYear === undefined);
   // Only a request in flight disables Submit; a click otherwise shows what is missing.
   const submitDisabled = isSubmitting || consentPending;

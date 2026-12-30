@@ -60,8 +60,9 @@ describeIf(`GET /api/v1/admin/participant (integration)${
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const ts = Date.now();
 
+  const COORDINATOR = randomUUID();
   const agg_a = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -69,7 +70,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
   };
 
   const agg_b = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -142,20 +143,6 @@ describeIf(`GET /api/v1/admin/participant (integration)${
 
     await db.insert(organization).values([
       {
-        id: agg_a.org_id,
-        slug: agg_a.slug,
-        name: `${agg_a.slug} (aggregator A)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
-        id: agg_b.org_id,
-        slug: agg_b.slug,
-        name: `${agg_b.slug} (aggregator B)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
         id: ns.org_id,
         slug: ns.slug,
         name: `${ns.slug} (network_service)`,
@@ -165,20 +152,6 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     ]);
 
     await db.insert(member).values([
-      {
-        id: agg_a.member_id,
-        organizationId: agg_a.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
-      {
-        id: agg_b.member_id,
-        organizationId: agg_b.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
       {
         id: ns.member_id,
         organizationId: ns.org_id,
@@ -246,6 +219,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -327,6 +301,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
       },
     });
     expect(res.statusCode).toBe(200);
@@ -343,6 +318,7 @@ describeIf(`GET /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_b.raw_key,
         'x-acting-org-id': agg_b.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
       },
     });
     expect(res.statusCode).toBe(200);
@@ -697,6 +673,16 @@ describeIf(`GET /api/v1/admin/participant (integration)${
     expect(
       (postRes.json().items as Array<{ item_id: string }>).map((i) => i.item_id),
     ).toEqual(expectedOrder);
+  });
+
+  it('a colleague of the coordinator gets none of their profiles', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/participant?email=${encodeURIComponent(agg_a_user_email)}`,
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'x-acting-coordinator-id': randomUUID() },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items).toEqual([]);
   });
 
   it('missing x-acting-org-id returns 403', async () => {

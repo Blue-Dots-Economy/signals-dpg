@@ -89,7 +89,9 @@ let networkOrg = '';
 let app: FastifyInstance;
 
 const seedOrg = async (slug: string, type: string) => {
-  const id = `org_${randomUUID()}`;
+  const id = randomUUID();
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -143,10 +145,11 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     await seedAccount(narrowedUserId, { accountType: 'service' });
     accountIds.push(narrowedUserId);
     // The QR form's token acts only for an aggregator org.
-    narrowedOrg = await seedOrg(NARROWED_CLIENT, 'aggregator');
+    narrowedOrg = await seedOrg(`qr-${run}`, 'aggregator');
+    const narrowedServiceOrg = await seedOrg(NARROWED_CLIENT, 'network_service');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
-      organizationId: narrowedOrg,
+      organizationId: narrowedServiceOrg,
       userId: narrowedUserId,
       role: 'service',
       createdAt: new Date(),

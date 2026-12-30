@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import { callerChannel, type CallerChannel } from './caller_channel';
 import { namedContactReach } from './named_contact';
-import { checkOrgReach } from './org_reach';
+import { checkProfileReach, coordinatorScope, type CoordinatorScope, type ProfileCustody } from './profile_reach';
 import { isSubjectProfile } from './subject_scope';
 
 export { callerChannel, type CallerChannel };
@@ -19,6 +19,8 @@ export type Caller =
       org_id: string;
       org_type: 'aggregator' | 'network_service';
       via: OrgVia;
+      /** Which of the org's profiles the call reaches; unused by a network-wide service. */
+      scope: CoordinatorScope;
     };
 
 export type CustodyCheck = 'ok' | 'not_found' | 'unavailable';
@@ -39,14 +41,14 @@ export function resolveCaller(request: FastifyRequest): Caller | { kind: 'none' 
   }
   const org = request.acting_org;
   if (!org) return { kind: 'none' };
-  return { kind: 'org', org_id: org.org_id, org_type: org.org_type, via: channel };
+  return { kind: 'org', org_id: org.org_id, org_type: org.org_type, via: channel, scope: coordinatorScope(request) };
 }
 
 /**
  * Whether the caller may reach the item. An owner reaches the items their
  * account created and the profiles they are a named contact on
- * (`named_contact.ts`); an aggregator reaches items whose custodian is its org or
- * below it in the org tree; a `network_service` org acting through its own
+ * (`named_contact.ts`); an aggregator reaches what `checkProfileReach` allows (a
+ * coordinator their own profiles, an org owner the whole org); a `network_service` org acting through its own
  * service token reaches every item. A child session's owner reaches only the
  * guardian's profiles whose `subject` row names its identity row; a record
  * without an `item_id` (an action, an account) is never reached that way.
@@ -69,18 +71,12 @@ async function ownerCustody(
 
 export async function assertCustody(
   caller: Caller,
-  item: { custodian_org_id: string | null; created_by: string; item_id?: string },
+  item: ProfileCustody & { created_by: string; item_id?: string },
   log: FastifyBaseLogger,
 ): Promise<CustodyCheck> {
   if (caller.kind === 'owner') return ownerCustody(caller, item, log);
   // The network-wide scope belongs to a network_service org's own service
   // token; any other route to that org is held to custody like an aggregator.
   if (caller.org_type === 'network_service' && caller.via === 'service') return 'ok';
-  if (item.custodian_org_id === null) return 'not_found';
-  const reach = await checkOrgReach(
-    { callerOrgId: caller.org_id, custodianOrgId: item.custodian_org_id },
-    log,
-  );
-  if (reach.kind === 'reach') return 'ok';
-  return reach.kind === 'no_reach' ? 'not_found' : 'unavailable';
+  return checkProfileReach(caller, item, log);
 }

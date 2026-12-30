@@ -113,9 +113,14 @@ let itemType = '';
 let itemState: Record<string, unknown> = {};
 let privateFields: string[] = [];
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -162,10 +167,18 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
 const asNarrowed = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await mint({ azp: NARROWED_CLIENT }, ['account'])}`,
   'x-acting-org-id': org,
+  'x-acting-coordinator-id': COORDINATOR,
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -419,12 +432,40 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       expect(res.json()).toMatchObject({ item_id: itemId, created_by: accountId });
     });
 
+    it('a coordinator reads only their own profiles; the org owner reads all of them', async () => {
+      const accountId = await accountVia(await asCoordinator(aggA));
+      const itemId = await createAsOrg(aggA, accountId);
+      const colleague = await asCoordinator(aggA, randomUUID());
+      expect((await getItem(colleague, itemId)).statusCode).toBe(404);
+      expect((await listItems(colleague, `?item_id=${itemId}`)).json().data).toEqual([]);
+      expect((await getItem(await asOrgOwner(aggA), itemId)).statusCode).toBe(200);
+    });
+
+    it('a service that names no coordinator reaches no profile', async () => {
+      const accountId = await accountVia(await asCoordinator(aggA));
+      const itemId = await createAsOrg(aggA, accountId);
+      const service = {
+        authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+        'x-acting-org-id': aggA,
+      };
+      expect((await getItem(service, itemId)).statusCode).toBe(404);
+      const named = { ...service, 'x-acting-coordinator-id': COORDINATOR };
+      expect((await getItem(named, itemId)).statusCode).toBe(200);
+    });
+
+    it('the coordinator header does not widen a forwarded login', async () => {
+      const accountId = await accountVia(await asCoordinator(aggA));
+      const itemId = await createAsOrg(aggA, accountId);
+      const colleague = { ...(await asCoordinator(aggA, randomUUID())), 'x-acting-coordinator-id': COORDINATOR };
+      expect((await getItem(colleague, itemId)).statusCode).toBe(404);
+    });
+
     it('an org outside reach gets 404, and 503 when the tree cannot answer', async () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       const itemId = await createAsOrg(aggA, accountId);
       expect((await getItem(await asCoordinator(aggB), itemId)).statusCode).toBe(404);
       treeDown = true;
-      const res = await getItem(await asCoordinator(aggB), itemId);
+      const res = await getItem(await asOrgOwner(aggB), itemId);
       expect(res.statusCode, res.body).toBe(503);
       expect(res.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
     });
@@ -582,7 +623,7 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       await createAsOrg(aggA, accountId);
       treeDown = true;
-      const res = await listItems(await asCoordinator(aggB), `?account_id=${accountId}`);
+      const res = await listItems(await asOrgOwner(aggB), `?account_id=${accountId}`);
       expect(res.statusCode, res.body).toBe(503);
     });
 
@@ -590,7 +631,7 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       await createAsOrg(aggA, accountId);
       treeEmpty = true;
-      const res = await listItems(await asCoordinator(aggB), `?account_id=${accountId}`);
+      const res = await listItems(await asOrgOwner(aggB), `?account_id=${accountId}`);
       expect(res.statusCode, res.body).toBe(503);
       expect(res.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
     });
@@ -601,7 +642,7 @@ describeIf('GET /items, GET /items/{item_id} (integration, #1099)', () => {
       const heldByGone = await createAsOrg(gone, accountId);
       const heldB = await createAsOrg(aggB, accountId);
       orgTree.delete(gone);
-      const caller = await asCoordinator(aggB);
+      const caller = await asOrgOwner(aggB);
       const byAccount = await listItems(caller, `?account_id=${accountId}`);
       expect(byAccount.statusCode, byAccount.body).toBe(200);
       expect(byAccount.json().data.map((i: { item_id: string }) => i.item_id)).toEqual([heldB]);

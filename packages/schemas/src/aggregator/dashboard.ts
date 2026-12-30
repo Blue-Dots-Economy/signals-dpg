@@ -8,7 +8,7 @@ const LifecycleEnum = z.enum(['draft', 'live', 'paused', 'retired']);
  * Query parameters for GET /api/v1/aggregator/dashboard.
  *
  * page, limit  — offset pagination over item_metrics.
- * domain       — narrows the response to one of org.metadata.domains.
+ * domain       — narrows the response to one of the served domains.
  * status       — comma-separated profile_status values; rows matching any of them.
  * lifecycle    — comma-separated lifecycle_status values; default 'live,draft'.
  * q            — accepted but currently ignored.

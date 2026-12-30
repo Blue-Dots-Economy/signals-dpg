@@ -1,4 +1,6 @@
-import { sql, type SQL } from 'drizzle-orm';
+import type { DefaultAggregator } from '@dpg/config';
+import { sql } from 'drizzle-orm';
+import { apiConfig } from '@/config';
 import { findAccountById } from '@/services/accounts/account_store';
 import type { DbOrTx } from '@/services/db_types';
 import { resolveServedNetworkForDomain } from '@/utils/served_domain_guard';
@@ -12,39 +14,12 @@ import { resolveServedNetworkForDomain } from '@/utils/served_domain_guard';
  * Design: docs/architecture/api-aggregator-default-aggregator.md
  */
 
-export interface DefaultAggregatorResolution {
-  /** The default aggregator, or null when none is nominated. */
-  org_id: string | null;
-}
-
 /** Canonical served-domain binding key, same shape as `binding.key` in `served_domain_guard.ts`. */
 export const bindingKey = (network: string, domain: string): string => `${network}/${domain}`;
 
-/**
- * The lookup for a binding's default aggregator. `LIMIT 1` is safe because `organization_default_binding_exclusive` guarantees
- * at most one org holds any given binding.
- */
-export const defaultAggregatorQuery = (binding: string): SQL =>
-  sql`SELECT id FROM organization
-       WHERE default_for_bindings && ARRAY[${binding}]::text[]
-         AND type = 'aggregator'
-       LIMIT 1`;
-
-/**
- * The default aggregator for a served-domain binding. Not cached: an operator
- * changes the value by hand, so a cache would have nothing to invalidate it.
- */
-export async function resolveDefaultAggregator(
-  exec: DbOrTx,
-  network: string,
-  domain: string,
-): Promise<DefaultAggregatorResolution> {
-  const result = (await exec.execute(
-    defaultAggregatorQuery(bindingKey(network, domain)),
-  )) as unknown as { rows?: Array<{ id: string }> };
-
-  return { org_id: result.rows?.[0]?.id ?? null };
-}
+/** The org and coordinator nominated for a binding in `DEFAULT_AGGREGATORS`, or null. */
+export const defaultAggregatorFor = (network: string, domain: string): DefaultAggregator | null =>
+  apiConfig.default_aggregators.get(bindingKey(network, domain)) ?? null;
 
 /**
  * Fill `users.onboarded_by_org_id` from the default aggregator, only if unset.
@@ -73,23 +48,17 @@ export async function tagUserWithDefaultAggregator(
   domain: string,
   actor: string,
 ): Promise<{ tagged: boolean }> {
-  const binding = bindingKey(network, domain);
+  const fallback = defaultAggregatorFor(network, domain);
+  if (fallback === null) return { tagged: false };
 
-  // For an already-owned user the WHERE fails before the subqueries run, so
-  // this is cheap enough for every profile create. The EXISTS avoids writing
-  // NULL over NULL (a wasted row version) when no default is nominated.
   // The second CTE gives the account's custodian-less profiles in this
-  // (network, domain) the same org, so a profile created before the tag still
-  // gets counted under it. Profiles in other domains are never touched: this
-  // org is the default of this domain only.
+  // (network, domain) the same org and coordinator, so a profile created before
+  // the tag still gets counted under it. Profiles in other domains are never
+  // touched: this org is the default of this domain only.
   const updated = await exec.execute<{ id: string }>(sql`
     WITH tagged AS (
     UPDATE users
-       SET onboarded_by_org_id = (
-             SELECT id FROM organization
-              WHERE default_for_bindings && ARRAY[${binding}]::text[]
-                AND type = 'aggregator'
-              LIMIT 1),
+       SET onboarded_by_org_id = ${fallback.org_id},
            onboarded_by_default = true,
            onboarded_via = coalesce(onboarded_via, 'self'),
            onboarded_at  = coalesce(onboarded_at, now()),
@@ -98,14 +67,11 @@ export async function tagUserWithDefaultAggregator(
            updated_by    = ${actor}
      WHERE id = ${userId}
        AND onboarded_by_org_id IS NULL
-       AND EXISTS (
-             SELECT 1 FROM organization
-              WHERE default_for_bindings && ARRAY[${binding}]::text[]
-                AND type = 'aggregator')
     RETURNING id, onboarded_by_org_id),
     custodian AS (
       UPDATE items i
          SET custodian_org_id = t.onboarded_by_org_id,
+             custodian_coordinator_id = ${fallback.coordinator_id}::uuid,
              updated_at = now(),
              updated_by = ${actor},
              version = i.version + 1
@@ -138,12 +104,10 @@ export async function resolveOwnerGateContext(
 ): Promise<OwnerGateContext> {
   const owner = await findAccountById(ownerUserId, exec);
 
-  const resolution = await resolveDefaultAggregator(exec, network, domain);
-
   return {
     // A missing user row counts as "no owner" (fail closed).
     has_owner: Boolean(owner?.onboardedByOrgId),
-    default_configured: Boolean(resolution.org_id),
+    default_configured: defaultAggregatorFor(network, domain) !== null,
   };
 }
 

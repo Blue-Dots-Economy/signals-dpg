@@ -45,6 +45,7 @@ vi.mock('@/config', () => ({
     middleware_enabled: false,
     url: 'http://source.local/api/auth',
     create_test_otp: false,
+    service_narrowed_client_ids: [],
   },
   matchScoreConfig: { provider: 'noop', signals_search: {} },
   getCurrentApiBaseUrl: () => 'http://source.local',
@@ -76,6 +77,7 @@ vi.mock('@api/plugins/auth/auth_middleware', () => ({
 }));
 
 // --- state served by the mocked target lookup: the user and the custodian of the source profile ---
+const COORDINATOR = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01';
 const dbState: {
   userRows: Array<{ id: string; custodianOrgId: string | null }>;
 } = {
@@ -90,7 +92,7 @@ vi.mock('../_resolve_acting_actor.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../_resolve_acting_actor.js')>()),
   lookup_target_for_acting: vi.fn(async () => {
     const row = dbState.userRows[0];
-    return row ? { custodianOrgId: row.custodianOrgId } : null;
+    return row ? { custodian_org_id: row.custodianOrgId, custodian_coordinator_id: COORDINATOR } : null;
   }),
 }));
 
@@ -241,7 +243,10 @@ const buildApp = (
   app.addHook('preHandler', async (req) => {
     (req as any).user = request_user;
     if (service) (req as any).service_client_id = 'svc-voice';
-    if (acting_org) (req as any).acting_org = acting_org;
+    if (acting_org) {
+      (req as any).acting_org = acting_org;
+      req.headers['x-acting-coordinator-id'] = COORDINATOR;
+    }
   });
   app.register(perform_action);
   return app;

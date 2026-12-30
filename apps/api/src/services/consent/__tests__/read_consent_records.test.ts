@@ -30,7 +30,7 @@ const ACCOUNT = '11111111-1111-4111-8111-111111111111';
 const ITEM = '22222222-2222-4222-8222-222222222222';
 const owner = { kind: 'owner' as const, account_id: ACCOUNT };
 const child = { kind: 'owner' as const, account_id: ACCOUNT, subject_identity_id: 'idn-1' };
-const org = { kind: 'org' as const, org_id: 'org-a', org_type: 'aggregator' as const, via: 'service' as const };
+const org = { kind: 'org' as const, org_id: 'org-a', org_type: 'aggregator' as const, via: 'service' as const, scope: { kind: 'org' as const } };
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'cr-1',

@@ -72,8 +72,9 @@ describeIf('profile verification (real database)', () => {
 
   const listen_port = Number(process.env.API_PORT ?? 2742);
   const ts = Date.now();
+  const COORDINATOR = randomUUID();
   const org = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -87,7 +88,7 @@ describeIf('profile verification (real database)', () => {
     slug: `verif-int-ns-${ts}`,
   };
   const svc_user_id = randomUUID();
-  const headersFor = (o: { raw_key: string; org_id: string }) => ({ 'x-api-key': o.raw_key, 'x-acting-org-id': o.org_id, 'content-type': 'application/json' });
+  const headersFor = (o: { raw_key: string; org_id: string }) => ({ 'x-api-key': o.raw_key, 'x-acting-org-id': o.org_id, ...(o === org ? { 'x-acting-coordinator-id': COORDINATOR } : {}), 'content-type': 'application/json' });
   const headers = headersFor(org);
 
   let binding: ResolvedBinding;
@@ -201,11 +202,10 @@ describeIf('profile verification (real database)', () => {
     const now = new Date();
     await seedAccount(svc_user_id, { accountType: 'participant', email: `svc-${org.slug}@signals.local`, name: 'verif svc' });
     await db.insert(organization).values([
-      { id: org.org_id, slug: org.slug, name: org.slug, type: 'aggregator', createdAt: now },
       { id: ns.org_id, slug: ns.slug, name: ns.slug, type: 'network_service', createdAt: now },
     ]);
+    await db.insert(member).values({ id: ns.member_id, organizationId: ns.org_id, userId: svc_user_id, role: 'service', createdAt: now });
     for (const o of [org, ns]) {
-      await db.insert(member).values({ id: o.member_id, organizationId: o.org_id, userId: svc_user_id, role: 'service', createdAt: now });
       await db.insert(apikey).values({
         id: o.apikey_id,
         name: o.slug,
@@ -288,7 +288,7 @@ describeIf('profile verification (real database)', () => {
   const tick = (verify: string[], revoke: string[] = [], record: Record<string, unknown> | null = null) =>
     attachVerification({
       actor: 'account:test',
-      actingOrgId: org.org_id,
+      verifiedBy: org.org_id, reaches: async () => 'ok',
       itemId,
       source: 'individual',
       uploadId: null,
@@ -369,7 +369,7 @@ describeIf('profile verification (real database)', () => {
   it('a replay of the stored record answers 200 without a write, and a second current row is refused', async () => {
     const row = await current();
     if (!row?.signedRecord) throw new Error('no signed row');
-    expect(await attachVerification({ actor: 'account:test', actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: row.signedRecord })).toMatchObject({ ok: true, created: false });
+    expect(await attachVerification({ actor: 'account:test', verifiedBy: org.org_id, reaches: async () => 'ok', itemId, source: 'individual', uploadId: null, signedRecord: row.signedRecord })).toMatchObject({ ok: true, created: false });
     expect((await current())?.version).toBe(row.version);
     await expect(db.insert(item_verification).values({ ...row, id: randomUUID(), recordId: `urn:uuid:${randomUUID()}` })).rejects.toThrow();
   });
@@ -400,7 +400,7 @@ describeIf('profile verification (real database)', () => {
     expect(row?.attributes[optionalField]?.valid).toBe(true);
     expect(await verifiedFieldsOnItem()).toEqual([optionalField]);
     if (!stale) throw new Error('no record before the edit');
-    expect(await attachVerification({ actor: 'account:test', actingOrgId: org.org_id, itemId, source: 'individual', uploadId: null, signedRecord: stale })).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
+    expect(await attachVerification({ actor: 'account:test', verifiedBy: org.org_id, reaches: async () => 'ok', itemId, source: 'individual', uploadId: null, signedRecord: stale })).toMatchObject({ ok: false, status: 409, error: 'DETAILS_CHANGED' });
   });
 
   it('revoking a required field of a Verified profile makes it pending', async () => {

@@ -6,7 +6,7 @@ import { ensureItemPartition } from '@dpg/database';
 import { resolveBindings } from '@/routes/v1/__tests__/integration_helpers';
 import { attachVerification } from '@/services/verification/attach';
 import { recompute_aggregator_domain_metrics } from '@/services/metrics/recompute';
-import { organization } from '@api/db/postgres/schema/auth';
+import { apiConfig } from '@/config';
 import { users } from '@api/db/postgres/schema';
 import { claimAppFirstLogin, APP_FIRST_LOGIN_TAG } from '@/services/auth/app_first_login';
 import { tagUserWithDefaultAggregator } from '@/services/aggregator/default_aggregator';
@@ -16,7 +16,6 @@ import { seedAccount } from './seed_account';
 
 const run = randomUUID().slice(0, 8);
 const accountIds: string[] = [];
-const orgIds: string[] = [];
 
 const account = async (): Promise<string> => {
   const id = randomUUID();
@@ -32,23 +31,12 @@ afterAll(async () => {
     await db.execute(sql`DELETE FROM items WHERE created_by = ${id}`);
   }
   await Promise.all(accountIds.map((id) => deleteAccount(id)));
-  for (const id of orgIds) await db.delete(organization).where(eq(organization.id, id));
 });
 
 describe('account columns on users (integration)', () => {
   it('default-aggregator tagging writes onboarded_by_org_id on users', async () => {
-    const orgId = `org_${randomUUID()}`;
-    const binding = `net_${run}/dom_${run}`;
-    await db.insert(organization).values({
-      id: orgId,
-      name: `default agg ${run}`,
-      slug: `default-agg-${run}`,
-      createdAt: new Date(),
-      type: 'aggregator',
-      metadata: JSON.stringify({ domains: [`dom_${run}`] }),
-      defaultForBindings: [binding],
-    });
-    orgIds.push(orgId);
+    const orgId = randomUUID();
+    apiConfig.default_aggregators = new Map([[`net_${run}/dom_${run}`, { org_id: orgId, coordinator_id: randomUUID() }]]);
     const id = await account();
     const before = await findAccountById(id);
 
@@ -108,15 +96,7 @@ describe('account columns on users (integration)', () => {
   describe('joins between users and items.created_by', () => {
     const seedOwnedItem = async (): Promise<{ orgId: string; ownerId: string; itemId: string; network: string; domain: string }> => {
       const { primary } = await resolveBindings();
-      const orgId = `org_${randomUUID()}`;
-      await db.insert(organization).values({
-        id: orgId,
-        name: `join org ${run}`,
-        slug: `join-org-${run}-${orgIds.length}`,
-        createdAt: new Date(),
-        type: 'aggregator',
-      });
-      orgIds.push(orgId);
+      const orgId = randomUUID();
       const ownerId = await account();
       await updateAccount(ownerId, { onboardedByOrgId: orgId }, 'service:integration-test');
       await ensureItemPartition(db, primary.network, primary.domain);
@@ -140,7 +120,8 @@ describe('account columns on users (integration)', () => {
       const seeded = await seedOwnedItem();
       const outcome = await attachVerification({
         actor: 'account:test',
-        actingOrgId: seeded.orgId,
+        verifiedBy: seeded.orgId,
+        reaches: async () => 'ok',
         itemId: seeded.itemId,
         source: 'individual',
         uploadId: null,

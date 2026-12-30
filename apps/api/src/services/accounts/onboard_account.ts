@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { LedgerContext } from '@/services/consent/ledger';
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
-import { resolveDefaultAggregator } from '@/services/aggregator/default_aggregator';
+import { defaultAggregatorFor } from '@/services/aggregator/default_aggregator';
 import type { DbOrTx } from '@/services/item_service';
 import { createParticipantKeycloakIdentity } from '@/services/auth/participant_identity';
 import { insertLocalUser } from '@/services/auth/user_writer';
@@ -21,6 +21,7 @@ import {
 } from '@/services/participant_consent';
 import { isMinor } from '@/services/minor';
 import type { ItemEventKey } from '@/utils/publish_item_event';
+import { custodianOfNewProfile, type CoordinatorScope, type Custodian } from '@/services/authz/profile_reach';
 
 /**
  * Account onboarding shared by `POST /admin/participant` and `POST /accounts`:
@@ -36,12 +37,12 @@ export type OnboardingFields = {
   phone_norm: string | null;
   age: number | undefined;
   /**
-   * The aggregator that owns this participant, or null when nobody does yet.
-   * Not always the acting org: a `network_service` caller resolves the
-   * instance's default aggregator instead (see `resolveOnboardingOwnerOrg`).
+   * The org and coordinator that own this participant, or null when nobody
+   * does yet. Not always the caller: a `network_service` caller resolves the
+   * instance's default instead (see `resolveOnboardingOwner`).
    */
-  owner_org_id: string | null;
-  /** True when `owner_org_id` came from the default rather than a real onboarding act. */
+  owner: Custodian | null;
+  /** True when `owner` came from the default rather than a real onboarding act. */
   onboarded_by_default: boolean;
   channel: OnboardingChannel;
   source_id: string | undefined;
@@ -56,6 +57,11 @@ export type OnboardingFields = {
   domain: string | undefined;
   now: Date;
 };
+
+export interface OnboardingOwner {
+  owner: Custodian | null;
+  onboarded_by_default: boolean;
+}
 
 /** A non-aggregator caller omitted `domain`, so no default can be resolved. */
 export const DOMAIN_REQUIRED_FOR_DEFAULT = {
@@ -79,40 +85,39 @@ export const DOMAIN_REQUIRED_FOR_DEFAULT = {
  *
  * Works in `account_only` mode too, since `domain` is a top-level body field.
  *
- * @returns the resolved owner, or `null` when the caller omitted `domain`
- *   (the caller turns that into a 400).
+ * @returns the resolved owner, or the refusal: no `domain` for a default, or
+ *   an aggregator call that names no coordinator.
  */
-export async function resolveOnboardingOwnerOrg(
-  exec: DbOrTx,
-  acting: { org_id: string; org_type: 'aggregator' | 'network_service' },
+export function resolveOnboardingOwner(
+  acting: { org_id: string; org_type: 'aggregator' | 'network_service'; scope: CoordinatorScope },
   network: string,
   domain: string | undefined,
   log: FastifyBaseLogger,
-): Promise<{ owner_org_id: string | null; onboarded_by_default: boolean } | null> {
+): OnboardingOwner | { refusal: 'domain' | 'coordinator' } {
   if (acting.org_type === 'aggregator') {
-    return { owner_org_id: acting.org_id, onboarded_by_default: false };
+    const owner = custodianOfNewProfile(acting);
+    return owner === null ? { refusal: 'coordinator' } : { owner, onboarded_by_default: false };
   }
 
-  if (!domain) return null;
+  if (!domain) return { refusal: 'domain' };
 
-  const { org_id } = await resolveDefaultAggregator(exec, network, domain);
-  if (!org_id) {
+  const fallback = defaultAggregatorFor(network, domain);
+  if (fallback === null) {
     log.info(
       { acting_org_id: acting.org_id, org_type: acting.org_type, network, domain },
       'participant: no default aggregator nominated for this binding — participant left untagged',
     );
-    return { owner_org_id: null, onboarded_by_default: false };
+    return { owner: null, onboarded_by_default: false };
   }
-  return { owner_org_id: org_id, onboarded_by_default: true };
+  return { owner: fallback, onboarded_by_default: true };
 }
-
 
 const buildOnboardingSet = (f: OnboardingFields) => ({
   // Age snapshot: integrating DPGs derive it from the birth year; no birth date
   // is accepted. Consent booleans are not written here; consent lives in the
   // ledger.
   age: f.age ?? null,
-  onboardedByOrgId: f.owner_org_id,
+  onboardedByOrgId: f.owner?.org_id ?? null,
   onboardedByDefault: f.onboarded_by_default,
   onboardedVia: f.channel,
   onboardedSourceId: f.source_id ?? null,

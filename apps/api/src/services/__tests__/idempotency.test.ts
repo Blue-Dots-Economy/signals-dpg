@@ -13,6 +13,11 @@ describe('readIdempotencyKey', () => {
     expect(r.ok && r.scope).toMatchObject({ callerId: 'u1|org9', route: 'item.create', key: 'k-1' });
   });
 
+  it('keeps two coordinators of one org apart', () => {
+    const r = readIdempotencyKey({ ...base, header: 'k-1', actingOrgId: 'org9', coordinatorId: 'c1' });
+    expect(r.ok && r.scope?.callerId).toBe('u1|org9|c1');
+  });
+
   it('hashes the body independently of key order', () => {
     const a = readIdempotencyKey({ ...base, header: 'k' });
     const b = readIdempotencyKey({ ...base, header: 'k', body: { a: [2, 3], b: 1 } });
