@@ -404,7 +404,7 @@ services:
     volumes:
       # The network config this stack serves. NETWORK_CONFIG_FILE (relative to
       # local-setup) gives each stack its own, e.g. the schema-transformation
-      # test (aggregator-dpg/local-setup/exchange-demo/EXCHANGE_VERIFY.md step 28);
+      # test (aggregator-dpg/local-setup/exchange-demo/dev/VERIFY.md step 28);
       # unset, it is the repo's file.
       - ${NETWORK_CONFIG_FILE:-../examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json}:/app/examples/schemas/${SIGNALS_NETWORK:-blue_dot}/network.json:ro
     ports:
