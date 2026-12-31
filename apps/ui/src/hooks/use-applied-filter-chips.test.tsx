@@ -30,6 +30,15 @@ describe('useAppliedFilterChips', () => {
     );
   });
 
+  it('shows translated option names on a facet chip, raw values where none is known', () => {
+    const { hook } = setup({
+      activeFieldFilters: { gender: ['Female', 'Other'] },
+      fieldLabels: { gender: 'लिंग' },
+      optionLabels: { gender: { Female: 'महिला' } },
+    });
+    expect(hook.result.current.chips[0].label).toBe('लिंग: महिला, Other');
+  });
+
   it('falls back to the key when no label is known', () => {
     const { hook } = setup({ activeFieldFilters: { mystery: ['x'] }, fieldLabels: {} });
     expect(hook.result.current.chips[0].label).toBe('mystery: x');

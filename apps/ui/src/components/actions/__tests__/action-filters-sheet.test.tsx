@@ -52,6 +52,22 @@ describe('ActionFiltersSheet', () => {
     expect(screen.getByText('internship')).toBeInTheDocument();
   });
 
+  it('shows translated option names from enumNames', () => {
+    const translated: DotNetworkDomain = {
+      id: 'seeker',
+      description: 'Seeker',
+      item_schemas: {
+        profile_1: {
+          type: 'object',
+          properties: { gender: { type: 'string', enum: ['Male', 'Female'], enumNames: ['पुरुष', 'महिला'] } },
+        } as RJSFSchema,
+      },
+    };
+    renderSheet({ domains: [translated] });
+    expect(screen.getByText('महिला')).toBeInTheDocument();
+    expect(screen.queryByText('Female')).not.toBeInTheDocument();
+  });
+
   it('never renders a private field, under any label', () => {
     renderSheet();
     expect(screen.queryByText(/phone/i)).not.toBeInTheDocument();

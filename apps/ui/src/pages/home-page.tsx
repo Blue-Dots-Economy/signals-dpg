@@ -1369,6 +1369,15 @@ function BrowseHomePage() {
     [filterFieldDomains],
   );
 
+  // Option names for the chips, from the same fields the filters panel shows.
+  const facetOptionLabels = React.useMemo(
+    () =>
+      Object.fromEntries(
+        getEnumFilterFieldsForDomains(filterFieldDomains).map((f) => [f.key, f.optionLabels ?? {}]),
+      ),
+    [filterFieldDomains],
+  );
+
   // Memoized: the stale-facet prune effect below depends on it.
   const handleMapFieldsChange = React.useCallback((fields: Record<string, string[]>) => {
     setMapSelectedFields(fields);
@@ -1418,6 +1427,7 @@ function BrowseHomePage() {
     // params, and only this handler rewrites them.
     setFieldFilters: handleMapFieldsChange,
     fieldLabels: facetFieldLabels,
+    optionLabels: facetOptionLabels,
     area,
     setArea,
     verifiedOnly: verifiedOnly.chip,

@@ -269,7 +269,7 @@ export function MyActionsToolbar({
                     checked={facetValues(g.domain, field.key).includes(opt)}
                     onChange={() => toggleFacet(g.domain, field.key, opt)}
                   >
-                    {opt}
+                    {field.optionLabels?.[opt] ?? opt}
                   </Choice>
                 ))}
               </FilterSection>
