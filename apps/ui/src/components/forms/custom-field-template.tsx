@@ -46,6 +46,13 @@ export default function CustomFieldTemplate({
     return <div className="hidden">{children}</div>;
   }
   const isCheckbox = uiOptions.widget === 'checkbox';
+  // Several networks repeat the placeholder as the description; the box already shows it.
+  const repeatsPlaceholder =
+    typeof uiOptions.placeholder === 'string' &&
+    typeof rawDescription === 'string' &&
+    rawDescription.trim() === uiOptions.placeholder.trim();
+  // A dropdown's description only says what to pick; once something is picked it adds nothing.
+  const answeredChoice = isChoiceField(schema) && hasValue(formData);
   return (
     <WrapIfAdditionalTemplate
       classNames={classNames}
@@ -109,7 +116,7 @@ export default function CustomFieldTemplate({
             </span>
           </output>
         )}
-        {displayLabel && rawDescription && !isCheckbox && (
+        {displayLabel && rawDescription && !isCheckbox && !repeatsPlaceholder && !answeredChoice && (
           <span
             className={cn('text-xs font-medium text-muted-foreground', {
               ' text-destructive': rawErrors.length > 0,
@@ -167,4 +174,17 @@ function comparable(value: unknown): string {
   };
   const n = norm(value);
   return JSON.stringify(n === '' || (Array.isArray(n) && n.length === 0) ? null : n);
+}
+
+/** A single or multi-select dropdown: a string `enum`, or an array of `enum` items. */
+function isChoiceField(schema: unknown): boolean {
+  if (typeof schema !== 'object' || schema === null) return false;
+  if (Array.isArray(Reflect.get(schema, 'enum'))) return true;
+  const items: unknown = Reflect.get(schema, 'items');
+  return typeof items === 'object' && items !== null && Array.isArray(Reflect.get(items, 'enum'));
+}
+
+function hasValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== undefined && value !== null && value !== '';
 }

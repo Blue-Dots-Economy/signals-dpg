@@ -139,6 +139,14 @@ describe('startBffLogin', () => {
     expect(target.searchParams.get('appOrigin')).toBe('http://localhost:3000');
   });
 
+  it('tells Keycloak the app language (#1287)', async () => {
+    const { default: i18n } = await import('@/i18n');
+    await i18n.changeLanguage('hi');
+    startBffLogin('/');
+    expect(new URL(window.location.href).searchParams.get('ui_locales')).toBe('hi');
+    await i18n.changeLanguage('en');
+  });
+
   it('carries no consent attempt: consent is recorded after sign-in', () => {
     startBffLogin('/');
     expect(new URL(window.location.href).searchParams.has('consentAttempt')).toBe(false);

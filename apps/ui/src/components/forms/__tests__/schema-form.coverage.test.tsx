@@ -330,7 +330,57 @@ describe('SchemaForm placeholder derivation', () => {
     const { container } = render(<SchemaForm schema={schema} onSubmit={vi.fn()} />);
     // Radix Select dropdowns are unreliable to open in a test DOM; assert the
     // user-visible placeholder on the closed trigger instead.
-    expect(container).toHaveTextContent('Select...');
+    expect(container).toHaveTextContent('Select…');
+  });
+
+  it('shows a chosen option by its enumNames label, not its stored value (signals-dpg#809)', () => {
+    const schema = {
+      type: 'object',
+      properties: { gender: { type: 'string', title: 'लिंग', enum: ['Male', 'Female'], enumNames: ['पुरुष', 'महिला'] } },
+    } as RJSFSchema;
+    const { container } = render(<SchemaForm schema={schema} formData={{ gender: 'Female' }} onSubmit={vi.fn()} />);
+    expect(container).toHaveTextContent('महिला');
+    expect(container).not.toHaveTextContent('Female');
+  });
+
+  it('does not repeat a description that is the same text as the placeholder', () => {
+    const schema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        role: { type: 'string', title: 'Last role', description: 'Enter your last role', placeholder: 'Enter your last role' } as RJSFSchema,
+        city: { type: 'string', title: 'City', description: 'Where you live', placeholder: 'e.g. Dharwad' } as RJSFSchema,
+      },
+    };
+    render(<SchemaForm schema={schema} onSubmit={vi.fn()} />);
+    expect(screen.getByPlaceholderText('Enter your last role')).toBeInTheDocument();
+    expect(screen.queryByText('Enter your last role')).not.toBeInTheDocument();
+    expect(screen.getByText('Where you live')).toBeInTheDocument();
+  });
+
+  it('hides a dropdown\'s description once an option is chosen, and keeps it while empty', () => {
+    const schema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        edu: { type: 'string', title: 'Education', description: 'Select your education', enum: ['School', 'College'] },
+        langs: { type: 'array', title: 'Languages', description: 'Select languages', items: { type: 'string', enum: ['Hindi', 'Odia'] } },
+        shift: { type: 'string', title: 'Shift', description: 'Select a shift', enum: ['Day', 'Night'] },
+        note: { type: 'string', title: 'Note', description: 'Anything else' },
+      },
+    };
+    render(<SchemaForm schema={schema} formData={{ edu: 'School', langs: ['Hindi'], note: 'x' }} onSubmit={vi.fn()} />);
+    expect(screen.queryByText('Select your education')).not.toBeInTheDocument();
+    expect(screen.queryByText('Select languages')).not.toBeInTheDocument();
+    expect(screen.getByText('Select a shift')).toBeInTheDocument();
+    expect(screen.getByText('Anything else')).toBeInTheDocument();
+  });
+
+  it('shows the stored value when enumNames does not name every option', () => {
+    const schema = {
+      type: 'object',
+      properties: { edu: { type: 'string', enum: ['School', 'PU College'], enumNames: ['School'] } },
+    } as RJSFSchema;
+    const { container } = render(<SchemaForm schema={schema} formData={{ edu: 'PU College' }} onSubmit={vi.fn()} />);
+    expect(container).toHaveTextContent('PU College');
   });
 
   it('keeps a property literally NAMED "placeholder" as a real field', () => {

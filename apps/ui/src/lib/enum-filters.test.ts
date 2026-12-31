@@ -106,3 +106,25 @@ describe('getEnumFilterFieldsForDomains — all declared enum fields, no filtera
     expect(getEnumFilterFieldsForDomains([seeker, provider]).map((f) => f.key).sort()).toEqual(['city', 'gender']);
   });
 });
+
+describe('option labels (signals-dpg#809)', () => {
+  it('carries enumNames as option labels for single and multi-value fields', () => {
+    const [gender, langs] = getEnumFilterFields([
+      {
+        properties: {
+          gender: { type: 'string', title: 'लिंग', enum: ['Male', 'Female'], enumNames: ['पुरुष', 'महिला'] },
+          langs: { type: 'array', title: 'Languages', items: { type: 'string', enum: ['Hindi'], enumNames: ['हिन्दी'] } },
+        },
+      } as RJSFSchema,
+    ]);
+    expect(gender?.optionLabels).toEqual({ Male: 'पुरुष', Female: 'महिला' });
+    expect(langs?.optionLabels).toEqual({ Hindi: 'हिन्दी' });
+  });
+
+  it('has no labels when enumNames is absent or misses options', () => {
+    const [field] = getEnumFilterFields([
+      { properties: { edu: { type: 'string', enum: ['School', 'College'], enumNames: ['School'] } } } as RJSFSchema,
+    ]);
+    expect(field?.optionLabels).toBeUndefined();
+  });
+});

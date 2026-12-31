@@ -1,7 +1,11 @@
+import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConsentConfigDocument } from '@dpg/schemas';
-import { consentConfigsIn } from '@/lib/consent-api';
-import { fetchSharedSchemaEntries } from './use-network-config';
+import type { LabelTree } from '@dpg/schemas/network_labels';
+import { consentConfigsIn, type ConsentConfigEntry } from '@/lib/consent-api';
+import { localizeConsentConfig } from '@/lib/consent-labels';
+import { group } from '@/lib/network-labels';
+import { fetchSharedSchemaEntries, useNetworkLabels } from './use-network-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -40,6 +44,22 @@ function mergeU18Documents(
   };
 }
 
+/**
+ * The network default in the labels' language, then the brand's override.
+ * Translations belong to the network's own text, so brand documents stay in English.
+ */
+export function resolveConsentConfig(
+  entries: readonly ConsentConfigEntry[],
+  brand: string | null,
+  labels: LabelTree | null,
+): ConsentConfigDocument | null {
+  const networkDefault = entries.find((e) => e.brand === null);
+  if (!networkDefault) return null;
+  const brandEntry = brand ? entries.find((e) => e.brand === brand) : undefined;
+  const localized = localizeConsentConfig(networkDefault.schema, group(labels?.consent));
+  return mergeConsentConfig(localized, brandEntry?.schema);
+}
+
 interface UseConsentConfigResult {
   config: ConsentConfigDocument | null;
   isLoading: boolean;
@@ -49,20 +69,18 @@ export function useConsentConfig(): UseConsentConfigResult {
   const { themeId, brand } = useNetworkTheme();
   const queryClient = useQueryClient();
 
-  const { data, isLoading } = useQuery({
+  const labels = useNetworkLabels(themeId);
+
+  const { data: entries, isLoading } = useQuery({
     queryKey: queryKeys.consentConfig(themeId, brand),
-    queryFn: async () => {
-      const entries = consentConfigsIn(await fetchSharedSchemaEntries(queryClient), themeId);
-      const networkDefault = entries.find((e) => e.brand === null);
-      if (!networkDefault) return null;
-      const brandEntry = brand ? entries.find((e) => e.brand === brand) : undefined;
-      return mergeConsentConfig(networkDefault.schema, brandEntry?.schema);
-    },
+    queryFn: async () => consentConfigsIn(await fetchSharedSchemaEntries(queryClient), themeId),
     staleTime: 5 * 60 * 1000,
   });
 
-  return {
-    config: data ?? null,
-    isLoading,
-  };
+  const config = React.useMemo(
+    () => (entries ? resolveConsentConfig(entries, brand, labels) : null),
+    [entries, brand, labels],
+  );
+
+  return { config, isLoading };
 }

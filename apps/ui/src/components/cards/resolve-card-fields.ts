@@ -1,6 +1,7 @@
 import type { RJSFSchema } from '@rjsf/utils';
 import type { DotCardConfig } from '@/engine/types';
 import { isUriField } from '@dpg/schemas/uri_fields';
+import { enumNamesOf, isObject } from '@dpg/schemas/network_labels';
 import { isFieldVisible } from '@/lib/show-if';
 
 /** A single resolved card row. */
@@ -106,13 +107,30 @@ function stringValue(value: unknown): string | undefined {
   return String(value);
 }
 
+/** `enum` value → its `enumNames` label ({@link enumNamesOf}), else the value. */
+function labelFor(schema: unknown, value: unknown): unknown {
+  const names = enumNamesOf(schema);
+  if (!names || !isObject(schema) || !Array.isArray(schema.enum)) return value;
+  return names[schema.enum.indexOf(value)] ?? value;
+}
+
+/** A stored option (or each entry of an array) shown by its label, translated when the network has labels (#809). */
+export function optionLabel(prop: RJSFSchema | undefined, value: unknown): unknown {
+  if (!prop) return value;
+  if (Array.isArray(value)) {
+    const items: unknown = prop.items;
+    return value.map((v) => labelFor(items, v));
+  }
+  return labelFor(prop, value);
+}
+
 function makeRow(
   key: string,
   props: Record<string, RJSFSchema>,
   data: Record<string, unknown>
 ): CardRow {
   const prop = props[key];
-  const value = data[key];
+  const value = optionLabel(prop, data[key]);
   return {
     key,
     label: prop?.title ?? humaniseFieldKey(key),

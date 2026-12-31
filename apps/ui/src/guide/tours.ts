@@ -349,7 +349,7 @@ const MAP_TOUR: GuideTour = {
       description: `
         <ul>
           <li><b>Types</b> (left): tap to show or hide. The map can show several at once; each has its own pin icon.</li>
-          <li><b>Location</b>: centre on <b>My profile</b> or <b>This device</b> (your browser asks permission). The “You” marker sits there.</li>
+          <li><b>Location</b>: centre on <b>My profile</b> or <b>Current location</b> (your browser asks permission). The “You” marker sits there.</li>
         </ul>`,
     },
     {

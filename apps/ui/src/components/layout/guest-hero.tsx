@@ -2,23 +2,11 @@ import { Link } from 'react-router-dom';
 import { LogIn } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { NetworkConstellation } from './network-constellation';
-import { useNetworkTheme } from '@/theme/theme-provider';
+import { useHeroCopy } from '@/theme/use-hero-copy';
 
 export function GuestHero() {
-  const { theme, themeId } = useNetworkTheme();
   const { t } = useTranslation();
-
-  // Network-scoped keys (`hero.<networkId>.*`), with the theme strings as the
-  // English fallback.
-  const portalLabel = t(`hero.${themeId}.portal_label`, { defaultValue: theme.portalLabel });
-  const taglineLead = t(`hero.${themeId}.tagline_lead`, { defaultValue: theme.tagline.lead });
-  const taglineHighlight = t(`hero.${themeId}.tagline_highlight`, {
-    defaultValue: theme.tagline.highlight,
-  });
-  const taglineTail = t(`hero.${themeId}.tagline_tail`, {
-    defaultValue: theme.tagline.tail ?? '',
-  });
-  const subline = t(`hero.${themeId}.subline`, { defaultValue: theme.subline });
+  const { portalLabel, taglineLead, taglineHighlight, taglineTail, subline } = useHeroCopy();
 
   return (
     <div data-tour="guest-hero" className="-mx-4 mb-4 sm:-mx-6">

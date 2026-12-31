@@ -13,6 +13,7 @@ import type {
   FieldErrorProps,
 } from '@rjsf/utils';
 import { applyUriPatterns, collectUriFieldKeys, URI_FIELD_MARKER } from '@dpg/schemas/uri_fields';
+import { enumNamesOf, isObject } from '@dpg/schemas/network_labels';
 import { DatePickerWidget } from './custom-widgets/date-picker-widget';
 import { PhoneWidget } from './custom-widgets/phone-widget';
 import { acceptsListedPhone, isPhoneFieldName } from '@/components/auth/phone-input';
@@ -262,6 +263,7 @@ function resolveLocalRef(schema: RJSFSchema, ref: string): RJSFSchema | undefine
 function generateUiSchema(
   schema: RJSFSchema,
   mode: 'full' | 'compact',
+  selectPlaceholder: string,
   submitButtonText?: string
 ): UiSchema {
   const uiSchema: Record<string, unknown> = {};
@@ -309,7 +311,7 @@ function generateUiSchema(
     }
 
     if (typed.enum && typed.type === 'string') {
-      uiSchema[key] = { 'ui:placeholder': 'Select...' };
+      uiSchema[key] = { 'ui:placeholder': selectPlaceholder };
     }
 
     // Array-of-enums renders as one multi-select (FancyMultiSelect) instead of
@@ -324,7 +326,7 @@ function generateUiSchema(
         uiSchema[key] = {
           ...(uiSchema[key] as object),
           'ui:widget': 'select',
-          'ui:placeholder': 'Select...',
+          'ui:placeholder': selectPlaceholder,
         };
       }
     }
@@ -335,6 +337,21 @@ function generateUiSchema(
       uiSchema[key] = {
         ...(uiSchema[key] as object),
         'ui:placeholder': fieldPlaceholder,
+      };
+    }
+
+    // RJSF shows option labels only from `ui:enumNames` (a multi-select's on `items`); `enumNames` holds the
+    // network's labels, translated when it has them (signals-dpg#809).
+    const optionNames = enumNamesOf(typed);
+    const itemOptionNames = enumNamesOf(typed.items);
+    if (optionNames || itemOptionNames) {
+      const current: unknown = uiSchema[key];
+      const existing = isObject(current) ? current : {};
+      const existingItems = isObject(existing.items) ? existing.items : {};
+      uiSchema[key] = {
+        ...existing,
+        ...(optionNames ? { 'ui:enumNames': optionNames } : {}),
+        ...(itemOptionNames ? { items: { ...existingItems, 'ui:enumNames': itemOptionNames } } : {}),
       };
     }
 
@@ -598,12 +615,13 @@ export function SchemaForm({
     [schema, hiddenKey],
   );
 
+  const selectPlaceholder = t('form.select_placeholder');
   const uiSchema = React.useMemo(() => {
-    const ui = generateUiSchema(resolved.schema, mode, hideSubmit ? undefined : submitButtonText);
+    const ui = generateUiSchema(resolved.schema, mode, selectPlaceholder, hideSubmit ? undefined : submitButtonText);
     if (hideSubmit) ui['ui:submitButtonOptions'] = { norender: true };
     return ui;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [schema, hiddenKey, mode, hideSubmit, submitButtonText]);
+  }, [schema, hiddenKey, mode, hideSubmit, submitButtonText, selectPlaceholder]);
 
   const uriFieldKeys = React.useMemo(() => new Set(collectUriFieldKeys(baseSchema)), [baseSchema]);
 

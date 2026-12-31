@@ -85,6 +85,7 @@ function RowCombobox({
   onBlurClose,
   onChoose,
 }: Readonly<RowComboboxProps>) {
+  const { t } = useTranslation();
   const Attribution = React.useMemo(() => getActiveProvider().Attribution, []);
   const { activeIndex, setActiveIndex, optionId, activeDescendantId, listboxId, onKeyDown } =
     useSuggestionKeyboard({
@@ -106,7 +107,7 @@ function RowCombobox({
         value={value}
         disabled={disabled}
         autoComplete="off"
-        placeholder="Search for a city…"
+        placeholder={t('form.search_city_placeholder')}
         role="combobox"
         aria-expanded={open && suggestions.length > 0}
         aria-controls={listboxId}

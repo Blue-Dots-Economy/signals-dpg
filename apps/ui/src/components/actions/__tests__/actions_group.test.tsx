@@ -1653,6 +1653,23 @@ describe('ActionModal', () => {
     expect(onSubmit).toHaveBeenCalledWith({});
   });
 
+  it('names both sides with the network\'s domain labels when they are given', () => {
+    renderWithClient(
+      <ActionModal
+        open
+        onOpenChange={() => {}}
+        actionSchema={makeActionSchema()}
+        onSubmit={vi.fn()}
+        domains={[
+          { id: 'seeker', label: 'नौकरी चाहने वाले' },
+          { id: 'provider', label: 'नियोक्ता' },
+        ]}
+      />,
+    );
+    expect(screen.getByText('नौकरी चाहने वाले')).toBeInTheDocument();
+    expect(screen.getByText('नियोक्ता')).toBeInTheDocument();
+  });
+
   it('renders the requirement form and wires Confirm to submit it', () => {
     renderWithClient(
       <ActionModal

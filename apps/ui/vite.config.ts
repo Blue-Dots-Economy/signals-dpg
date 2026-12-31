@@ -401,6 +401,11 @@ export default defineConfig(({ mode }) => {
             '../../packages/schemas/src/uri_fields.ts',
           ),
         },
+        // Network labels (signals-dpg#809): needs only zod, as above.
+        {
+          find: '@dpg/schemas/network_labels',
+          replacement: path.resolve(__dirname, '../../packages/schemas/src/network_labels.ts'),
+        },
         // Dependency-free export-eligibility helper, as above.
         {
           find: '@dpg/schemas/export_eligibility',
