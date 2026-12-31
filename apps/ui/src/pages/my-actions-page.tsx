@@ -512,6 +512,7 @@ export function MyActionsPage() {
           itemNetwork: other.network,
           itemDomain: other.domain,
           itemType: other.itemType,
+          ...(action.exchange ? { exchange: action.exchange } : {}),
         },
       });
       return;

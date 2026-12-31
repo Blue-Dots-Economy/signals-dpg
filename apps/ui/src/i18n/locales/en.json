@@ -685,6 +685,7 @@
   "profile.card_desc_reveal_unavailable": "This profile is currently paused or not active, so its contact details aren’t available right now. They’ll show again once the profile is active.",
   "profile.card_desc_reveal_retired": "This profile is retired and no longer available. Its contact details have been removed and this connection has ended.",
   "profile.card_desc_exchange_pending": "Accepted. Contact details from the other exchange have not arrived yet.",
+  "profile.card_desc_exchange_no_copy": "This record is held by another exchange and is not stored here. Contact details are shared once the request is accepted.",
   "profile.card_desc_reveal_blocked_self": "Your profile is currently paused, so contact details are hidden for you. Resume your profile to see them again.",
   "nav.status_live": "Active",
   "nav.status_paused": "Paused",

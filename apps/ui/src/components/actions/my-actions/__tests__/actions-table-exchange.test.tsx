@@ -99,7 +99,7 @@ describe('ActionsTable, rows on another exchange\'s record', () => {
     expect(within(rowOf('Remote Co')).getByRole('button', { name: 'from exchange-b.local' })).toBeInTheDocument();
   });
 
-  it('offers withdraw only, no contact details, export or selection, while the copy is unanswered', async () => {
+  it('offers withdraw and the profile, no export or selection, while the copy is unanswered', async () => {
     renderTable([row('c0', { target_item_network: 'exchange-b.local', target_item_name: 'Remote Co', action_status: 'requested' })], {
       pendingStatuses: ['created'],
     });
@@ -108,7 +108,8 @@ describe('ActionsTable, rows on another exchange\'s record', () => {
     expect(within(r).queryByRole('button', { name: /^Select / })).not.toBeInTheDocument();
     await userEvent.click(within(r).getByRole('button', { name: 'More actions' }));
     expect(await screen.findByText('Withdraw')).toBeInTheDocument();
-    expect(screen.queryByText('View profile')).not.toBeInTheDocument();
+    // As for a local row: the shared profile, from this exchange's copy.
+    expect(screen.getByText('View profile')).toBeInTheDocument();
     expect(screen.queryByText(/export/i)).not.toBeInTheDocument();
   });
 
@@ -121,10 +122,12 @@ describe('ActionsTable, rows on another exchange\'s record', () => {
     expect(screen.queryByText(/export/i)).not.toBeInTheDocument();
   });
 
-  it('has no menu for a refused copy', () => {
+  it('offers only the profile for a refused copy, as for a local row', async () => {
     renderTable([row('c4', { target_item_network: 'exchange-b.local', target_item_name: 'Remote Co', action_status: 'rejected' })]);
 
-    expect(within(rowOf('Remote Co')).queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
+    await userEvent.click(within(rowOf('Remote Co')).getByRole('button', { name: 'More actions' }));
+    expect(await screen.findByText('View profile')).toBeInTheDocument();
+    expect(screen.queryByText('Withdraw')).not.toBeInTheDocument();
   });
 
   describe('a request received from another exchange', () => {
@@ -146,8 +149,8 @@ describe('ActionsTable, rows on another exchange\'s record', () => {
       expect(screen.queryByRole('button', { name: /^Select Asha/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
-      // The sender has no local profile to open before its contact is revealed.
-      expect(screen.queryByRole('button', { name: 'View profile' })).not.toBeInTheDocument();
+      // The sender's shared profile opens from this exchange's copy, as for a local row.
+      expect(screen.getByRole('button', { name: 'View profile' })).toBeInTheDocument();
     });
 
     it('leaves it out of "select page" while an ordinary received row stays selectable', async () => {

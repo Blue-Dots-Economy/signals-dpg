@@ -17,7 +17,7 @@ const ACTION_ID = '33333333-3333-4333-8333-333333333333';
 const MINE = '11111111-1111-4111-8111-111111111111';
 const THEIRS = '22222222-2222-4222-8222-222222222222';
 
-const { state, peerOf, copyInteraction, stored, audit, snapshot, reveals } = vi.hoisted(() => ({
+const { state, peerOf, copyInteraction, stored, audit, snapshot, reveals, copies } = vi.hoisted(() => ({
   state: { row: {} as Record<string, unknown> },
   peerOf: vi.fn<(row: unknown) => Promise<string | null>>(),
   copyInteraction: vi.fn(),
@@ -25,6 +25,10 @@ const { state, peerOf, copyInteraction, stored, audit, snapshot, reveals } = vi.
   audit: vi.fn(async () => undefined),
   snapshot: vi.fn<() => Promise<{ lifecycle_status: string } | null>>(async () => ({ lifecycle_status: 'live' })),
   reveals: vi.fn(() => ['accepted'] as string[]),
+  // This exchange's copies of other exchanges' records; none by default.
+  copies: vi.fn(async (_filters: Record<string, unknown>): Promise<{ items: Record<string, unknown>[] }> => ({
+    items: [],
+  })),
 }));
 
 vi.mock('@/services/actions/exchange_peer', () => ({
@@ -36,18 +40,20 @@ vi.mock('@/services/actions/exchange_lookup', () => ({
   storedActionLookup: () => ({ foreignNetworksAsLocal: true }),
 }));
 vi.mock('@/utils/action_event_runtime', () => ({ fetchLocalItemSnapshot: snapshot }));
-vi.mock('@/utils/item_fetch_runtime', () => ({
-  fetchLocalItems: vi.fn(async () => {
-    throw new Error('an exchange row has no local counterparty item');
-  }),
+vi.mock('@/utils/item_fetch_runtime', () => ({ fetchLocalItems: copies }));
+vi.mock('@/network_configs', () => ({
+  getNetworkConfigById: vi.fn(async () => ({
+    id: 'blue_dot',
+    domains: [{ id: 'provider', contact_fields: { name: 'employer', email: 'hrEmail' } }],
+  })),
 }));
-vi.mock('@/network_configs', () => ({ getNetworkConfigById: vi.fn(async () => ({ id: 'blue_dot' })) }));
 vi.mock('@dpg/schemas', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@dpg/schemas')>()),
   getInteractionPiiRevealStatuses: reveals,
 }));
 vi.mock('@/config', () => ({
   getCurrentApiBaseUrl: () => 'http://a.local',
+  signalsSearchConfig: { exchange_network_id: 'blue_dot' },
   databasesConfig: { pg_url: 'postgres://test/test', redis_url: 'redis://test' },
 }));
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
@@ -118,6 +124,7 @@ describe('contact-details on an exchange row', () => {
     stored.mockReset().mockResolvedValue(CONTACT);
     audit.mockClear();
     snapshot.mockReset().mockResolvedValue({ lifecycle_status: 'live' });
+    copies.mockReset().mockResolvedValue({ items: [] });
   });
 
   it('serves the stored contact to the acting user on a reveal status, and audits it', async () => {
@@ -180,6 +187,87 @@ describe('contact-details on an exchange row', () => {
     expect(res.json()).toMatchObject({ revealed: false, reveal_blocked_reason: 'self' });
     expect(stored).not.toHaveBeenCalled();
     expect(audit).not.toHaveBeenCalled();
+  });
+
+  describe("with this exchange's copy of the other side", () => {
+    const COPY_ITEM = {
+      item_id: THEIRS,
+      item_network: 'exchange-b.local',
+      item_domain: 'provider',
+      item_type: 'job_1.0',
+      item_instance_url: 'http://b.local',
+      item_schema_url: 'http://a.local/schemas/blue_dot/provider/job_1.0/attributes.yaml',
+      item_state: { title: 'Welder' },
+      item_locations: [],
+      created_by: 'system',
+      lifecycle_status: 'live',
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-01T00:00:00.000Z',
+    };
+    beforeEach(() => {
+      copies.mockResolvedValue({ items: [COPY_ITEM] });
+    });
+
+    it('shows the copy before a reveal status, without the contact or an audit', async () => {
+      state.row = { ...COPY_ROW, action_status: 'created' };
+      const res = await get('usr_a');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        revealed: false,
+        exchange: 'exchange-b.local',
+        other_actor: { item: { item_id: THEIRS, item_state: { title: 'Welder' } } },
+      });
+      expect(res.json().other_actor.contact).toBeUndefined();
+      expect(copies).toHaveBeenCalledWith(
+        expect.objectContaining({
+          item_id: THEIRS,
+          item_network: 'exchange-b.local',
+          item_domain: 'provider',
+          includePrivateState: false,
+        }),
+      );
+      expect(stored).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it('shows the copy with the contact in its own fields on a reveal status', async () => {
+      const res = await get('usr_a');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        revealed: true,
+        other_actor: {
+          // name and email go to the fields contact_fields names; phone has none.
+          item: { item_id: THEIRS, item_state: { title: 'Welder', employer: 'Asha', hrEmail: 'asha@example.org' } },
+          contact: CONTACT,
+        },
+      });
+      expect(res.json().other_actor.item.item_state.phone).toBeUndefined();
+    });
+
+    it('looks up the sender on the holding exchange by its own id', async () => {
+      state.row = { ...REQUEST_ROW, action_status: 'created' };
+      peerOf.mockResolvedValue('exchange-a.local');
+      const res = await get('usr_b');
+      expect(res.statusCode).toBe(200);
+      expect(copies).toHaveBeenCalledWith(
+        expect.objectContaining({ item_id: THEIRS, item_network: 'exchange-a.local', item_domain: 'seeker' }),
+      );
+    });
+
+    it('treats a copy that is not live as absent', async () => {
+      copies.mockResolvedValue({ items: [{ ...COPY_ITEM, lifecycle_status: 'retired' }] });
+      state.row = { ...COPY_ROW, action_status: 'created' };
+      const res = await get('usr_a');
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('PII_NOT_REVEALED');
+    });
+
+    it('carries on without the copy when it cannot be read', async () => {
+      copies.mockRejectedValue(new Error('db down'));
+      const res = await get('usr_a');
+      expect(res.statusCode).toBe(200);
+      expect(res.json().other_actor).toEqual({ contact: CONTACT });
+    });
   });
 
   it('still refuses a non-participant first', async () => {

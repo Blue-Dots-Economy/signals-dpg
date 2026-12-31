@@ -670,7 +670,7 @@ function ActionCard({
             <span className="px-3 text-xs text-muted-foreground">{(a.distance_m / 1000).toFixed(1)} km</span>
           )}
         </div>
-        {review ? <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} showProfile={!origin} /> : null}
+        {review ? <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} /> : null}
       </div>
       <div>
         <ActionMenuIfAny items={rowMenu(a, sides, review, exportable, origin, t)} onCommand={onCommand} />
@@ -708,21 +708,6 @@ function actionText(a: Action, sides: ActionSides, t: Translate): string {
   return t(key, fallback);
 }
 
-/** Statuses of a row across exchanges that carry no contact details yet. */
-const NO_CONTACT_STATUSES: ReadonlySet<string> = new Set([
-  'requested',
-  'created',
-  'pending',
-  'submitted',
-  'invited',
-  'new',
-  'rejected',
-  'declined',
-  'cancelled',
-  'withdrawn',
-  'failed',
-]);
-
 function rowMenu(
   a: Action,
   sides: ActionSides,
@@ -732,10 +717,6 @@ function rowMenu(
   t: Translate,
 ): Array<{ c: RowCommand; label: string; danger?: boolean }> {
   const received = sides.direction === 'received';
-  // Before the other exchange answers, a sent copy can only be withdrawn and
-  // there is no contact to show; contact opens once the status is not one of
-  // the unanswered or refused ones (the API serves it when the status reveals it).
-  const hasContact = !origin || !NO_CONTACT_STATUSES.has(a.action_status);
   const pending = review || a.action_status === 'created' || a.action_status === 'pending' || a.action_status === 'requested';
   type Item = { c: RowCommand; label: string; danger?: boolean };
   const onlyIf = (cond: boolean, ...items: Item[]): Item[] => (cond ? items : []);
@@ -750,7 +731,9 @@ function rowMenu(
       c: 'completed',
       label: t('my_actions.mark_complete', 'Mark complete'),
     }),
-    ...onlyIf(hasContact, { c: 'view_profile', label: t('actions.btn_view_profile', 'View profile') }),
+    // As for a local row: the shared profile before the status reveals, with the
+    // contact after. Another exchange's record shows from this exchange's copy.
+    { c: 'view_profile', label: t('actions.btn_view_profile', 'View profile') },
     ...onlyIf(exportable && !origin, { c: 'export', label: t('my_actions.export_profile', 'Export profile') }),
   ];
 }
@@ -825,7 +808,7 @@ function ActionRow({
       {review ? (
         <tr className={`border-b ${edge}`}>
           <td colSpan={colCount} className="pb-3 pl-[54px] pr-3">
-            <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} showProfile={!origin} />
+            <ReviewStrip action={a} sides={sides} labels={labels} onCommand={onCommand} />
           </td>
         </tr>
       ) : null}
@@ -924,14 +907,11 @@ function ReviewStrip({
   sides,
   labels,
   onCommand,
-  showProfile,
 }: Readonly<{
   action: Action;
   sides: ActionSides;
   labels: Labels;
   onCommand: (c: RowCommand) => void;
-  /** False for a request from another exchange: its sender has no local profile to open. */
-  showProfile: boolean;
 }>) {
   const { t } = useTranslation();
   const summary = Object.entries(action.counterparty?.column_fields ?? {});
@@ -956,11 +936,9 @@ function ReviewStrip({
         ))}
       </div>
       <div className="flex shrink-0 gap-1.5">
-        {showProfile ? (
-          <Button variant="outline" size="sm" className="h-8" onClick={() => onCommand('view_profile')}>
-            {t('actions.btn_view_profile', 'View profile')}
-          </Button>
-        ) : null}
+        <Button variant="outline" size="sm" className="h-8" onClick={() => onCommand('view_profile')}>
+          {t('actions.btn_view_profile', 'View profile')}
+        </Button>
         <Button variant="outline" size="sm" className="h-8 text-red-600 dark:text-red-400" onClick={() => onCommand('rejected')}>
           {t('actions.btn_reject', 'Reject')}
         </Button>

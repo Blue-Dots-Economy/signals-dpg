@@ -10,6 +10,7 @@ import {
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { DomainCard } from '@/components/cards/domain-card';
 import { useNetworkConfig } from '@/hooks/use-network-config';
+import { useAuthConfig } from '@/hooks/use-auth-config';
 import { getActionContactDetails, type ExchangeContact } from '@/lib/action-api';
 import { fetchNetworkItems } from '@/lib/network-api';
 
@@ -20,6 +21,8 @@ export interface ProfileCardCounterparty {
   itemNetwork: string;
   itemDomain: string;
   itemType: string;
+  /** The other exchange holding this record, for a party on another exchange. */
+  exchange?: string;
 }
 
 interface ProfileCardModalProps {
@@ -66,6 +69,8 @@ interface ResolvedItem {
   item_type: string;
   item_state: Record<string, unknown>;
   verification_status?: 'pending' | 'verified';
+  /** This exchange's copy of another exchange's record: laid out by our own network. */
+  copy?: boolean;
 }
 
 // masked: public profile, request not revealing; full: reveal succeeded;
@@ -73,7 +78,15 @@ interface ResolvedItem {
 // reveal_blocked_self: public profile, the viewer's own profile is not live;
 // reveal_retired: the counterparty permanently removed their profile.
 // exchange_pending: accepted, the other exchange's contact has not arrived yet.
-type ViewMode = 'masked' | 'full' | 'reveal_unavailable' | 'reveal_blocked_self' | 'reveal_retired' | 'exchange_pending';
+// exchange_no_copy: a party on another exchange whose record is not held here.
+type ViewMode =
+  | 'masked'
+  | 'full'
+  | 'reveal_unavailable'
+  | 'reveal_blocked_self'
+  | 'reveal_retired'
+  | 'exchange_pending'
+  | 'exchange_no_copy';
 
 type ModalState =
   | { status: 'idle' }
@@ -95,7 +108,7 @@ export function ProfileCardModal({
   const { t } = useTranslation();
   const [state, setState] = React.useState<ModalState>({ status: 'idle' });
 
-  const { name, itemId, itemNetwork, itemDomain, itemType } = counterparty;
+  const { name, itemId, itemNetwork, itemDomain, itemType, exchange } = counterparty;
   const wantsUnmasked = statusRevealsPii(actionStatus);
 
   React.useEffect(() => {
@@ -138,12 +151,24 @@ export function ProfileCardModal({
       try {
         const data = await getActionContactDetails(actionId);
         const it = data.other_actor.item;
-        // Another exchange's party has no item here, only the contact it sent.
-        if (!it) {
+        // Another exchange's party: this exchange's copy of its record (shared
+        // fields only), when held, and the contact it sent once revealed.
+        if (data.exchange || !it) {
           const contact = data.other_actor.contact;
-          return contact && data.revealed
-            ? { item: null, contact, mode: 'full' }
-            : { item: null, mode: data.reveal_blocked_reason === 'self' ? 'reveal_blocked_self' : 'exchange_pending' };
+          const copy: ResolvedItem | null = it
+            ? {
+                item_network: it.item_network,
+                item_domain: it.item_domain,
+                item_type: it.item_type,
+                item_state: it.item_state,
+                verification_status: it.verification_status,
+                copy: true,
+              }
+            : null;
+          if (contact && data.revealed) return { item: copy, contact, mode: 'full' };
+          if (data.reveal_blocked_reason === 'self') return { item: copy, mode: 'reveal_blocked_self' };
+          if (wantsUnmasked) return { item: copy, mode: 'exchange_pending' };
+          return { item: copy, mode: copy ? 'masked' : 'exchange_no_copy' };
         }
         return {
           item: {
@@ -163,8 +188,10 @@ export function ProfileCardModal({
         };
       } catch (err) {
         const code = (err as { code?: string }).code ?? 'INTERNAL_SERVER_ERROR';
-        // Not at a revealing status and the counterparty is live.
+        // Not at a revealing status and the counterparty is live. A party on
+        // another exchange whose record is not held here has nothing to show.
         if (code === 'PII_NOT_REVEALED') {
+          if (exchange) return { item: null, mode: 'exchange_no_copy' };
           return { item: await fetchMasked(), mode: 'masked' };
         }
         if (REVEAL_UNAVAILABLE_CODES.has(code)) {
@@ -193,10 +220,15 @@ export function ProfileCardModal({
     return () => {
       cancelled = true;
     };
-  }, [open, actionId, wantsUnmasked, itemId, itemNetwork, itemDomain, itemType, t]);
+  }, [open, actionId, wantsUnmasked, itemId, itemNetwork, itemDomain, itemType, exchange, t]);
 
   const item = state.status === 'success' ? state.item : null;
-  const { data: networkConfig } = useNetworkConfig(item?.item_network ?? null);
+  // A copy is stored under the other exchange's id, which has no config here;
+  // it is laid out by this exchange's own network, as the action list does.
+  const { config: authConfig } = useAuthConfig();
+  const { data: networkConfig } = useNetworkConfig(
+    (item?.copy ? authConfig?.exchangeNetworkId : item?.item_network) ?? null,
+  );
   const schema = React.useMemo<RJSFSchema | null>(() => {
     if (!item || !networkConfig) return null;
     const domain = networkConfig.domains.find((d) => d.id === item.item_domain);
@@ -210,6 +242,17 @@ export function ProfileCardModal({
     return (domain?.card as DotCardConfig | undefined) ?? null;
   }, [item, networkConfig]);
 
+  // The contact the card does not already show: the API places each value in
+  // the copy's own field when the network names one, as a local reveal does.
+  const extraContact = React.useMemo(() => {
+    if (state.status !== 'success' || !state.contact) return [];
+    const shown = new Set(Object.values(item?.item_state ?? {}).map((v) => String(v)));
+    return (['name', 'email', 'phone'] as const).filter((key) => {
+      const value = state.contact?.[key];
+      return !!value && !(item && schema && shown.has(value));
+    });
+  }, [state, item, schema]);
+
   // Before the fetch settles, guess from the status so the copy does not
   // flash the wrong line.
   const descKey =
@@ -218,6 +261,8 @@ export function ProfileCardModal({
         ? 'profile.card_desc_full'
         : state.mode === 'exchange_pending'
           ? 'profile.card_desc_exchange_pending'
+          : state.mode === 'exchange_no_copy'
+          ? 'profile.card_desc_exchange_no_copy'
           : state.mode === 'reveal_retired'
           ? 'profile.card_desc_reveal_retired'
           : state.mode === 'reveal_blocked_self'
@@ -266,9 +311,9 @@ export function ProfileCardModal({
           />
         )}
 
-        {state.status === 'success' && state.contact && (
+        {state.status === 'success' && extraContact.length > 0 && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-            {(['name', 'email', 'phone'] as const).map((key) =>
+            {extraContact.map((key) =>
               state.contact?.[key] ? (
                 <React.Fragment key={key}>
                   <dt className="text-muted-foreground">{t(`contact.field_${key}`, key)}</dt>

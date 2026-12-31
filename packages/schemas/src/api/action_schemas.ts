@@ -317,7 +317,8 @@ export const ActionContactDetailsResponseSchema = z.object({
   // The other exchange's id, when the other party is on another exchange.
   exchange: z.string().optional(),
   other_actor: z.object({
-    // The other party's item; absent for a party on another exchange.
+    // The other party's item; for a party on another exchange, this
+    // exchange's copy of it (shared fields only), absent when none is held.
     item: ItemResponseSchema.optional(),
     // The contact stored from the other exchange (C116), on a reveal status.
     contact: ExchangeContactSchema.optional(),

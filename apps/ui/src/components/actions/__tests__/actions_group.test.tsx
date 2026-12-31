@@ -44,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   isMobile: { value: false },
   networkConfig: { value: null as DotNetworkSchema | null },
   networkConfigFailed: { value: false },
+  networkConfigAsked: { value: null as string | null },
   consentConfig: { value: null as ConsentConfigDocument | null },
   statusPending: { value: false },
   bulkPending: { value: false },
@@ -90,13 +91,24 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { id: 'u1' }, isAuthenticated: true, signOut: mocks.signOut }),
 }));
 
-vi.mock('@/hooks/use-network-config', () => ({
-  useNetworkConfig: () => ({
-    data: mocks.networkConfig.value,
+vi.mock('@/hooks/use-auth-config', () => ({
+  useAuthConfig: () => ({
+    config: { exchangeNetworkId: 'yellow_dot' },
     isLoading: false,
-    isError: mocks.networkConfigFailed.value,
-    error: null,
+    isKeycloakLogin: false,
   }),
+}));
+
+vi.mock('@/hooks/use-network-config', () => ({
+  useNetworkConfig: (id: string | null) => {
+    mocks.networkConfigAsked.value = id;
+    return {
+      data: mocks.networkConfig.value,
+      isLoading: false,
+      isError: mocks.networkConfigFailed.value,
+      error: null,
+    };
+  },
 }));
 
 vi.mock('@/hooks/use-consent-config', () => ({
@@ -1589,6 +1601,75 @@ describe('ProfileCardModal', () => {
     renderProfileModal('accepted');
 
     expect(await screen.findByText(/have not arrived yet/i)).toBeInTheDocument();
+    expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
+  });
+
+  it("shows this exchange's copy of the other party with its contact, laid out by our network", async () => {
+    mocks.getActionContactDetails.mockResolvedValue(
+      contactDetails(
+        {
+          exchange: 'exchange-a.local',
+          other_actor: {
+            ...contactDetails().other_actor,
+            contact: { name: 'Asha Kumari', email: 'asha@example.in' },
+          },
+        },
+        { name: 'Bob Builder' },
+      ),
+    );
+
+    renderProfileModal('accepted');
+
+    expect(await screen.findByText('asha@example.in')).toBeInTheDocument();
+    expect(screen.getAllByText('Bob Builder').length).toBeGreaterThan(0);
+    expect(mocks.networkConfigAsked.value).toBe('yellow_dot');
+    expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
+  });
+
+  it('lists only the contact the card does not already show', async () => {
+    // The API placed the name in the copy's own field; the email has none.
+    const details = contactDetails({ exchange: 'exchange-a.local' }, { name: 'Asha Kumari' });
+    details.other_actor.contact = { name: 'Asha Kumari', email: 'asha@example.in' };
+    mocks.getActionContactDetails.mockResolvedValue(details);
+
+    renderProfileModal('accepted');
+
+    expect(await screen.findByText('asha@example.in')).toBeInTheDocument();
+    const terms = screen.queryAllByRole('term').map((el) => el.textContent);
+    expect(terms).toContain('Email');
+    expect(terms).not.toContain('Name');
+  });
+
+  it("shows the other party's shared profile from the copy while the request is pending", async () => {
+    mocks.getActionContactDetails.mockResolvedValue(
+      contactDetails({ revealed: false, exchange: 'exchange-a.local' }, { name: 'Bob Builder' }),
+    );
+
+    renderProfileModal('created');
+
+    expect(
+      await screen.findByText('Public profile. Contact details are shared once the request is accepted.'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Bob Builder').length).toBeGreaterThan(0);
+    expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
+  });
+
+  it('says the record is not held here when there is no copy, without a local lookup', async () => {
+    mocks.getActionContactDetails.mockRejectedValue(
+      Object.assign(new Error('not revealed'), { code: 'PII_NOT_REVEALED' }),
+    );
+
+    renderWithClient(
+      <ProfileCardModal
+        open
+        onOpenChange={() => {}}
+        actionId="act-1"
+        actionStatus="created"
+        counterparty={{ ...counterparty, exchange: 'exchange-a.local' }}
+      />,
+    );
+
+    expect(await screen.findByText(/held by another exchange and is not stored here/i)).toBeInTheDocument();
     expect(mocks.fetchNetworkItems).not.toHaveBeenCalled();
   });
 
