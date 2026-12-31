@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS item_actions (
   target_item_owner UUID,
 
   performed_by_org_id TEXT,
+  performed_by_coordinator_id UUID,
   performed_by_service_user_id UUID
     CONSTRAINT item_actions_performed_by_service_user_id_users_id_fk REFERENCES users (id),
 
@@ -48,6 +49,7 @@ PARTITION BY LIST (partition_network);
 
 -- Plan A: audit trail for on-behalf-of action filing.
 ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_org_id TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_coordinator_id UUID;
 ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_service_user_id UUID
   CONSTRAINT item_actions_performed_by_service_user_id_users_id_fk REFERENCES users (id);
 
@@ -198,18 +200,6 @@ ON action_events (target_item_owner, created_at DESC);
 CREATE INDEX IF NOT EXISTS action_events_payload_gin_idx
 ON action_events USING GIN (event_payload);
 
--- Plan A: FK audit column -> organization. No cascade per spec —
--- keep audit even if the voice org is deleted.
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'item_actions_performed_by_org_id_organization_id_fk'
-  ) THEN
-    ALTER TABLE item_actions
-      ADD CONSTRAINT item_actions_performed_by_org_id_organization_id_fk
-      FOREIGN KEY (performed_by_org_id) REFERENCES "organization"(id);
-  END IF;
-END
-$$;
+-- performed_by_org_id holds aggregator-dpg organisation ids, which have no local row (#1264).
+ALTER TABLE item_actions DROP CONSTRAINT IF EXISTS item_actions_performed_by_org_id_organization_id_fk;
 

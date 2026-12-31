@@ -1,8 +1,10 @@
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import items_routes from '@/routes/v1/item/items_routes';
+import legacy_item_routes from '@/routes/v1/item/legacy_item_routes';
 import action_routes from '@/routes/v1/action/action_routes';
 import actions_routes from '@/routes/v1/action/actions_routes';
 import network_routes from '@/routes/v1/network/network_routes';
+import networks_routes from '@/routes/v1/networks/networks_routes';
 import match_score_routes from '@/routes/v1/match_score/match_score_routes';
 import admin_routes from '@/routes/v1/admin/admin_routes';
 import aggregator_routes from '@/routes/v1/aggregator/aggregator_routes';
@@ -18,14 +20,17 @@ import { auth_signup } from '@/routes/v1/auth/signup';
 import { user_domains } from '@/routes/v1/user/user_domains';
 import geo_routes from '@/routes/v1/geo/geo_routes';
 import { submit_support } from '@/routes/v1/support/submit_support';
+import voice_routes from '@/routes/v1/voice/voice_routes';
 import { support_config } from '@/routes/v1/support/support_config';
 
 const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.register(items_routes, { prefix: '/items' });
+  fastify.register(legacy_item_routes, { prefix: '/item' });
   fastify.register(action_routes, { prefix: '/action' });
   fastify.register(actions_routes, { prefix: '/actions' });
   fastify.register(match_score_routes, { prefix: '/match-score' });
   fastify.register(network_routes, { prefix: '/network' });
+  fastify.register(networks_routes, { prefix: '/networks' });
   fastify.register(admin_routes, { prefix: '/admin' });
   fastify.register(aggregator_routes, { prefix: '/aggregator' });
   fastify.register(accounts_routes, { prefix: '/users' });
@@ -42,6 +47,7 @@ const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.register(geo_routes, { prefix: '/geo' });
   fastify.register(submit_support, { prefix: '/support' });
   fastify.register(support_config, { prefix: '/support' });
+  fastify.register(voice_routes, { prefix: '/voice' });
 };
 
 export default v1_routes;

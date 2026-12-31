@@ -4,10 +4,10 @@ import { db } from '@api/db/postgres/drizzle_config';
 import { organization, member } from '../../db/postgres/schema/auth.js';
 import { authConfig } from '@/config';
 import { ACTING_ORG_WILDCARD } from '@/utils/keycloak_token';
+import { isAccountId } from '@/utils/account_id';
 import { callerChannel } from '@/services/authz/caller_channel';
-
-const ALLOWED_ORG_TYPES = ['aggregator', 'network_service'] as const;
-type AllowedOrgType = (typeof ALLOWED_ORG_TYPES)[number];
+import { newIdsOf } from '@/services/authz/old_org_id';
+import { logOldOrgId } from './rollover_call';
 
 const get_header_value = (raw: string | string[] | undefined): string | undefined => {
   if (raw === undefined) return undefined;
@@ -22,11 +22,16 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
  * Reads `x-acting-org-id` (or, under claim enforcement, a single-org grant) and
  * the authenticated `request.user`. Checks the org is inside the token grant
  * when `ACTING_ORG_SOURCE` enforces it or the caller is a forwarded user
- * token (`request.forwarded_user`, #1054), exists, has an assertable type
- * (`aggregator` | `network_service`), and that the user is a member of some
- * org. On success attaches `request.acting_org`; otherwise sends an error
- * reply. It does not check which users the org may reach; routes do that.
+ * token (`request.forwarded_user`, #1054), is a `network_service` org known here
+ * or an aggregator-dpg org id, and that the user is a member of some
+ * org. A service call may also send an aggregator's old org id, which is
+ * replaced by the new one and its coordinator (`old_org`, until #1270). On success attaches
+ * `request.acting_org`; otherwise sends an error reply. It does not check which
+ * users the org may reach; routes do that.
  * Design: docs/architecture/api-middleware-acting-org-scope.md.
+ *
+ * A refusal returns the reply, so Fastify waits for it. Without that, the next
+ * hook can start while a route's onSend is still running.
  *
  * A plain async function rather than `preHandlerAsyncHookHandler` so unit
  * tests can call it without binding a FastifyInstance `this`.
@@ -34,7 +39,7 @@ const get_header_value = (raw: string | string[] | undefined): string | undefine
 export const acting_org_preHandler = async (
   request: FastifyRequest,
   reply: FastifyReply,
-): Promise<void> => {
+): Promise<FastifyReply | undefined> => {
   /**
    * The header selects the org in every mode; `ACTING_ORG_SOURCE` controls
    * whether it must fall inside the token's `signals_acting_orgs` grant.
@@ -49,20 +54,18 @@ export const acting_org_preHandler = async (
   const claim_enforced = authConfig.acting_org_claim_enforced || forwarded;
 
   if (forwarded && (grant?.length !== 1 || grant_is_wildcard)) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_CLAIM_MISSING',
       message: 'a forwarded user token must grant exactly one acting org',
     });
-    return;
   }
 
   if (authConfig.acting_org_claim_required && grant === undefined) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_CLAIM_MISSING',
       message:
         'this token carries no acting-org grant; ACTING_ORG_SOURCE=claim_required',
     });
-    return;
   }
 
   let acting_org_id = get_header_value(
@@ -75,11 +78,10 @@ export const acting_org_preHandler = async (
   }
 
   if (!acting_org_id) {
-    reply.code(400).send({
+    return reply.code(400).send({
       error: 'MISSING_ACTING_ORG',
       message: 'x-acting-org-id header is required',
     });
-    return;
   }
 
   // Under claim enforcement, an asserted org outside the grant is refused.
@@ -93,52 +95,50 @@ export const acting_org_preHandler = async (
       { asserted_org_id: acting_org_id, grant },
       'acting-org assertion refused: outside the token grant',
     );
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'ACTING_ORG_NOT_GRANTED',
       message: `this token may not act for org ${acting_org_id}`,
     });
-    return;
   }
 
   const service_user_id = (request.user as { id?: string } | undefined)?.id;
   if (!service_user_id) {
-    reply.code(401).send({
+    return reply.code(401).send({
       error: 'UNAUTHENTICATED',
       message: 'service apikey is required',
     });
-    return;
   }
 
   const org_rows = await db
-    .select({ id: organization.id, type: organization.type })
+    .select({ id: organization.id, type: organization.type, metadata: organization.metadata })
     .from(organization)
     .where(eq(organization.id, acting_org_id))
     .limit(1);
   const org_row = org_rows[0];
-
-  if (!org_row) {
-    reply.code(404).send({
+  const channel = callerChannel(request);
+  // An aggregator's old id has a row here. Only a service may still send one,
+  // and only when the row names the new ids (until #1270).
+  const new_ids = channel === 'service' && org_row?.type === 'aggregator' ? newIdsOf(org_row.metadata) : null;
+  // Every other accepted row is a network_service org. aggregator-dpg owns its
+  // orgs, so any other uuid is one of those, whether or not it exists: an
+  // unknown id matches no profile.
+  const org_type_raw = org_row?.type ?? (isAccountId(acting_org_id) ? 'aggregator' : undefined);
+  if (org_type_raw === undefined) {
+    return reply.code(404).send({
       error: 'ACTING_ORG_NOT_FOUND',
       message: `org ${acting_org_id} does not exist`,
     });
-    return;
   }
 
-  const org_type_raw = org_row.type;
   // A forwarded coordinator and a narrowed service client act only for an
   // aggregator; network-admin powers through either wait for a decision (#1054).
-  const aggregator_only = forwarded || callerChannel(request) === 'narrowed';
-  if (
-    org_type_raw === null ||
-    org_type_raw === undefined ||
-    !(ALLOWED_ORG_TYPES as readonly string[]).includes(org_type_raw) ||
-    (aggregator_only && org_type_raw !== 'aggregator')
-  ) {
-    reply.code(403).send({
+  const aggregator_only = forwarded || channel === 'narrowed';
+  const org_type = org_row !== undefined && new_ids === null ? 'network_service' : 'aggregator';
+  if (org_type_raw !== org_type || (aggregator_only && org_type !== 'aggregator')) {
+    return reply.code(403).send({
       error: 'ACTING_ORG_TYPE_NOT_ALLOWED',
       message: `org type ${org_type_raw} cannot be asserted as acting org`,
     });
-    return;
   }
 
   // A participant without a `member` row is refused here. Which users the org
@@ -150,16 +150,18 @@ export const acting_org_preHandler = async (
     .limit(1);
 
   if (member_rows.length === 0) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'SERVICE_USER_NOT_REGISTERED',
       message: 'service user is not a member of any org',
     });
-    return;
   }
 
   request.acting_org = {
-    org_id: org_row.id,
-    org_type: org_type_raw as AllowedOrgType,
+    org_id: new_ids?.org_id ?? acting_org_id,
+    org_type,
     service_user_id,
+    ...(new_ids && { old_org: { id: acting_org_id, coordinator_id: new_ids.coordinator_id } }),
   };
+  if (new_ids) logOldOrgId(request);
+  return undefined;
 };

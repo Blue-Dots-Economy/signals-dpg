@@ -15,6 +15,7 @@
  *   - omits `text_search` entirely when `q` is not supplied.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Writable } from 'node:stream';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -88,8 +89,8 @@ vi.mock('@/config', async (importOriginal) => {
 // Imported after mocks.
 import { markers } from '../markers.js';
 
-function buildApp(): FastifyInstance {
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
+function buildApp(stream?: Writable): FastifyInstance {
+  const app = Fastify({ logger: stream ? { stream } : false }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.register(markers, { prefix: '/api/v1/network' });
@@ -205,6 +206,33 @@ describe('POST /api/v1/network/item/markers_local — never throws (review fix)'
       error: 'INTERNAL_SERVER_ERROR',
       message: 'Failed to fetch local markers',
     });
+  });
+});
+
+describe('a failed markers read', () => {
+  it.each([
+    ['GET /item/markers', { method: 'GET', url: query({ q: 'hidden-value' }) }],
+    [
+      'POST /item/markers_local',
+      {
+        method: 'POST',
+        url: '/api/v1/network/item/markers_local',
+        payload: { item_network: NET, item_domain: DOMAIN, limit: 20, offset: 0, q: 'hidden-value' },
+      },
+    ],
+  ] as const)('%s logs which list failed, never the search text or filters', async (_name, call) => {
+    fetchMarkersAcrossInstancesMock.mockReset().mockRejectedValue(new Error('db unreachable'));
+    fetchLocalMarkersMock.mockReset().mockRejectedValue(new Error('db unreachable'));
+    const written: string[] = [];
+    const app = buildApp(new Writable({ write: (chunk, _encoding, done) => (written.push(String(chunk)), done()) }));
+
+    const res = await app.inject(call);
+
+    expect(res.statusCode).toBe(500);
+    const failure = written.map((line): Record<string, unknown> => JSON.parse(line)).find((line) => line.level === 50);
+    expect(failure).toMatchObject({ err: { message: 'db unreachable' }, item_network: NET, item_domain: DOMAIN });
+    expect(JSON.stringify(failure)).not.toContain('hidden-value');
+    await app.close();
   });
 });
 

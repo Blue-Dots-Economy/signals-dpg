@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { errorId, type WidgetProps } from '@rjsf/utils';
+import { ariaDescribedByIds, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useSuggestionKeyboard } from './use-suggestion-keyboard';
@@ -233,7 +233,8 @@ export function ReferenceAutocompleteWidget({
         aria-controls={listboxId}
         aria-autocomplete="list"
         aria-activedescendant={activeDescendantId}
-        {...(invalid ? { 'aria-invalid': true, 'aria-describedby': errorId(id) } : {})}
+        aria-describedby={ariaDescribedByIds(id)}
+        {...(invalid ? { 'aria-invalid': true } : {})}
         className={cn(invalid && 'border-destructive')}
         onChange={(e) => handleInput(e.target.value)}
         onKeyDown={onKeyDown}

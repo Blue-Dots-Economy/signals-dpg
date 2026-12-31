@@ -9,6 +9,7 @@
  *
  * @module apps/api/services/consent_version
  */
+import { ConsentConfigSchema } from '@dpg/schemas';
 import { getConfiguredNetworkSchemas } from '@/network_schema_cache';
 
 /** User-level + item-level document categories with a versioned document. */
@@ -86,4 +87,24 @@ export async function resolveConsentVersion(
   const doc =
     pick(brand)?.[input.category] ?? pick(def)?.[input.category];
   return typeof doc?.current_version === 'number' ? doc.current_version : null;
+}
+
+/**
+ * The network's current statement for an action, to be read to the person
+ * agreeing to it, with the other party named by their domain as the UI does.
+ */
+export async function actionStatement(input: {
+  network: string;
+  actionType: string;
+  stage: ActionStage;
+  counterpartyDomain: string;
+}): Promise<{ version: number; text: string } | null> {
+  const schemas = await getConfiguredNetworkSchemas();
+  const entry = schemas.find((e) => e.kind === 'consent_config' && e.network === input.network && !e.brand);
+  const config = ConsentConfigSchema.safeParse(entry?.schema);
+  const document = config.data?.actions?.[input.actionType]?.[input.stage];
+  const current = document?.versions.find((v) => v.version === document.current_version);
+  if (!current) return null;
+  const noun = input.counterpartyDomain.replaceAll('_', ' ');
+  return { version: current.version, text: current.statement.replaceAll('__COUNTERPARTY__', noun) };
 }

@@ -84,6 +84,22 @@ describe('useMapMarkers', () => {
     expect(call).not.toHaveProperty('item_state');
   });
 
+  it('sends verified only when asked', async () => {
+    vi.mocked(fetchNetworkMarkers).mockResolvedValue({
+      meta: { total: 0, limit: 5000, offset: 0, partial: false, unavailable_instances: [] },
+      markers: [],
+    });
+    const { result, rerender } = renderHook(({ verified }) => useMapMarkers(network, domains, viewport, {}, '', verified), {
+      wrapper,
+      initialProps: { verified: false },
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(vi.mocked(fetchNetworkMarkers).mock.calls[0][0]).not.toHaveProperty('verified');
+
+    rerender({ verified: true });
+    await waitFor(() => expect(vi.mocked(fetchNetworkMarkers).mock.calls.some(([q]) => q.verified === true)).toBe(true));
+  });
+
   it('is disabled when viewport is null (no fetch)', () => {
     renderHook(() => useMapMarkers(network, domains, null), { wrapper });
     expect(fetchNetworkMarkers).not.toHaveBeenCalled();

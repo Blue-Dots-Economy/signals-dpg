@@ -14,6 +14,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { resolveCardFields, formatCardValue } from '@/components/cards/resolve-card-fields';
 import { UriValue } from '@/components/cards/uri-value';
+import { VerifiedTick } from '@/components/verification/verified-tick';
 import { queryKeys } from '@/lib/query-keys';
 import type { Item } from '@/lib/item-api';
 import type { User } from '@/lib/auth-api';
@@ -300,6 +301,7 @@ function ProfileActionRow({
     <>
       <ActionHandler
         onActionSubmit={onActionSubmit}
+        domains={net?.domains}
         // Confirm before the guardian OTP only when the active profile is a
         // child's and its domain requires guardian consent.
         guardianConfirmRequired={
@@ -527,6 +529,7 @@ export function PublicProfilePage() {
                 </div>
                 <div className="mt-1 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
                   {row.isUri ? <UriValue value={row.value} /> : formatCardValue(row.value, row.type)}
+                  {liveItem.verified_fields?.includes(row.key) && <VerifiedTick />}
                 </div>
               </div>
             ))}

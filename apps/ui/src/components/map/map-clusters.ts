@@ -1,4 +1,4 @@
-import Supercluster from 'supercluster';
+import Supercluster, { type ClusterProperties } from 'supercluster';
 import type { MapMarker, OpenSpotGroup } from '@/engine/types';
 import { breakdownFromCounts } from './cluster-breakdown';
 import type { DomainCount } from './cluster-breakdown';
@@ -28,6 +28,8 @@ export type MapClusterItem =
       lat: number;
       lng: number;
       count: number;
+      /** How many of `count` are Verified. */
+      verified: number;
       breakdown: DomainCount[];
       expansionZoom: number;
       spot: SpotGroup | null;
@@ -54,10 +56,12 @@ export function resolveClusterRadiusPx(): number {
 interface PointProps {
   id: string;
   domain: string;
+  verified: boolean;
 }
 
 interface ClusterProps {
   counts: Record<string, number>;
+  verified: number;
 }
 
 /** Clustering index over one marker list. */
@@ -73,19 +77,20 @@ export function buildClusterIndex(markers: MapMarker[], options: ClusterIndexOpt
     // Supercluster's radius is in tile units: 512 per 256-px tile.
     radius: options.radiusPx * 2,
     maxZoom: options.maxZoom,
-    map: (props) => ({ counts: { [props.domain]: 1 } }),
+    map: (props) => ({ counts: { [props.domain]: 1 }, verified: props.verified ? 1 : 0 }),
     // Supercluster copies cluster properties shallowly, so `counts` is rebuilt rather than mutated in place.
     reduce: (acc, props) => {
       const counts = { ...acc.counts };
       for (const [domain, n] of Object.entries(props.counts)) counts[domain] = (counts[domain] ?? 0) + n;
       acc.counts = counts;
+      acc.verified += props.verified;
     },
   });
   tree.load(
     markers.map((m) => ({
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: [m.lng, m.lat] },
-      properties: { id: m.id, domain: m.domain ?? '' },
+      properties: { id: m.id, domain: m.domain ?? '', verified: m.verified === true },
     })),
   );
   return { tree, maxZoom: options.maxZoom, byId: new Map(markers.map((m) => [m.id, m])) };
@@ -116,7 +121,7 @@ export function queryClusters(index: MapClusterIndex, view: ClusterView): MapClu
 
 function clusterItems(
   index: MapClusterIndex,
-  props: Supercluster.ClusterProperties & ClusterProps,
+  props: ClusterProperties & ClusterProps,
   [lng, lat]: number[],
   zoom: number,
 ): MapClusterItem[] {
@@ -128,6 +133,7 @@ function clusterItems(
     lat,
     lng,
     count: props.point_count,
+    verified: props.verified,
     breakdown: breakdownFromCounts(props.counts),
     expansionZoom,
     spot: null,
@@ -184,7 +190,9 @@ function spotBubble(members: MapMarker[], maxZoom: number): Extract<MapClusterIt
   let firstId = members[0].id;
   const coordinates = new Set<string>();
   const counts: Record<string, number> = {};
+  let verified = 0;
   for (const m of members) {
+    if (m.verified) verified += 1;
     minLat = Math.min(minLat, m.lat);
     minLng = Math.min(minLng, m.lng);
     maxLat = Math.max(maxLat, m.lat);
@@ -202,6 +210,7 @@ function spotBubble(members: MapMarker[], maxZoom: number): Extract<MapClusterIt
     lat: sumLat / members.length,
     lng: sumLng / members.length,
     count: members.length,
+    verified,
     breakdown: breakdownFromCounts(counts),
     expansionZoom: maxZoom + 1,
     spot: { exact: coordinates.size === 1, bounds: { minLat, minLng, maxLat, maxLng } },

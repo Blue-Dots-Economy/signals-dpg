@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorId, type WidgetProps } from '@rjsf/utils';
+import { ariaDescribedByIds, type WidgetProps } from '@rjsf/utils';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { getGeoProvider } from '@/lib/geo/provider';
@@ -159,9 +159,8 @@ export function LocationAutocompleteWidget({
         aria-controls={listboxId}
         aria-autocomplete="list"
         aria-activedescendant={activeDescendantId}
-        {...(rawErrors && rawErrors.length > 0
-          ? { 'aria-invalid': true, 'aria-describedby': errorId(id) }
-          : {})}
+        aria-describedby={ariaDescribedByIds(id)}
+        {...(rawErrors && rawErrors.length > 0 ? { 'aria-invalid': true } : {})}
         className={cn(rawErrors && rawErrors.length > 0 && 'border-destructive')}
         onChange={(e) => handleInput(e.target.value)}
         onKeyDown={onKeyDown}

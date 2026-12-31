@@ -81,6 +81,9 @@ export async function resolveVoiceCallerNumber(request: {
   query: unknown;
 }): Promise<VoiceCallerNumber> {
   const source = sourceFor(request.method, request.routeOptions?.url ?? '');
+  // The calls kept until the voice rollover ends (`GET /action/fetch`,
+  // `POST /action/update-status`, `POST /item/lifecycle`) carry no caller
+  // number, so they end here: a voice bot cannot use them in `enforce`.
   if (source === null) return MISSING;
 
   const parsed: Record<Location, Record<string, unknown>> = {

@@ -219,6 +219,7 @@ vi.mock('@/notifications/action_copy', () => ({
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveOwnerEmail,
   resolveOwnerSmsPhone: vi.fn(async () => undefined),
+  resolveProfileContacts: vi.fn(async () => []),
   resolveProviderServiceName,
 }));
 vi.mock('@/network_schema_cache', () => ({
@@ -441,6 +442,7 @@ describe('network markers handlers', () => {
         requestedCacheTtlSeconds: unknown;
       };
       expect(args.filters.lifecycle_filter).toBe('live_only');
+      expect(args.filters.verified).toBeUndefined();
       expect(args.filters.text_search).toEqual({
         q: 'physics',
         fields: ['title', 'about'],
@@ -452,6 +454,15 @@ describe('network markers handlers', () => {
       );
       expect(res.headers['x-network-partial']).toBe('true');
       expect(res.statusCode).toBe(200);
+    });
+
+    it('forwards verified=true to the fan-out', async () => {
+      const { aggregate } = await handlers();
+      const { reply } = makeReply();
+      await aggregate({ query: { ...query, verified: true }, log: makeLog() }, reply);
+
+      const args = fetchMarkersAcrossInstances.mock.calls[0][0] as { filters: Record<string, unknown> };
+      expect(args.filters.verified).toBe(true);
     });
 
     it('returns a clean 500 when the fan-out rejects', async () => {
@@ -533,6 +544,14 @@ describe('network markers handlers', () => {
       expect(res.statusCode).toBe(200);
     });
 
+    it('passes a peer verified=true to the local read', async () => {
+      const { local } = await handlers();
+      const { reply } = makeReply();
+      await local({ body: { ...body, verified: true }, log: makeLog() }, reply);
+
+      expect((fetchLocalMarkers.mock.calls[0][0] as Record<string, unknown>).verified).toBe(true);
+    });
+
     it('returns a clean 500 when the local read rejects', async () => {
       fetchLocalMarkers.mockImplementationOnce(() => Promise.reject(new Error('pg down')));
 
@@ -597,6 +616,7 @@ const event: NotificationEvent = {
 
 const plan: NotificationPlan = {
   recipientUserId: 'usr-a',
+  recipientItemId: 'item-a',
   recipientDomain: 'seeker',
   counterpartyItemId: 'item-b',
   counterpartyDomain: 'provider',

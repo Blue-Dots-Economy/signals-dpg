@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { ConsentConfigDocument } from '@dpg/schemas';
-import { mergeConsentConfig } from '../use-consent-config';
+import { mergeConsentConfig, resolveConsentConfig } from '../use-consent-config';
 
 const termsDoc: ConsentConfigDocument['documents']['terms'] = {
   current_version: 1,
@@ -70,5 +70,45 @@ describe('mergeConsentConfig', () => {
 
     expect(merged.documents.privacy.current_version).toBe(2);
     expect(merged.documents.terms.current_version).toBe(1);
+  });
+});
+
+describe('resolveConsentConfig', () => {
+  const brandOverride: ConsentConfigDocument = {
+    documents: { terms: termsDoc, privacy: brandPrivacyDoc, profile_creation: profileCreationDoc },
+  };
+  const entries = [
+    { brand: null, schema: networkDefault },
+    { brand: 'acme', schema: brandOverride },
+  ];
+  const labels = {
+    consent: {
+      documents: {
+        terms: { '1': { title: 'शर्तें v1' } },
+        privacy: { '1': { title: 'गोपनीयता v1' }, '2': { title: 'गोपनीयता v2' } },
+      },
+    },
+  };
+
+  it('returns null without a network default', () => {
+    expect(resolveConsentConfig([{ brand: 'acme', schema: brandOverride }], 'acme', null)).toBeNull();
+  });
+
+  it('returns the network default when there are no labels or brand entry', () => {
+    expect(resolveConsentConfig(entries, null, null)).toBe(networkDefault);
+    expect(resolveConsentConfig(entries, 'other', null)).toBe(networkDefault);
+  });
+
+  it('translates the network default', () => {
+    const resolved = resolveConsentConfig(entries, null, labels);
+
+    expect(resolved?.documents.terms.versions[0].title).toBe('शर्तें v1');
+    expect(resolved?.documents.privacy.versions[0].title).toBe('गोपनीयता v1');
+  });
+
+  it('keeps a brand override in English', () => {
+    const resolved = resolveConsentConfig(entries, 'acme', labels);
+
+    expect(resolved?.documents.privacy).toBe(brandPrivacyDoc);
   });
 });

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { Caller } from '@/services/authz/caller';
+import type { CoordinatorScope } from '@/services/authz/profile_reach';
 import type { OrgReach } from '@/services/authz/org_reach';
 import type { HeldCheckItem } from '@/services/actions/action_scope';
 
@@ -41,14 +42,20 @@ const item = (over: Partial<HeldCheckItem>): HeldCheckItem => ({
   item_id: 'i1',
   created_by: 'u1',
   custodian_org_id: null,
+  custodian_coordinator_id: null,
   subject_birth_year: null,
   ...over,
 });
-const org = (org_type: 'aggregator' | 'network_service', via: 'service' | 'forwarded'): Caller => ({
+const org = (
+  org_type: 'aggregator' | 'network_service',
+  via: 'service' | 'forwarded',
+  scope: CoordinatorScope = { kind: 'org' },
+): Caller => ({
   kind: 'org',
   org_id: ORG,
   org_type,
   via,
+  scope,
 });
 
 beforeEach(() => {
@@ -101,6 +108,24 @@ describe('actionReadScope', () => {
     expect(target.sql).toContain('"custodian_org_id" in');
     expect(target.params).toContain(reached);
     expect(target.params).not.toContain(outside);
+  });
+
+  it("holds only a coordinator's own adult profiles, not a colleague's in the same org", async () => {
+    const coordinator_id = '4c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a10';
+    const read = await actionReadScope(org('aggregator', 'service', { kind: 'coordinator', coordinator_id }), log);
+    if (read.kind !== 'scope') throw new Error(`expected a scope, got ${read.kind}`);
+    const own = { custodian_org_id: ORG, custodian_coordinator_id: coordinator_id };
+    expect(read.holds(item(own))).toBe(true);
+    expect(read.holds(item({ ...own, subject_birth_year: MINOR_YEAR }))).toBe(false);
+    expect(read.holds(item({ ...own, custodian_coordinator_id: '5c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a10' }))).toBe(false);
+    const target = dialect.sqlToQuery(read.scope.target);
+    expect(target.sql).toContain('"custodian_coordinator_id" = ');
+    expect(target.params).toEqual(expect.arrayContaining([ORG, coordinator_id]));
+    expect(checkOrgReach).not.toHaveBeenCalled();
+  });
+
+  it('holds nothing when an aggregator call names no coordinator', async () => {
+    expect(await actionReadScope(org('aggregator', 'service', { kind: 'missing' }), log)).toEqual({ kind: 'none' });
   });
 
   it('checks many custodians in bounded batches', async () => {

@@ -39,6 +39,7 @@ import {
   type CreatedItem,
   type ProfileCreateInput,
 } from './_item_create';
+import { COORDINATOR_REQUIRED, custodianOfNewProfile } from '@/services/authz/profile_reach';
 
 type PostItemsRequest = FastifyRequest<{ Body: CreateItemsBody }>;
 
@@ -108,7 +109,7 @@ export const post_items: FastifyPluginAsyncZod = async (fastify) => {
 /** Who owns the new profile and how it is recorded, or why the request is refused. */
 type Plan = Pick<
   ProfileCreateInput<unknown>,
-  'ownerId' | 'consentUserId' | 'custodianOrgId' | 'sourceId' | 'consent' | 'subjectIdentity'
+  'ownerId' | 'consentUserId' | 'custodian' | 'sourceId' | 'consent' | 'subjectIdentity'
 >;
 
 async function postItemsHandler(
@@ -143,7 +144,7 @@ async function postItemsHandler(
   const withdrawn = await withdrawnConsentRefusal(plan.ownerId, body.item_network);
   if (withdrawn) return sendRefusal(request, reply, withdrawn);
 
-  const custodian = plan.custodianOrgId;
+  const { custodian } = plan;
   const outcome = await createProfile(request, {
     body,
     ...plan,
@@ -157,7 +158,7 @@ async function postItemsHandler(
               item_network: body.item_network,
               item_domain: body.item_domain,
               item_type: body.item_type,
-              custodian_org_id: custodian,
+              custodian,
             }),
     response: async (tx, created) => {
       return readCreated(tx, created);
@@ -178,7 +179,7 @@ async function postItemsHandler(
       message: 'Failed to prepare storage for item type',
     });
   }
-  const mapped = mapCreateItemError(outcome.err, request.log, body);
+  const mapped = mapCreateItemError(outcome.err, request.log);
   const { status, errors } = toResourceError(mapped.status, mapped.body);
   return sendProblem(request, reply, status, mapped.body.error, mapped.body.message, errors);
 }
@@ -274,6 +275,8 @@ async function orgPlan(
 ): Promise<Plan | Refusal> {
   const { account_id: accountId, source_id: sourceId } = routing;
   if (accountId === undefined) return ACCOUNT_NOT_FOUND;
+  const custodian = custodianOfNewProfile(caller);
+  if (custodian === null) return COORDINATOR_REQUIRED;
   const account = z.uuid().safeParse(accountId).success ? await findAccountById(accountId) : null;
   if (account?.accountType !== 'participant') return ACCOUNT_NOT_FOUND;
 
@@ -285,7 +288,7 @@ async function orgPlan(
   return {
     ownerId: account.id,
     consentUserId: account.id,
-    custodianOrgId: caller.org_id,
+    custodian,
     ...(sourceId === undefined ? {} : { sourceId }),
     // Consent for the person is recorded only by the org that onboarded the
     // account, or a network service (as account consent on `/accounts`). Any

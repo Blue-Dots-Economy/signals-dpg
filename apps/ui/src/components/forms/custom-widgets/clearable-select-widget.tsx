@@ -10,11 +10,12 @@
  * `multiple` fields still use the theme's `FancyMultiSelect`, which has a real
  * `CommandInput` and works with the keyboard.
  */
+import * as React from 'react';
 import { X } from 'lucide-react';
 import { Widgets } from '@rjsf/shadcn';
 import {
+  ariaDescribedByIds,
   enumOptionsIndexForValue,
-  errorId,
   enumOptionsValueForIndex,
   type EnumOptionsType,
   type WidgetProps,
@@ -50,13 +51,7 @@ export function ClearableSelectWidget(props: Readonly<WidgetProps>) {
   } = props;
 
   const invalid = rawErrors.length > 0;
-  if (multiple) {
-    return (
-      <div {...(invalid ? { role: 'group', 'aria-invalid': true, 'aria-describedby': errorId(id) } : {})}>
-        <ThemeSelectWidget {...props} />
-      </div>
-    );
-  }
+  if (multiple) return <ThemeMultiSelect {...props} invalid={invalid} />;
 
   const enumOptions = (options.enumOptions ?? []) as EnumOptionsType[];
   const enumDisabled = options.enumDisabled as EnumOptionsType['value'][] | undefined;
@@ -84,7 +79,7 @@ export function ClearableSelectWidget(props: Readonly<WidgetProps>) {
           onBlur={() => onBlur(id, value)}
           onFocus={() => onFocus(id, value)}
           aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? errorId(id) : undefined}
+          aria-describedby={ariaDescribedByIds(id)}
           // Pad the value, not the trigger, so the chevron stays put and the
           // clear button fits between them.
           className={cn(clearable && '*:data-[slot=select-value]:pr-7')}
@@ -123,6 +118,23 @@ export function ClearableSelectWidget(props: Readonly<WidgetProps>) {
           <X className="size-3.5" aria-hidden="true" />
         </button>
       )}
+    </div>
+  );
+}
+
+/** The theme's multi-select; it hard-codes an English "Select ..." placeholder, so ours is set on its input. */
+function ThemeMultiSelect(props: Readonly<WidgetProps & { invalid: boolean }>) {
+  const { t } = useTranslation();
+  const ref = React.useRef<HTMLDivElement>(null);
+  const { invalid, ...widgetProps } = props;
+  const placeholder = props.placeholder || t('form.select_placeholder');
+  React.useEffect(() => {
+    const input = ref.current?.querySelector('input');
+    if (input) input.placeholder = placeholder;
+  });
+  return (
+    <div ref={ref} aria-describedby={ariaDescribedByIds(props.id)} {...(invalid ? { role: 'group', 'aria-invalid': true } : {})}>
+      <ThemeSelectWidget {...widgetProps} />
     </div>
   );
 }

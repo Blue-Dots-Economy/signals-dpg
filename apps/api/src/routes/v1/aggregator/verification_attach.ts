@@ -5,18 +5,9 @@ import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { deprecatedRoute, STANDARD_ROUTES_DEPRECATED_AT, STANDARD_ROUTES_SUNSET_AT } from '@/utils/deprecation';
-import { storeVerification, VerificationBody, VerificationStored } from '../item/put_item_verification.js';
+import { storeVerification, uploadIdMatchesSource, VerificationBody, VerificationFields, VerificationStored } from '../item/put_item_verification.js';
 
-const AttachBody = z
-  .object({
-    item_id: z.uuid(),
-    source: z.enum(['individual', 'bulk_upload']),
-    upload_id: z.string().min(1).nullable().optional(),
-    signed_record: z.record(z.string(), z.unknown()),
-  })
-  .refine((b) => (b.source === 'bulk_upload') === Boolean(b.upload_id), {
-    message: 'upload_id is required for bulk_upload and not allowed otherwise',
-  });
+const AttachBody = VerificationFields.extend({ item_id: z.uuid() }).refine(...uploadIdMatchesSource);
 
 const AttachError = z.object({
   error: z.string(),

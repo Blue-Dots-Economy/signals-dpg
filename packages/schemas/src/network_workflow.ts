@@ -1,4 +1,5 @@
 import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
+import { NetworkLanguagesSchema } from './network_labels';
 import { z } from 'zod';
 import { applyUriPatterns, isUriField } from './uri_fields';
 
@@ -392,6 +393,8 @@ export const NetworkConfigSchema = z.object({
     .default([]),
   actions: z.record(z.string(), NetworkActionSchema).default({}),
   dashboard_buckets: DashboardBucketsSchema.optional(),
+  // Languages the network's labels come in (signals-dpg#809). Absent = English only.
+  languages: NetworkLanguagesSchema.optional(),
 }).superRefine((cfg, ctx) => {
   for (const [domainIdx, domain] of cfg.domains.entries()) {
     const declared = new Set(

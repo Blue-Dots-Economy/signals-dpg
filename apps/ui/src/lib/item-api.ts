@@ -13,7 +13,7 @@ export interface CreateItemPayload {
   consent?: { category: 'profile_creation'; version: number; brand?: string | null };
   /** A child's profile held by the signed-in parent or guardian: the child's birth year. */
   subject_birth_year?: number;
-  /** The child's own phone or email, optional; needs `subject_birth_year`. */
+  /** The phone or email the child signs in with, optional; needs `subject_birth_year`. */
   subject_contact?: { phone?: string; email?: string };
 }
 
@@ -66,10 +66,12 @@ export interface Item {
   updated_at: string;
   lifecycle_status?: ItemLifecycleStatus;
   verification_status?: 'pending' | 'verified';
+  /** Names of the details the person's coordinator has verified; missing on older instances. */
+  verified_fields?: string[];
   /** Row version; the write routes take `"<version>"` as an If-Match tag. */
   version?: number;
   /** Owner reads only: the participant's own verification view. */
-  verification?: { status: 'pending' | 'verified' | 'not_applicable'; verified_fields: string[] };
+  verification?: OwnVerificationView;
   /** Owner reads only: the profile is a child's, held by this account. */
   subject_is_minor?: boolean;
   /** Own reads: the caller owns the profile, or is a contact the profile names (#1208). */
@@ -107,6 +109,14 @@ export interface UpdateItemPayload {
   item_locations?: ItemLocation[];
 }
 
+/** The participant's own verification view: ticks, details sent back for a re-check, and empty required details. */
+export interface OwnVerificationView {
+  status: 'pending' | 'verified' | 'not_applicable';
+  verified_fields: string[];
+  pending_recheck: string[];
+  missing_required: string[];
+}
+
 export interface ApiError {
   error: string;
   message: string;
@@ -115,17 +125,27 @@ export interface ApiError {
 /** The verification block the read routes send; the field detail comes only with `reveal=private_state`. */
 interface WireVerification {
   status: 'pending' | 'verified' | 'not_applicable';
-  /** What the verifier signed that still stands. */
+  /** The details ticked now, on a pending profile too. */
   verified_fields?: string[];
+  /** Ticked, then edited by the participant. */
+  pending_recheck?: string[];
+  missing_required?: string[];
 }
 
 type WireItem = Omit<Item, 'verification'> & { verification?: WireVerification };
 
-/** The owner's view of verification: the status and the ticked fields only, so who verified and when stay off the page. */
+/** The owner's view of verification without who verified and when, which stay off the page. */
 function toItem({ verification, ...rest }: WireItem): Item {
   if (!verification) return rest;
-  const verified_fields = verification.status === 'verified' ? (verification.verified_fields ?? []) : [];
-  return { ...rest, verification: { status: verification.status, verified_fields } };
+  return {
+    ...rest,
+    verification: {
+      status: verification.status,
+      verified_fields: verification.verified_fields ?? rest.verified_fields ?? [],
+      pending_recheck: verification.pending_recheck ?? [],
+      missing_required: verification.missing_required ?? [],
+    },
+  };
 }
 
 export async function createItem(payload: CreateItemPayload): Promise<Item> {
@@ -167,7 +187,8 @@ export const FETCH_ALL_MAX_PAGES = 50;
 /**
  * Every item matching `query`, following `next_cursor` until the last page.
  * A cursor seen before, or the page cap, also ends it, so a server that keeps
- * handing back a cursor cannot loop the caller forever.
+ * handing back a cursor cannot loop the caller forever. A failed first page
+ * throws; a later one ends the list with the pages already read.
  */
 export async function fetchAllItems(
   query: Omit<ListItemsQuery, 'limit' | 'cursor'>,
@@ -177,7 +198,13 @@ export async function fetchAllItems(
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < FETCH_ALL_MAX_PAGES; page++) {
-    const res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal);
+    let res: ListItemsResponse;
+    try {
+      res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal);
+    } catch (err) {
+      if (page === 0 || signal?.aborted) throw err;
+      return all;
+    }
     all.push(...res.data);
     if (!res.next_cursor || res.data.length === 0 || seen.has(res.next_cursor)) return all;
     seen.add(res.next_cursor);

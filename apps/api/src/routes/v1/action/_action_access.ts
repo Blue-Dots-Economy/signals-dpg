@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { assertCustody, type Caller } from '@/services/authz/caller';
+import { performingCoordinator } from '@/services/authz/profile_reach';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import type { PerformActor } from '@/services/actions/perform_actions';
 import type { ActionRow, PartyCheck, PartySide } from '@/services/actions/change_action_status';
@@ -16,7 +17,7 @@ const UNAVAILABLE = () =>
 
 async function ownership(key: ItemKey) {
   const [row] = await db
-    .select({ created_by: items.created_by, custodian_org_id: items.custodian_org_id })
+    .select({ created_by: items.created_by, custodian_org_id: items.custodian_org_id, custodian_coordinator_id: items.custodian_coordinator_id })
     .from(items)
     .where(
       and(
@@ -48,8 +49,12 @@ export function actorFromSource(caller: Caller, acting_org: { service_user_id: s
       effective_user_id: row.created_by,
       audit:
         caller.kind === 'org'
-          ? { performed_by_org_id: caller.org_id, performed_by_service_user_id: acting_org?.service_user_id ?? null }
-          : { performed_by_org_id: null, performed_by_service_user_id: null },
+          ? {
+              performed_by_org_id: caller.org_id,
+              performed_by_coordinator_id: performingCoordinator(caller),
+              performed_by_service_user_id: acting_org?.service_user_id ?? null,
+            }
+          : { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
     };
   };
 }
@@ -69,7 +74,7 @@ export function actionAccess(caller: Caller, log: FastifyBaseLogger) {
       // The owner, a named contact on the profile, or (child session) only a
       // profile linked to the child: the one rule in `assertCustody`.
       const owner = side === 'source' ? action.source_item_owner : action.target_item_owner;
-      const item = { created_by: owner ?? '', custodian_org_id: null, item_id: sideKey(action, side).item_id };
+      const item = { created_by: owner ?? '', custodian_org_id: null, custodian_coordinator_id: null, item_id: sideKey(action, side).item_id };
       return assertCustody(caller, item, log);
     }
     const row = await ownership(sideKey(action, side));

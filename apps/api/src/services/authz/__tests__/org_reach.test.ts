@@ -17,9 +17,6 @@ const CALLER = '11111111-1111-4111-8111-111111111111';
 const CUSTODIAN = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 const INPUT = { callerOrgId: CALLER, custodianOrgId: CUSTODIAN };
-// Signals stores aggregator orgs as `org_<uuid>` (POST /admin/aggregator/upsert).
-const SIGNALS_CALLER = `org_${CALLER}`;
-const SIGNALS_CUSTODIAN = `org_${CUSTODIAN}`;
 const TREE_URL = `http://opa.test:8181/v1/data/org_tree/${CUSTODIAN}`;
 
 function node(ancestors: string[]) {
@@ -52,7 +49,7 @@ describe('checkOrgReach', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each(['', 'not-an-org', '../admin'])(
+  it.each(['', 'not-an-org', '../admin', `org_${CUSTODIAN}`])(
     'gives two identical invalid ids (%j) no reach',
     async (id) => {
       const fetchMock = respond(500, {});
@@ -62,22 +59,6 @@ describe('checkOrgReach', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
-
-  it('gives a Signals org_<uuid> custodian itself reach without asking OPA', async () => {
-    const fetchMock = respond(500, {});
-    expect(
-      await checkOrgReach({ callerOrgId: SIGNALS_CUSTODIAN, custodianOrgId: SIGNALS_CUSTODIAN }, log),
-    ).toEqual({ kind: 'reach', via: 'custodian' });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('looks a Signals org_<uuid> custodian up in the tree under that id', async () => {
-    const fetchMock = respond(200, node([SIGNALS_CALLER]));
-    expect(
-      await checkOrgReach({ callerOrgId: SIGNALS_CALLER, custodianOrgId: SIGNALS_CUSTODIAN }, log),
-    ).toEqual({ kind: 'reach', via: 'ancestor' });
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`http://opa.test:8181/v1/data/org_tree/${SIGNALS_CUSTODIAN}`);
-  });
 
   it('gives an ancestor of the custodian reach', async () => {
     const fetchMock = respond(200, node([OTHER, CALLER]));
@@ -102,7 +83,7 @@ describe('checkOrgReach', () => {
     ['caller', { callerOrgId: 'not-a-uuid', custodianOrgId: CUSTODIAN }],
     ['custodian', { callerOrgId: CALLER, custodianOrgId: '../signals/decision' }],
     ['custodian with a path', { callerOrgId: CALLER, custodianOrgId: `${CUSTODIAN}/x` }],
-    ['prefixed custodian with a path', { callerOrgId: CALLER, custodianOrgId: `${SIGNALS_CUSTODIAN}/x` }],
+    ['prefixed custodian', { callerOrgId: CALLER, custodianOrgId: `org_${CUSTODIAN}` }],
     ['prefixed custodian that is not a uuid', { callerOrgId: CALLER, custodianOrgId: 'org_../x' }],
     ['custodian with another prefix', { callerOrgId: CALLER, custodianOrgId: `key_${CUSTODIAN}` }],
   ])('refuses a %s id that is not an org id without asking OPA', async (_label, input) => {

@@ -80,7 +80,23 @@ describe('useProfileConsentAccept', () => {
 
     await act(() => result.current.accept(args()));
 
-    expect(toast.warning).toHaveBeenCalledWith(expect.any(String), { description: 'Live limit reached' });
+    // The app's own copy, never the server's English sentence.
+    expect(toast.warning).toHaveBeenCalledWith('Saved as draft', {
+      description: expect.stringContaining('limit of live profiles'),
+    });
+    expect(JSON.stringify(vi.mocked(toast.warning).mock.calls)).not.toContain('Live limit reached');
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("shows the same translated draft warning when a guardian's sign-off hits the live limit", async () => {
+    vi.mocked(guardianSignOff).mockResolvedValue({ records: [], message: 'Live limit reached' } as never);
+    const { result } = renderHook(() => useProfileConsentAccept(), { wrapper });
+
+    await act(() => result.current.accept(args({ isMinor: true })));
+
+    expect(toast.warning).toHaveBeenCalledWith('Saved as draft', {
+      description: expect.stringContaining('limit of live profiles'),
+    });
     expect(toast.success).not.toHaveBeenCalled();
   });
 

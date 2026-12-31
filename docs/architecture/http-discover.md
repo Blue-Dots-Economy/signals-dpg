@@ -1,6 +1,6 @@
 # `POST /network/item/discover`
 
-Describes `apps/api/src/routes/v1/network/item/discover.ts`, the public list/search BFF in front of signals-search.
+Describes `apps/api/src/routes/v1/network/item/discover.ts`, the public list/search BFF in front of signals-search. The search and its fallback are in `apps/api/src/services/discover_items.ts`, shared with `POST /api/v1/voice/search`.
 
 ## Auth
 

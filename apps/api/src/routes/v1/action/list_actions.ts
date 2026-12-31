@@ -159,6 +159,7 @@ async function holdsAll(read: ReadScope, ids: string[]): Promise<boolean> {
       item_id: items.item_id,
       created_by: items.created_by,
       custodian_org_id: items.custodian_org_id,
+      custodian_coordinator_id: items.custodian_coordinator_id,
       subject_birth_year: items.subject_birth_year,
     })
     .from(items)

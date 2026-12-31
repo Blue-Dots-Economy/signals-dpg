@@ -13,6 +13,7 @@
  * direct-mapping/order/error-passthrough behavior fast and unconditionally.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Writable } from 'node:stream';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -81,12 +82,13 @@ vi.mock('@/utils/inter_instance_fetch', () => ({
 }));
 
 // Imported after mocks.
-import { discover, resolveDiscoverSort } from '../discover.js';
+import { discover } from '../discover.js';
+import { resolveDiscoverSort } from '@/services/discover_items';
 import { SignalsSearchError } from '@/services/signals_search_client';
 import { signalsSearchConfig } from '@/config';
 
-function buildApp(): FastifyInstance {
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
+function buildApp(stream?: Writable): FastifyInstance {
+  const app = Fastify({ logger: stream ? { stream } : false }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.register(discover, { prefix: '/api/v1/network' });
@@ -203,6 +205,30 @@ describe('POST /api/v1/network/item/discover — direct map (revised, no hydrate
       // #644: every 200 reports the order actually applied.
       sort_applied: 'newest',
     });
+  });
+
+  it('passes verified_fields through from signals-search and from the native fallback, and leaves it out when absent', async () => {
+    searchSignalsMock.mockResolvedValueOnce({
+      items: [{ ...FULL_ITEM_A, verification_status: 'verified', verified_fields: ['name'] }, FULL_ITEM_B],
+      meta: { total: 2, limit: 20, offset: 0 },
+    });
+    const ranked = (await app.inject({ method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody() })).json() as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(ranked.items[0]).toMatchObject({ verification_status: 'verified', verified_fields: ['name'] });
+    expect(ranked.items[1]).not.toHaveProperty('verified_fields');
+
+    searchSignalsMock.mockRejectedValueOnce(new Error('signals-search down'));
+    fetchItemsAcrossInstancesMock.mockResolvedValueOnce({
+      meta: { total: 1, limit: 20, offset: 0, partial: false, unavailable_instances: [] },
+      items: [{ ...FULL_ITEM_A, verification_status: 'verified', verified_fields: ['dob', 'name'] }],
+    });
+    const fallback = (await app.inject({ method: 'POST', url: '/api/v1/network/item/discover', payload: baseBody() })).json() as {
+      meta: { source: string };
+      items: Array<Record<string, unknown>>;
+    };
+    expect(fallback.meta.source).toBe('native_fallback');
+    expect(fallback.items[0]).toMatchObject({ verified_fields: ['dob', 'name'] });
   });
 
   it('passes q, geo, and pagination through to searchSignals (no DB involved)', async () => {
@@ -805,6 +831,29 @@ describe('POST /api/v1/network/item/discover — native fallback (#203 List PR, 
 
     expect(res.statusCode).toBe(500);
     expect(res.json()).toMatchObject({ error: 'INTERNAL_SERVER_ERROR' });
+  });
+
+  it('logs which list failed, never the search text or filters', async () => {
+    searchSignalsMock.mockRejectedValueOnce(new Error('signals-search unreachable'));
+    fetchItemsAcrossInstancesMock.mockRejectedValueOnce(new Error('db unreachable'));
+    const written: string[] = [];
+    const logged = buildApp(new Writable({ write: (chunk, _encoding, done) => (written.push(String(chunk)), done()) }));
+
+    const res = await logged.inject({
+      method: 'POST',
+      url: '/api/v1/network/item/discover',
+      payload: baseBody({ q: 'hidden-value' }),
+    });
+
+    expect(res.statusCode).toBe(500);
+    const lines = written.map((line): unknown => JSON.parse(line));
+    for (const message of ['signals-search unreachable', 'db unreachable']) {
+      expect(lines).toContainEqual(
+        expect.objectContaining({ err: expect.objectContaining({ message }), item_network: NET, item_domain: DOMAIN }),
+      );
+    }
+    expect(written.join('')).not.toContain('hidden-value');
+    await logged.close();
   });
 });
 

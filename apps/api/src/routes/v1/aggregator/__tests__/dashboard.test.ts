@@ -1,3 +1,5 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import Fastify from 'fastify';
 import {
@@ -18,7 +20,7 @@ import {
  * build_domain_block calls db.execute twice per invocation:
  *   1st: single-row rollup aggregate
  *   2nd: mode-wise counts
- * db.select is used for the org metadata lookup, count query, and list rows.
+ * db.select is used for the count query and list rows.
  */
 
 const state = {
@@ -26,7 +28,8 @@ const state = {
     refreshed: false,
     last_computed_at: new Date('2026-06-01T00:00:00Z'),
   } as { refreshed: boolean; last_computed_at: Date | null },
-  org_metadata: JSON.stringify({ domains: ['seeker'] }) as string | null,
+  /** The domains this instance serves. */
+  served: ['seeker'],
   // Single-row rollup fixture returned by the first db.execute call.
   rollup_row: {
     total_items: 10,
@@ -72,11 +75,7 @@ const verificationMocks = vi.hoisted(() => ({
   rows: new Map<string, unknown>(),
 }));
 vi.mock('@/feature_configs', () => ({ getVerificationSettings: vi.fn(async () => verificationMocks.settings) }));
-vi.mock('@/services/verification/records', () => ({ loadVerificationRows: vi.fn(async () => verificationMocks.rows) }));
-vi.mock('@/config', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/config')>();
-  return { ...actual, apiConfig: { ...actual.apiConfig, served_domains: [{ network: 'blue_dot', domain: 'seeker' }] } };
-});
+vi.mock('@/services/verification/records', () => ({ loadCurrentRows: vi.fn(async () => verificationMocks.rows) }));
 
 vi.mock('@/network_configs', () => ({
   getNetworkConfigById: vi.fn(async () => {
@@ -91,6 +90,19 @@ vi.mock('@/utils/item_decrypt', () => ({
     return { mergedState: { ...row.item_state, ...state.decrypt_merge } };
   }),
 }));
+
+vi.mock('@/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config')>();
+  return {
+    ...actual,
+    apiConfig: {
+      ...actual.apiConfig,
+      get served_domains() {
+        return state.served.map((domain) => ({ network: 'blue_dot', domain }));
+      },
+    },
+  };
+});
 
 vi.mock('@/services/metrics/staleness', () => ({
   check_and_refresh_if_stale: vi.fn(
@@ -130,14 +142,12 @@ vi.mock('@api/db/postgres/drizzle_config', () => {
     db: {
       select: vi.fn((projection?: Record<string, unknown>) => {
         const keys = Object.keys(projection ?? {});
-        let mode: 'org' | 'count' | 'items' | 'list';
-        if (keys.length === 1 && keys[0] === 'metadata') mode = 'org';
-        else if (keys.length === 1 && keys[0] === 'n') mode = 'count';
+        let mode: 'count' | 'items' | 'list';
+        if (keys.length === 1 && keys[0] === 'n') mode = 'count';
         else if (keys.includes('item_private_state')) mode = 'items';
         else mode = 'list';
 
         return makeChain(async () => {
-          if (mode === 'org') return [{ metadata: state.org_metadata }];
           if (mode === 'count') return [{ n: state.total_matching }];
           if (mode === 'items') {
             if (state.items_throw) throw new Error('connection terminated');
@@ -164,11 +174,16 @@ import { aggregator_dashboard, resolve_lifecycle_filter } from '../dashboard.js'
 const buildApp = async (acting?: {
   org_id?: string;
   org_type?: 'aggregator' | 'network_service';
+  coordinator?: string | null;
 }) => {
   const app = Fastify();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.addHook('preHandler', async (req) => {
+    req.user = { id: 'svc_aggregator_dpg', email: 'svc@example.org', name: 'svc' };
+    req.service_client_id = 'aggregator-dpg';
+    const coordinator = acting?.coordinator === undefined ? '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01' : acting.coordinator;
+    if (coordinator !== null) req.headers['x-acting-coordinator-id'] = coordinator;
     (req as unknown as { acting_org: unknown }).acting_org = {
       org_id: acting?.org_id ?? 'org_bbmp',
       org_type: acting?.org_type ?? 'aggregator',
@@ -211,7 +226,7 @@ const resetState = () => {
     refreshed: false,
     last_computed_at: new Date('2026-06-01T00:00:00Z'),
   };
-  state.org_metadata = JSON.stringify({ domains: ['seeker'] });
+  state.served = ['seeker'];
   state.rollup_row = {
     total_items: 10,
     complete_profiles: 4,
@@ -263,33 +278,16 @@ describe('GET /aggregator/dashboard', () => {
     expect(state.staleness_calls.length).toBe(0);
   });
 
-  it('400 NO_DOMAINS_CONFIGURED when org.metadata is null', async () => {
-    state.org_metadata = null;
-    const app = await buildApp();
+  it('400 COORDINATOR_REQUIRED when a service names no coordinator', async () => {
+    const app = await buildApp({ coordinator: null });
     const res = await app.inject({ method: 'GET', url: '/dashboard' });
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-    expect(state.staleness_calls.length).toBe(0);
+    expect(res.json().error).toBe('COORDINATOR_REQUIRED');
+    expect(state.staleness_calls).toHaveLength(0);
   });
 
-  it('400 NO_DOMAINS_CONFIGURED when domains array is empty', async () => {
-    state.org_metadata = JSON.stringify({ domains: [] });
-    const app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/dashboard' });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-  });
-
-  it('400 NO_DOMAINS_CONFIGURED when metadata is unparseable JSON', async () => {
-    state.org_metadata = 'not-json{{{';
-    const app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/dashboard' });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe('NO_DOMAINS_CONFIGURED');
-  });
-
-  it('400 DOMAIN_NOT_CONFIGURED when ?domain= is not in configured set', async () => {
-    state.org_metadata = JSON.stringify({ domains: ['seeker'] });
+  it('400 DOMAIN_NOT_CONFIGURED when ?domain= is not served', async () => {
+    state.served = ['seeker'];
     const app = await buildApp();
     const res = await app.inject({
       method: 'GET',
@@ -503,15 +501,38 @@ describe('GET /aggregator/dashboard — verification', () => {
     expect(body.by_domain.seeker.items[0].verification).toBeUndefined();
   });
 
-  it('adds the tab counts and a per-row block when verification is on', async () => {
-    verificationMocks.settings = { enabled: true };
+  it('adds the tab counts and a per-row block from the current row when verification is on', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name', 'dob'], optional: ['email'] } };
     state.rollup_row = { ...state.rollup_row, v_needs_review: 3, v_verified: 2 };
     verificationMocks.rows = new Map([
       [
         'itm_1',
-        { active: { fieldsToCheckAgain: ['email'], signatureCheckedAt: new Date('2026-12-09T10:00:00Z'), verifiedBy: 'org-1' } },
+        {
+          recordStatus: 'active',
+          needsReview: true,
+          fieldsToCheckAgain: ['email'],
+          issuedAt: new Date('2026-11-01T10:00:00Z'),
+          signatureCheckedAt: new Date('2026-12-09T10:00:00Z'),
+          verifiedBy: 'org-1',
+          attributes: {
+            name: { hash: 'h1', required: true, valid: true },
+            dob: { hash: 'h2', required: true, valid: true },
+            email: { hash: 'h3', required: false, valid: false },
+          },
+        },
       ],
-      ['itm_2', { lastInvalid: { statusReason: 'edited', changedFields: ['name'] } }],
+      [
+        'itm_2',
+        {
+          recordStatus: 'pending',
+          needsReview: false,
+          fieldsToCheckAgain: [],
+          issuedAt: null,
+          signatureCheckedAt: null,
+          verifiedBy: null,
+          attributes: { name: { hash: 'h1', required: true, valid: false }, dob: { hash: 'h2', required: true, valid: true } },
+        },
+      ],
     ]);
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: '/dashboard?verification=needs_review' });
@@ -519,14 +540,160 @@ describe('GET /aggregator/dashboard — verification', () => {
     const seeker = res.json().by_domain.seeker;
     expect(seeker.rollup.verification).toEqual({ needs_review: 3, verified: 2 });
     const [first, second] = seeker.items;
-    expect(first.verification).toMatchObject({
+    expect(first.verification).toEqual({
       status: 'verified',
+      can_verify: true,
+      can_revoke: true,
+      changed_fields: [],
       fields_to_check_again: ['email'],
       verified_at: '2026-12-09T10:00:00.000Z',
       verified_by: 'org-1',
-      changed_fields: [],
+      verified_fields: ['dob', 'name'],
+      required_verified: 2,
+      has_check_again: true,
+      needs_review: true,
     });
-    expect(second.verification).toMatchObject({ status: 'pending', changed_fields: ['name'], verified_at: null });
+    expect(second.verification).toEqual({
+      status: 'pending',
+      can_verify: true,
+      can_revoke: true,
+      changed_fields: ['name'],
+      fields_to_check_again: [],
+      verified_at: null,
+      verified_by: null,
+      verified_fields: ['dob'],
+      required_verified: 1,
+      has_check_again: true,
+      needs_review: false,
+    });
+  });
+
+  it('counts only ticked details that are required in today\'s config', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: ['dob', 'email'] } };
+    verificationMocks.rows = new Map([
+      [
+        'itm_1',
+        {
+          recordStatus: 'active',
+          needsReview: false,
+          fieldsToCheckAgain: [],
+          issuedAt: new Date('2026-11-01T10:00:00Z'),
+          signatureCheckedAt: new Date('2026-12-09T10:00:00Z'),
+          verifiedBy: 'org-1',
+          attributes: {
+            name: { hash: 'h1', required: true, valid: true },
+            dob: { hash: 'h2', required: true, valid: true },
+            phone: { hash: 'h3', required: true, valid: true },
+          },
+        },
+      ],
+    ]);
+    const app = await buildApp();
+    const row = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items[0];
+    expect(row.verification.required_verified).toBe(1);
+  });
+
+  it('lets a pending profile be opened even with nothing left to check, but not a verified one', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const base = { needsReview: false, fieldsToCheckAgain: [], verifiedBy: null, issuedAt: null, attributes: { name: { hash: 'h', required: true, valid: true } } };
+    verificationMocks.rows = new Map([
+      ['itm_1', { ...base, recordStatus: 'pending' }],
+      ['itm_2', { ...base, recordStatus: 'active' }],
+    ]);
+    const app = await buildApp();
+    const [first, second] = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items;
+    expect(first.verification.can_verify).toBe(true);
+    expect(second.verification.can_verify).toBe(false);
+  });
+
+  it('offers revoke on a ticked live or draft profile, never on a paused one or one without ticks', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const ticked = { recordStatus: 'active', needsReview: false, fieldsToCheckAgain: [], verifiedBy: 'org-1', issuedAt: null, attributes: { name: { hash: 'h', required: true, valid: true } } };
+    state.list_rows = [
+      sample_list_row({ itemId: 'itm_1', lifecycleStatus: 'draft' }),
+      sample_list_row({ itemId: 'itm_2', lifecycleStatus: 'paused' }),
+      sample_list_row({ itemId: 'itm_3', lifecycleStatus: 'live' }),
+    ];
+    verificationMocks.rows = new Map([
+      ['itm_1', ticked],
+      ['itm_2', ticked],
+    ]);
+    const app = await buildApp();
+    const rows = (await app.inject({ method: 'GET', url: '/dashboard' })).json().by_domain.seeker.items;
+    expect(rows.map((r: { verification: { can_verify: boolean; can_revoke: boolean } }) => [r.verification.can_verify, r.verification.can_revoke])).toEqual([
+      [false, true],
+      [false, false],
+      [true, false],
+    ]);
+  });
+
+  it('a profile with no verification row reads as nothing checked yet', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/dashboard' });
+    expect(res.json().by_domain.seeker.items[0].verification).toMatchObject({
+      status: 'pending',
+      verified_fields: [],
+      required_verified: 0,
+      has_check_again: false,
+      needs_review: false,
+    });
+  });
+
+  it('400s on a malformed date', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: '/dashboard?joined_on_from=2026-13-01' })).statusCode).toBe(400);
+  });
+
+  it('counts the verification tabs under the same status and joined dates as the list', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const { db } = await import('@api/db/postgres/drizzle_config');
+    const execute = vi.mocked(db.execute);
+    execute.mockClear();
+    const app = await buildApp();
+    await app.inject({ method: 'GET', url: '/dashboard?status=new&joined_on_from=2026-12-01&joined_on_to=2026-12-31' });
+    const rollup = new PgDialect().sqlToQuery(execute.mock.calls[0]![0] as SQL);
+    const tabCounts = rollup.sql.slice(rollup.sql.indexOf('AS engaged_users'));
+    expect(tabCounts.match(/profile_status/g)).toHaveLength(2);
+    expect(tabCounts.match(/profile_created_at/g)).toHaveLength(4);
+    expect(rollup.params).toEqual(expect.arrayContaining(['new', '2026-12-01', '2026-12-31']));
+  });
+
+  it('counts only live profiles under Needs Review, so a flagged bulk-upload draft is left out', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const { db } = await import('@api/db/postgres/drizzle_config');
+    const execute = vi.mocked(db.execute);
+    execute.mockClear();
+    const app = await buildApp();
+    await app.inject({ method: 'GET', url: '/dashboard' });
+    const rollup = new PgDialect().sqlToQuery(execute.mock.calls[0]![0] as SQL);
+    const end = rollup.sql.indexOf('AS v_needs_review');
+    const needsReview = rollup.sql.slice(rollup.sql.lastIndexOf('COUNT(*) FILTER', end), end);
+    expect(needsReview).toMatch(/^COUNT\(\*\) FILTER \(WHERE \("item_metrics"\."lifecycle_status" = 'live' AND \(NOT EXISTS .* OR EXISTS .*iv\.needs_review.*\)\)/s);
+  });
+});
+
+describe('?status= as a list', () => {
+  beforeEach(() => resetState());
+
+  it('counts the list and both tabs over every listed status', async () => {
+    verificationMocks.settings = { enabled: true, fields: { required: ['name'], optional: [] } };
+    const { db } = await import('@api/db/postgres/drizzle_config');
+    const execute = vi.mocked(db.execute);
+    execute.mockClear();
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: '/dashboard?status=new,active' })).statusCode).toBe(200);
+    const rollup = new PgDialect().sqlToQuery(execute.mock.calls[0]![0] as SQL);
+    const tabCounts = rollup.sql.slice(rollup.sql.indexOf('AS engaged_users'));
+    expect(tabCounts.match(/profile_status" in \(\$\d+, \$\d+\)/g)).toHaveLength(2);
+    expect(rollup.params).toEqual(expect.arrayContaining(['new', 'active']));
+  });
+
+  it('400s on an unknown status, a repeated one, or an empty entry', async () => {
+    const app = await buildApp();
+    for (const q of ['new,bogus', 'new,new', 'new,', ',', '']) {
+      expect((await app.inject({ method: 'GET', url: `/dashboard?status=${q}` })).statusCode).toBe(400);
+    }
   });
 });
 

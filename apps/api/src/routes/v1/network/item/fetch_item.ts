@@ -2,7 +2,7 @@ import z, {
   FetchItemsBodySchema,
   FetchItemsCountBodySchema,
   FetchItemsQuerySchema,
-  ItemResponseSchema,
+  NetworkItemResponseSchema,
 } from '@dpg/schemas';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -48,7 +48,7 @@ export const fetch_item: FastifyPluginAsyncZod = async function (fastify) {
             partial: z.boolean(),
             unavailable_instances: z.string().array(),
           }),
-          items: ItemResponseSchema.array(),
+          items: NetworkItemResponseSchema.array(),
         }),
       },
     },
@@ -87,7 +87,7 @@ export const fetch_item: FastifyPluginAsyncZod = async function (fastify) {
             limit: z.number(),
             offset: z.number(),
           }),
-          items: ItemResponseSchema.array(),
+          items: NetworkItemResponseSchema.array(),
         }),
       },
     },
@@ -153,7 +153,7 @@ const fetch_network_item_handler = async (
     return reply.code(200).send(result);
   } catch (err) {
     request.log.error(
-      { err, query: request.query },
+      { err, item_network, item_domain },
       'Failed to fetch items across network instances'
     );
 

@@ -12,13 +12,14 @@ import {
   resolveGoLiveGates,
   wardLimitReached,
 } from '@/services/item_service';
-import { isMinorProfile } from '@/services/minor_profile';
-import { hasAcceptedProfileConsent } from '@/services/consent_acceptance';
+import { isMinorProfile, lockProfileOwner } from '@/services/minor_profile';
+import { latestProfileConsentDecision } from '@/services/consent_acceptance';
+import { accountConsentWithdrawn } from '@/services/consent/account_consent_gate';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { buildRetiredItemState } from '@/services/items/retire_pii';
 import { cancelItemConnections } from '@/services/items/retire_connections';
 import { removeProfileContacts } from '@/services/items/profile_contacts';
-import { invalidateActiveVerification } from '@/services/verification/edit_check';
+import { removeVerification } from '@/services/verification/store';
 import type { RetireCancelledCounterparty } from '@/services/items/retire_connections';
 import { dispatchRetireCancelNotifications } from '@/notifications/notify_retire';
 import { publishItemEvent } from '@/utils/publish_item_event';
@@ -42,29 +43,45 @@ interface PausedItem {
  * profile that was live must not be stricter than leaving it alone. The one
  * exception is the live limit, which unpause must respect.
  *
- * @returns The status to write, or why unpause is refused: the live limit is
- *   full, or the item stopped being paused while this request waited.
+ * Withdrawn consent refuses the unpause whatever the gates are (#1283); consent
+ * that was never recorded does not. The account is the item's `created_by`, as
+ * for create and edit: a child's profile is its guardian's.
+ *
+ * @returns The status to write, or why unpause is refused: consent is
+ *   withdrawn, the live limit is full, or the item stopped being paused while
+ *   this request waited.
  */
 async function classifyUnpause(
   tx: DbOrTx,
   existing: PausedItem,
 ): Promise<
   | { status: 'draft' | 'live' }
+  | { consentWithdrawn: 'account' | 'profile' }
   | { liveLimitReached: true }
   | { wardLimitReached: true }
   | { invalidAction: 'UNPAUSE_REQUIRES_PAUSED' }
 > {
-  const { mergedState } = decryptItemPrivate({
-    item_state: existing.item_state as Record<string, unknown>,
-    item_private_state: existing.item_private_state ?? '',
-  });
+  // Fetched before the lock, so a slow schema host does not hold it.
   const itemSchema = await getOrFetchSchemaByUrl({
     schemaUrl: existing.item_schema_url,
     network: existing.item_network,
     domain: existing.item_domain,
     itemType: existing.item_type,
   });
-  const consent_accepted = await hasAcceptedProfileConsent(tx, existing.item_id);
+  // Before the consent reads: a profile consent withdrawal takes the same lock,
+  // so one of the two always sees the other's write.
+  await lockProfileOwner(tx, existing.created_by);
+  // The account first: profile consent cannot be given again without it.
+  if (await accountConsentWithdrawn(existing.created_by, existing.item_network, tx)) {
+    return { consentWithdrawn: 'account' };
+  }
+  const profileConsent = await latestProfileConsentDecision(tx, existing.item_id);
+  if (profileConsent === 'withdrawn') return { consentWithdrawn: 'profile' };
+
+  const { mergedState } = decryptItemPrivate({
+    item_state: existing.item_state as Record<string, unknown>,
+    item_private_state: existing.item_private_state ?? '',
+  });
   const domainGates = await resolveGoLiveGates(existing.item_network, existing.item_domain);
   const gates = domainGates.includes('live_limit')
     ? [...DEFAULT_GO_LIVE_GATES, 'live_limit' as const]
@@ -81,7 +98,7 @@ async function classifyUnpause(
     schema: itemSchema as { required?: string[] },
     merged_state: mergedState,
     current_status: 'draft',
-    consent_accepted,
+    consent_accepted: profileConsent === 'given',
     gates,
     live_slot_free: slot.liveSlotFree,
   });
@@ -124,6 +141,7 @@ export const LIFECYCLE_REFUSAL_MESSAGES = {
 export type LifecycleRefusal =
   | { notFound: true }
   | { forbidden: true }
+  | { consentWithdrawn: 'account' | 'profile' }
   | { liveLimitReached: true }
   | { wardLimitReached: true }
   | { invalidAction: keyof typeof LIFECYCLE_REFUSAL_MESSAGES };
@@ -143,8 +161,9 @@ export interface LifecycleChange {
 }
 
 /**
- * Pause, unpause or retire one item, for `POST /items/{item_id}/lifecycle`. `mayChange` decides on the owner id read
- * inside the transaction. After commit it invalidates the fetch caches,
+ * Pause, unpause or retire one item, for `POST /items/{item_id}/lifecycle` and
+ * the deprecated `POST /item/lifecycle`. `mayChange` decides on the owner id
+ * read inside the transaction. After commit it invalidates the fetch caches,
  * publishes the item event and sends the notices, so a route only maps the
  * outcome to a response. `onChanged` runs inside the transaction after a
  * change is written (an idempotent response is stored there), so its failure
@@ -263,11 +282,12 @@ export async function changeItemLifecycle(input: {
           // Retired is terminal, so `updated_at` records the retire moment.
           updated_at: sql`now()`,
           verification_status: 'pending',
+          verified_fields: [],
           updated_by: actor,
           version: sql`${items.version} + 1`,
         })
         .where(eq(items.item_id, item_id));
-      await invalidateActiveVerification(tx, item_id, 'retired', actor);
+      await removeVerification(tx, item_id);
       await removeProfileContacts(tx, item_id);
 
       const retired: LifecycleChange = {

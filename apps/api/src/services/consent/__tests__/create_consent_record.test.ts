@@ -47,6 +47,11 @@ vi.mock('@/services/item_service', () => ({
 vi.mock('@/services/items/change_lifecycle', () => ({
   writePauseTransition: (...a: unknown[]) => writePauseTransition(...a),
 }));
+const lockProfileOwner = vi.fn();
+vi.mock('@/services/minor_profile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/minor_profile')>()),
+  lockProfileOwner: (...a: unknown[]) => lockProfileOwner(...a),
+}));
 vi.mock('../ledger', () => ({
   checkConsentVersion: (...a: unknown[]) => checkConsentVersion(...a),
   latestConsent: (...a: unknown[]) => latestConsent(...a),
@@ -265,11 +270,17 @@ describe('createConsentRecord: profile and action consent', () => {
     const paused = await createConsentRecord(profileBody({ decision: 'withdrawn' }), ctx());
     expect(paused).toMatchObject({ ok: true, changed: { item_id: ITEM } });
     expect(writePauseTransition).toHaveBeenCalledWith('tx', ITEM, 'live', 'paused', `account:${ACCOUNT}`);
-    const draft = await createConsentRecord(profileBody({ decision: 'withdrawn' }), ctx());
-    expect(draft).not.toHaveProperty('changed');
-    readItemById.mockResolvedValueOnce(item({ lifecycle_status: 'live' }));
     writePauseTransition.mockResolvedValueOnce('PAUSE_REQUIRES_LIVE');
     expect(await createConsentRecord(profileBody({ decision: 'withdrawn' }), ctx())).not.toHaveProperty('changed');
+  });
+
+  it('a withdrawal takes the owner lock first and does not trust the status read before it (#1283)', async () => {
+    readItemById.mockResolvedValueOnce(item({ lifecycle_status: 'paused' }));
+    const out = await createConsentRecord(profileBody({ decision: 'withdrawn' }), ctx());
+    expect(lockProfileOwner).toHaveBeenCalledWith('tx', ACCOUNT);
+    expect(lockProfileOwner.mock.invocationCallOrder[0]).toBeLessThan(recordConsent.mock.invocationCallOrder[0]!);
+    // An unpause that committed meanwhile made it live: the conditional write pauses it.
+    expect(out).toMatchObject({ changed: { item_id: ITEM } });
   });
 
   it("a minor's profile: orgs are refused, a child session needs the code, the guardian must be eligible", async () => {

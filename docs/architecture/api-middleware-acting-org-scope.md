@@ -17,6 +17,11 @@ that combination is split across two layers.
    reaches only users it onboarded (`user.onboardedByOrgId`).
    `network_service` is network-wide.
 
+`POST /api/v1/items/{item_id}/lifecycle` also ties a `network_service` acting org
+to the caller (`mayActForServiceOrg` in `apps/api/src/services/authz/org_membership.ts`):
+the account needs a `member` row in that org, or an enforced grant that lists the
+org by id. Otherwise it is `403 ACTING_ORG_NOT_MEMBER`.
+
 The voice channel is identified by the token's `azp`, not by an org type.
 
 ## Restricting a principal to part of the network

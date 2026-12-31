@@ -13,6 +13,7 @@ import { items } from '@dpg/database';
 import { and, eq } from 'drizzle-orm';
 import { getNetworkConfigs, refreshNetworkConfigs } from '@/network_configs';
 import { refreshConsentConfigs } from '@/consent_configs';
+import { refreshNetworkLabels } from '@/network_labels';
 
 type CachedSchemaKind =
   | 'network_config'
@@ -247,6 +248,8 @@ export async function refreshConsumedSchemas() {
   }
 
   await cacheConsentConfigs();
+  // Labels are built from the configs just reloaded, so rebuild them or they serve old text.
+  await refreshNetworkLabels();
 
   await cacheReferencedItemSchemas();
 

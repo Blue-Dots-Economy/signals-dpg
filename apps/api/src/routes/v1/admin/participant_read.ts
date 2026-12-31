@@ -13,15 +13,21 @@ import z, {
   type ParticipantComplianceKey,
 } from '@dpg/schemas';
 import {
-  custodianScopeFor,
-  holdsAnyProfileOf,
+  participantCaller,
+  participantReach,
+  holdsProfileOf,
+  readActionsForItems,
   readItemsForUser,
   servedNetworks,
 } from './_participant_items.js';
 import { findAccountByEmail, findAccountByPhone } from '@/services/accounts/account_store';
 import { resolveConsentVersion } from '@/services/consent_version';
-import { isMinor } from '@/services/minor';
+import { guardianConsentRequired, isMinor } from '@/services/minor';
 import { parseKnownPhone } from '@/services/phone';
+import { isOnboardingAccount } from '@/services/accounts/onboarding_reach';
+import { rolloverCall } from '@/middleware/rollover_call';
+import { getNetworkConfigById } from '@/network_configs';
+import { is_org_member } from '../action/_resolve_service_participant.js';
 
 /**
  * GET /api/v1/admin/participant
@@ -67,9 +73,16 @@ export const participant_read: FastifyPluginAsync = async (app) => {
       querystring: GetParticipantRequestSchema,
       response: { 200: GetParticipantResponse },
     },
+    // Only the old voice call that asks for requests too; a plain lookup passes untouched.
+    preHandler: rolloverCall({ successor: '/api/v1/voice/caller', when: (r) => asksForActions(r.query) }),
     handler: participant_read_handler,
   });
 };
+
+/** `include_actions=true`, read from the validated query; kept until #1270. */
+function asksForActions(query: unknown): boolean {
+  return typeof query === 'object' && query !== null && 'include_actions' in query && query.include_actions === true;
+}
 
 export const participant_read_handler = async (
   request: GetParticipantRequestType,
@@ -94,6 +107,16 @@ export const participant_read_handler = async (
     });
   }
   const acting_org = orgCheck.acting_org;
+  if (
+    request.query.include_actions &&
+    // Memberships are still under the old id when the call sent one (until #1270).
+    !(await is_org_member(acting_org.service_user_id, acting_org.old_org?.id ?? acting_org.org_id))
+  ) {
+    return reply.code(403).send({
+      error: 'ACTING_ORG_NOT_MEMBER',
+      message: 'the calling service user is not a member of the org named in x-acting-org-id.',
+    });
+  }
 
   const byEmail = email_norm ? await findAccountByEmail(email_norm) : null;
   const existing = byEmail ?? (phone_norm ? await findAccountByPhone(phone_norm) : null);
@@ -109,11 +132,18 @@ export const participant_read_handler = async (
   // User exists — check ownership rules. An aggregator sees the account if it
   // onboarded it or is the custodian of one of its profiles, and then only the
   // profiles it is the custodian of; `network_service` reads everything.
-  const custodianOrgId = custodianScopeFor(acting_org);
+  const caller = participantCaller(request);
+  const reach = await participantReach(caller, existing.id, request.log);
+  if (reach === 'unavailable') {
+    return reply.code(503).send({
+      error: 'PERMISSIONS_UNAVAILABLE',
+      message: 'Permissions could not be checked; try again shortly.',
+    });
+  }
   const disclose =
-    custodianOrgId === undefined ||
-    existing.onboardedByOrgId === custodianOrgId ||
-    (await holdsAnyProfileOf(existing.id, custodianOrgId));
+    acting_org.org_type !== 'aggregator' ||
+    (caller !== undefined && isOnboardingAccount(caller, existing)) ||
+    (await holdsProfileOf(existing.id, reach.where));
 
   if (!disclose) {
     // An aggregator with no claim on this user — no consent disclosure.
@@ -156,17 +186,26 @@ export const participant_read_handler = async (
   const itemsList = await readItemsForUser(existing.id, {
     statuses: request.query.lifecycle_status?.split(','),
     limit: request.query.limit,
-    custodianOrgId,
+    reach: reach.where,
   });
   const consentedItemIds = await readProfileConsentedItemIds(
     itemsList.map((i) => i.item_id),
     network,
     age,
   );
-  const itemsWithConsent = itemsList.map((i) => ({
-    ...i,
-    profile_consent_accepted: consentedItemIds.has(i.item_id),
-  }));
+  const actionsByItem = request.query.include_actions
+    ? await readActionsForItems(await itemIdsWithVisibleActions(itemsList, age))
+    : undefined;
+  const itemsWithConsent = itemsList.map((i) => {
+    const withConsent = { ...i, profile_consent_accepted: consentedItemIds.has(i.item_id) };
+    if (!actionsByItem) return withConsent;
+    const found = actionsByItem.get(i.item_id);
+    return {
+      ...withConsent,
+      actions: found?.actions ?? [],
+      ...(found?.truncated ? { actions_truncated: true as const } : {}),
+    };
+  });
   const compliance = await readCompliance(existing.id, network, age);
 
   return reply.code(200).send({
@@ -228,6 +267,20 @@ function resolveReadableActingOrg(
     };
   }
   return { ok: true, acting_org };
+}
+
+/** Items whose actions may be listed: none for a minor, none in a guardian domain when the age is unknown. */
+async function itemIdsWithVisibleActions(
+  itemsList: ReadonlyArray<{ item_id: string; item_network: string; item_domain: string }>,
+  age: number | null,
+): Promise<string[]> {
+  if (age !== null && isMinor(age)) return [];
+  if (age !== null) return itemsList.map((i) => i.item_id);
+  const visible: string[] = [];
+  for (const i of itemsList) {
+    if (!guardianConsentRequired(await getNetworkConfigById(i.item_network), i.item_domain)) visible.push(i.item_id);
+  }
+  return visible;
 }
 
 /** Whether this caller must be refused because the participant is a minor; see the call site. */

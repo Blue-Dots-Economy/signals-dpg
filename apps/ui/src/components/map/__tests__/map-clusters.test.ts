@@ -33,6 +33,18 @@ describe('queryClusters', () => {
     expect(items[0]).toMatchObject({ kind: 'cluster', count: 2 });
   });
 
+  it('counts the Verified profiles inside a cluster', () => {
+    const lngPerPx = 360 / (256 * 2 ** 12);
+    const markers = [
+      { ...marker('a#0', 28.6, 77.4), verified: true },
+      marker('b#0', 28.6, 77.4 + 20 * lngPerPx, 'provider'),
+      { ...marker('c#0', 28.6, 77.4 + 40 * lngPerPx), verified: true },
+    ];
+    const items = queryClusters(buildClusterIndex(markers, { maxZoom: 22, radiusPx: 80 }), around(12));
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'cluster', count: 3, verified: 2 });
+  });
+
   it('keeps two points apart once they have room', () => {
     const items = queryClusters(buildClusterIndex(pointsAtPixelOffset(12, 100), { maxZoom: 22, radiusPx: 80 }), around(12));
     expect(items.map((i) => i.kind)).toEqual(['point', 'point']);

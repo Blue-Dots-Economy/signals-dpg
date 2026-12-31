@@ -94,6 +94,7 @@ const fetch_network_markers_handler = async (
     offset,
     cache_ttl_seconds,
     q,
+    verified,
   } = request.query;
 
   try {
@@ -127,6 +128,7 @@ const fetch_network_markers_handler = async (
         limit: Math.min(limit, apiConfig.markers_max_limit),
         offset,
         lifecycle_filter: 'live_only',
+        verified,
         text_search: q
           ? { q, fields: resolveTextSearchFields(networkConfig, item_domain, item_type) }
           : undefined,
@@ -139,7 +141,7 @@ const fetch_network_markers_handler = async (
     return reply.code(200).send(result);
   } catch (err) {
     request.log.error(
-      { err, query: request.query },
+      { err, item_network, item_domain },
       'Failed to fetch markers across network instances'
     );
 
@@ -191,7 +193,7 @@ const fetch_local_markers_handler = async (
     );
   } catch (err) {
     request.log.error(
-      { err, body: request.body },
+      { err, item_network: body.item_network, item_domain: body.item_domain },
       'Failed to fetch local markers'
     );
 

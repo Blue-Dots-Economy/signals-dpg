@@ -8,25 +8,40 @@ import { sendProblem } from '@/utils/problem';
 import type { IdempotencyScope } from '@/services/idempotency';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
+import { checkProfileReach, coordinatorScope } from '@/services/authz/profile_reach';
 
-export const VerificationBody = z
-  .object({
-    source: z.enum(['individual', 'bulk_upload']),
-    upload_id: z.string().min(1).nullable().optional(),
-    signed_record: z.record(z.string(), z.unknown()),
-  })
-  .refine((b) => (b.source === 'bulk_upload') === Boolean(b.upload_id), {
-    message: 'upload_id is required for bulk_upload and not allowed otherwise',
-  });
+export const VerificationFields = z.object({
+  source: z.enum(['individual', 'bulk_upload']),
+  upload_id: z.string().min(1).nullable().optional(),
+  verify: z
+    .record(z.string(), z.string().min(1))
+    .optional()
+    .describe('Details newly ticked in this save, each with the hash of the value the coordinator saw.'),
+  revoke: z.array(z.string().min(1)).optional().describe('Ticked details to untick in this save.'),
+  signed_record: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('The record Sunbird RC signed, sent only when this save leaves the profile Verified and it needs signing.'),
+});
+
+export const uploadIdMatchesSource = [
+  (b: { source: string; upload_id?: string | null }) => (b.source === 'bulk_upload') === Boolean(b.upload_id),
+  { message: 'upload_id is required for bulk_upload and not allowed otherwise' },
+] as const;
+
+export const VerificationBody = VerificationFields.refine(...uploadIdMatchesSource);
 export type VerificationBody = z.infer<typeof VerificationBody>;
 
 export const VerificationStored = z.object({
   record_id: z.string(),
   item_id: z.uuid(),
-  status: z.literal('verified'),
-  verified_at: z.iso.datetime(),
-  verified_by: z.string(),
-  superseded_record_id: z.string().nullable(),
+  status: z.enum(['pending', 'verified']),
+  verified_at: z.iso.datetime().describe('Time the verification last changed; a save that changes nothing returns the stored time.'),
+  verified_by: z.string().describe('The coordinator who verified, or the organisation when the call names no coordinator.'),
+  superseded_record_id: z.string().nullable().meta({ deprecated: true }).describe('Always null: one verification row per profile is updated in place.'),
+  signed: z.boolean().describe('This save stored a new signed record.'),
+  verified_fields: z.array(z.string()).describe('Names of the ticked details after this save.'),
+  version: z.number().int().describe('Version of the verification row after this save.'),
 });
 
 const PutVerificationParams = GetItemParams.extend({ item_id: z.uuid() });
@@ -40,7 +55,8 @@ export type StoreVerificationResult =
 /**
  * Stores a record Sunbird RC signed as the profile's active verification. The
  * previous active record is kept and marked inactive, never overwritten. The
- * coordinator is always the acting organisation, never the body. A `null`
+ * verifier is the coordinator the call names (the organisation when it names
+ * none), never the body. A `null`
  * refusal means the caller is not acting for an aggregator.
  */
 export async function storeVerification(
@@ -51,13 +67,17 @@ export async function storeVerification(
 ): Promise<StoreVerificationResult> {
   const acting = request.acting_org;
   if (acting?.org_type !== 'aggregator') return { ok: false, refusal: null };
+  const scope = coordinatorScope(request);
   const outcome = await attachVerification({
     actor: requestActor(request),
-    actingOrgId: acting.org_id,
+    verifiedBy: scope.kind === 'coordinator' ? scope.coordinator_id : acting.org_id,
+    reaches: (profile) => checkProfileReach({ org_id: acting.org_id, scope }, profile, request.log),
     itemId,
     source: body.source,
     uploadId: body.upload_id ?? null,
-    signedRecord: body.signed_record,
+    signedRecord: body.signed_record ?? null,
+    verify: body.verify,
+    revoke: body.revoke,
     idempotency: idemScope,
   });
   if (!outcome.ok) {
@@ -69,9 +89,10 @@ export async function storeVerification(
     item_id: itemId,
     record_id: outcome.body.record_id,
     created: outcome.created,
+    changed: outcome.changed,
     source: body.source,
   });
-  if (outcome.created) {
+  if (outcome.changed) {
     await invalidateItemFetchCache(outcome.network, outcome.domain).catch((err: unknown) =>
       request.log.error({ err, item_id: itemId }, 'item fetch cache sweep failed after storing a verification')
     );
@@ -118,12 +139,16 @@ export const put_item_verification: FastifyPluginAsyncZod = async (fastify) => {
 
 async function putHandler(request: PutVerificationRequest, reply: FastifyReply, idemScope: IdempotencyScope | null) {
   const result = await storeVerification(request, request.params.item_id, request.body, idemScope);
-  if (result.ok) return reply.code(result.created ? 201 : 200).send(result.body);
+  if (result.ok && result.created) {
+    return reply.code(201).header('location', `/api/v1/items/${request.params.item_id}/verification`).send(result.body);
+  }
+  if (result.ok) return reply.code(200).send(result.body);
   if (!result.refusal) {
     return sendProblem(request, reply, 403, 'ACTING_ORG_TYPE_NOT_ALLOWED', 'an aggregator acting organisation is required');
   }
   const { status, error, message, changed_fields } = result.refusal;
-  const errors = (changed_fields ?? []).map((field) => ({ code: 'field_changed', pointer: `/item_state/${field}` }));
+  const fieldCode = error === 'DETAILS_CHANGED' ? 'field_changed' : error.toLowerCase();
+  const errors = (changed_fields ?? []).map((field) => ({ code: fieldCode, pointer: `/item_state/${field}` }));
   return sendProblem(request, reply, status, error, message, errors);
 }
 

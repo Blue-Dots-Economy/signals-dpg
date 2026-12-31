@@ -1,4 +1,4 @@
-import { type FieldTemplateProps, getTemplate, getUiOptions } from '@rjsf/utils';
+import { type FieldTemplateProps, getTemplate, getUiOptions, helpId } from '@rjsf/utils';
 import { useTranslation } from 'react-i18next';
 import { Check, CircleAlert } from 'lucide-react';
 import { compareCodeUnits } from '@dpg/schemas/compare_code_units';
@@ -16,6 +16,7 @@ export default function CustomFieldTemplate({
   rawErrors = [],
   errors,
   help,
+  rawHelp,
   description,
   rawDescription,
   classNames,
@@ -45,6 +46,13 @@ export default function CustomFieldTemplate({
     return <div className="hidden">{children}</div>;
   }
   const isCheckbox = uiOptions.widget === 'checkbox';
+  // Several networks repeat the placeholder as the description; the box already shows it.
+  const repeatsPlaceholder =
+    typeof uiOptions.placeholder === 'string' &&
+    typeof rawDescription === 'string' &&
+    rawDescription.trim() === uiOptions.placeholder.trim();
+  // A dropdown's description only says what to pick; once something is picked it adds nothing.
+  const answeredChoice = isChoiceField(schema) && hasValue(formData);
   return (
     <WrapIfAdditionalTemplate
       classNames={classNames}
@@ -95,7 +103,10 @@ export default function CustomFieldTemplate({
           </label>
         )}
         {children}
-        {verification?.verified && verification.changed && (
+        {verification?.awaitingRecheck && (
+          <p id={rawHelp ? undefined : helpId(id)} className="text-xs text-primary">{t('verification.recheck_note')}</p>
+        )}
+        {verification?.verified && verification.changed && !(verification.requiredForVerification && verification.profilePending) && (
           <output
             className="flex gap-2 rounded-md bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm ring-1 ring-amber-300"
           >
@@ -105,7 +116,7 @@ export default function CustomFieldTemplate({
             </span>
           </output>
         )}
-        {displayLabel && rawDescription && !isCheckbox && (
+        {displayLabel && rawDescription && !isCheckbox && !repeatsPlaceholder && !answeredChoice && (
           <span
             className={cn('text-xs font-medium text-muted-foreground', {
               ' text-destructive': rawErrors.length > 0,
@@ -126,6 +137,10 @@ export interface VerificationFormContext {
   requiredFields: string[];
   /** Verified fields and the values they had when the form opened. */
   verifiedValues: Record<string, unknown>;
+  /** Ticked, then edited: waiting for the coordinator to check again. */
+  pendingRecheck: string[];
+  /** The profile already shows Pending verification. */
+  profilePending: boolean;
 }
 
 function readVerificationContext(formContext: unknown, id: string, value: unknown) {
@@ -134,14 +149,18 @@ function readVerificationContext(formContext: unknown, id: string, value: unknow
   if (typeof ctx !== 'object' || ctx === null || !('requiredFields' in ctx) || !('verifiedValues' in ctx)) return null;
   const { requiredFields, verifiedValues } = ctx;
   if (!Array.isArray(requiredFields) || typeof verifiedValues !== 'object' || verifiedValues === null) return null;
+  const pendingRecheck: unknown = 'pendingRecheck' in ctx ? ctx.pendingRecheck : [];
+  const profilePending = 'profilePending' in ctx && ctx.profilePending === true;
   const field = id.startsWith('root_') ? id.slice('root_'.length) : '';
   if (!field) return null;
   const verified = field in verifiedValues;
   const original: unknown = verified ? Object.entries(verifiedValues).find(([k]) => k === field)?.[1] : undefined;
   return {
     requiredForVerification: requiredFields.includes(field),
+    awaitingRecheck: Array.isArray(pendingRecheck) && pendingRecheck.includes(field),
     verified,
     changed: verified && comparable(original) !== comparable(value),
+    profilePending,
   };
 }
 
@@ -155,4 +174,17 @@ function comparable(value: unknown): string {
   };
   const n = norm(value);
   return JSON.stringify(n === '' || (Array.isArray(n) && n.length === 0) ? null : n);
+}
+
+/** A single or multi-select dropdown: a string `enum`, or an array of `enum` items. */
+function isChoiceField(schema: unknown): boolean {
+  if (typeof schema !== 'object' || schema === null) return false;
+  if (Array.isArray(Reflect.get(schema, 'enum'))) return true;
+  const items: unknown = Reflect.get(schema, 'items');
+  return typeof items === 'object' && items !== null && Array.isArray(Reflect.get(items, 'enum'));
+}
+
+function hasValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== undefined && value !== null && value !== '';
 }

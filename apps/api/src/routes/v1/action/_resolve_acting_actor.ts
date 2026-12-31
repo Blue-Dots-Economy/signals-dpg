@@ -2,6 +2,8 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
 import { findAccountById } from '@/services/accounts/account_store';
+import type { CustodyCheck } from '@/services/authz/caller';
+import { performingCoordinator, type CoordinatorScope, type ProfileCustody } from '@/services/authz/profile_reach';
 
 export type ActingOrg = {
   org_id: string;
@@ -11,6 +13,7 @@ export type ActingOrg = {
 
 export type Audit = {
   performed_by_org_id: string | null;
+  performed_by_coordinator_id: string | null;
   performed_by_service_user_id: string | null;
 };
 
@@ -22,13 +25,14 @@ type ResolveOk = {
 
 export type ResolveErr = {
   ok: false;
-  status: 400 | 403 | 404;
+  status: 400 | 403 | 404 | 503;
   error:
     | 'CANNOT_OVERRIDE_SELF'
     | 'MISSING_ACTING_AS_USER_ID'
     | 'ACTING_ORG_TYPE_NOT_ALLOWED'
     | 'NOT_AUTHORIZED_FOR_TARGET'
-    | 'USER_NOT_FOUND';
+    | 'USER_NOT_FOUND'
+    | 'PERMISSIONS_UNAVAILABLE';
 };
 
 export type ResolveActingActorResult = ResolveOk | ResolveErr;
@@ -42,14 +46,18 @@ export type ResolveActingActorInput = {
   acting_as_user_id: string | undefined;
   source_item: SourceItemKey;
   /**
-   * `null` when the user does not exist. Otherwise `{ custodianOrgId }`: the
-   * custodian of `source_item` when that user owns it, else `null` (no such
-   * profile, someone else's, or a profile without a custodian).
+   * `null` when the user does not exist. Otherwise the custodian of
+   * `source_item` when that user owns it, else nulls (no such profile, someone
+   * else's, or a profile without a custodian).
    */
   lookup_target: (
     user_id: string,
     source_item: SourceItemKey,
-  ) => Promise<{ custodianOrgId: string | null } | null>;
+  ) => Promise<ProfileCustody | null>;
+  /** Whether the call reaches a profile with this custodian (`checkProfileReach`). */
+  check_custody: (profile: ProfileCustody) => Promise<CustodyCheck>;
+  /** The coordinator scope of the org call; unused when self-acted. */
+  scope: CoordinatorScope;
 };
 
 /**
@@ -57,10 +65,9 @@ export type ResolveActingActorInput = {
  * (docs/superpowers/specs/2026-05-23-action-on-behalf-of-network-service-tier-design.md).
  *
  * Two tiers:
- *   - `aggregator`: scoped to profiles it is the custodian of: the source
- *     profile's `custodian_org_id === acting_org.org_id`. The check is per
- *     profile, so after a custodian move the old org can no longer act from
- *     that profile while it can still act from the person's other profiles.
+ *   - `aggregator`: scoped to the profiles `checkProfileReach` allows. The
+ *     check is per profile, so after a custodian move the old coordinator can
+ *     no longer act from that profile but still from the person's others.
  *   - `network_service`: unrestricted; any user in the network.
  *
  * Every other org type is rejected. The voice channel holds a
@@ -69,7 +76,7 @@ export type ResolveActingActorInput = {
 export const resolve_acting_actor = async (
   input: ResolveActingActorInput,
 ): Promise<ResolveActingActorResult> => {
-  const { acting_org, request_user_id, acting_as_user_id, source_item, lookup_target } = input;
+  const { acting_org, request_user_id, acting_as_user_id, source_item, lookup_target, check_custody, scope } = input;
 
   // 1. Self-acted (no acting_org).
   if (!acting_org) {
@@ -79,7 +86,7 @@ export const resolve_acting_actor = async (
     return {
       ok: true,
       effective_user_id: request_user_id,
-      audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+      audit: { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
     };
   }
 
@@ -106,11 +113,10 @@ export const resolve_acting_actor = async (
 
   // 5. Aggregator-only: the source profile must be in its custody.
   //    network_service skips this check (network-wide scope).
-  if (
-    acting_org.org_type === 'aggregator' &&
-    target.custodianOrgId !== acting_org.org_id
-  ) {
-    return { ok: false, status: 403, error: 'NOT_AUTHORIZED_FOR_TARGET' };
+  if (acting_org.org_type === 'aggregator') {
+    const custody = await check_custody(target);
+    if (custody === 'unavailable') return { ok: false, status: 503, error: 'PERMISSIONS_UNAVAILABLE' };
+    if (custody === 'not_found') return { ok: false, status: 403, error: 'NOT_AUTHORIZED_FOR_TARGET' };
   }
 
   return {
@@ -118,6 +124,7 @@ export const resolve_acting_actor = async (
     effective_user_id: acting_as_user_id,
     audit: {
       performed_by_org_id: acting_org.org_id,
+      performed_by_coordinator_id: performingCoordinator({ org_type: acting_org.org_type, scope }),
       performed_by_service_user_id: acting_org.service_user_id,
     },
   };
@@ -127,12 +134,12 @@ export const resolve_acting_actor = async (
 export const lookup_target_for_acting = async (
   user_id: string,
   source_item: SourceItemKey,
-): Promise<{ custodianOrgId: string | null } | null> => {
+): Promise<ProfileCustody | null> => {
   // Account first: it rejects a malformed id that the uuid `created_by` would not.
   const account = await findAccountById(user_id);
   if (!account) return null;
   const [profile] = await db
-    .select({ custodianOrgId: items.custodian_org_id })
+    .select({ custodian_org_id: items.custodian_org_id, custodian_coordinator_id: items.custodian_coordinator_id })
     .from(items)
     .where(
       and(
@@ -143,11 +150,12 @@ export const lookup_target_for_acting = async (
       ),
     )
     .limit(1);
-  return { custodianOrgId: profile?.custodianOrgId ?? null };
+  return profile ?? { custodian_org_id: null, custodian_coordinator_id: null };
 };
 
 /** Human-readable messages for each `ResolveErr.error` code. */
 export const action_error_messages: Record<ResolveErr['error'], string> = {
+  PERMISSIONS_UNAVAILABLE: 'Permissions could not be checked; try again shortly.',
   CANNOT_OVERRIDE_SELF:
     'acting_as_user_id requires an x-acting-org-id header naming an aggregator-type or network_service-type acting org.',
   MISSING_ACTING_AS_USER_ID:

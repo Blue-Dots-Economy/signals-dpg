@@ -92,6 +92,7 @@ const ACTION: ActionViewRow = {
   target_item_instance_url: 'http://localhost',
   target_item_owner: PROVIDER_OWNER,
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
   requirements_snapshot: {},
   remarks: null,
@@ -152,7 +153,7 @@ const view = {
 };
 
 const owner = (account_id: string): Caller => ({ kind: 'owner', account_id });
-const org: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service' };
+const org: Caller = { kind: 'org', org_id: ORG, org_type: 'aggregator', via: 'service', scope: { kind: 'org' } };
 
 async function buildApp() {
   const app = Fastify().withTypeProvider<ZodTypeProvider>();

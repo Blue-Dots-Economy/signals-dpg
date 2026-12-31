@@ -8,6 +8,23 @@ POST /api/v1/consent/u18/signup/guardian API path removed without deprecation
 POST /api/v1/consent/u18/signup/guardian/verify API path removed without deprecation
 GET /api/v1/consent/u18/status removed the required property `guardianContactType` from the response with the `200` status
 GET /api/v1/consent/u18/status removed the required property `guardianVerified` from the response with the `200` status
+# Profile verification v2 (signals-dpg#1182): the PUT and attach responses only add the status value `pending` and the fields signed/verified_fields/version, which the API standard treats as not breaking (tolerant reader); aggregator-dpg, the only caller, moves to v2 in the same release.
+PUT /api/v1/items/{item_id}/verification added the new `pending` enum value to the `status` response property for the response status `200`
+PUT /api/v1/items/{item_id}/verification added the new `pending` enum value to the `status` response property for the response status `201`
+PUT /api/v1/items/{item_id}/verification added the required property `signed` to the response with the `200` status
+PUT /api/v1/items/{item_id}/verification added the required property `signed` to the response with the `201` status
+PUT /api/v1/items/{item_id}/verification added the required property `verified_fields` to the response with the `200` status
+PUT /api/v1/items/{item_id}/verification added the required property `verified_fields` to the response with the `201` status
+PUT /api/v1/items/{item_id}/verification added the required property `version` to the response with the `200` status
+PUT /api/v1/items/{item_id}/verification added the required property `version` to the response with the `201` status
+POST /api/v1/aggregator/item/verification/attach added the new `pending` enum value to the `status` response property for the response status `200`
+POST /api/v1/aggregator/item/verification/attach added the new `pending` enum value to the `status` response property for the response status `201`
+POST /api/v1/aggregator/item/verification/attach added the required property `signed` to the response with the `200` status
+POST /api/v1/aggregator/item/verification/attach added the required property `signed` to the response with the `201` status
+POST /api/v1/aggregator/item/verification/attach added the required property `verified_fields` to the response with the `200` status
+POST /api/v1/aggregator/item/verification/attach added the required property `verified_fields` to the response with the `201` status
+POST /api/v1/aggregator/item/verification/attach added the required property `version` to the response with the `200` status
+POST /api/v1/aggregator/item/verification/attach added the required property `version` to the response with the `201` status
 # Intended changes for the minor's own session on the guardian's account (signals-dpg#1111).
 # A child's own session does not see the guardian's account flags, so they are absent for that caller only.
 GET /api/v1/accounts/{account_id} the response property `contact_verified` became optional for the status `200`
@@ -36,15 +53,21 @@ GET /api/v1/item/fetch API path removed without deprecation
 PATCH /api/v1/item/{itemId} API path removed without deprecation
 # Replaced by DELETE /api/v1/items/{item_id}.
 DELETE /api/v1/item/{itemId} API path removed without deprecation
-# Replaced by POST /api/v1/items/{item_id}/lifecycle.
-POST /api/v1/item/lifecycle API path removed without deprecation
-# Replaced by GET /api/v1/actions.
-GET /api/v1/action/fetch API path removed without deprecation
+# Replaced by POST /api/v1/items/{item_id}/lifecycle; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+POST /api/v1/item/lifecycle the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
+# A voice bot may only pause and unpause a listing; its owner retires it in the app.
+POST /api/v1/item/lifecycle removed the enum value `retire` of the request property `action`
+# Replaced by GET /api/v1/actions; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+GET /api/v1/action/fetch the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Replaced by GET /api/v1/actions/{action_id}?reveal=contact.
 GET /api/v1/action/{action_id}/contact-details API path removed without deprecation
-# POST /api/v1/action/perform/bulk is replaced by POST /api/v1/actions with an array; POST /api/v1/action/update-status by POST /api/v1/actions/{action_id}/status and POST /api/v1/actions/status-changes. They are marked deprecated earlier in this stack, but not on feature, so the check against feature reports them.
+# POST /api/v1/action/perform/bulk is replaced by POST /api/v1/actions with an array. It is marked deprecated earlier in this stack, but not on feature, so the check against feature reports it.
 POST /api/v1/action/perform/bulk API path removed without deprecation
-POST /api/v1/action/update-status API path removed without deprecation
+# Replaced by PATCH /api/v1/actions; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+POST /api/v1/action/update-status the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
+# Its 400 keeps `error` and `message` and may also carry the standard problem fields, as the middleware sends them.
+POST /api/v1/action/update-status widened 'additionalProperties' of the response body from `false` to `true` for the status `400`
+POST /api/v1/action/update-status added the optional property `code` to the response with the `400` status
 # The alias is for service callers only (decision 11): a browser session is refused 403 service_caller_required and uses POST /api/v1/actions.
 POST /api/v1/action/perform the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Retired endpoint (signals-dpg#1062): the peer event write. Its only caller was match-engine, which is not deployed; events come from the event platform.
@@ -93,3 +116,41 @@ PATCH /api/v1/items/{item_id} removed the request property `item_schema_url`
 # Additive: a create or edit lists the named-contact roles given no access because their phone and email belong to two accounts (signals-dpg#1240). Optional; absent when there are none.
 POST /api/v1/items added the optional property `contacts_to_check` to the response with the `201` status
 PATCH /api/v1/items/{item_id} added the optional property `contacts_to_check` to the response with the `200` status
+# Additive: a refused unpause names the withdrawn consent in the standard `errors[]` (signals-dpg#1283). Absent on any other 422.
+POST /api/v1/items/{item_id}/lifecycle added the optional property `errors` to the response with the `422` status
+# Profile verification v2 (signals-dpg#1182): additive response fields and the pending status; aggregator-dpg and apps/ui ship with the change, problem details keep error/message.
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/can_revoke` to the response with the `200` status
+GET /api/v1/network/item/markers added the required property `markers/items/verification_status` to the response with the `200` status
+POST /api/v1/network/item/markers_local added the required property `markers/items/verification_status` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/has_check_again` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/needs_review` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/required_verified` to the response with the `200` status
+GET /api/v1/aggregator/dashboard added the required property `by_domain/additionalProperties/items/items/verification/verified_fields` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/current` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/fields` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/needs_review` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verification/pending_recheck` to the response with the `200` status
+GET /api/v1/items added the optional property `data/items/verified_fields` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/current` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/fields` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/needs_review` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verification/pending_recheck` to the response with the `200` status
+GET /api/v1/items/{item_id} added the optional property `verified_fields` to the response with the `200` status
+POST /api/v1/network/item/discover added the optional property `items/items/verified_fields` to the response with the `200` status
+GET /api/v1/network/item/fetch added the optional property `items/items/verified_fields` to the response with the `200` status
+POST /api/v1/network/item/fetch_local added the optional property `items/items/verified_fields` to the response with the `200` status
+# Signals no longer keeps a copy of aggregator orgs: profiles store the aggregator's own organisation and coordinator ids (signals-dpg#1264). aggregator-dpg, the only caller, moves in the same release.
+POST /api/v1/admin/aggregator/upsert API path removed without deprecation
+# The custodian move names the coordinator as well as the org, both as aggregator ids (signals-dpg#1264). Only aggregator-dpg may call it, and it moves in the same release.
+POST /api/v1/items/{item_id}/custodian added the new required request property `coordinator_id`
+POST /api/v1/items/{item_id}/custodian added the pattern `^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$` to the request property `org_id`
+POST /api/v1/items/{item_id}/custodian the `org_id` request property `format` changed from `none` to `uuid`
+# A participant's requests in the lookup, for voice bots until the rollover ends (signals-dpg#1266). Additive only: both fields appear only when the caller sends include_actions=true.
+GET /api/v1/admin/participant added the optional property `items/items/actions` to the response with the `200` status
+GET /api/v1/admin/participant added the optional property `items/items/actions_truncated` to the response with the `200` status
+# Top listings in the voice caller lookup (signals-dpg#1272). Additive only: the field appears only when the caller sends include=matches, and no bot uses the route yet.
+GET /api/v1/voice/caller added the optional property `anyOf[subschema #1]/data/matches` to the response with the `200` status
+# What a draft profile still needs, in the voice caller lookup (signals-dpg#1273). No bot uses the route yet.
+GET /api/v1/voice/caller added the required property `anyOf[subschema #1]/data/profiles/items/missing_fields` to the response with the `200` status
+# What was sent with a request, in the voice caller lookup (signals-dpg#1274). No bot uses the route yet.
+GET /api/v1/voice/caller added the required property `anyOf[subschema #1]/data/requests/items/details` to the response with the `200` status

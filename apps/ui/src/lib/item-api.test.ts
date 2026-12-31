@@ -164,6 +164,37 @@ describe('fetchAllItems', () => {
     expect(all.map((i) => i.item_id)).toEqual(['a', 'b', 'b']);
   });
 
+  it('keeps the pages already read when a later page fails', async () => {
+    const { api, get } = await loadItemApi();
+    get
+      .mockResolvedValueOnce({ data: { data: [item('a'), item('b')], next_cursor: 'c1' } })
+      .mockRejectedValueOnce(new Error('page 2 failed'));
+
+    const all = await api.fetchAllItems({ item_network: 'blue_dot' });
+
+    expect(all.map((i) => i.item_id)).toEqual(['a', 'b']);
+  });
+
+  it('throws when the first page fails', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockRejectedValueOnce(new Error('page 1 failed'));
+
+    await expect(api.fetchAllItems({ item_network: 'blue_dot' })).rejects.toThrow('page 1 failed');
+  });
+
+  it('throws when a later page fails because the read was cancelled', async () => {
+    const { api, get } = await loadItemApi();
+    const controller = new AbortController();
+    get
+      .mockResolvedValueOnce({ data: { data: [item('a')], next_cursor: 'c1' } })
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        throw new Error('canceled');
+      });
+
+    await expect(api.fetchAllItems({ item_network: 'blue_dot' }, controller.signal)).rejects.toThrow('canceled');
+  });
+
   it('stops after a fixed number of pages even if every cursor is new', async () => {
     const { api, get } = await loadItemApi();
     let n = 0;
@@ -289,7 +320,7 @@ describe('owner verification view', () => {
     const res = await api.getItem('i-1', { include: ['verification'], reveal: ['private_state'] });
 
     // Who verified and when stay off the owner view, as on the old owner read.
-    expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name'] });
+    expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name'], pending_recheck: [], missing_required: [] });
     expect(get.mock.calls[0]![1]?.params?.get('reveal')).toBe('private_state');
   });
 
@@ -302,7 +333,7 @@ describe('owner verification view', () => {
 
     const res = await api.getItem('i-1', { include: ['verification'], reveal: ['private_state'] });
 
-    expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name', 'skill'] });
+    expect(res?.verification).toEqual({ status: 'verified', verified_fields: ['name', 'skill'], pending_recheck: [], missing_required: [] });
   });
 
   it('keeps only the status when the block carries no field detail', async () => {
@@ -313,7 +344,7 @@ describe('owner verification view', () => {
 
     const res = await api.fetchItems({ include: ['verification'] });
 
-    expect(res.data[0]!.verification).toEqual({ status: 'pending', verified_fields: [] });
+    expect(res.data[0]!.verification).toEqual({ status: 'pending', verified_fields: [], pending_recheck: [], missing_required: [] });
   });
 
   it('shows a verified profile with no field detail as verified with no ticks', async () => {
@@ -322,7 +353,38 @@ describe('owner verification view', () => {
 
     const res = await api.getItem('i-1', { include: ['verification'] });
 
-    expect(res?.verification).toEqual({ status: 'verified', verified_fields: [] });
+    expect(res?.verification).toEqual({ status: 'verified', verified_fields: [], pending_recheck: [], missing_required: [] });
+  });
+
+  it('keeps part-way ticks, details sent back and empty required details on a pending profile', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({
+      data: {
+        ...item('i-1'),
+        verification: {
+          status: 'pending',
+          verified_by: null,
+          verified_at: null,
+          verified_fields: ['name'],
+          pending_recheck: ['phone'],
+          missing_required: ['skill'],
+        },
+      },
+      headers: {},
+    });
+
+    const res = await api.getItem('i-1', { include: ['verification'], reveal: ['private_state'] });
+
+    expect(res?.verification).toEqual({ status: 'pending', verified_fields: ['name'], pending_recheck: ['phone'], missing_required: ['skill'] });
+  });
+
+  it('falls back to the row ticks when the block carries only the status', async () => {
+    const { api, get } = await loadItemApi();
+    get.mockResolvedValue({ data: { ...item('i-1'), verified_fields: ['name'], verification: { status: 'pending' } }, headers: {} });
+
+    const res = await api.getItem('i-1', { include: ['verification'] });
+
+    expect(res?.verification?.verified_fields).toEqual(['name']);
   });
 
   it('leaves an item without a verification block untouched', async () => {

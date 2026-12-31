@@ -26,7 +26,36 @@ const CHILD_PROFILE_KEYS = [
   'u18.own_year_confirm_no',
 ];
 
+const english = locales['../locales/en.json'] ?? {};
+const translations = Object.entries(locales).filter(([path]) => path !== '../locales/en.json');
+
+/** `{{name}}` interpolations and tags in a string, which a translation must keep. */
+function structure(text: unknown): string[] {
+  const s = String(text);
+  const vars = (s.match(/\{\{\s*[\w.]+\s*\}\}/g) ?? []).map((v) => v.replace(/\s/g, ''));
+  const tags = s.match(/<\/?[a-zA-Z][\w-]*\s*\/?>/g) ?? [];
+  return [...vars, ...tags].sort();
+}
+
 describe('locale consistency', () => {
+  it.each(translations)('%s: has exactly the keys en.json has', (_path, strings) => {
+    const missing = Object.keys(english).filter((key) => !(key in strings));
+    const extra = Object.keys(strings).filter((key) => !(key in english));
+    expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+  });
+
+  it.each(translations)('%s: keeps every {{placeholder}} and tag of en.json', (_path, strings) => {
+    const mismatched = Object.keys(english).filter(
+      (key) => key in strings && structure(english[key]).join() !== structure(strings[key]).join(),
+    );
+    expect(mismatched).toEqual([]);
+  });
+
+  it.each(translations)('%s: names its language for the menu', (_path, strings) => {
+    expect(typeof strings._name).toBe('string');
+    expect(strings._name).not.toBe(english._name);
+  });
+
   // i18next runs with flat keys (`keySeparator: false`): a nested object is
   // never looked up, so its copy silently falls back to English.
   it.each(Object.entries(locales))('%s: has no nested key objects', (_path, strings) => {

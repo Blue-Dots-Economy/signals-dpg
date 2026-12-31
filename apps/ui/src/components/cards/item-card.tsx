@@ -11,6 +11,7 @@ import {
   type CardRow,
 } from './resolve-card-fields';
 import { UriValue } from './uri-value';
+import { VerifiedTick } from '@/components/verification/verified-tick';
 
 export interface ItemCardProps {
   /** Item schema (drives field labels). May be absent for map markers. */
@@ -26,6 +27,8 @@ export interface ItemCardProps {
   precisionLabel?: string;
   /** Shows the Verified tag beside the badge. */
   verified?: boolean;
+  /** Details that get a tick: only those the card shows are ticked. */
+  verifiedFields?: readonly string[];
   /** Action buttons (Connect / See Match Score) rendered in the footer. */
   actions?: React.ReactNode;
   /** Optional node rendered top-right of the coloured header (e.g. a Share button). */
@@ -44,7 +47,7 @@ const HEADER_GRADIENT =
 // Long text values are truncated with an inline "Show more" toggle.
 const LONG_VALUE_PREVIEW_CHARS = 140;
 
-function FieldRow({ row, compact = false }: { row: CardRow; compact?: boolean }) {
+function FieldRow({ row, compact = false, verified = false }: Readonly<{ row: CardRow; compact?: boolean; verified?: boolean }>) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = React.useState(false);
   const formatted = formatCardValue(row.value, row.type);
@@ -87,6 +90,7 @@ function FieldRow({ row, compact = false }: { row: CardRow; compact?: boolean })
             {expanded ? t('card.show_less', 'Show less') : t('card.show_more', 'Show more')}
           </button>
         )}
+        {verified && <VerifiedTick />}
       </span>
     </div>
   );
@@ -148,6 +152,7 @@ export function ItemCard({
   domainLabel,
   precisionLabel,
   verified = false,
+  verifiedFields = [],
   actions,
   headerAction,
   avatarImageUrl,
@@ -173,11 +178,11 @@ export function ItemCard({
       )}
     >
       {resolved.defaultRows.map((row) => (
-        <FieldRow key={row.key} row={row} compact={variant === 'popup'} />
+        <FieldRow key={row.key} row={row} compact={variant === 'popup'} verified={verifiedFields.includes(row.key)} />
       ))}
       {open &&
         resolved.extraRows.map((row) => (
-          <FieldRow key={row.key} row={row} compact={variant === 'popup'} />
+          <FieldRow key={row.key} row={row} compact={variant === 'popup'} verified={verifiedFields.includes(row.key)} />
         ))}
     </div>
   );
@@ -283,7 +288,9 @@ export function ItemCard({
                 </Badge>
               )}
               {verified && (
-                <Badge className="gap-1 border-0 bg-green-100 px-1.5 py-0 text-[10px] font-semibold text-green-700 ring-1 ring-green-200 hover:bg-green-100">
+                <Badge
+                  title={t('verification.public_hint')}
+                  className="gap-1 border-0 bg-green-100 px-1.5 py-0 text-[10px] font-semibold text-green-700 ring-1 ring-green-200 hover:bg-green-100">
                   <ShieldCheck className="size-3" aria-hidden="true" />
                   {t('verification.status_verified')}
                 </Badge>

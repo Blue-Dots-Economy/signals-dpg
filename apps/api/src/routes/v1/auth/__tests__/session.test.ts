@@ -21,8 +21,6 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 // which reaches the session store and from there the redis client. Stubbed so
 // the routes can be exercised without a server; the real clearSessionCookie is
 // kept, since one of the assertions below is about the cookie it clears.
-// Handover at 18 has its own tests; here a child row never comes of age.
-vi.mock('@/services/auth/adult_handover', () => ({ handOverIfAdult: async () => ({ kind: 'none' }) }));
 vi.mock('@api/db/secondary/redis', () => ({ redis: {} }));
 const verifyKeycloakLogoutToken = vi.fn();
 vi.mock('@/utils/keycloak_token', () => ({
@@ -170,6 +168,22 @@ beforeEach(() => {
 });
 
 describe('GET /auth/session/login', () => {
+  it('passes a language tag on to Keycloak and drops anything else (#1287)', async () => {
+    await inject({ method: 'GET', url: '/api/v1/auth/session/login?ui_locales=kn' });
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: 'kn' }));
+
+    const odd = await inject({ method: 'GET', url: '/api/v1/auth/session/login?ui_locales=kn%22%3E%3Cscript%3E' });
+    expect(odd.statusCode).toBe(302);
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
+
+    const long = await inject({ method: 'GET', url: `/api/v1/auth/session/login?ui_locales=${'k'.repeat(40)}` });
+    expect(long.statusCode).toBe(302);
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
+
+    await inject({ method: 'GET', url: '/api/v1/auth/session/login' });
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
+  });
+
   it('redirects to Keycloak and parks the PKCE verifier server-side', async () => {
     const res = await inject({ method: 'GET', url: '/api/v1/auth/session/login?returnTo=/profile' });
 

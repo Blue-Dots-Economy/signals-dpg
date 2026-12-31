@@ -71,7 +71,6 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   let item_state: Record<string, unknown>;
 
   const created_item_ids: string[] = [];
-  const seeded_org_ids: string[] = [];
 
   beforeAll(async () => {
     const drizzle_mod = await import('@api/db/postgres/drizzle_config');
@@ -127,9 +126,6 @@ describeIf(`profile_creation consent recorded on item create (integration)${
           .where(inArray(itemsTable.item_id, created_item_ids));
       }
       await deleteAccount(test_user_id);
-      if (seeded_org_ids.length > 0) {
-        await db.delete(authSchema.organization).where(inArray(authSchema.organization.id, seeded_org_ids));
-      }
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('create_item consent integration test cleanup failed:', err);
@@ -138,15 +134,8 @@ describeIf(`profile_creation consent recorded on item create (integration)${
   });
 
   it("a same-domain self create keeps the custodian of the person's newest profile and records the domain (#1062)", async () => {
-    const orgId = `org_${randomUUID()}`;
-    await db.insert(authSchema.organization).values({
-      id: orgId,
-      name: `create-item custodian ${orgId}`,
-      slug: `create-item-custodian-${orgId}`,
-      createdAt: new Date(),
-      type: 'aggregator',
-    });
-    seeded_org_ids.push(orgId);
+    const orgId = randomUUID();
+    const coordinatorId = randomUUID();
     const [held] = await db
       .insert(itemsTable)
       .values({
@@ -157,6 +146,7 @@ describeIf(`profile_creation consent recorded on item create (integration)${
         item_schema_url: 'http://x/schema',
         created_by: test_user_id,
         custodian_org_id: orgId,
+        custodian_coordinator_id: coordinatorId,
         lifecycle_status: 'live',
       })
       .returning({ item_id: itemsTable.item_id });
@@ -180,10 +170,10 @@ describeIf(`profile_creation consent recorded on item create (integration)${
     const { item_id } = res.json() as { item_id: string };
     created_item_ids.push(item_id);
     const [row] = await db
-      .select({ custodian: itemsTable.custodian_org_id })
+      .select({ custodian: itemsTable.custodian_org_id, coordinator: itemsTable.custodian_coordinator_id })
       .from(itemsTable)
       .where(eq(itemsTable.item_id, item_id));
-    expect(row?.custodian).toBe(orgId);
+    expect(row).toEqual({ custodian: orgId, coordinator: coordinatorId });
     const account = await findAccountById(test_user_id);
     expect(account?.domains).toContain(served_domain);
   });

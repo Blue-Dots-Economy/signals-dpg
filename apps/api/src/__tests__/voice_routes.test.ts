@@ -12,9 +12,19 @@ loadEnv({
  * A voice bot (`VOICE_CLIENT_IDS`, #1050) reaches only routes that declare
  * `voice_allowed`. The list is pinned here so that adding a route to it is a
  * reviewed change: each one needs its own caller-set check in
- * `middleware/voice_fence.ts`.
+ * `middleware/voice_fence.ts`, or no known caller number
+ * (`services/authz/voice_caller_number.ts`), which `enforce` refuses.
  */
-const ALLOWED = ['GET /api/v1/admin/participant', 'POST /api/v1/admin/participant', 'POST /api/v1/action/perform'];
+const ALLOWED = [
+  'GET /api/v1/admin/participant',
+  'POST /api/v1/admin/participant',
+  'POST /api/v1/action/perform',
+  // Kept until the voice rollover ends. They carry no caller number, so
+  // `enforce` refuses each one instead of checking a caller set.
+  'GET /api/v1/action/fetch',
+  'POST /api/v1/action/update-status',
+  'POST /api/v1/item/lifecycle',
+];
 
 // Refused on voice by the deny-by-default allowlist (#1050 plan §6).
 const BLOCKED = [
@@ -64,6 +74,12 @@ describe('routes open to a voice caller', () => {
     for (const route of routes.filter((r) => r.config?.voice_allowed === true)) {
       const chain = [route.preHandler ?? []].flat();
       expect(chain.map((h) => h.name), name(route).join()).toContain('voiceFence');
+    }
+
+    // Each `/api/v1/voice` route signs the bot in, then checks the caller, before anything else.
+    for (const route of routes.filter((r) => `${r.url}/`.startsWith('/api/v1/voice/'))) {
+      expect([route.onRequest ?? []].flat()[0]?.name, name(route).join()).toBe('voiceSignIn');
+      expect([route.preValidation ?? []].flat()[0]?.name, name(route).join()).toBe('voiceCaller');
     }
 
     await app.close();

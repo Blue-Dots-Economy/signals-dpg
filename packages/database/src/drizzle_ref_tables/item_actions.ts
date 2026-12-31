@@ -35,6 +35,7 @@ export const item_actions = pgTable(
     target_item_owner: uuid('target_item_owner'),
 
     performed_by_org_id: text('performed_by_org_id'),
+    performed_by_coordinator_id: uuid('performed_by_coordinator_id'),
     performed_by_service_user_id: uuid('performed_by_service_user_id'),
 
     requirements_snapshot: jsonb('requirements_snapshot')

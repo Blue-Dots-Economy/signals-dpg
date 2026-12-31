@@ -16,6 +16,10 @@ const actions = {
 
 export const queryKeys = {
   networkConfig: (networkId: string) => ['network-config', networkId] as const,
+  // A network's labels in one language (signals-dpg#809). The API base URL is
+  // in the key for the same reason as resolvedNetwork.
+  networkLabels: (networkId: string, locale: string, apiBaseUrl: string) =>
+    ['network-labels', networkId, locale, apiBaseUrl] as const,
   // The signed-in user's minor/guardian status on a network.
   u18Status: (networkId: string) => ['u18-status', networkId] as const,
   // Every entry of GET /network/schemas (no `network` param).

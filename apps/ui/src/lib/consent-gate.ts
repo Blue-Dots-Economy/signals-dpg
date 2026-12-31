@@ -8,8 +8,10 @@
  * @module lib/consent-gate
  */
 import type { ConsentConfigDocument, ConsentRecord } from '@dpg/schemas';
-import { mergeConsentConfig } from '@/hooks/use-consent-config';
+import { currentLanguage } from '@/i18n';
+import { resolveConsentConfig } from '@/hooks/use-consent-config';
 import { fetchConsentConfigs, listConsent, recordConsent, staleConsentVersion } from '@/lib/consent-api';
+import { fetchNetworkLabels } from '@/lib/network-labels';
 
 /** Which document set a user's consent applies to. Mirrors the API's type. */
 export type ConsentVariant = 'adult' | 'u18';
@@ -137,16 +139,17 @@ export function brandOrNull(brand: string | null | undefined): string | null {
  * is owed or when the network ships no consent config.
  */
 export async function loadOutstandingConsent(network: string, brand: string | null): Promise<OutstandingConsent | null> {
-  const [rows, configEntries] = await Promise.all([
+  const [rows, configEntries, labels] = await Promise.all([
     listConsent({ network, categories: ['platform_terms', 'privacy'], latest: true }),
     fetchConsentConfigs(network),
+    // Translations only change the text shown; without them the gate opens in English.
+    fetchNetworkLabels(network, currentLanguage()).catch(() => null),
   ]);
-  const networkDefault = configEntries.find((e) => e.brand === null);
-  if (!networkDefault) return null;
   const b = brandOrNull(brand);
-  const brandEntry = b ? configEntries.find((e) => e.brand === b) : undefined;
+  const config = resolveConsentConfig(configEntries, b, labels?.labels ?? null);
+  if (!config) return null;
   return buildOutstandingConsent({
-    config: mergeConsentConfig(networkDefault.schema, brandEntry?.schema),
+    config,
     network,
     brand: b,
     accepted: acceptedGateVersions(rows, network),

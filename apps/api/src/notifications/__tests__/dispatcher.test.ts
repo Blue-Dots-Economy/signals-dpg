@@ -42,6 +42,7 @@ function makeDeps(overrides: Partial<DispatcherDeps> = {}): {
       calls.push(event);
       return ACCEPTED;
     }),
+    resolveProfileContacts: vi.fn(async () => []),
     resolveEmail: vi.fn(async (userId: string) => `${userId}@example.com`),
     resolveSmsPhone: vi.fn(async () => undefined),
     // Default: counterparty is a seeker → no name resolved.
@@ -123,6 +124,42 @@ describe('DirectDispatcher', () => {
       expect(Object.keys(call).every((k) => EVENT_FIELDS.includes(k))).toBe(true);
       expect(Object.keys(call.variables).sort()).toEqual(['ctaUrl', 'name', 'teamName']);
     }
+  });
+
+  it('tells the person named on the profile instead of its owner', async () => {
+    const { deps, calls } = makeDeps({
+      resolveProfileContacts: vi.fn(async (itemId: string) =>
+        itemId === 'item-target' ? [{ contactId: 'c-1', email: 'manager@example.com', phone: '+919800000001' }] : [],
+      ),
+    });
+    await createDirectDispatcher(deps).dispatch(createEvent());
+
+    const inbound = calls.filter((c) => c.event_type === 'action.connect.inbound_request');
+    expect(inbound).toHaveLength(1);
+    expect(inbound[0]).toMatchObject({
+      to: { email: 'manager@example.com', phone: '+919800000001' },
+      idempotency_key: 'action-1:0:INBOUND_REQUEST:c-1',
+    });
+    expect(deps.resolveEmail).not.toHaveBeenCalledWith('user-target');
+    // The other side names nobody, so its owner is told as before.
+    expect(calls.find((c) => c.event_type === 'action.connect.outbound_request')?.to).toEqual({
+      email: 'user-source@example.com',
+    });
+  });
+
+  it('also tells the owner when the person named has only a phone, as there is no SMS copy yet', async () => {
+    const { deps, calls } = makeDeps({
+      resolveProfileContacts: vi.fn(async (itemId: string) =>
+        itemId === 'item-target' ? [{ contactId: 'c-1', phone: '+919800000001' }] : [],
+      ),
+    });
+    await createDirectDispatcher(deps).dispatch(createEvent());
+
+    const inbound = calls.filter((c) => c.event_type === 'action.connect.inbound_request');
+    expect(inbound.map((c) => [c.to, c.idempotency_key])).toEqual([
+      [{ phone: '+919800000001' }, 'action-1:0:INBOUND_REQUEST:c-1'],
+      [{ email: 'user-target@example.com' }, 'action-1:0:INBOUND_REQUEST'],
+    ]);
   });
 
   it('skips and counts a side whose owner has no user id (no throw)', async () => {

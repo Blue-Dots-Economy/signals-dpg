@@ -13,7 +13,7 @@ import type {
 
 const apiClient = createApiClient();
 
-interface ConsentConfigEntry {
+export interface ConsentConfigEntry {
   brand: string | null;
   schema: ConsentConfigDocument;
 }
@@ -74,16 +74,6 @@ export async function recordConsent(body: RecordConsentBody): Promise<CreatedCon
     headers: idempotencyKey(),
   });
   return response.data;
-}
-
-/**
- * Withdraws a consent at the version held. For `profile_creation` the API
- * pauses the profile (signals-dpg#1061).
- */
-export async function withdrawConsent(
-  body: Pick<CreateConsentRecordBody, 'network' | 'category' | 'item_id' | 'brand'>,
-): Promise<CreatedConsentRecord> {
-  return recordConsent({ ...body, decision: 'withdrawn' });
 }
 
 export interface ListConsentParams {

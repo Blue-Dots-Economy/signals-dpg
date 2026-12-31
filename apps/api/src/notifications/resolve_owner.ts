@@ -3,7 +3,8 @@ import { and, eq } from 'drizzle-orm';
 
 import { db } from '@api/db/postgres/drizzle_config';
 import { organization } from '@api/db/postgres/schema/auth';
-import { readContact } from '@/services/accounts/account_store';
+import { readContact, readContactValues } from '@/services/accounts/account_store';
+import { namedContactIds } from '@/services/authz/named_contact';
 import { items } from '@dpg/database';
 import { getNetworkConfigById } from '@/network_configs';
 
@@ -51,6 +52,31 @@ export async function resolveOwnerNameEmail(userId: string): Promise<{
 export async function resolveOwnerSmsPhone(userId: string): Promise<string | undefined> {
   const contact = await readContact(userId);
   return smsPhone(contact?.phone ?? null, contact?.phoneVerified === true);
+}
+
+/** A person named on a profile, with the values they can be reached on. */
+export interface ProfileContactRecipient {
+  contactId: string;
+  email?: string;
+  phone?: string;
+}
+
+/**
+ * The people named on a profile (#1249), who get its messages instead of the
+ * owner. Their phone needs no verification: a named person is told about a
+ * request before they first sign in. Empty when the profile names nobody but
+ * its owner, is a minor's, or is retired.
+ */
+export async function resolveProfileContacts(itemId: string): Promise<ProfileContactRecipient[]> {
+  const recipients: ProfileContactRecipient[] = [];
+  for (const contactId of await namedContactIds(itemId)) {
+    const values = await readContactValues(contactId);
+    const email = deliverableEmail(values?.email);
+    const phone = smsPhone(values?.phone ?? null, true);
+    if (!email && !phone) continue;
+    recipients.push({ contactId, ...(email ? { email } : {}), ...(phone ? { phone } : {}) });
+  }
+  return recipients;
 }
 
 /** Resolves an org's display name by id; null when unknown or blank. */

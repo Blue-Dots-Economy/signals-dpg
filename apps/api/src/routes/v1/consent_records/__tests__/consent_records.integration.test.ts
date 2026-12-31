@@ -10,7 +10,8 @@ import cookie from '@fastify/cookie';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
+import type { DbOrTx } from '@/services/db_types';
 import { deleteConsentRecords } from '@/services/consent/__tests__/consent_ledger_access';
 
 vi.mock('@/services/auth/participant_identity', () => ({
@@ -85,11 +86,15 @@ const { items, ensureItemPartition } = await import('@dpg/database');
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
 const { deleteAccount } = await import('@/services/accounts/account_store');
 const { createSession } = await import('@/services/auth/browser_session');
-const { keycloakConfig, apiConfig } = await import('@/config');
+const { keycloakConfig, apiConfig, getCurrentApiBaseUrl } = await import('@/config');
+const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
+const { createConsentRecord } = await import('@/services/consent/create_consent_record');
+const { changeItemLifecycle } = await import('@/services/items/change_lifecycle');
 const { isolateSchemaCache } = await import('@/routes/v1/__tests__/isolated_schema_cache');
 const { default: consent_records_routes } = await import('../consent_records_routes');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../../item/items_routes');
+const { default: legacy_item_routes } = await import('../../item/legacy_item_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 const orgIds: string[] = [];
@@ -102,10 +107,15 @@ let narrowedOrg = '';
 let network = '';
 let domain = '';
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 // Org ids are bare uuids, as aggregator-dpg issues them; checkOrgReach refuses anything else.
 const seedOrg = async (slug: string, type: string, parent: string | null = null) => {
   const id = randomUUID();
   orgTree.set(id, { parent, type, ancestors: parent ? [parent, ...(orgTree.get(parent)?.ancestors ?? [])] : [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -122,9 +132,9 @@ const mint = (claims: Record<string, unknown>, aud: string[], sub = `kc-${run}`)
     .sign(privateKey);
 
 const serviceToken = (client: string) => mint({ azp: client }, ['account']);
-const coordinatorToken = (org: string) =>
+const coordinatorToken = (org: string, coordinator = COORDINATOR) =>
   mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
     ['aggregator-api', 'signals-api'],
   );
 
@@ -159,13 +169,15 @@ type Caller = Record<string, string>;
 const asService = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(SERVICE_CLIENT)}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
 const asNarrowed = async (): Promise<Caller> => ({
   authorization: `Bearer ${await serviceToken(NARROWED_CLIENT)}`,
   'x-acting-org-id': narrowedOrg,
+  'x-acting-coordinator-id': COORDINATOR,
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
-  authorization: `Bearer ${await coordinatorToken(org)}`,
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
+  authorization: `Bearer ${await coordinatorToken(org, coordinator)}`,
 });
 
 const schemaCache = isolateSchemaCache('consent-records');
@@ -209,12 +221,54 @@ const seedItem = async (
       item_private_state: '',
       created_by: accountId,
       custodian_org_id: opts.custodian ?? null,
+    custodian_coordinator_id: opts.custodian ? COORDINATOR : null,
       lifecycle_status: opts.lifecycle ?? 'paused',
       ...(opts.subjectBirthYear === undefined ? {} : { subject_birth_year: opts.subjectBirthYear }),
     })
     .returning({ item_id: items.item_id });
   if (!row) throw new Error('item seed failed');
   return row.item_id;
+};
+
+/** A complete profile, so an unpause makes it live and not a draft. */
+const seedCompleteItem = async (accountId: string, lifecycle: 'live' | 'paused', subjectBirthYear?: number) => {
+  const itemId = await seedItem(accountId, { lifecycle, subjectBirthYear });
+  const { primary } = await resolveBindings();
+  await db
+    .update(items)
+    .set({
+      item_type: primary.item_type,
+      item_schema_url: `${getCurrentApiBaseUrl()}/api/v1/network/schema/${network}/${domain}/${encodeURIComponent(primary.item_type)}`,
+      item_state: generateMinimalItemState(primary.schema),
+    })
+    .where(eq(items.item_id, itemId));
+  return itemId;
+};
+
+const lifecycleOf = async (itemId: string) => {
+  const [row] = await db.select({ s: items.lifecycle_status }).from(items).where(eq(items.item_id, itemId));
+  return row?.s;
+};
+
+const changeLifecycle = (headers: Caller, itemId: string, action: string, extra: Caller = {}) =>
+  send('POST', `/${itemId}/lifecycle`, { ...headers, ...extra }, { action }, '/api/v1/items');
+
+const profileConsent = (itemId: string, extra: Record<string, unknown> = {}) => ({
+  network,
+  category: 'profile_creation',
+  item_id: itemId,
+  version: 1,
+  ...extra,
+});
+const WITHDRAWN = { decision: 'withdrawn', version: undefined };
+
+/** Resolves once a session waits for an advisory lock, or after a second. */
+const lockWait = async () => {
+  for (let i = 0; i < 50; i += 1) {
+    const res = await db.execute(sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`);
+    if (res.rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 };
 
 const terms = (extra: Record<string, unknown> = {}) => ({ network, category: 'platform_terms', version: 1, ...extra });
@@ -254,6 +308,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
     await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -397,6 +452,167 @@ describeIf('consent-records resource (integration, #1061)', () => {
       const back = await send('POST', '', headers, terms());
       expect(back.statusCode, back.body).toBe(201);
       expect((await patch()).json().code).not.toBe('consent_required');
+    });
+
+    describe('unpause after a withdrawal (#1283)', () => {
+      /** An owner with every consent given and a live, complete profile. */
+      const consentedProfile = async (subjectBirthYear?: number) => {
+        const owner = await seedParticipant({ age: 40 });
+        const headers = await ownerSession(owner);
+        const itemId = await seedCompleteItem(owner, 'live', subjectBirthYear);
+        const given = await send('POST', '', headers, [terms(), privacy(), profileConsent(itemId)]);
+        expect(given.json().summary, given.body).toMatchObject({ succeeded: 3 });
+        return { owner, headers, itemId };
+      };
+
+      const expectRefused = (res: Awaited<ReturnType<typeof changeLifecycle>>, kind: string, message: RegExp) => {
+        expect(res.statusCode, res.body).toBe(422);
+        expect(res.headers['content-type']).toContain('application/problem+json');
+        expect(res.json()).toMatchObject({ code: 'consent_required', error: 'CONSENT_REQUIRED', errors: [{ code: kind }] });
+        expect(res.json().message).toMatch(message);
+      };
+
+      it('withdrawn profile consent: refused until given again, with the same Idempotency-Key', async () => {
+        const { headers, itemId } = await consentedProfile();
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        const key = { 'idempotency-key': randomUUID() };
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause', key), 'profile_consent_withdrawn', /this profile/);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        // Giving it again leaves the profile paused; resuming is the owner's step.
+        expect((await send('POST', '', headers, profileConsent(itemId))).statusCode).toBe(201);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+        const resumed = await changeLifecycle(headers, itemId, 'unpause', key);
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(resumed.headers['idempotent-replayed']).toBeUndefined();
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it.each([
+        ['terms', terms],
+        ['privacy', privacy],
+      ])('withdrawn %s: refused until given again', async (_name, record) => {
+        const { headers, itemId } = await consentedProfile();
+        await changeLifecycle(headers, itemId, 'pause');
+        await send('POST', '', headers, record(WITHDRAWN));
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause'), 'account_consent_withdrawn', /terms or privacy/);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        await send('POST', '', headers, record());
+        expect((await changeLifecycle(headers, itemId, 'unpause')).statusCode).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it('the old POST /item/lifecycle: a bot pauses after a withdrawal, and unpauses once consent is given again', async () => {
+        const { headers, itemId } = await consentedProfile();
+        const bot = await asService(serviceOrg);
+        const change = (action: string) => send('POST', '/lifecycle', bot, { item_id: itemId, action }, '/api/v1/item');
+        const expectOldRefusal = (res: Awaited<ReturnType<typeof change>>, message: RegExp) => {
+          expect(res.statusCode, res.body).toBe(422);
+          expect(res.json()).toEqual({ error: 'CONSENT_REQUIRED', message: expect.stringMatching(message) });
+        };
+
+        await send('POST', '', headers, terms(WITHDRAWN));
+        expect((await change('pause')).statusCode).toBe(200);
+        expectOldRefusal(await change('unpause'), /terms or privacy/);
+        await send('POST', '', headers, terms());
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        expectOldRefusal(await change('unpause'), /this profile/);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        await send('POST', '', headers, profileConsent(itemId));
+        const resumed = await change('unpause');
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(resumed.json()).toEqual({ item_id: itemId, lifecycle_status: 'live' });
+      });
+
+      it("a child's profile: the guardian's withdrawal counts, for the profile and for the account", async () => {
+        const { headers, itemId } = await consentedProfile(new Date().getFullYear() - 12);
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        const [row] = await db
+          .select()
+          .from(consent_record)
+          .where(eq(consent_record.itemId, itemId))
+          .orderBy(desc(consent_record.seq))
+          .limit(1);
+        expect(row).toMatchObject({ decision: 'withdrawn', givenBy: 'guardian' });
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause'), 'profile_consent_withdrawn', /this profile/);
+
+        await send('POST', '', headers, profileConsent(itemId));
+        await send('POST', '', headers, terms(WITHDRAWN));
+        expectRefused(await changeLifecycle(headers, itemId, 'unpause'), 'account_consent_withdrawn', /terms or privacy/);
+        await send('POST', '', headers, terms());
+        expect((await changeLifecycle(headers, itemId, 'unpause')).statusCode).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it('a paused profile with no consent record can still be unpaused', async () => {
+        const owner = await seedParticipant({ age: 40 });
+        const itemId = await seedCompleteItem(owner, 'paused');
+        const res = await changeLifecycle(await ownerSession(owner), itemId, 'unpause');
+        expect(res.statusCode, res.body).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it('pause and retire stay allowed after a withdrawal', async () => {
+        const { headers, itemId } = await consentedProfile();
+        await send('POST', '', headers, terms(WITHDRAWN));
+        expect((await changeLifecycle(headers, itemId, 'pause')).statusCode).toBe(200);
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        expect((await changeLifecycle(headers, itemId, 'retire')).statusCode).toBe(200);
+        expect(await lifecycleOf(itemId)).toBe('retired');
+      });
+
+      /** The two services as the routes call them, so a test can hold one's transaction open. */
+      const withdraw = (owner: string, itemId: string, exec: DbOrTx = db) =>
+        createConsentRecord(
+          { network, category: 'profile_creation', item_id: itemId, decision: 'withdrawn' },
+          { caller: { kind: 'owner', account_id: owner }, actor: `account:${owner}`, guardianApproved: false, idempotencyKey: null, log: app.log, exec },
+        );
+      const unpause = (owner: string, itemId: string, onChanged?: () => Promise<void>) =>
+        changeItemLifecycle({ item_id: itemId, action: 'unpause', actor: `account:${owner}`, mayChange: () => true, onChanged, log: app.log });
+
+      it('an unpause sent while a withdrawal is being recorded is refused', async () => {
+        const { owner, headers, itemId } = await consentedProfile();
+        await changeLifecycle(headers, itemId, 'pause');
+        const { resumed } = await db.transaction(async (tx) => {
+          expect(await withdraw(owner, itemId, tx)).toMatchObject({ ok: true });
+          const pending = unpause(owner, itemId);
+          await Promise.race([pending, lockWait()]);
+          return { resumed: pending };
+        });
+        expect(await resumed).toEqual({ consentWithdrawn: 'profile' });
+        expect(await lifecycleOf(itemId)).toBe('paused');
+      });
+
+      it('a withdrawal sent while an unpause is being written pauses the profile again', async () => {
+        const { owner, headers, itemId } = await consentedProfile();
+        await changeLifecycle(headers, itemId, 'pause');
+        let withdrawal: ReturnType<typeof withdraw> | undefined;
+        const resumed = await unpause(owner, itemId, async () => {
+          withdrawal = withdraw(owner, itemId);
+          await Promise.race([withdrawal, lockWait()]);
+        });
+        expect(resumed).toMatchObject({ lifecycle_status: 'live' });
+        expect(await withdrawal).toMatchObject({ ok: true, changed: { item_id: itemId } });
+        expect(await lifecycleOf(itemId)).toBe('paused');
+      });
+
+      it('sent together over HTTP, the profile never ends live', async () => {
+        const { headers, itemId } = await consentedProfile();
+        for (let i = 0; i < 5; i += 1) {
+          await changeLifecycle(headers, itemId, 'pause');
+          await Promise.all([
+            send('POST', '', headers, profileConsent(itemId, WITHDRAWN)),
+            changeLifecycle(headers, itemId, 'unpause'),
+          ]);
+          expect(await lifecycleOf(itemId)).toBe('paused');
+          await send('POST', '', headers, profileConsent(itemId));
+          await changeLifecycle(headers, itemId, 'unpause');
+        }
+      });
     });
 
     it('refuses to withdraw action consent (422)', async () => {
@@ -635,6 +851,10 @@ describeIf('consent-records resource (integration, #1061)', () => {
       expect(items_).not.toContain(elsewhere);
       expect((await send('GET', `?account_id=${person}&item_id=${elsewhere}`, caller)).statusCode).toBe(404);
       expect((await send('GET', '', caller)).statusCode).toBe(400);
+      // A colleague of the coordinator sees the account rows but no profile's.
+      const colleague = await send('GET', `?account_id=${person}`, await asCoordinator(aggA, randomUUID()));
+      expect(colleague.statusCode, colleague.body).toBe(200);
+      expect((colleague.json().data as Array<{ item_id: string | null }>).every((r) => r.item_id === null)).toBe(true);
       // The other org holds the other profile, so it sees that one and not the first.
       const other = await send('GET', `?account_id=${person}&category=profile_creation`, await asService(aggB));
       expect((other.json().data as Array<{ item_id: string }>).map((r) => r.item_id)).toEqual([elsewhere]);

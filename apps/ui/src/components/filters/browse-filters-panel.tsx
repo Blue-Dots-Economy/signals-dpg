@@ -119,7 +119,7 @@ export function BrowseFiltersPanel({
   );
 
   const showEnumGroups = enumFilterFields.length > 0;
-  const showVerified = viewMode === 'list' && verifiedOnly !== undefined;
+  const showVerified = verifiedOnly !== undefined;
 
   const enumActiveCount = Object.values(selectedFields).reduce(
     (sum, vals) => sum + vals.length,
@@ -241,6 +241,7 @@ export function BrowseFiltersPanel({
                 key={field.key}
                 title={field.label}
                 options={field.options}
+                optionLabels={field.optionLabels}
                 selected={fieldSelected}
                 onToggle={(value) => toggleEnumValue(field.key, value)}
               />
@@ -252,10 +253,10 @@ export function BrowseFiltersPanel({
               {field.options.map((option) => (
                 <Chip
                   key={option}
-                  label={option}
+                  label={field.optionLabels?.[option] ?? option}
                   selected={fieldSelected.includes(option)}
                   onToggle={() => toggleEnumValue(field.key, option)}
-                  ariaLabel={`Filter by ${field.label}: ${option}`}
+                  ariaLabel={`Filter by ${field.label}: ${field.optionLabels?.[option] ?? option}`}
                 />
               ))}
             </FilterGroup>

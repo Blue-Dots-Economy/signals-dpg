@@ -12,12 +12,14 @@ const ACCEPTED: NotifyResult = {
 const send = vi.fn(async (_event: NotifyEvent): Promise<NotifyResult> => ACCEPTED);
 const resolveNotifierConfig = vi.fn();
 const resolveOwnerEmail = vi.fn();
+const resolveProfileContacts = vi.fn();
 
 vi.mock('../notify_actions', () => ({
   resolveNotifierConfig: () => resolveNotifierConfig(),
 }));
 vi.mock('../resolve_owner', () => ({
   resolveOwnerEmail: (id: string) => resolveOwnerEmail(id),
+  resolveProfileContacts: (id: string) => resolveProfileContacts(id),
 }));
 
 import { dispatchRetireCancelNotifications } from '../notify_retire';
@@ -51,6 +53,7 @@ describe('dispatchRetireCancelNotifications', () => {
     vi.clearAllMocks();
     resolveNotifierConfig.mockReturnValue(CONFIG);
     resolveOwnerEmail.mockResolvedValue('cp@example.com');
+    resolveProfileContacts.mockResolvedValue([]);
     send.mockResolvedValue(ACCEPTED);
   });
 
@@ -75,6 +78,21 @@ describe('dispatchRetireCancelNotifications', () => {
         ['domain', 'event_type', 'idempotency_key', 'priority', 'to', 'variables'],
       );
     }
+  });
+
+  it('tells the person named on the profile instead of its owner', async () => {
+    resolveProfileContacts.mockResolvedValue([{ contactId: 'c-1', email: 'manager@example.com' }]);
+    await dispatchRetireCancelNotifications([cp()], log);
+    expect(resolveProfileContacts).toHaveBeenCalledWith('item-2');
+    expect(sent().map((e) => [e.to, e.idempotency_key])).toEqual([
+      [{ email: 'manager@example.com' }, 'retire_cancel:a-1:c-1'],
+    ]);
+  });
+
+  it('tells the owner when the person named has only a phone', async () => {
+    resolveProfileContacts.mockResolvedValue([{ contactId: 'c-1', phone: '+919800000001' }]);
+    await dispatchRetireCancelNotifications([cp()], log);
+    expect(sent().map((e) => e.to)).toEqual([{ email: 'cp@example.com' }]);
   });
 
   it('no-op when notifications are not configured', async () => {

@@ -110,9 +110,14 @@ let aggA = '';
 let aggB = '';
 let instanceUrl = '';
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -156,9 +161,16 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
   return { cookie: `sid=${sid}`, 'x-csrf-token': csrf };
 };
 
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -194,6 +206,7 @@ const seedItem = async (kind: typeof SEEKER, owner: string, opts: ItemOpts = {})
     item_locations: opts.locations ?? [],
     created_by: owner,
     custodian_org_id: opts.custodian ?? null,
+    custodian_coordinator_id: opts.custodian ? COORDINATOR : null,
     subject_birth_year: opts.birthYear ?? null,
     lifecycle_status: opts.lifecycle ?? 'live',
   });
@@ -280,6 +293,7 @@ const auditRows = (actionId: string) =>
   db.select().from(pii_reveal_audit).where(eq(pii_reveal_audit.actionId, actionId));
 
 let serviceAccountId = '';
+let serviceOrgId = '';
 
 describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => {
   beforeAll(async () => {
@@ -287,10 +301,10 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
     serviceAccountId = randomUUID();
     await seedAccount(serviceAccountId, { accountType: 'service' });
     accountIds.push(serviceAccountId);
-    const serviceOrg = await seedOrg(SERVICE_CLIENT, 'network_service');
+    serviceOrgId = await seedOrg(SERVICE_CLIENT, 'network_service');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
-      organizationId: serviceOrg,
+      organizationId: serviceOrgId,
       userId: serviceAccountId,
       role: 'service',
       createdAt: new Date(),
@@ -333,6 +347,147 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
     if (orgIds.length > 0) await db.delete(member).where(inArray(member.organizationId, orgIds));
     await Promise.all(accountIds.map((id) => deleteAccount(id)));
     if (orgIds.length > 0) await db.delete(organization).where(inArray(organization.id, orgIds));
+  });
+
+  // The old voice call (#1266): a bot lists one named person's requests.
+  describe('GET /action/fetch', () => {
+    const asBot = async (org = serviceOrgId): Promise<Caller> => ({
+      authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['signals-api'])}`,
+      'x-acting-org-id': org,
+    });
+    const fetchFor = async (person: string, query = '') =>
+      get(await asBot(), `/api/v1/action/fetch?acting_as_user_id=${person}${query}`);
+
+    it("a bot lists the named person's requests and none of another person's", async () => {
+      const a = await application({ status: 'accepted' });
+      const b = await application();
+      await db
+        .update(item_actions)
+        .set({ performed_by_coordinator_id: COORDINATOR })
+        .where(eq(item_actions.action_id, a.actionId));
+
+      const res = await fetchFor(a.employer, '&include=counts');
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers).toHaveProperty('deprecation');
+      const json = res.json();
+      expect(json.actions).toHaveLength(1);
+      // Accepted and live, so the other side's name shows.
+      expect(json.actions[0]).toMatchObject({
+        action_id: a.actionId,
+        ownership_roles: ['received'],
+        source_item_name: 'Sita Devi',
+        target_item_name: 'Acme Works',
+      });
+      expect(json.meta).toMatchObject({ total: 1, counts: { all: 1 } });
+      expect(res.body).not.toContain(b.actionId);
+      // Only the name: the employer's own private fields are never in the answer.
+      expect(res.body).not.toContain('Ravi Kumar');
+      expect(json.actions[0]).not.toHaveProperty('performed_by_coordinator_id');
+      expect(res.body).not.toContain(COORDINATOR);
+
+      const others = await fetchFor(a.employer, `&item_id=${b.targetId}`);
+      expect(others.statusCode, others.body).toBe(403);
+      expect(others.json()).toMatchObject({ error: 'FORBIDDEN_ITEM' });
+    });
+
+    it("masks the other side's name before acceptance and when that profile is paused", async () => {
+      const open = await application();
+      const paused = await application({
+        status: 'accepted',
+        seeker: { state: { name: 'S***' }, secret: { name: 'Sita Devi' }, lifecycle: 'paused' },
+      });
+      for (const { employer } of [open, paused]) {
+        const res = await fetchFor(employer);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().actions).toMatchObject([{ source_item_name: 'S***' }]);
+        expect(res.body).not.toContain('Sita Devi');
+      }
+    });
+
+    /** An accepted request from a minor, whose live profile has a private name. */
+    const fromMinor = async (how: 'own account' | 'held by a guardian') => {
+      const owner = await participant(how === 'own account' ? 15 : 40);
+      const employer = await participant();
+      const source = await seedItem(SEEKER, owner, {
+        state: { name: 'S***' },
+        secret: { name: 'Sita Devi' },
+        birthYear: how === 'own account' ? undefined : new Date().getUTCFullYear() - 12,
+      });
+      const posting = await seedItem(PROVIDER, employer, { state: { jobProviderName: 'Acme Works' } });
+      return { employer, actionId: await seedAction(source, owner, posting, employer, { status: 'accepted' }) };
+    };
+
+    it.each(['own account', 'held by a guardian'] as const)(
+      "masks a minor's name after acceptance (%s); the person still sees it in the app",
+      async (how) => {
+        const { employer, actionId } = await fromMinor(how);
+
+        const res = await fetchFor(employer);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().actions).toMatchObject([
+          { action_id: actionId, source_item_name: 'S***', target_item_name: 'Acme Works' },
+        ]);
+        expect(res.body).not.toContain('Sita Devi');
+        expect((await fetchFor(employer, '&q=sita')).json().actions).toEqual([]);
+
+        const session = await ownerSession(employer);
+        expect((await get(session, '/api/v1/actions')).json().data).toMatchObject([{ source_item_name: 'Sita Devi' }]);
+        expect((await get(session, `/api/v1/actions/${actionId}`)).json()).toMatchObject({ source_item_name: 'Sita Devi' });
+      },
+    );
+
+    it('shows the name when the age is not on file', async () => {
+      const a = await application({ status: 'accepted' });
+      await db.update(users).set({ age: null }).where(eq(users.id, a.seeker));
+      expect((await fetchFor(a.employer)).json().actions).toMatchObject([{ source_item_name: 'Sita Devi' }]);
+    });
+
+    it.each([
+      { why: 'an adult birth year but a minor account age', age: 15, birthYear: 1990, shown: 'S***' },
+      { why: "an adult's profile held by an adult guardian", age: 45, birthYear: 1990, shown: 'Sita Devi' },
+    ])('$why: the name reads $shown', async ({ age, birthYear, shown }) => {
+      const a = await application({
+        status: 'accepted',
+        seeker: { state: { name: 'S***' }, secret: { name: 'Sita Devi' }, birthYear },
+      });
+      await db.update(users).set({ age }).where(eq(users.id, a.seeker));
+      expect((await fetchFor(a.employer)).json().actions).toMatchObject([{ source_item_name: shown }]);
+    });
+
+    it('accepts the person id in upper case', async () => {
+      const a = await application();
+      const res = await fetchFor(a.employer.toUpperCase(), `&item_id=${a.targetId}`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().actions).toMatchObject([{ action_id: a.actionId, ownership_roles: ['received'] }]);
+    });
+
+    it('refuses a signed-in person', async () => {
+      const mine = await application();
+      const res = await get(await ownerSession(mine.seeker), `/api/v1/action/fetch?acting_as_user_id=${mine.seeker}`);
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.body).not.toContain(mine.actionId);
+    });
+
+    it("leaves a child's requests out of the guardian's list, total and counts", async () => {
+      const guardian = await participant(40);
+      const own = await seedItem(SEEKER, guardian);
+      const childs = await seedItem(SEEKER, guardian, { birthYear: new Date().getUTCFullYear() - 12 });
+      const employer = await participant();
+      const posting = await seedItem(PROVIDER, employer);
+      const ownAction = await seedAction(own, guardian, posting, employer);
+      await seedAction(childs, guardian, posting, employer);
+
+      const res = await fetchFor(guardian, '&include=counts');
+      expect(res.statusCode, res.body).toBe(200);
+      const json = res.json();
+      expect(json.actions.map((x: { action_id: string }) => x.action_id)).toEqual([ownAction]);
+      expect(json.meta).toMatchObject({ total: 1, counts: { all: 1 } });
+      expect(res.body).not.toContain(childs);
+
+      const named = await fetchFor(guardian, `&item_id=${childs}`);
+      expect(named.statusCode, named.body).toBe(403);
+      expect(named.json()).toMatchObject({ error: 'FORBIDDEN_ITEM' });
+    });
   });
 
   describe('GET /actions (X4)', () => {
@@ -405,11 +560,21 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       expect(res.statusCode, res.body).toBe(403);
     });
 
+    it('a coordinator sees no action on a colleague\'s profile; the org owner sees it', async () => {
+      const org = await seedOrg(`axr-g-${run}`, 'aggregator');
+      const held = await application({ custodian: org });
+      const colleague = await asCoordinator(org, randomUUID());
+      expect((await get(colleague, '/api/v1/actions')).json().data).toEqual([]);
+      expect((await get(colleague, `/api/v1/actions/${held.actionId}`)).statusCode).toBe(404);
+      const owner = await get(await asOrgOwner(org), '/api/v1/actions');
+      expect(owner.json().data.map((a: { action_id: string }) => a.action_id)).toEqual([held.actionId]);
+    });
+
     it('an org list is 503 when the org tree cannot answer', async () => {
       const org = await seedOrg(`axr-e-${run}`, 'aggregator');
       await application({ custodian: aggB });
       treeDown = true;
-      const res = await get(await asCoordinator(org), '/api/v1/actions');
+      const res = await get(await asOrgOwner(org), '/api/v1/actions');
       expect(res.statusCode, res.body).toBe(503);
       expect(res.json()).toMatchObject({ code: 'permissions_unavailable' });
     });
@@ -604,7 +769,7 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
       const other = await get(await asCoordinator(aggB), `/api/v1/actions/${held.actionId}`);
       expect(other.statusCode, other.body).toBe(404);
       treeDown = true;
-      const down = await get(await asCoordinator(aggB), `/api/v1/actions/${held.actionId}`);
+      const down = await get(await asOrgOwner(aggB), `/api/v1/actions/${held.actionId}`);
       expect(down.statusCode, down.body).toBe(503);
     });
 
@@ -698,10 +863,9 @@ describeIf('GET /actions, GET /actions/{action_id} (integration, #1102)', () => 
 
   // signals-dpg#1105: the old reads are gone; GET /actions replaces them.
   describe('old routes', () => {
-    it('GET /action/fetch and /action/{id}/contact-details answer 404', async () => {
+    it('GET /action/{id}/contact-details answers 404', async () => {
       const app1 = await application({ status: 'accepted' });
       const headers = await ownerSession(app1.employer);
-      expect((await get(headers, '/api/v1/action/fetch?limit=5')).statusCode).toBe(404);
       expect((await get(headers, `/api/v1/action/${app1.actionId}/contact-details`)).statusCode).toBe(404);
     });
   });

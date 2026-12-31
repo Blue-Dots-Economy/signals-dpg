@@ -96,8 +96,9 @@ describeIf(`POST /api/v1/admin/participant (integration)${
   const ts = Date.now();
 
   // Aggregator A onboards the canonical user and reads it back.
+  const COORDINATOR = randomUUID();
   const agg_a = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -106,7 +107,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
 
   // Aggregator B — used for the agg-b-cant-read-agg-a's-items case.
   const agg_b = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     apikey_id: `key_${randomUUID()}`,
     member_id: `mem_${randomUUID()}`,
     raw_key: `sk_signals_${randomBytes(24).toString('hex')}`,
@@ -167,6 +168,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
 
     const { admin_routes } = await import('../admin_routes.js');
     const network_routes_mod = await import('../../network/network_routes.js');
+    const { default: legacy_item_routes } = await import('../../item/legacy_item_routes.js');
 
     app = Fastify().withTypeProvider<ZodTypeProvider>();
     app.setValidatorCompiler(validatorCompiler);
@@ -176,6 +178,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // item_state validation, so the network scope has to be reachable on
     // the same listening port (see apiConfig.served_domains → instance_url).
     await app.register(admin_routes, { prefix: '/api/v1/admin' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.register(network_routes_mod.default, { prefix: '/api/v1/network' });
 
     try {
@@ -213,20 +216,6 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // emits for each case.
     await db.insert(organization).values([
       {
-        id: agg_a.org_id,
-        slug: agg_a.slug,
-        name: `${agg_a.slug} (integration aggregator A)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
-        id: agg_b.org_id,
-        slug: agg_b.slug,
-        name: `${agg_b.slug} (integration aggregator B)`,
-        type: 'aggregator',
-        createdAt: now,
-      },
-      {
         id: ns.org_id,
         slug: ns.slug,
         name: `${ns.slug} (integration network_service)`,
@@ -239,20 +228,6 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     // acting_org middleware accepts the org_id for any of the three
     // apikeys.
     await db.insert(member).values([
-      {
-        id: agg_a.member_id,
-        organizationId: agg_a.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
-      {
-        id: agg_b.member_id,
-        organizationId: agg_b.org_id,
-        userId: svc_user_id,
-        role: 'service',
-        createdAt: now,
-      },
       {
         id: ns.member_id,
         organizationId: ns.org_id,
@@ -368,6 +343,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -424,6 +400,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -463,7 +440,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     const first = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/participant',
-      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+      headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'x-acting-coordinator-id': COORDINATOR, 'content-type': 'application/json' },
       payload: { ...payload, item_state: generateMinimalItemState(primary.schema) },
     });
     expect(first.statusCode).toBe(200);
@@ -493,6 +470,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -851,6 +829,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_b.raw_key,
         'x-acting-org-id': agg_b.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -882,6 +861,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -905,6 +885,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_b.raw_key,
         'x-acting-org-id': agg_b.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -934,6 +915,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -1239,6 +1221,68 @@ describeIf(`POST /api/v1/admin/participant (integration)${
     );
     expect(regivenCompliance).toMatchObject({ user_terms: true, user_privacy: true });
     authConfig.voice_client_ids.splice(0);
+  });
+
+  it("a voice bot saves a listing's consent again, then unpauses it (#1266)", async () => {
+    const headers = { 'x-api-key': voice.raw_key, 'x-acting-org-id': ns.org_id, 'content-type': 'application/json' };
+    const post = (url: string, payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: `/api/v1${url}`, headers, payload });
+    const person = {
+      name: 'Voice Caller',
+      phone_number: `+9198${String(randomInt(10_000_000, 99_999_999))}`,
+      channel: 'voice',
+      network: primary.network,
+    };
+    const consentTo = (...keys: string[]) => keys.map((key) => ({ key, value: true }));
+    authConfig.voice_client_ids.push(ns.slug);
+    try {
+      const saved = await post('/admin/participant', {
+        ...person,
+        age: 25,
+        compliance: consentTo('user_terms', 'user_privacy', 'profile_creation'),
+        domain: primary.domain,
+        item_type: primary.item_type,
+        item_state: generateMinimalItemState(primary.schema),
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      const { user_id, items: [item] } = saved.json();
+      onboarded_user_ids.push(user_id);
+      expect(item.lifecycle_status).toBe('live');
+      const statusOf = async () => {
+        const [row] = await db
+          .select({ status: itemsTable.lifecycle_status })
+          .from(itemsTable)
+          .where(eq(itemsTable.item_id, item.item_id));
+        return row?.status;
+      };
+      const unpause = () => post('/item/lifecycle', { item_id: item.item_id, action: 'unpause' });
+
+      const { createConsentRecord } = await import('@/services/consent/create_consent_record');
+      const withdrawn = await createConsentRecord(
+        { network: primary.network, category: 'profile_creation', item_id: item.item_id, decision: 'withdrawn' },
+        { caller: { kind: 'owner', account_id: user_id }, actor: `account:${user_id}`, guardianApproved: false, idempotencyKey: null, log: app.log },
+      );
+      expect(withdrawn).toMatchObject({ ok: true });
+      expect(await statusOf()).toBe('paused');
+      const refused = await unpause();
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json()).toMatchObject({ error: 'CONSENT_REQUIRED' });
+
+      const again = await post('/admin/participant', {
+        ...person,
+        item_id: item.item_id,
+        compliance: consentTo('profile_creation'),
+      });
+      expect(again.statusCode, again.body).toBe(200);
+      expect(again.json()).toMatchObject({ user_id, consent_recorded: 1 });
+      expect(await statusOf()).toBe('paused');
+
+      const resumed = await unpause();
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json()).toEqual({ item_id: item.item_id, lifecycle_status: 'live' });
+    } finally {
+      authConfig.voice_client_ids.splice(0);
+    }
   });
 
   it('strips the removed terms_accepted/privacy_accepted and records no consent (#692)', async () => {

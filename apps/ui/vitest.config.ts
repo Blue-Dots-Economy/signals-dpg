@@ -17,6 +17,10 @@ export default defineConfig({
         replacement: path.resolve(__dirname, '../../packages/schemas/src/uri_fields.ts'),
       },
       {
+        find: '@dpg/schemas/network_labels',
+        replacement: path.resolve(__dirname, '../../packages/schemas/src/network_labels.ts'),
+      },
+      {
         find: '@dpg/schemas/export_eligibility',
         replacement: path.resolve(__dirname, '../../packages/schemas/src/export_eligibility.ts'),
       },

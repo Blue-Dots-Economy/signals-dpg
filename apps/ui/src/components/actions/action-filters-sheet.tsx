@@ -161,7 +161,7 @@ export function ActionFiltersSheet({
           </section>
 
           {/* Large fields use the searchable dropdown, small ones a checkbox
-              list. Schema labels are not translated. */}
+              list. */}
           {enumFilterFields.map((field) => {
             const fieldSelected = selected[field.key] ?? [];
 
@@ -171,6 +171,7 @@ export function ActionFiltersSheet({
                   key={field.key}
                   title={field.label}
                   options={field.options}
+                  optionLabels={field.optionLabels}
                   selected={fieldSelected}
                   onToggle={(value) => toggleFacetValue(field.key, value)}
                 />
@@ -194,9 +195,9 @@ export function ActionFiltersSheet({
                       <Checkbox
                         checked={fieldSelected.includes(option)}
                         onCheckedChange={() => toggleFacetValue(field.key, option)}
-                        aria-label={option}
+                        aria-label={field.optionLabels?.[option] ?? option}
                       />
-                      <span>{option}</span>
+                      <span>{field.optionLabels?.[option] ?? option}</span>
                     </label>
                   ))}
                 </div>

@@ -32,6 +32,7 @@ export interface NamedContactAccountsInput {
 interface ProfileFacts {
   ownerId: string;
   custodianOrgId: string | null;
+  custodianCoordinatorId: string | null;
 }
 
 /** The profile's owner and custodian, or null when named contacts get no access to it. */
@@ -40,6 +41,7 @@ async function readProfile(input: NamedContactAccountsInput): Promise<ProfileFac
     .select({
       ownerId: items.created_by,
       custodianOrgId: items.custodian_org_id,
+      custodianCoordinatorId: items.custodian_coordinator_id,
       birthYear: items.subject_birth_year,
       status: items.lifecycle_status,
     })
@@ -47,7 +49,7 @@ async function readProfile(input: NamedContactAccountsInput): Promise<ProfileFac
     .where(and(eq(items.item_network, input.network), eq(items.item_domain, input.domain), eq(items.item_id, input.itemId)))
     .limit(1);
   if (!row || row.birthYear !== null || row.status === 'retired') return null;
-  return { ownerId: row.ownerId, custodianOrgId: row.custodianOrgId };
+  return { ownerId: row.ownerId, custodianOrgId: row.custodianOrgId, custodianCoordinatorId: row.custodianCoordinatorId };
 }
 
 async function createAccountForContact(
@@ -75,6 +77,7 @@ async function createAccountForContact(
       actor: `account:${profile.ownerId}`,
       extra: {
         onboardedByOrgId: profile.custodianOrgId,
+        onboardedByCoordinatorId: profile.custodianOrgId === null ? null : profile.custodianCoordinatorId,
         onboardedByDefault: false,
         onboardedVia: NAMED_CONTACT_CHANNEL,
         onboardedAt: new Date(),

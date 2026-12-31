@@ -14,7 +14,7 @@ interface MapViewProps {
    * domain-specific icons; it sits outside `data` so the popup never displays
    * it.
    */
-  items: Array<{ id: string; domain?: string; data: Record<string, unknown> }>;
+  items: Array<{ id: string; domain?: string; verified?: boolean; data: Record<string, unknown> }>;
   onMarkerClick?: (id: string) => void;
   /**
    * Like `onMarkerClick`, but receives the whole rendered marker (id with its
@@ -218,6 +218,7 @@ export function MapView({
             precision: 'exact',
             geocodedFrom: undefined,
             domain: item.domain,
+            verified: item.verified === true,
           }) satisfies MapMarker,
       );
     });

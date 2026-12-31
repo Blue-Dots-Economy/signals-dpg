@@ -308,6 +308,7 @@ export const perform_network_action_handler = async (
   // write endpoint every perform funnels through, under a pair-scoped advisory
   // lock so concurrent submits cannot both land.
   let capExceeded = false;
+  let consentError: ConsentWriteError | undefined;
   const created = await db
     .transaction(async (tx) => {
       await assertPairCapAvailable(tx, {
@@ -339,6 +340,7 @@ export const perform_network_action_handler = async (
           requirements_snapshot: body.requirements_snapshot,
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
+          performed_by_coordinator_id: body.performed_by_org_id ? (body.performed_by_coordinator_id ?? null) : null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
           created_by: body.created_by ?? PEER_ACTOR,
           updated_by: body.created_by ?? PEER_ACTOR,
@@ -398,13 +400,12 @@ export const perform_network_action_handler = async (
                   ? body.created_by
                   : `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
               onBehalfOrgId: org,
-              channel: org === null ? 'self' : null,
+              channel: body.voice_client_id === undefined ? (org === null ? 'self' : null) : 'voice',
+              voiceClientId: body.voice_client_id,
             },
           );
         } catch (err) {
-          throw new ConsentWriteError(
-            err instanceof Error ? err.message : 'consent write failed',
-          );
+          throw new ConsentWriteError('consent write failed', { cause: err });
         }
       }
 
@@ -415,7 +416,10 @@ export const perform_network_action_handler = async (
         capExceeded = true;
         return null;
       }
-      if (err instanceof ConsentWriteError) return null;
+      if (err instanceof ConsentWriteError) {
+        consentError = err;
+        return null;
+      }
       throw err;
     });
 
@@ -428,7 +432,7 @@ export const perform_network_action_handler = async (
 
   if (created === null) {
     request.log.error(
-      { action_type: body.action_type },
+      { err: consentError, action_type: body.action_type },
       'initiate consent write failed; action rolled back (fail-closed)',
     );
     return reply.code(500).send({

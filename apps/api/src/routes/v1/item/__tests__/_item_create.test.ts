@@ -94,6 +94,13 @@ vi.mock('@/services/consent/ledger', async () => {
   };
 });
 
+vi.mock('@/services/aggregator/default_aggregator', () => ({
+  tagUserWithDefaultAggregator: async () => {
+    order.push('tag');
+    return { tagged: false };
+  },
+}));
+
 vi.mock('@api/db/postgres/drizzle_config', () => ({
   db: {
     // No `select` mock: the route runs no SELECT of its own. The domain-lock
@@ -109,12 +116,8 @@ vi.mock('@api/db/postgres/drizzle_config', () => ({
             txInsertValues(v);
           },
         }),
-        // SS-3 (#640): the default-aggregator tag is one raw UPDATE whose
-        // IS NULL guard short-circuits the org lookup. No rows = nothing to
-        // tag, which is what these tests exercise.
         execute: async (q: unknown) => {
           txExecuted.push(q);
-          if (JSON.stringify(q).includes('onboarded_by_org_id')) order.push('tag');
           return { rows: [] };
         },
       };
@@ -374,12 +377,12 @@ describe('createProfile — storage and server-owned fields', () => {
   it('passes custodian, source and the child identity through to the insert', async () => {
     guardianConsentRequired.mockReturnValue(true);
     await create(baseBody({ subject_birth_year: THIS_YEAR - 12, subject_contact: { phone: '+919999999999' } }), {
-      custodianOrgId: 'org-1',
+      custodian: { org_id: 'org-1', coordinator_id: 'c-1' },
       sourceId: 'src-1',
       subjectIdentity: { identityId: 'id-1', contactId: 'c-1' },
     });
     expect(createPayload()).toMatchObject({
-      acting_aggregator_org_id: 'org-1',
+      custodian: { org_id: 'org-1', coordinator_id: 'c-1' },
       source_id: 'src-1',
       subject_birth_year: THIS_YEAR - 12,
       subject_contact: { phone: '+919999999999' },
@@ -530,9 +533,11 @@ describe('createProfile — consent capture and U18 gating', () => {
   });
 
   it('ConsentWriteError (item rolled back) when the consent insert throws', async () => {
-    dbState.consentInsertFailWith = new Error('insert failed');
+    const cause = new Error('insert failed');
+    dbState.consentInsertFailWith = cause;
     const out = await create(baseBody(consent));
     expect(out.ok === false && out.reason === 'error' && out.err).toBeInstanceOf(ConsentWriteError);
+    expect(out).toMatchObject({ err: { message: 'consent write failed', cause } });
     expect(publishItemEvent).not.toHaveBeenCalled();
   });
 
@@ -555,15 +560,17 @@ describe('createProfile — consent capture and U18 gating', () => {
   });
 
   it('a failed participant consent write rolls the item back', async () => {
-    recordParticipantConsent.mockRejectedValue(new Error('ledger down'));
+    const cause = new Error('ledger down');
+    recordParticipantConsent.mockRejectedValue(cause);
     const out = await create(baseBody(consent), { consent: { kind: 'participant', channel: 'voice' } as never });
     expect(out.ok === false && out.reason === 'error' && out.err).toBeInstanceOf(ConsentWriteError);
+    expect(out).toMatchObject({ err: { message: 'consent write failed', cause } });
   });
 });
 
 describe('mapCreateItemError', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const map = (err: unknown) => mapCreateItemError(err, log as any, { b: 1 });
+  const map = (err: unknown) => mapCreateItemError(err, log as any);
 
   it('500 CONSENT_WRITE_FAILED for a consent write failure', () => {
     expect(map(new ConsentWriteError('x'))).toMatchObject({ status: 500, body: { error: 'CONSENT_WRITE_FAILED' } });
@@ -588,6 +595,12 @@ describe('mapCreateItemError', () => {
     ['anything else', new Error('boom')],
   ])('500 INTERNAL_SERVER_ERROR for %s (logged)', (_n, err) => {
     expect(map(err)).toMatchObject({ status: 500, body: { error: 'INTERNAL_SERVER_ERROR' } });
-    expect(log.error).toHaveBeenCalledWith({ err, body: { b: 1 } }, 'Failed to create item');
+    expect(log.error).toHaveBeenCalledWith({ err }, 'Failed to create item');
+  });
+
+  it('logs the error only, whatever else it is given', () => {
+    const err = new Error('boom');
+    Reflect.apply(mapCreateItemError, undefined, [err, log, { item_state: { name: 'Asha' } }]);
+    expect(log.error).toHaveBeenCalledExactlyOnceWith({ err }, 'Failed to create item');
   });
 });

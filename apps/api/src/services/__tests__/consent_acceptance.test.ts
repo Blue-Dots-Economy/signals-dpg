@@ -18,6 +18,7 @@ vi.mock('@api/db/postgres/schema', () => ({
 import {
   hasAcceptedTermsAndPrivacy,
   hasAcceptedProfileConsent,
+  latestProfileConsentDecision,
 } from '../consent_acceptance';
 
 /**
@@ -111,5 +112,12 @@ describe('hasAcceptedProfileConsent', () => {
     await expect(hasAcceptedProfileConsent(exec, 'item-1')).resolves.toBe(
       false,
     );
+  });
+});
+
+describe('latestProfileConsentDecision', () => {
+  it('tells a withdrawal from no record at all', async () => {
+    await expect(latestProfileConsentDecision(makeExec([{ decision: 'withdrawn' }]), 'item-1')).resolves.toBe('withdrawn');
+    await expect(latestProfileConsentDecision(makeExec([]), 'item-1')).resolves.toBeNull();
   });
 });

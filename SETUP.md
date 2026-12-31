@@ -338,15 +338,12 @@ directly with a client-credentials token (use your realm name):
 TOKEN=$(curl -s http://keycloak:8080/realms/<realm>/protocol/openid-connect/token \
   -d grant_type=client_credentials -d client_id=aggregator-dpg \
   -d client_secret="$SIGNALSTACK_CLIENT_SECRET" | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
-curl -X POST http://localhost:2742/api/v1/admin/aggregator/upsert \
+curl -i 'http://localhost:2742/api/v1/admin/participant?email=nobody@example.com' \
   -H "Authorization: Bearer $TOKEN" \
-  -H "x-acting-org-id: $SIGNALSTACK_ACTING_ORG_ID" \
-  -H 'Content-Type: application/json' \
-  -d '{ "external_id": "agg_bbmp_001", "name": "BBMP", "slug": "bbmp" }'
-# -> { "org_id": "org_<uuid>", "created": true }
+  -H "x-acting-org-id: $SIGNALSTACK_ACTING_ORG_ID"
 ```
 
-A `200/201` with an `org_id` confirms the auth path works.
+A `200` with an empty `items` list confirms the auth path works.
 
 ### Running on Windows (no `make`)
 

@@ -365,6 +365,55 @@
       "when": 1797962388812,
       "tag": "0051_consent_record_insert_only",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798111405733,
+      "tag": "0052_item_verification_v2_expand",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798111406406,
+      "tag": "0053_item_verification_v2_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798112201387,
+      "tag": "0054_item_verification_id_not_null",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798559240925,
+      "tag": "0055_org_coordinator_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798559241452,
+      "tag": "0056_items_custodian_coordinator",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798616396977,
+      "tag": "0057_users_onboarded_by_coordinator",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798616397552,
+      "tag": "0058_recorded_coordinator",
+      "breakpoints": true
     }
   ]
 }

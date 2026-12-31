@@ -26,6 +26,7 @@ import {
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow, actionConsentRow } from '@/services/guardian_consent_rows';
 import type { DbOrTx } from '@/services/db_types';
+import { assertStatusDefined, cancelStatusesOf, mayAnswerWith } from './status_order';
 
 export type ActionRow = typeof item_actions.$inferSelect;
 
@@ -65,6 +66,14 @@ export type StatusChangeOptions = {
   strictEntries?: boolean;
   /** `status`: entries name the new status `status` (`PATCH /actions`), always strict; default `action_status`. */
   entryShape?: 'action_status' | 'status';
+  /**
+   * A change to the status the action already has succeeds unchanged, with no
+   * write and no event, when the side is the caller's. For a caller that
+   * repeats a call it got no answer to (#1266).
+   */
+  repeatSucceeds?: boolean;
+  /** Place of `items[0]` in the caller's own list, for the logs, when it sends its entries one at a time. */
+  firstIndex?: number;
   /** `request.guardian_approved`: the guardian already approved this request. */
   guardianApproved?: boolean;
   /** Runs inside the status write's transaction after the change, e.g. to store an idempotent response. */
@@ -105,6 +114,8 @@ async function buildBulkGuardianAcceptGate(
     // A lookup error is left for the per-item handler's INVALID_ACTION_EVENT.
     const interaction = await actionInteraction(existingAction).catch(() => null);
     if (!interaction || !revealsReceiverPii(interaction, body.action_status)) continue;
+    // Refused below, so it must not cause a guardian code.
+    if (!mayAnswerWith(interaction, existingAction.action_status, body.action_status)) continue;
 
     // Only the accepting party (the target side) is gated here.
     const party = await options.resolveParty(existingAction, 'target');
@@ -136,15 +147,15 @@ async function buildBulkGuardianAcceptGate(
  * who may act for a party.
  *
  * For receiver responses (accept/reject/…) the caller must act for the target
- * item. The exception is a cancellation (a status bucketed under
- * metric_categories.cancel): the source party withdrawing their own request,
- * allowed only while the receiver has not yet acted.
+ * item. The exception is a cancellation (`cancelStatusesOf`): the source party
+ * withdrawing their own request, allowed only while the receiver has not yet
+ * acted. The order of the receiver's answers is `mayAnswerWith`.
  */
 export async function changeActionStatuses(
   items: unknown[],
   options: StatusChangeOptions,
 ): Promise<BulkOutcome<ChangedActionStatus>> {
-  const { log } = options;
+  const { log, firstIndex = 0 } = options;
 
   // Only a genuine batch (>1 row) within the bulk limit uses the one-OTP-per-
   // batch gate; an over-limit batch is left for runBulk to reject. If the
@@ -174,12 +185,22 @@ export async function changeActionStatuses(
       }
       const interaction = await actionInteractionOrFail(existingAction);
 
-      // A cancellation (any status under metric_categories.cancel) is driven
-      // by the source party and allowed only while update_count === 0.
+      // A cancellation is driven by the source party and allowed only while update_count === 0.
       // Withdrawal is de-escalation, so it is not gated on either side's
       // liveness. Every other transition is a receiver response.
-      const cancelStatuses = interaction.metric_categories?.cancel ?? [];
+      const cancelStatuses = cancelStatusesOf(interaction);
       const isCancellation = cancelStatuses.includes(body.action_status);
+      const partySide: PartySide = isCancellation ? 'source' : 'target';
+
+      if (options.repeatSucceeds && existingAction.action_status === body.action_status) {
+        const own = await options.resolveParty(existingAction, partySide);
+        if (own.ok) {
+          if (options.channel === 'external') await assertExternalSideAllowed(existingAction, partySide, options.log);
+          return changedOf(existingAction);
+        }
+      }
+
+      assertStatusDefined(interaction, body.action_status);
 
       // Cancellation is terminal for both parties, so the receiver cannot
       // "accept" an application the applicant already withdrew.
@@ -190,7 +211,6 @@ export async function changeActionStatuses(
         );
       }
 
-      const partySide: PartySide = isCancellation ? 'source' : 'target';
       const party = await options.resolveParty(existingAction, partySide);
       if (!party.ok) throw party.failure;
       const partyUserId = party.userId;
@@ -199,13 +219,19 @@ export async function changeActionStatuses(
       // gate on the side the org acts for (a minor's profile, or an owner of
       // unknown age, as on create). The other side may be a minor's profile:
       // an org holding a job posting still answers a minor's application.
-      if (options.channel === 'external') {
-        const blocked = await externalSideBlocked(existingAction, partySide, options.log);
-        if (blocked) throw blocked;
-      }
+      if (options.channel === 'external') await assertExternalSideAllowed(existingAction, partySide, options.log);
 
-      if (isCancellation) assertCancellable(existingAction);
-      else await assertMayRespond(existingAction, partyUserId);
+      if (isCancellation) {
+        assertCancellable(existingAction);
+      } else {
+        if (!mayAnswerWith(interaction, existingAction.action_status, body.action_status)) {
+          throw new BulkItemFailure(
+            'INVALID_STATUS_TRANSITION',
+            'This request cannot move to that status from the one it has. Please refresh to see the latest status.',
+          );
+        }
+        await assertMayRespond(existingAction, partyUserId);
+      }
 
       const requiresReceiverConsent = revealsReceiverPii(interaction, body.action_status);
 
@@ -250,7 +276,7 @@ export async function changeActionStatuses(
         );
       } catch (err) {
         log.error(
-          { err, index, action_id: existingAction.action_id, action_type: existingAction.action_type },
+          { err, index: firstIndex + index, action_id: existingAction.action_id, action_type: existingAction.action_type },
           'Failed to ensure action event partition',
         );
         throw new BulkItemFailure('PARTITION_SETUP_FAILED', 'Failed to prepare storage for action event');
@@ -271,7 +297,7 @@ export async function changeActionStatuses(
       okStatus: 200,
       maxItems: apiConfig.bulk_max_items,
       onUnexpectedError: (err, index) =>
-        log.error({ err, index }, 'bulk update-status unexpected error'),
+        log.error({ err, index: firstIndex + index }, 'bulk update-status unexpected error'),
     },
   );
 }
@@ -282,8 +308,7 @@ export async function changeActionStatuses(
  * in reveals_pii_on_status.
  */
 function revealsReceiverPii(interaction: ActionInteraction, status: string): boolean {
-  const cancelStatuses = interaction.metric_categories?.cancel ?? [];
-  return !cancelStatuses.includes(status) && interaction.reveals_pii_on_status.includes(status);
+  return !cancelStatusesOf(interaction).includes(status) && interaction.reveals_pii_on_status.includes(status);
 }
 
 type StatusBody = ReturnType<typeof UpdateActionStatusBodySchema.parse>;
@@ -569,7 +594,7 @@ async function writeStatusChange(
       return { kind: 'ok' as const, updatedAction: row };
     })
     .catch((err: unknown) => {
-      if (err instanceof ConsentWriteError) return { kind: 'consentFailed' as const };
+      if (err instanceof ConsentWriteError) return { kind: 'consentFailed' as const, err };
       throw err;
     });
 
@@ -580,6 +605,10 @@ async function writeStatusChange(
     );
   }
   if (txOutcome.kind === 'consentFailed') {
+    ctx.options.log.error(
+      { err: txOutcome.err, action_id: existingAction.action_id },
+      'accept consent write failed; status change rolled back (fail-closed)',
+    );
     throw new BulkItemFailure(
       'CONSENT_WRITE_FAILED',
       'Failed to record consent; the status change was not applied.',
@@ -629,9 +658,7 @@ async function recordAcceptConsent(
       consentContext,
     );
   } catch (err) {
-    throw new ConsentWriteError(
-      err instanceof Error ? err.message : 'consent write failed',
-    );
+    throw new ConsentWriteError('consent write failed', { cause: err });
   }
 }
 
@@ -676,9 +703,7 @@ async function recordGuardianAcceptConsent(
       consentContext,
     );
   } catch (err) {
-    throw new ConsentWriteError(
-      err instanceof Error ? err.message : 'guardian consent write failed',
-    );
+    throw new ConsentWriteError('guardian consent write failed', { cause: err });
   }
 }
 
@@ -772,6 +797,15 @@ const changedOf = (row: ChangedActionStatus): ChangedActionStatus => ({
   update_count: row.update_count,
   version: row.version,
 });
+
+async function assertExternalSideAllowed(
+  action: ActionRow,
+  partySide: PartySide,
+  log: StatusChangeOptions['log'],
+): Promise<void> {
+  const blocked = await externalSideBlocked(action, partySide, log);
+  if (blocked) throw blocked;
+}
 
 async function externalSideBlocked(
   action: ActionRow,

@@ -17,7 +17,8 @@ headers:
 | Header | Purpose |
 |---|---|
 | `x-api-key: <key>` | Identifies the calling DPG (`aggregator-dpg` or `voice-dpg`). The shared `auth_middleware` (`apps/api/plugins/auth/auth_middleware.ts`) resolves the key to its owning user and populates `request.user`. |
-| `x-acting-org-id: <org_id>` | Identifies the org the call is acting on behalf of. The `acting_org_preHandler` (`apps/api/src/middleware/acting_org.ts`) validates it and populates `request.acting_org`. |
+| `x-acting-org-id: <org_id>` | Identifies the org the call is acting on behalf of: your own `network_service` org, or an aggregator's `organisations.id` from aggregator-dpg. The `acting_org_preHandler` (`apps/api/src/middleware/acting_org.ts`) validates it and populates `request.acting_org`. |
+| `x-acting-coordinator-id: <uuid>` | Needed when a service client acts for an aggregator: the coordinator (aggregator-dpg `users.id`) the call is for. See [Which profiles a call reaches](#which-profiles-a-call-reaches). |
 
 The mental model: **the apikey says who the messenger is; the header says
 who they are speaking for.** A single key serves many aggregators because
@@ -77,11 +78,10 @@ curl -X POST "$KEYCLOAK_URL/realms/bluedots/protocol/openid-connect/token" \
 Then call signals exactly as before, swapping the credential header:
 
 ```bash
-curl -X POST http://localhost:2742/api/v1/admin/aggregator/upsert \
+curl 'http://localhost:2742/api/v1/admin/participant?email=asha@example.com' \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
-  -H 'x-acting-org-id: <aggregator-dpg network_service org id>' \
-  -H 'Content-Type: application/json' \
-  -d '{ "external_id": "agg_bbmp_001", "name": "BBMP", "slug": "bbmp" }'
+  -H 'x-acting-org-id: <organisation uuid>' \
+  -H 'x-acting-coordinator-id: <coordinator uuid>'
 ```
 
 Cache and reuse the token until shortly before `expires_in`; do not fetch one
@@ -160,7 +160,7 @@ taking it on trust.
 `acting_org_preHandler` today validates that the asserted org exists and is an
 allowed type, and that the caller is a member of *some* org. It never checks
 membership of the **asserted** org. Since the org reads of participant profiles
-scope decrypted participant PII by `items.custodian_org_id == acting_org.org_id`,
+scope decrypted participant PII by the acting org and coordinator,
 a caller asserting another aggregator's org id reads that aggregator's
 participants. That has been held together by the trusted-intermediary model; a
 bearer token lets signals verify it instead, because a claim cannot be forged by
@@ -224,8 +224,12 @@ its service token. Signals then:
   the coordinator (`sub`, `user_id`, `azp`) is logged for audit;
 - asks OPA whether the coordinator's roles allow the route's capability. The
   roles come from the token's `roles` claim (a string or a list), which
-  aggregator-dpg keeps in step with its database; `acting:<id>:<role>` entries
-  are ignored and no role is inherited from a parent org. The policy, role
+  aggregator-dpg keeps in step with its database, and no role is inherited from
+  a parent org. For an owner working as their own coordinator account, also send
+  `x-acting-coordinator-id: <account id>`: only the token's
+  `acting:<account id>:<role>` roles then count and only that coordinator's
+  profiles are reached. An account the token does not list is
+  `403 ACTING_COORDINATOR_NOT_GRANTED`. The policy, role
   catalogue and org tree come from aggregator-dpg as an OPA bundle. A refusal
   is `403 CAPABILITY_NOT_HELD` (when the policy is in `log` mode it is only
   logged); no answer from OPA is `503 PERMISSIONS_UNAVAILABLE`, in every mode;
@@ -255,6 +259,7 @@ and `geo/resolve` must keep using the service token.
 |---|---|---|
 | 403 | `ACTING_ORG_NOT_GRANTED` | The asserted org is outside your token's grant. Not retryable — fix the grant or the assertion. |
 | 403 | `ACTING_ORG_CLAIM_MISSING` | `claim_required` is on and your token carries no grant, or a forwarded user token does not grant exactly one org. Add or fix the mapper. |
+| 403 | `ACTING_ORG_NOT_MEMBER` | Your service account is not a member of the `network_service` org you named, and no enforced grant lists that org by id (`"*"` does not count). Send your own service org's id. |
 
 The existing `400 MISSING_ACTING_ORG`, `404 ACTING_ORG_NOT_FOUND` and
 `403 ACTING_ORG_TYPE_NOT_ALLOWED` are unchanged.
@@ -267,16 +272,17 @@ to the caller on the line. It is **off by default** and ships for `log` first.
 
 | Variable | Meaning |
 |---|---|
-| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through. `enforce` refuses. |
+| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through, except past the per-minute limit, which it refuses. `enforce` refuses. |
 | `VOICE_CLIENT_IDS` | Comma-separated service principals that are voice bots: a Keycloak service client id, or for an `x-api-key` the slug of the key owner's service org (today `raya-voice-bot`). Empty by default = no voice callers. |
-| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). Fails open on a Redis error. |
+| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). One value for the whole instance. Fails open when Redis errors, is not connected or takes longer than 300 ms. |
 | `VOICE_NUMBERS_ALERT_PER_HOUR` | Distinct caller numbers a principal may use in an hour before each new number logs `voice_many_numbers` (default 500). |
 
 For a voice caller:
 
-- **Routes.** Only `GET /admin/participant`, `POST /admin/participant` and
-  `POST /action/perform` answer it. Any other route is
-  `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
+- **Routes.** Only `GET /admin/participant`, `POST /admin/participant`,
+  `POST /action/perform` and the calls
+  [kept until 28 March 2027](#kept-until-28-march-2027) answer it. Any other
+  route is `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
 - **Caller number.** Today it is the number the request already names, read
   from exactly the field the route's handler reads: the phone of the body's
   `acting_as_user_id` account on `POST /action/perform`, the body's
@@ -292,11 +298,211 @@ For a voice caller:
   `403 VOICE_PROFILE_NOT_CALLERS`; `GET /admin/participant` drops such
   profiles from `items`. An email that lands on another person's account is
   `403 VOICE_CONTACT_CHANGE_BLOCKED`.
-- **Rate limit.** Past the limit it is `429 RATE_LIMITED`.
+- **Rate limit.** Past `VOICE_RATE_LIMIT_PER_MINUTE` it is `429 RATE_LIMITED`
+  with `Retry-After: 60`, in `log` as well as `enforce`, on every route open to a
+  voice caller. The count is per principal: with an `x-api-key` that is the key
+  owner's service organisation, so all its bots and keys share one count. The
+  limit is one value for the instance: before switching to `log`, set it above
+  the highest combined peak of any one principal.
 
-Turn on `enforce` only after a release in `log` shows no unexpected refusals,
-the caller-number source is decided, and the voice clients exist in Keycloak
+`GET /action/fetch`, `POST /action/update-status` and `POST /item/lifecycle` do
+not name the caller's number. In `log` each call logs
+`VOICE_CALLER_NUMBER_MISSING` and goes through; in `enforce` each is refused with
+that code. A bot must move to the new voice calls before its instance switches
+to `enforce`.
+
+Turn on `enforce` only after a release in `log` shows no unexpected refusals
+(leave out the `voice_fence_would_refuse` lines of the three routes above: each
+call to them logs one until the bot moves), the caller-number source is decided, and the voice clients exist in Keycloak
 (bluedots-automation#419).
+
+## Voice routes: signing in and naming the caller (#1271)
+
+Every route under `/api/v1/voice` makes these checks. The fence above does not
+apply there, and `VOICE_FENCE_MODE` does not switch them off.
+
+**The key.** Each bot has its own Keycloak client. Its key is
+`<client id>.<client secret>`, sent as `X-API-Key`; it does not change until the
+secret does. A platform that can fetch tokens may send
+`Authorization: Bearer <token>` from the same client instead.
+
+- List the client id in `VOICE_CLIENT_IDS`, and in neither
+  `KEYCLOAK_SERVICE_CLIENT_IDS` nor `KEYCLOAK_ACCEPTED_CLIENT_IDS`: a client in
+  one of those is refused here, and a voice key is refused on every other route.
+- A client turned off in Keycloak is refused within 5 minutes. A token the
+  platform fetched itself is accepted until it expires.
+- To change a key without a break, add a second client, move the bot, then turn
+  off the first.
+- Voice routes ignore `x-acting-org-id`.
+
+**The caller.** Every request carries the number on the call, with its country
+code (`+91…` or `91…`): in the `X-Caller-Phone` header or, where the platform
+cannot fill a header, as `caller_phone` in the query of a `GET` or the body of
+a `POST`. On an outgoing call it is the number that was dialled.
+
+- The request reaches only the profiles that number owns or is named on. A
+  minor's profile, a retired one and anyone else's are answered exactly like an
+  id that does not exist.
+- A caller aged 18 or under, or whose account is suspended, is refused.
+
+**The call id.** Optional: the platform's own id for the call, as `X-Call-Id` or,
+like the number, as `call_id`. It is written to the logs, so a transcript can be
+matched to them, and it catches repeats (see **Repeats** below).
+
+**Answers.** Voice platforms hide the body of any status but 200 from the bot, so
+a refusal the caller can act on is `200` with
+`{ "ok": false, "code", "message", "next_step" }`. `message` is safe to say aloud.
+Other statuses have the same body and are faults the caller cannot fix. A
+success is `{ "ok": true, "data": { … } }`.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 200 | `U18_NOT_ALLOWED` | The caller is 18 or under. |
+| 200 | `USER_BANNED` | The caller's account is suspended. |
+| 200 | `ITEM_NOT_FOUND` | No such profile among the caller's, or the listing is not open any more. |
+| 200 | `ACTION_NOT_FOUND` | No such request on the caller's profiles. |
+| 200 | `INVALID_INPUT` | A field is missing or wrong; `next_step` names it. |
+| 200 | `CONSENT_REQUIRED` | Terms, privacy or profile consent is missing or was withdrawn. `next_step` names what to send in `caller.consents`. |
+| 200 | `AGE_REQUIRED` | An age is needed first: send `caller.age`. |
+| 200 | `OWNER_ACTION_NEEDED` | Only the profile's owner can do it, or must fix something first. Do not ask the caller for it. |
+| 200 | `CONTACT_SHARING_REQUIRED` | The caller has not agreed to share contact details. `message` holds the statement to read to them. |
+| 200 | `PROFILE_NOT_LIVE` | The profile is a draft or paused. |
+| 200 | `ACTION_LIMIT_REACHED` | The two already have an open request. |
+| 200 | `SELF_ACTION_NOT_ALLOWED` | The listing is the caller's own. |
+| 200 | `INVALID_STATUS_TRANSITION` | The request can no longer change that way, or not by this caller. |
+| 200 | `APP_ONLY` | Phone numbers and email addresses are changed in the app. |
+| 200 | `INVALID_TRANSITION`, `PAUSE_NOT_ENABLED` | The profile cannot be paused or unpaused now. |
+| 200 | `PROFILE_LIMIT_REACHED` | The caller has as many profiles, or live profiles, as the network allows. |
+| 200 | `INVALID_PHONE` | No account can be opened: the number is not a mobile in one of the instance's countries. |
+| 400 | `CALLER_PHONE_REQUIRED`, `CALLER_PHONE_INVALID` | No number, or not a phone number with its country code. |
+| 400 | `CALLER_PHONE_CONFLICT` | The header and the field hold different numbers. |
+| 401 | `UNAUTHORIZED`, `INVALID_API_KEY` | No key, or a wrong one. |
+| 429 | `RATE_LIMITED` | Past `VOICE_RATE_LIMIT_PER_MINUTE`, or a new number past `VOICE_NUMBERS_MAX_PER_HOUR`. See `Retry-After`. |
+| 503 | `IDENTITY_PROVIDER_UNAVAILABLE` | Keycloak could not check the key. |
+
+`VOICE_NUMBERS_MAX_PER_HOUR` (default 2000) is how many different numbers one bot
+may call for in an hour. Numbers already used in that hour go on. Set it above
+the instance's busiest campaign.
+
+### `GET /api/v1/voice/caller` (#1065)
+
+The first call of a conversation: who is calling, their profiles, and what each
+one allows.
+
+| Query | Meaning |
+|---|---|
+| `include=requests` | Adds the requests on the caller's profiles, open ones first. |
+| `include=matches` | Adds `matches`: the top listings, as `POST /search` returns them, for the caller's newest profile that can start a request. One entry for each kind of listing. Empty when no profile can start one, null when the search failed. Both: `include=requests,matches`. |
+| `fields=role,positions` | Keeps only these profile fields in `details`. |
+| `limit` | How many profiles, and how many requests: 5 by default, 10 at most. `more_profiles` and `more_requests` say when there are others. |
+
+- `relation` is `owner` or `contact` (the profile names the caller).
+- `details` holds the profile, private fields included, without phone numbers or
+  email addresses. The other party's are never returned either, even after a
+  request is accepted: point the caller to the app.
+- `can` lists what the caller can do with the profile now: `edit`, `pause`,
+  `unpause`, `start_request`, `answer_request`. `needs` lists what stands in the
+  way of starting or answering a request, as the code that call would refuse
+  with. `OWNER_ACTION_NEEDED` means only the profile's owner can fix it.
+- `missing_fields` lists what a draft still needs before it can go live.
+- `actions` lists the kinds of request the profile can start, with the fields to
+  ask for. `shares_contact` means contact details are shared on acceptance, so
+  the caller must agree to that first.
+- `details` on a request is what was sent with it, for example an interview time,
+  without anything the sender's profile keeps private.
+- `allowed_statuses` on a request is what the caller can change it to now.
+- A limit on open requests or live profiles is checked when the change is made,
+  so a listed action can still be refused.
+
+### `POST /api/v1/voice/search` (#1272)
+
+The top public listings, by words (`q`), for one of the caller's profiles
+(`item_id`), or both. The bot needs no separate signals-search key.
+
+- Left out: listings that already have an open request with that profile (with
+  any of the caller's profiles when no `item_id` is sent), and the caller's own.
+- `domain`, `network` and `item_type` pick the kind of listing, and are needed
+  only when there is more than one. The refusal lists the choices.
+- 5 results by default, 10 at most (`limit`). `details` is the short summary the
+  network shows on its cards; `"fields": "role,salaryMin"` asks for others.
+  Private and contact fields are never returned.
+- `matched_to_profile` is false when the order does not come from the profile: no
+  `item_id` was sent, search could not use the profile, or signals-search was
+  unavailable and the newest are returned instead. Do not call those matches.
+
+### Creating, changing and pausing a profile (#1273)
+
+| Route | What it does |
+|---|---|
+| `POST /api/v1/voice/profiles` | Creates a profile, and the caller's account when they have none. |
+| `POST /api/v1/voice/profiles/{item_id}` | Changes the fields sent in `details`; the others stay as they are. Owner only. |
+| `POST /api/v1/voice/profiles/{item_id}/status` | `{ "status": "pause" }` or `"unpause"`. The owner, or anyone the profile names. |
+
+```json
+{
+  "domain": "seeker",
+  "caller": { "name": "Meena Rao", "age": 30, "consents": ["platform_terms", "privacy", "profile_creation"] },
+  "details": { "name": "Meena Rao", "location": "Hubli", "age": 30 },
+  "include": "matches"
+}
+```
+
+Each answers with `profile`, as `GET /caller` describes it, after the change.
+`message`, when present, is something to tell the caller, for example that the
+profile stayed a draft because the limit on live profiles is reached.
+
+- **`caller`** is what the person on the call said about themselves; the server
+  records the current version of each document. It is saved first and stays saved
+  when the rest is refused. `name` is kept only when none is on file. Leave out
+  what `GET /caller` shows is on file.
+- **Opening an account** needs a name, both `platform_terms` and `privacy` where
+  the network has them and, where it asks for one, an age. Nothing is saved until
+  they are all there.
+- **The caller's own number** is filled in where the network keeps the profile's
+  phone, unless `details` holds another. After that, phone numbers and email
+  addresses change only in the app.
+- **Consent for a profile** is `profile_creation`. To give it for a profile that
+  exists, send it in `caller` to the change route, with or without `details`.
+- **Who looks after a new profile** is whoever looks after the caller's newest one
+  in that network and domain, else the instance's default. A change never moves it.
+- **Repeats.** The same create sent again in the same call within 24 hours makes
+  nothing new and answers with the first profile. Without a call id, the same
+  number and body within 10 minutes is a repeat. Only a success is remembered.
+  Setting the status a profile already has changes nothing.
+- `include=matches` works as on `GET /caller`; `limit` is how many of each kind.
+
+### Sending and answering requests (#1274)
+
+| Route | What it does |
+|---|---|
+| `POST /api/v1/voice/requests` | Sends a request from one of the caller's profiles (`item_id`) to a listing (`listing_id`). |
+| `POST /api/v1/voice/requests/{action_id}/status` | `{ "status": "accepted" }`, `"rejected"` or `"cancelled"`. The receiver accepts or rejects; the sender cancels until it is answered. |
+
+```json
+{
+  "item_id": "…",
+  "listing_id": "…",
+  "details": { "role": "Welder", "interview_time": "2027-01-12T10:30:00+05:30", "interview_mode": "in_person" },
+  "share_contact": true
+}
+```
+
+Each answers with `request`, as `GET /caller` lists it, after the change. The
+profile's owner and anyone it names can use both.
+
+- **Sharing contact details.** Where the network shares them, sending and
+  accepting are first refused with `CONTACT_SHARING_REQUIRED`. Read its `message`
+  to the caller and send `share_contact: true` only if they agree.
+- **`caller`** works as on the profile routes, without `profile_creation`. A named
+  contact needs an account, an age and accepted terms of their own.
+- **`action_type`** is needed only when the profile can send the listing more than
+  one kind of request. `details` holds the fields that kind asks for, as listed in
+  `actions` on `GET /caller`.
+- **Repeats** of a create work as for profiles. Setting the status a request
+  already has changes nothing.
+- **The record.** The request's `created_by` and `updated_by` hold the person who
+  acted, owner or contact. The consent record holds them too, with the bot's
+  client id in `metadata.voice_client_id`.
 
 ## Organization types
 
@@ -306,13 +512,15 @@ two values in this model:
 - `network_service` — the integrating DPGs themselves (`aggregator-dpg`, the
   Raya voice bot). Their service users are members of these orgs. Created by
   the seed script locally, and by `provision_service_users.sql` in production.
-- `aggregator` — every aggregator that has registered with aggregator-dpg,
-  mirrored into Signals via `POST /api/v1/admin/aggregator/upsert`.
+- `aggregator` — rows copied from aggregator-dpg before signals-dpg#1264. They
+  are no longer written. Until 28 March 2027 a service call may still send the id
+  of one that was matched to its new ids: it is translated, and reaches only the
+  coordinator it stood for, whatever `x-acting-coordinator-id` says. Any other
+  caller, and a row with no match, gets `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
-The `acting_org` preHandler accepts both as valid `x-acting-org-id` targets.
-Individual routes can narrow further — e.g.
-`POST /api/v1/admin/aggregator/upsert` rejects with
-`403 NOT_NETWORK_SERVICE` if the acting org's type is not `network_service`.
+An aggregator has no row in Signals. Its acting-org id is aggregator-dpg's
+`organisations.id`, and Signals does not check that the id exists: an unknown one
+simply matches no profile.
 
 > **A third value, `voice`, was retired by #518.** It reached exactly as far as
 > `network_service` — the ownership check runs only for `aggregator`, so every
@@ -380,39 +588,23 @@ The minted apikeys print to stdout **on the first run only** — capture them
 then. If you lose a key, the recovery path is to delete the corresponding
 `apikey` row and re-run the seed.
 
-## Aggregator mirroring
+## Which profiles a call reaches
 
-When aggregator-dpg onboards a new aggregator (say, BBMP), it mirrors that
-record into Signals so other Signals-aware components can resolve the
-aggregator by org id:
+Every profile stores the aggregator organisation and the coordinator that look
+after it, as aggregator-dpg ids (`items.custodian_org_id` and
+`items.custodian_coordinator_id`). A call made for an aggregator reaches:
 
-```bash
-curl -X POST http://localhost:2742/api/v1/admin/aggregator/upsert \
-  -H 'x-api-key: <aggregator-dpg apikey from the seed>' \
-  -H 'x-acting-org-id: <aggregator-dpg network_service org id>' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "external_id": "agg_bbmp_001",
-    "name": "BBMP",
-    "slug": "bbmp"
-  }'
-# -> { "org_id": "org_<uuid>", "created": true }
-```
+| Caller | Reaches |
+|---|---|
+| Coordinator's forwarded token (`user_id` claim) | That coordinator's own profiles in the token's org |
+| Org owner's forwarded token (no `user_id`; role `org_admin` or `network_admin`) | Every profile of the org and of the orgs below it |
+| Service client, with `x-acting-coordinator-id` | That coordinator's own profiles in the acting org |
+| Service client acting for an aggregator, naming no coordinator | None. Creating, the dashboard and the export answer `400 COORDINATOR_REQUIRED` |
+| Service client acting for its own `network_service` org | Every profile in the served networks |
 
-Idempotency: the lookup key is `slug`. A second call with the same `slug`
-updates `name`, `logo_url`, and `metadata` on the existing row and returns
-`created: false`. `external_id` is opaque to Signals — it is stored inside
-`organization.metadata` for cross-system traceability rather than as its
-own column.
-
-After this call, BBMP exists in Signals' `organization` table with
-`type='aggregator'`. Subsequent admin-scope calls from aggregator-dpg can
-assert `x-acting-org-id: <BBMP's org_id>` and routes will know they are
-operating on BBMP's behalf.
-
-Request and response shapes live in
-`packages/schemas/src/admin/aggregator_upsert.ts`
-(`AggregatorUpsertRequest`, `AggregatorUpsertResponse`).
+The header is ignored on a forwarded token, so it cannot widen one. Connections
+and their events follow the profile. The token's role must also hold the route's
+capability.
 
 ## Upserting a participant (tier-aware)
 
@@ -423,12 +615,12 @@ use to create or update participants. The behavior splits by the
 | Tier                   | acting_org.org_type | Onboard new user | Read existing user's items                                     | Update item    | Insert additional item |
 |------------------------|---------------------|------------------|----------------------------------------------------------------|----------------|------------------------|
 | Ecosystem manager      | network_service     | yes              | yes (full list, served-domain scoped)                          | yes (`item_id`)| yes (omit `item_id`)   |
-| Aggregator             | aggregator          | yes              | yes — but **only own users** (cross-aggregator returns `items:[]`) | no             | no                     |
+| Aggregator             | aggregator          | yes              | yes — but **only the coordinator's own users** (anyone else's returns `items:[]`) | no             | no                     |
 
 There is no third tier. The voice bot acts at the ecosystem-manager tier,
 because its org is a `network_service` (#518 retired the `voice` type that used
 to sit here as "future"). When a voice instance is instead delegated to an
-aggregator, it simply asserts that aggregator's `x-acting-org-id` and picks up
+aggregator, it asserts that aggregator's `x-acting-org-id` and a coordinator, and picks up
 the aggregator row above — no code change and no extra type needed, which is
 the whole reason the third type was never required.
 
@@ -575,7 +767,7 @@ or every entry was `false`/unrecognised).
   those statuses (**additive, #927**; any of `draft`, `live`, `paused`,
   comma-separated). Omitted, every item comes back as before, retired included.
   A user who owns no item in the requested statuses gets `items: []` with the
-  real `compliance` values; a user owned by another aggregator gets
+  real `compliance` values; a user owned by another coordinator gets
   `items: []` with every flag `false`, so do not read an empty filtered list as
   "owned elsewhere". An unknown value (or `retired`) is a `400`.
 - `GET /admin/participant?limit=20` returns only the newest 20 items, after any
@@ -634,26 +826,23 @@ The old endpoint is removed. Callers update:
 ## Aggregator dashboard — multi-domain by_domain shape
 
 `GET /api/v1/aggregator/dashboard` returns a per-domain rollup + paginated
-items. Auth: aggregator-typed acting_org; the `org.metadata.domains`
-array must be populated via `/admin/aggregator/upsert` before this endpoint
-returns data.
+items. Auth: an aggregator acting org. A coordinator gets their own profiles, the
+org's owner the whole org's; a service call that names no coordinator gets
+`400 COORDINATOR_REQUIRED`.
 
 ### Setup contract
 
-- The aggregator-dpg caller upserts the aggregator with `domains: ['seeker',
-  'provider']` (or the subset relevant to their flow). Persisted under
-  `organization.metadata.domains`.
-- An empty `domains` array → 400 `NO_DOMAINS_CONFIGURED` on the dashboard.
-- `GET /dashboard?domain=seeker` narrows the response to one domain block.
-  The `?domain=` value must be in the configured set; else 400
-  `DOMAIN_NOT_CONFIGURED`.
+- The response has one block per domain this instance serves for the network.
+- `GET /dashboard?domain=seeker` narrows the response to one domain block. The
+  value must be a served domain; else 400 `DOMAIN_NOT_CONFIGURED`.
 
 ### Endpoint
 
 ```bash
 curl -X GET 'http://localhost:2742/api/v1/aggregator/dashboard?page=1&limit=50&status=at_risk' \
   -H 'x-api-key: <aggregator-dpg apikey>' \
-  -H 'x-acting-org-id: <BBMP org_id>'
+  -H 'x-acting-org-id: <organisation uuid>' \
+  -H 'x-acting-coordinator-id: <coordinator uuid>'
 ```
 
 ### Response shape
@@ -737,7 +926,7 @@ curl -X GET 'http://localhost:2742/api/v1/aggregator/dashboard?page=1&limit=50&s
 `name` is always non-null — the recompute resolves it from `display_name_field`
 on the item schema (see below) and falls back to `item_id` if no field is
 declared or the value is empty. `item_id`, `owner_user_id`, and
-`onboarded_by_org_id` are intentionally absent from the row — they are implicit
+`onboarded_by_org_id` / `onboarded_by_coordinator_id` are intentionally absent from the row — they are implicit
 from the acting org context.
 
 ### `?refresh=true` — force recompute
@@ -911,10 +1100,6 @@ CSV format notes:
 - Standard RFC 4180 escaping: commas, quotes, newlines inside a value wrap the cell in double-quotes; embedded `"` doubles to `""`.
 - Filename suggested via `content-disposition: attachment; filename="items_<org_id>_<YYYY-MM-DD>.csv"`.
 
-### Per-aggregator schema override (advanced)
-
-The recompute reads the JSON Schema for `profile_1.0` to score completion + derive `missing_<field>` tags. By default it uses the first network/domain binding configured in `SERVED_DOMAINS`. Aggregators whose items live on a different network can override by setting `organization.metadata = '{"network": "...", "domain": "..."}'` (stored as JSON-stringified text). The aggregator-mirror endpoint (`/api/v1/admin/aggregator/upsert`) accepts a `metadata` field for this purpose.
-
 ### Follow-ups (not in pilot)
 
 - **Async export + blob storage**: switch when sync export crosses ~2 min wall time, ~200k rows, or concurrent-export contention. Today's streaming is fine for current scale.
@@ -932,8 +1117,8 @@ every `/api/v1/admin/*` route. Its checks (in order):
 |---|---|---|---|
 | `x-acting-org-id` header missing or blank | 400 | `MISSING_ACTING_ORG` | header not sent or empty after trim |
 | `request.user` not set | 401 | `UNAUTHENTICATED` | apikey auth did not run (no `x-api-key`) |
-| `acting_org_id` does not match any `organization` row | 404 | `ACTING_ORG_NOT_FOUND` | unknown org id |
-| Org exists but `organization.type` is null/unknown/retired | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | type is not `aggregator` or `network_service` — includes the `voice` type retired by #518 |
+| `acting_org_id` is neither an `organization` row nor a uuid | 404 | `ACTING_ORG_NOT_FOUND` | unknown org id. A uuid with no row is taken as an aggregator's |
+| Row exists but its type is not `network_service` | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | an old copied `aggregator` row, unless a service call sends one matched to its new ids (see [Organization types](#organization-types)), or a null or retired type |
 | Caller's service user is not a member of any org | 403 | `SERVICE_USER_NOT_REGISTERED` | no `member` row for `request.user.id` |
 
 On success the preHandler attaches:
@@ -974,8 +1159,6 @@ The intended path when this is picked up:
 This is safe to defer because:
 
 - Apikeys are only minted by the seed script (operator-controlled).
-- `aggregator` orgs are only created via the `network_service`-gated upsert
-  endpoint.
 - The blast radius of a leaked service apikey is "can act for any
   aggregator on this instance", which an operator already needs to assume
   as part of treating the key as a secret.
@@ -991,8 +1174,8 @@ custody and there is no `acting_as_user_id` (signals-dpg#1060).
 Two `acting_org.org_type` values may use `acting_as_user_id` on the alias:
 
 - **`aggregator`** — scoped to profiles that aggregator is the custodian of:
-  the `source_item` must belong to `acting_as_user_id` and have
-  `items.custodian_org_id === acting_org.org_id`. The check is per profile, so
+  the `source_item` must belong to `acting_as_user_id` and be one the call
+  [reaches](#which-profiles-a-call-reaches). The check is per profile, so
   after a custodian move (`POST /api/v1/items/{item_id}/custodian`) the old aggregator can
   no longer act from that profile. For counsellor-driven applications, future
   delegation models, etc.
@@ -1004,7 +1187,9 @@ type retired by #518 — is rejected with `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
 Status changes go to `PATCH /api/v1/actions/{action_id}` (see
 [Status changes](#status-changes)). They take no `acting_as_user_id`: an org
-changes the status of an action on a profile in its custody.
+changes the status of an action on a profile in its custody. The old
+`POST /api/v1/action/update-status` still takes it, for voice bots only (see
+[Kept until 28 March 2027](#kept-until-28-march-2027)).
 
 ### Required headers + body (perform)
 
@@ -1052,6 +1237,10 @@ caller:
 - `aggregator` org_id → counsellor / aggregator-DPG-driven action.
 - `NULL` → self-acted (UI session or apikey-as-self).
 
+`item_actions.performed_by_coordinator_id` is the coordinator an `aggregator`
+call was made for. It is `NULL` for an organisation-wide call, a
+`network_service` call and a self-acted one, and no route returns it.
+
 These columns identify the **tier**, not the service: every integrating DPG
 holds a `network_service` org, so `performed_by_org_id` cannot by itself tell
 the voice bot from aggregator-dpg. On the client-credentials path that
@@ -1083,12 +1272,143 @@ custody holds that party's profile.
 (with `action_status` in place of `status`) still work until their sunset and
 answer `Deprecation` and `Sunset` headers. Move to the `PATCH` routes (#1178).
 
+## Kept until 28 March 2027
+
+These calls keep the shape of the last release for the voice bots that use them.
+Do not build anything new on them.
+
+| Call | What it does |
+|---|---|
+| `GET /api/v1/admin/participant?include_actions=true` | The lookup, with each profile's requests |
+| `GET /api/v1/action/fetch` | One participant's requests, as a list |
+| `POST /api/v1/action/update-status` | Accept, reject or withdraw requests for a participant |
+| `POST /api/v1/item/lifecycle` | Pause or unpause a listing |
+
+- They are for service callers only. A browser session gets
+  `403 SERVICE_CALLER_REQUIRED`, except on the lookup, where the acting-org check
+  refuses it first (`400 MISSING_ACTING_ORG` or `403 SERVICE_USER_NOT_REGISTERED`).
+- They answer `Deprecation`, `Sunset` and `Link` headers. The `/api/v1/voice/*`
+  calls that `Link` names are not available yet.
+- Each use logs `rollover_call` with the calling service, method and route. A
+  call refused earlier (bad key, unknown organisation, invalid request) writes
+  no such line.
+- The per-minute limit of the [voice fence](#voice-fence-1050) applies.
+
+### Requests in the lookup (`include_actions=true`)
+
+Each profile in `items` gains `actions`. Without the flag the response is
+unchanged and is not deprecated.
+
+```json
+"actions": [
+  {
+    "action_id": "...",
+    "action_type": "apply",
+    "action_status": "accepted",
+    "direction": "sent",
+    "counterparty_item": {
+      "item_network": "blue_dot",
+      "item_domain": "provider",
+      "item_type": "profile_1.0",
+      "item_id": "...",
+      "item_instance_url": "..."
+    },
+    "remarks": null,
+    "created_at": "...",
+    "updated_at": "..."
+  }
+],
+"actions_truncated": true
+```
+
+- Every status, both directions, newest `updated_at` first, at most 100 per
+  profile. `actions_truncated` is present only when there are more.
+- `direction` is `sent` when the profile started the request, else `received`.
+- No name or contact details of the other side.
+- `actions` is `[]` for a minor's profile, and for a profile in a guardian domain
+  whose owner has no age on file.
+- **Who can use it:** a `network_service` org, or an old aggregator organisation
+  id, when the service account is a member of the organisation it sends. A new
+  aggregator id always gets `403 ACTING_ORG_NOT_MEMBER`, so a bot that changes
+  ids must move to the new voice call.
+- **Role in the old organisation:** any role except `service`. An `x-api-key`
+  owner must have the role `service` in one organisation only. With two, Signals
+  cannot tell which service it is, so the voice settings, the per-minute limit
+  included, do not apply to it, and it cannot record platform consent again.
+
+### Listing and answering requests
+
+Both need `x-acting-org-id` naming a `network_service` org the service account is
+a member of, and `acting_as_user_id` naming the participant.
+
+**List:** `GET /api/v1/action/fetch?acting_as_user_id=<user id>&ownership_role=all`,
+with the old filters, `limit` and `offset`.
+
+- The other side's private name shows once the request is accepted, as before, if
+  their profile is live. A minor's private name always stays masked.
+- Requests of the participant's own deleted profiles, and of a minor's profile
+  they hold, are not listed. Those of a retired profile still are.
+
+**Answer:** `POST /api/v1/action/update-status`, one object or a list. Entries
+are checked one by one: a failing entry does not fail the others.
+
+```json
+{
+  "action_id": "...",
+  "action_status": "accepted",
+  "acting_as_user_id": "<user id>",
+  "consent": { "acknowledged": true, "version": 1 }
+}
+```
+
+- `action_status` is the new status: `accepted` or `rejected` by the receiver,
+  `cancelled` by the sender before the receiver answers. After accepting, the
+  receiver can only set `completed`. `rejected`, `cancelled` and `completed` are
+  final. The last release accepted any text, in any order.
+- Repeating a change that finished succeeds and changes nothing. A repeat sent
+  while the first call is still running gives `ACTION_CONFLICT`.
+- `CONSENT_REQUIRED` means one of two things, and the message says which: the
+  accept carried no `consent`, or the participant withdrew the platform terms or
+  privacy consent and must give it again before accepting or rejecting.
+
+| Case | `fetch` | `update-status` (per entry) |
+|---|---|---|
+| No `acting_as_user_id` | `400 ACTING_AS_REQUIRED` | `ACTING_AS_REQUIRED` |
+| No `x-acting-org-id` | `400 CANNOT_OVERRIDE_SELF` | `CANNOT_OVERRIDE_SELF` |
+| Acting org is an aggregator | `403 ACTING_ORG_TYPE_NOT_ALLOWED` | `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| Service account not a member of the acting org | `403 ACTING_ORG_NOT_MEMBER` | `ACTING_ORG_NOT_MEMBER` |
+| Participant not found | `404 USER_NOT_FOUND` | `USER_NOT_FOUND` |
+| Participant aged 18 or younger | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| No age on file, guardian domain | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| `item_id` not the participant's | `403 FORBIDDEN_ITEM` | n/a |
+| Not the receiver, or not the sender | n/a | `NOT_TARGET_ITEM_OWNER`, `NOT_SOURCE_ITEM_OWNER` |
+| Withdrawing after the receiver answered | n/a | `RECEIVER_ALREADY_ACTED` |
+| A status the network does not define | n/a | `ACTION_STATUS_UNKNOWN` |
+| A status that does not follow the current one | n/a | `INVALID_STATUS_TRANSITION` |
+
+### Pausing a listing
+
+`POST /api/v1/item/lifecycle` with `{ "item_id": "...", "action": "pause" }` or
+`"unpause"`, for a `network_service` acting org. It answers `item_id` and
+`lifecycle_status`.
+
+- The service account must be a member of the acting org, as for listing and
+  answering requests. If not, it is `403 ACTING_ORG_NOT_MEMBER`. The last release
+  did not check this here.
+- `retire` was accepted in the last release and is now a 400. A person can still
+  retire their own listing in the app.
+- Unpausing is `422 CONSENT_REQUIRED` while consent is withdrawn: this profile's,
+  or the platform terms or privacy of the account that owns it. The message says
+  which. It must be given again first. That leaves the profile paused, so unpause
+  it afterwards. Pausing is not affected.
+
 ## Moving a profile to another custodian (`POST /api/v1/items/{item_id}/custodian`)
 
-Every profile has one custodian org (`items.custodian_org_id`). At creation it is
-the org that onboarded the person. aggregator-dpg moves **one profile** to another
-aggregator with this route; it decides which org may receive it (Signals holds no
-org tree).
+Every profile has one custodian: an organisation and a coordinator in it
+(`items.custodian_org_id`, `items.custodian_coordinator_id`). At creation it is
+whoever onboarded the person. aggregator-dpg moves **one profile** to another
+coordinator, in the same org or another, with this route; it decides who may
+receive it, and Signals does not check that the ids exist.
 
 **Who may call.** Only a service principal listed in Signals'
 `CUSTODIAN_MOVE_CLIENT_IDS` (set it to `aggregator-dpg`; empty refuses every
@@ -1096,10 +1416,10 @@ caller), acting for an `aggregator` org (`x-acting-org-id`). The principal is th
 Keycloak client id of a service token, or, for an `x-api-key`, the slug of the
 service org that owns the key. The acting org need not be the current custodian.
 
-**Request.** The profile's id is in the path; the body names the org that takes it:
+**Request.** The profile's id is in the path; the body names who takes it:
 
 ```json
-{ "org_id": "org_..." }
+{ "org_id": "<organisation uuid>", "coordinator_id": "<coordinator uuid>" }
 ```
 
 **Responses.** `200 { item_id, from_org_id, to_org_id, changed }`. Moving to the
@@ -1113,7 +1433,6 @@ like every other Signals error:
 | 403 | `SERVICE_CALLER_REQUIRED` | Caller not in the allowlist, or acting org is not an aggregator |
 | 404 | `ITEM_NOT_FOUND` | No profile with this id, or one in a network/domain this instance does not serve |
 | 409 | `ITEM_RETIRED` | The profile is retired |
-| 422 | `TARGET_ORG_NOT_FOUND` | `org_id` is not an aggregator org known to this instance |
 | 500 | `INTERNAL_ERROR` | Unexpected failure; nothing was changed |
 
 Authentication and acting-org failures (401, 403, 404, 503) come from the shared
@@ -1141,7 +1460,8 @@ middleware as `application/json` `{ code?, error, message }`, as on every other 
 The voice bot uses its own apikey from the seed (org slug `raya-voice-bot`) and
 asserts `x-acting-org-id` set to either:
 
-- the aggregator org id when voice is hosted per-aggregator
+- the aggregator's organisation id, with `x-acting-coordinator-id`, when voice is
+  hosted per-aggregator
   (e.g. BBMP runs its own voice instance for itself); or
 - its own `network_service` org when voice is network-hosted with no
   aggregator behind it. Before #518 this was described as an org with
@@ -1150,14 +1470,13 @@ asserts `x-acting-org-id` set to either:
 
 The Signals-side handler logic does not change — the voice bot and an
 aggregator are interchangeable consumers from Signals' point of view. Routes that
-need to discriminate (like the aggregator upsert) do so via
+need to discriminate do so via
 `request.acting_org.org_type`.
 
 ## Related plans
 
 - [Plan 1 — aggregator service auth](../superpowers/plans/2026-05-21-aggregator-service-auth.md) —
-  this plan: auth model, `acting_org` preHandler, seed script, and the
-  `/admin/aggregator/upsert` endpoint.
+  auth model, `acting_org` preHandler and seed script.
 - [Plan 2 — participant onboarding attribution](../superpowers/plans/2026-05-21-participant-onboarding-attribution.md) —
   next up: `POST /api/v1/admin/onboard_participant` for aggregator-dpg /
   voice-dpg to onboard participants, attributed back to the acting org.

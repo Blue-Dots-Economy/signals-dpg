@@ -29,15 +29,18 @@ import v1_routes from '@/routes/v1/v1_routes';
 import { apiCorsOptions } from '@/plugins/cors';
 import { registerRouteAccess } from '@/plugins/route_access';
 import { requestIdOptions, registerRequestIdEcho } from '@/request_id';
+import { requestLogOptions } from '@/request_log';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
 import { getFeatureConfig } from '@/feature_configs';
+import { getNetworkLabels } from '@/network_labels';
 import {
   clearNetworkSchemaCache,
   refreshConsumedSchemas,
 } from '@/network_schema_cache';
 import { registerRawBodyCapture } from '@/plugins/raw_body';
 import { registerCompression } from '@/plugins/compression';
+import { registerErrorHandler } from '@/plugins/error_handler';
 
 const pkg = createRequire(import.meta.url)('../package.json') as {
   version: string;
@@ -116,6 +119,17 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
     schema.security = [];
   } else if (PEER_OPERATION_URLS.has(url)) {
     schema.security = [{ peerAuth: [] }];
+  } else if (url.startsWith('/api/v1/voice/')) {
+    schema.security = [{ apiKeyAuth: [] }];
+    schema.headers = {
+      type: 'object',
+      properties: {
+        'x-caller-phone': {
+          type: 'string',
+          description: 'The number on the call, with its country code. Or send it as `caller_phone`.',
+        },
+      },
+    };
   }
 
   const actingOrgRequired =
@@ -210,7 +224,8 @@ function asProblemContent(response: unknown): unknown {
  */
 export async function buildApp(): Promise<FastifyInstance> {
   const app = fastify({
-    logger: true,
+    // Logs each request's path, never its query string (see @/request_log).
+    ...requestLogOptions,
     trustProxy: true,
     // Honours and length-caps an inbound `x-request-id`, mints one when
     // absent, and logs it as `reqId` (see @/request_id).
@@ -221,6 +236,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   registerRouteAccess(app);
 
   registerRequestIdEcho(app);
+  registerErrorHandler(app);
 
   // UI_HOST_BINDINGS is parsed at module load, before a logger exists, so its
   // warnings surface here. Malformed entries were already dropped; this is the
@@ -263,6 +279,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   const networkConfigs = await getNetworkConfigs();
   await getFeatureConfig();
+  await getNetworkLabels();
 
   const networkAllowedOrigins = networkConfigs.flatMap((networkConfig) =>
     getAllowedInstanceOriginsFromNetworkConfig(
@@ -350,6 +367,11 @@ export async function buildApp(): Promise<FastifyInstance> {
           { name: 'auth', description: 'Auth configuration and signup pre-checks.' },
           { name: 'user', description: 'Per-user domain preferences.' },
           { name: 'support', description: 'Contact-support form submission.' },
+          {
+            name: 'voice',
+            description:
+              'Calls a voice bot makes for the person on the line, signed in with the key of its own client. A refusal the caller can act on is a 200 with `ok: false`; 400, 401, 429, 500 and 503 carry the same body and are faults they cannot fix.',
+          },
         ],
         // Deployments are per network instance, so the published spec carries a
         // substitute-your-host URL (from the dump env's API_DOMAIN) plus a

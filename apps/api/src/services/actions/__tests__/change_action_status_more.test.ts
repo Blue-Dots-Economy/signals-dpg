@@ -246,6 +246,7 @@ const EXISTING_ACTION = {
   target_item_owner: TARGET_OWNER,
   requirements_snapshot: {},
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
 };
 
@@ -462,6 +463,26 @@ describe('changeActionStatuses — uncovered branches', () => {
     });
   });
 
+  it.each([
+    ['adult', 0, 'consent write failed'],
+    ['guardian', 1, 'guardian consent write failed'],
+  ])('logs the cause of a failed %s consent write', async (_name, insertFailAt, message) => {
+    interactionMock.mockReturnValue({ ...GATED_INTERACTION });
+    vi.mocked(guardianActionGate).mockResolvedValue({ status: 'verified' });
+    dbState.insertFailAt = insertFailAt;
+    const error = vi.fn();
+
+    await changeAsSelf([{ ...ACCEPT_BODY, guardian_otp: '123456' }], TARGET_OWNER, { info() {}, error } as never);
+
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      {
+        err: expect.objectContaining({ message, cause: new Error('consent_record unique violation') }),
+        action_id: KNOWN_ACTION_ID,
+      },
+      'accept consent write failed; status change rolled back (fail-closed)',
+    );
+  });
+
   describe('U18 verified accept writes the guardian consent row', () => {
     it('writes both the adult action row and the guardian u18 row on a verified gate', async () => {
       interactionMock.mockReturnValue({ ...GATED_INTERACTION });
@@ -632,6 +653,22 @@ describe('changeActionStatuses — uncovered branches', () => {
       expect(vi.mocked(guardianBulkActionGate).mock.calls[0][0].items).toEqual([
         expect.objectContaining({ index: 2 }),
       ]);
+    });
+
+    it('sends no guardian code for an accept the order of statuses refuses (#1304)', async () => {
+      interactionMock.mockReturnValue({ ...GATED_INTERACTION });
+      const rejected = { ...EXISTING_ACTION, action_status: 'rejected' };
+      dbState.rowQueue = [rejected, rejected, rejected, rejected];
+
+      const res = await post([ACCEPT_BODY, ACCEPT_BODY]);
+
+      expect(res.json().results.map((r: { error?: string }) => r.error)).toEqual([
+        'INVALID_STATUS_TRANSITION',
+        'INVALID_STATUS_TRANSITION',
+      ]);
+      expect(vi.mocked(guardianBulkActionGate)).not.toHaveBeenCalled();
+      expect(vi.mocked(guardianActionGate)).not.toHaveBeenCalled();
+      expect(dbState.updates).toHaveLength(0);
     });
 
     it('does not call the batch gate at all when no row is consent-gated', async () => {

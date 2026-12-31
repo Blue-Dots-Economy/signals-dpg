@@ -157,12 +157,14 @@ vi.mock('@/components/layout/page-shell', () => ({
 // SchemaForm → a real <form id> so the action-bar's `type=submit
 // form=profile-form` button submits, plus explicit validity controls so the
 // invalid branch of the action bar is reachable.
+let submittedData: Record<string, unknown> = { 'Full Name': 'Asha' };
 vi.mock('@/components/forms/schema-form', () => ({
   SchemaForm: (p: {
     id?: string;
     onSubmit: (data: Record<string, unknown>) => void;
     onValidityChange?: (v: boolean) => void;
     serverErrors?: Record<string, string>;
+    prefill?: Record<string, string>;
   }) => {
     React.useEffect(() => {
       p.onValidityChange?.(true);
@@ -171,9 +173,10 @@ vi.mock('@/components/forms/schema-form', () => ({
       <form
         id={p.id}
         data-testid="schema-form"
+        data-prefill={p.prefill && JSON.stringify(p.prefill)}
         onSubmit={(e) => {
           e.preventDefault();
-          p.onSubmit({ 'Full Name': 'Asha' });
+          p.onSubmit(submittedData);
         }}
       >
         <button type="button" data-testid="form-invalid" onClick={() => p.onValidityChange?.(false)}>
@@ -732,6 +735,7 @@ describe("ProfileFormPage — a child's profile is signed off after it is create
     getServedScope.mockReturnValue({ network: 'blue_dot', domains: ['seeker'] });
     consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
     getU18StatusMock.mockResolvedValue({ ageKnown: true, isMinor: false });
+    submittedData = { 'Full Name': 'Asha' };
     // The child's year parked at sign-up opens the form on "My child".
     sessionStorage.setItem('pendingChildBirthYear', String(CHILD_YEAR));
   });
@@ -781,15 +785,18 @@ describe("ProfileFormPage — a child's profile is signed off after it is create
     ).toBeInTheDocument();
   });
 
-  it("sends the child's own contact when one is given", async () => {
+  it("asks for no contact of its own: the child's contact is the profile's", async () => {
+    useNetwork(buildNetwork([{ ...GATED_SEEKER, contact_fields: { email: 'mail' } }]));
+    submittedData = { 'Full Name': 'Asha', mail: 'kid@example.org' };
     await renderPage();
     await screen.findByRole('radio', { name: /my child/i });
-    await ui().type(screen.getByLabelText(/child's email/i), 'kid@example.org');
+    expect(screen.queryByLabelText(/child's (phone|email)/i)).toBeNull();
     await tickConsent();
     await ui().click(screen.getByRole('button', { name: 'Save & publish' }));
 
     await waitFor(() => expect(createItemMock).toHaveBeenCalledTimes(1));
     expect(createItemMock.mock.calls[0][0]).toMatchObject({
+      item_state: { mail: 'kid@example.org' },
       subject_birth_year: CHILD_YEAR,
       subject_contact: { email: 'kid@example.org' },
     });
@@ -909,5 +916,39 @@ describe("ProfileFormPage in a child's own session (#1111)", () => {
 
     expect(await screen.findByText(/add your year of birth/i)).toBeInTheDocument();
     expect(createItemMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileFormPage — the contact starts as the account holder (#1249)', () => {
+  const CONTACT_SEEKER: DotNetworkDomain = { ...GATED_SEEKER, contact_fields: { name: 'Full Name' } };
+  const suggested = () => screen.getByTestId('schema-form').getAttribute('data-prefill');
+
+  beforeEach(() => {
+    useNetwork(buildNetwork([CONTACT_SEEKER]));
+    consentConfigResult = { config: CONSENT_CONFIG, isLoading: false };
+  });
+
+  it("suggests the account's details for \"Me\" and takes them back for a child", async () => {
+    await renderPage();
+    await screen.findByRole('radio', { name: /my child/i });
+    expect(suggested()).toBe(JSON.stringify({ 'Full Name': 'Asha' }));
+
+    await ui().click(screen.getByRole('radio', { name: /my child/i }));
+    expect(suggested()).toBeNull();
+  });
+
+  it("suggests nothing in a child's own session", async () => {
+    sessionScope = { kind: 'child', identity_id: 'c-1', label: 'Asha' };
+    await renderPage();
+    await screen.findByTestId('schema-form');
+    expect(suggested()).toBeNull();
+  });
+
+  it('suggests nothing when editing a saved profile', async () => {
+    paramsMock = { id: 'item-1' };
+    editItemResult = { data: liveItem(), isSuccess: true, isError: false, error: null };
+    await renderPage('/profile/item-1');
+    await screen.findByTestId('schema-form');
+    expect(suggested()).toBeNull();
   });
 });

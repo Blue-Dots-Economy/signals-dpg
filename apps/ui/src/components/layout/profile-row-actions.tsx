@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { toast } from 'sonner';
 import { apiErrorMessage, readApiError } from '@/lib/api-error';
 import { Pencil, Pause, Play, Trash2 } from 'lucide-react';
@@ -15,7 +16,6 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { setItemLifecycle, type Item } from '@/lib/item-api';
 import { ShareProfileButton } from '@/components/share/share-profile-button';
-import { WithdrawProfileConsent } from '@/components/consent/withdraw-profile-consent';
 
 export interface ProfileRowActionsProps {
   profile: Item;
@@ -25,15 +25,34 @@ export interface ProfileRowActionsProps {
   onEdit: () => void;
   /** Called after a lifecycle change so the owner's list refreshes. */
   onChanged: () => void;
-  /** The domain gates go-live on profile consent, so a live profile's consent can be withdrawn. */
-  consentWithdrawable?: boolean;
+}
+
+/** What a refused lifecycle change tells the owner: why, and what to do. */
+function lifecycleErrorMessage(err: unknown, t: TFunction): string {
+  const generic = t('profile.toast_lifecycle_failed', 'Could not update profile status. Try again.');
+  const { code, reason } = readApiError(err);
+  if (code === 'CONSENT_REQUIRED' && reason === 'profile_consent_withdrawn') {
+    return t(
+      'profile.error_profile_consent_withdrawn',
+      "This profile can't be resumed because consent for it was withdrawn. Contact support for help.",
+    );
+  }
+  if (code === 'CONSENT_REQUIRED' && reason === 'account_consent_withdrawn') {
+    return t(
+      'profile.error_account_consent_withdrawn',
+      'Consent to the terms or privacy policy was withdrawn, so this profile stays paused. The account holder needs to reload this page and accept them again. You can then resume the profile.',
+    );
+  }
+  // Unpause with the live profile limit full: the server says why and what to do.
+  const serverExplains = code === 'PROFILE_LIMIT_REACHED' || code === 'CONSENT_REQUIRED';
+  return serverExplains ? apiErrorMessage(err, t, generic) : generic;
 }
 
 /**
  * Icon-only lifecycle actions on each "My Profiles" row: Edit, Pause/Resume,
  * Retire. Pause, resume and retire each confirm first; retire is terminal.
  */
-export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged, consentWithdrawable = false }: ProfileRowActionsProps) {
+export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged }: ProfileRowActionsProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = React.useState(false);
   const [pauseConfirm, setPauseConfirm] = React.useState(false);
@@ -60,11 +79,7 @@ export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged, co
       );
       onChanged();
     } catch (err) {
-      const generic = t('profile.toast_lifecycle_failed', 'Could not update profile status. Try again.');
-      // Unpause with the live profile limit full: the server says why and what to do.
-      toast.error(
-        readApiError(err).code === 'PROFILE_LIMIT_REACHED' ? apiErrorMessage(err, t, generic) : generic,
-      );
+      toast.error(lifecycleErrorMessage(err, t));
     } finally {
       setBusy(false);
       setPauseConfirm(false);
@@ -110,10 +125,6 @@ export function ProfileRowActions({ profile, pauseEnabled, onEdit, onChanged, co
           </TooltipTrigger>
           <TooltipContent>{t('profile.btn_pause', 'Pause profile')}</TooltipContent>
         </Tooltip>
-      )}
-
-      {status === 'live' && consentWithdrawable && (
-        <WithdrawProfileConsent profile={profile} disabled={busy} onWithdrawn={onChanged} />
       )}
 
       {showResume && (

@@ -115,9 +115,14 @@ let aggB = '';
 let serviceOrg = '';
 let instanceUrl = '';
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -138,6 +143,7 @@ type Caller = Record<string, string>;
 const asService = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
 
 const ownerSession = async (accountId: string): Promise<Caller> => {
@@ -166,9 +172,16 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
   return { cookie: `sid=${sid}`, 'x-csrf-token': csrf };
 };
 
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -197,6 +210,7 @@ const liveItem = async (
     item_locations: [],
     created_by: owner,
     custodian_org_id: opts.custodian ?? null,
+    custodian_coordinator_id: opts.custodian ? COORDINATOR : null,
     subject_birth_year: opts.birthYear ?? null,
     lifecycle_status: 'live',
   });
@@ -389,8 +403,9 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
       expect(row).toMatchObject({
         source_item_owner: seeker,
         performed_by_org_id: aggA,
-        created_by: `account:usr-coord-${run}`,
-        updated_by: `account:usr-coord-${run}`,
+        performed_by_coordinator_id: COORDINATOR,
+        created_by: `account:${COORDINATOR}`,
+        updated_by: `account:${COORDINATOR}`,
       });
     });
 
@@ -414,7 +429,7 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
       // A node lookup for aggB (not the custodian) needs the tree, which is down.
       treeDown = true;
       const res = await create(
-        { ...(await asCoordinator(aggB)), 'content-type': 'application/json' },
+        { ...(await asOrgOwner(aggB)), 'content-type': 'application/json' },
         createBody(sourceId, targetId),
       );
       expect(res.statusCode, res.body).toBe(503);
@@ -671,6 +686,26 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
       expect(cancel.json()).toMatchObject({ action_status: 'cancelled' });
     });
 
+    it('takes only the statuses the network defines, in their order (#1304)', async () => {
+      const { employer, actionId } = await openApplication();
+      const owner = await ownerSession(employer);
+      const change = (status: string) => changeStatus(owner, actionId, { status, consent: ack });
+      const refused = async (status: string, httpStatus: number, code: string) => {
+        const before = await actionRow(actionId);
+        const res = await change(status);
+        expect(res.statusCode, `${status}: ${res.body}`).toBe(httpStatus);
+        expect(res.json()).toMatchObject({ code });
+        expect(await actionRow(actionId)).toEqual(before);
+      };
+
+      await refused('banana', 422, 'action_status_unknown');
+      await refused('completed', 409, 'invalid_status_transition');
+      expect((await change('accepted')).statusCode).toBe(200);
+      for (const status of ['created', 'rejected', 'accepted']) await refused(status, 409, 'invalid_status_transition');
+      expect((await change('completed')).statusCode).toBe(200);
+      for (const status of ['created', 'accepted', 'rejected']) await refused(status, 409, 'invalid_status_transition');
+    });
+
     it('a person named on the job posting answers the application as its owner, recorded as them', async () => {
       const { employer, targetId, actionId } = await openApplication();
       const hiringManager = await namedOn(targetId, PROVIDER);
@@ -863,10 +898,10 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
         method: 'POST',
         url: `/api/v1/actions/${actionId}/status`,
         headers: owner,
-        payload: JSON.stringify({ action_status: 'shortlisted' }),
+        payload: JSON.stringify({ action_status: 'accepted', consent: ack }),
       });
       expect(one.statusCode, one.body).toBe(200);
-      expect(one.json()).toEqual({ action_id: actionId, action_type: expect.any(String), action_status: 'shortlisted', update_count: 1 });
+      expect(one.json()).toEqual({ action_id: actionId, action_type: expect.any(String), action_status: 'accepted', update_count: 1 });
       expect(one.headers.deprecation).toMatch(/^@\d+$/);
       expect(one.headers.link).toContain('/api/v1/actions/{action_id}');
 
@@ -874,10 +909,10 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
         method: 'POST',
         url: '/api/v1/actions/status-changes',
         headers: owner,
-        payload: JSON.stringify([{ action_id: actionId, action_status: 'rejected' }]),
+        payload: JSON.stringify([{ action_id: actionId, action_status: 'completed', consent: ack }]),
       });
       expect(batch.statusCode, batch.body).toBe(200);
-      expect(batch.json().results[0]).toMatchObject({ status: 'success', action_status: 'rejected' });
+      expect(batch.json().results[0]).toMatchObject({ status: 'success', action_status: 'completed' });
       expect(batch.headers.sunset).toEqual(expect.any(String));
     });
 

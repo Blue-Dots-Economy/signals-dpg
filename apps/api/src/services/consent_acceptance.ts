@@ -33,9 +33,8 @@ export async function hasAcceptedTermsAndPrivacy(
 }
 
 /**
- * True when the item's latest `profile_creation` row is `given`: the consent gate
- * for making a profile live. Because terms and privacy are required first, it
- * also implies user-level consent.
+ * The decision of the item's latest `profile_creation` row, or null when none
+ * was ever recorded.
  *
  * Keyed on `itemId` alone, as `promoteItemOnProfileConsent` is: keying on the
  * item's `created_by` would miss consent recorded by another user (on-behalf
@@ -44,10 +43,10 @@ export async function hasAcceptedTermsAndPrivacy(
  * Reads `consent_record`, not the `user.terms_accepted`/`privacy_accepted`
  * flags.
  */
-export async function hasAcceptedProfileConsent(
+export async function latestProfileConsentDecision(
   exec: DbOrTx,
   itemId: string,
-): Promise<boolean> {
+): Promise<string | null> {
   const [row] = await exec
     .select({ decision: consent_record.decision })
     .from(consent_record)
@@ -60,5 +59,17 @@ export async function hasAcceptedProfileConsent(
     )
     .orderBy(desc(consent_record.seq))
     .limit(1);
-  return row?.decision === 'given';
+  return row?.decision ?? null;
+}
+
+/**
+ * True when the item's latest `profile_creation` row is `given`: the consent gate
+ * for making a profile live. Because terms and privacy are required first, it
+ * also implies user-level consent.
+ */
+export async function hasAcceptedProfileConsent(
+  exec: DbOrTx,
+  itemId: string,
+): Promise<boolean> {
+  return (await latestProfileConsentDecision(exec, itemId)) === 'given';
 }

@@ -28,6 +28,8 @@ export type IdempotencyScope = {
   route: string;
   key: string;
   requestHash: string;
+  /** How long the answer is kept; 24 hours when left out. */
+  ttlMs?: number;
 };
 
 export type KeyRead = { ok: true; scope: IdempotencyScope | null } | { ok: false };
@@ -37,11 +39,13 @@ export type StoredResponse =
   | { kind: 'replay'; status: number; body: unknown }
   | { kind: 'mismatch' };
 
-/** Validates the header and scopes the key to the caller (and acting org) and route. */
+/** Validates the header and scopes the key to the caller (acting org and coordinator included) and route. */
 export function readIdempotencyKey(input: {
   header: unknown;
   userId?: string;
   actingOrgId?: string;
+  /** The coordinator the org call is for, so two in one org never share an answer. */
+  coordinatorId?: string;
   route: string;
   body: unknown;
 }): KeyRead {
@@ -51,7 +55,7 @@ export function readIdempotencyKey(input: {
   return {
     ok: true,
     scope: {
-      callerId: input.actingOrgId ? `${caller}|${input.actingOrgId}` : caller,
+      callerId: [caller, input.actingOrgId, input.actingOrgId && input.coordinatorId].filter(Boolean).join('|'),
       route: input.route,
       key: input.header,
       requestHash: createHash('sha256').update(stableStringify(input.body)).digest('hex'),
@@ -104,7 +108,7 @@ export async function saveResponse(
     responseStatus: status,
     responseBody: body,
     createdAt: now,
-    expiresAt: new Date(now.getTime() + TTL_MS),
+    expiresAt: new Date(now.getTime() + (scope.ttlMs ?? TTL_MS)),
   });
 }
 

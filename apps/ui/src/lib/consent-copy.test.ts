@@ -81,3 +81,25 @@ describe('renderConsentStatementWithNoun', () => {
     );
   });
 });
+
+describe('translated role nouns', () => {
+  const roles = { seeker: 'ಅರ್ಜಿದಾರ', provider: 'ಉದ್ಯೋಗದಾತ' };
+
+  it('uses the translated noun for a domain that has one, the domain id otherwise', () => {
+    expect(formatCounterpartyNoun('seeker', roles)).toBe('ಅರ್ಜಿದಾರ');
+    expect(formatCounterpartyNoun('service_provider', roles)).toBe('service provider');
+    expect(formatCounterpartyNoun(null, roles)).toBe('party');
+  });
+
+  it('puts the translated noun into the statement', () => {
+    expect(renderConsentStatement(`ಈ ${CONSENT_COUNTERPARTY_PLACEHOLDER} ಜೊತೆ ಹಂಚುತ್ತೇನೆ.`, 'provider', roles)).toBe(
+      'ಈ ಉದ್ಯೋಗದಾತ ಜೊತೆ ಹಂಚುತ್ತೇನೆ.',
+    );
+  });
+
+  it('translates each noun of a mixed batch', () => {
+    expect(formatBatchCounterpartyNoun(['seeker', 'provider', 'service_provider'], roles)).toBe(
+      'ಅರ್ಜಿದಾರ / ಉದ್ಯೋಗದಾತ / service provider',
+    );
+  });
+});

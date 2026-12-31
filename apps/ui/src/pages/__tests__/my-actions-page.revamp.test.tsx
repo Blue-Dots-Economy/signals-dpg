@@ -32,7 +32,7 @@ const network = {
     {
       id: 'seeker',
       label: 'Seeker',
-      item_schemas: { 'profile_1.0': { type: 'object', properties: { educationCategory: { type: 'string', title: 'Education', enum: ['10th', '12th'] } } } },
+      item_schemas: { 'profile_1.0': { type: 'object', properties: { educationCategory: { type: 'string', title: 'Education', enum: ['10th', '12th'], enumNames: ['दसवीं', 'बारहवीं'] } } } },
     },
     { id: 'provider', label: 'Provider', item_schemas: { 'profile_1.0': { type: 'object', properties: { name: { type: 'string' } } } } },
     { id: 'service_provider', label: 'Service Provider', item_schemas: {} },
@@ -587,6 +587,12 @@ describe('MyActionsPage — sidebar, chips and bulk settle', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     await waitFor(() => expect(location).not.toContain('dir='));
     expect(location).not.toContain('q=');
+  });
+
+  it('a facet chip shows the translated option name, not the stored value', () => {
+    total = 5;
+    renderPage('/my-actions?f_seeker.educationCategory=12th');
+    expect(screen.getByRole('button', { name: 'Remove Education: बारहवीं' })).toBeInTheDocument();
   });
 
   it('a partly failed bulk keeps only the failed rows selected', async () => {

@@ -120,6 +120,8 @@ language/theme switchers.
 - The app only **reads**. It calls `fetchNetworkConfig('orange_dot')` and
   `fetchNetworkItems({ item_network: 'orange_dot', item_domain: 'practitioner',
   item_type: 'profile_1.0', limit: 100 })`. The API caps page size at 100.
+- Network text (field titles, option names) is translated with the same
+  `useNetworkLabels` + `localizeNetwork` path as the main app.
 - Practitioners are created/managed elsewhere (the signals app or seeding) — the
   tourist UI never writes. `contact_phone` and `website` are public fields in the
   orange practitioner schema; locations come back in `item_locations`.

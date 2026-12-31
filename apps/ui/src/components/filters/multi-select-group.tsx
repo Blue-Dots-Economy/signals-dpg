@@ -16,6 +16,8 @@ export const CHIP_THRESHOLD = 8;
 export interface MultiSelectGroupProps {
   title: string;
   options: string[];
+  /** Display label per option value; the value itself when absent. */
+  optionLabels?: Record<string, string>;
   selected: string[];
   onToggle: (value: string) => void;
 }
@@ -25,15 +27,17 @@ export interface MultiSelectGroupProps {
  * enum filter fields with many options (> `CHIP_THRESHOLD`) so a long option
  * list doesn't blow out the filter panel's height.
  */
-export function MultiSelectGroup({ title, options, selected, onToggle }: Readonly<MultiSelectGroupProps>) {
+export function MultiSelectGroup({ title, options, optionLabels, selected, onToggle }: Readonly<MultiSelectGroupProps>) {
+  const labelOf = (option: string) => optionLabels?.[option] ?? option;
   const { t } = useTranslation();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? options.filter((o) => o.toLowerCase().includes(q)) : options;
-  }, [options, query]);
+    const matches = (o: string) => (optionLabels?.[o] ?? o).toLowerCase().includes(q) || o.toLowerCase().includes(q);
+    return q ? options.filter(matches) : options;
+  }, [options, optionLabels, query]);
 
   const count = selected.length;
 
@@ -95,7 +99,7 @@ export function MultiSelectGroup({ title, options, selected, onToggle }: Readonl
                     >
                       {isSelected && <Check className="size-2.5" />}
                     </span>
-                    <span className="truncate">{option}</span>
+                    <span className="truncate">{labelOf(option)}</span>
                   </button>
                 );
               })

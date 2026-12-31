@@ -3,7 +3,16 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { ResponsiveDialog } from '../responsive-dialog';
 
 const isMobile = vi.hoisted(() => ({ value: false }));
-vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => isMobile.value }));
+// Calls a real hook like the real useIsMobile, so React compares hook lists across renders.
+vi.mock('@/hooks/use-mobile', async () => {
+  const { useState } = await import('react');
+  return {
+    useIsMobile: () => {
+      useState(null);
+      return isMobile.value;
+    },
+  };
+});
 
 describe('ResponsiveDialog', () => {
   it('renders a Dialog on desktop', () => {
@@ -108,5 +117,18 @@ describe('ResponsiveDialog', () => {
     // context. Resolving the sheet by accessible name proves the `title` prop
     // is wired through vaul's own DrawerTitle, in the right context.
     expect(screen.getByRole('dialog', { name: 'Some Title' })).toBeTruthy();
+  });
+
+  it('survives crossing the mobile breakpoint while open', () => {
+    isMobile.value = false;
+    const { rerender, baseElement } = render(
+      <ResponsiveDialog open onOpenChange={() => {}}><p>body</p></ResponsiveDialog>,
+    );
+    isMobile.value = true;
+    rerender(<ResponsiveDialog open onOpenChange={() => {}}><p>body</p></ResponsiveDialog>);
+    expect(baseElement.querySelector('[data-slot="drawer-content"]')).toBeTruthy();
+    isMobile.value = false;
+    rerender(<ResponsiveDialog open onOpenChange={() => {}}><p>body</p></ResponsiveDialog>);
+    expect(baseElement.querySelector('[data-slot="dialog-content"]')).toBeTruthy();
   });
 });

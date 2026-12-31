@@ -15,110 +15,132 @@ const SETTINGS = {
   fields: { required: ['name', 'years'], optional: ['email', 'trade'] },
 };
 
+const store = vi.hoisted(() => ({ row: undefined as Record<string, unknown> | undefined, writes: [] as Array<Record<string, unknown>> }));
+
 vi.mock('@/config', () => ({ verificationConfig: { hash_key: KEY } }));
 vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
 vi.mock('../records.js', () => ({
   settingsFor: vi.fn(async () => SETTINGS),
   itemSchemaProperties: vi.fn(async () => PROPERTIES),
-  itemKeyMatch: vi.fn(() => undefined),
 }));
+vi.mock('../store.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../store.js')>();
+  return {
+    ...real,
+    loadCurrentRow: vi.fn(async () => store.row),
+    writeVerification: vi.fn(async (_tx: unknown, input: Record<string, unknown>) => {
+      store.writes.push(input);
+      return store.row;
+    }),
+  };
+});
 
 const { applyVerificationEditCheck } = await import('../edit_check.js');
 const records = await import('../records.js');
-const { computeVerificationFields } = await import('../hashing.js');
+const { currentFieldHashes } = await import('../hashing.js');
 
-const KEY_OF_ITEM = { network: 'blue_dot', domain: 'seeker', itemType: 'profile', itemId: 'item-1' };
-const SIGNED_STATE = { name: 'Ganga', email: 'ganga@example.com' };
+const ITEM = { network: 'blue_dot', domain: 'seeker', itemType: 'profile', itemId: 'item-1' };
+const VERIFIED = { name: 'Ganga', email: 'ganga@example.com', work: 'Worked before', years: '3' };
+const tx = {} as never;
 
-function signedAttributes(state: Record<string, unknown>) {
-  return computeVerificationFields({ state, properties: PROPERTIES, fields: SETTINGS.fields, key: KEY, normalisationVersion: 1 }).attributes;
+function rowFor(state: Record<string, unknown>, over: { status?: string; invalid?: string[] } = {}) {
+  const hashes = currentFieldHashes({ state, properties: PROPERTIES, fields: SETTINGS.fields, key: KEY, normalisationVersion: 1 });
+  const attributes = Object.fromEntries(
+    Object.entries(hashes).map(([f, a]) => [f, { ...a, valid: !(over.invalid ?? []).includes(f), verified_by: 'org-1', verified_at: '2026-12-01T00:00:00.000Z' }]),
+  );
+  return { id: 'row-1', attributes, recordStatus: over.status ?? 'active', needsReview: false, fieldsToCheckAgain: [], normalisationVersion: 1 };
 }
 
-function fakeTx(signedState: Record<string, unknown> = SIGNED_STATE, fieldsToCheckAgain: string[] = []) {
-  const active = { recordId: 'rec-1', attributes: signedAttributes(signedState), fieldsToCheckAgain, normalisationVersion: 1 };
-  const updates: Array<Record<string, unknown>> = [];
-  const tx = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [active] }) }) }),
-    update: () => ({ set: (values: Record<string, unknown>) => ({ where: async () => { updates.push(values); } }) }),
-  };
-  return { tx, updates };
+function lastWrite() {
+  const w = store.writes.at(-1);
+  if (!w) throw new Error('nothing written');
+  return w as { status: string; reviewFields: string[]; signing: { kind: string }; attributes: Record<string, { valid: boolean }>; bumpItem: boolean };
 }
 
 describe('applyVerificationEditCheck', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('drops the tick of a cleared optional field without asking for a check', async () => {
-    const { tx, updates } = fakeTx();
-    const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Ganga', email: '' }, 'account:test');
-    expect(result).toBe('none');
-    expect(updates).toEqual([]);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.writes = [];
+    store.row = rowFor(VERIFIED);
   });
 
-  it('asks for a check when a signed optional field changes', async () => {
-    const { tx, updates } = fakeTx();
-    const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Ganga', email: 'g@example.com' }, 'account:test');
-    expect(result).toBe('flagged');
-    expect(updates[0]).toMatchObject({ fieldsToCheckAgain: ['email'] });
+  it('does nothing for a profile with no current row', async () => {
+    store.row = undefined;
+    expect(await applyVerificationEditCheck(tx, ITEM, VERIFIED, { name: 'x' }, 'account:a')).toBe('none');
+    expect(store.writes).toHaveLength(0);
   });
 
-  it('asks for a check when a new optional field gets a value', async () => {
-    const { tx } = fakeTx();
-    expect(await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...SIGNED_STATE, trade: 'Welding' }, 'account:test')).toBe('flagged');
+  it('does nothing when the fields sent are unchanged', async () => {
+    expect(await applyVerificationEditCheck(tx, ITEM, VERIFIED, { ...VERIFIED }, 'account:a')).toBe('none');
+    expect(store.writes).toHaveLength(0);
   });
 
-  describe('with verification switched off for the domain', () => {
-    beforeEach(() => vi.mocked(records.settingsFor).mockResolvedValue(null));
-
-    it('still invalidates the record when a signed required field changes', async () => {
-      const { tx, updates } = fakeTx();
-      const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Gangamma', email: 'ganga@example.com' }, 'account:test');
-      expect(result).toBe('invalidated');
-      expect(updates[0]).toMatchObject({ recordStatus: 'invalid', changedFields: ['name'], updatedBy: 'account:test', version: expect.anything() });
-      expect(updates[1]).toEqual({ verification_status: 'pending' });
-    });
-
-    it('still asks for a check when a signed optional field changes', async () => {
-      const { tx, updates } = fakeTx();
-      expect(await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Ganga', email: 'g@example.com' }, 'account:test')).toBe('flagged');
-      expect(updates[0]).toMatchObject({ fieldsToCheckAgain: ['email'] });
-    });
-
-    it('does not flag a field the record never signed', async () => {
-      const { tx, updates } = fakeTx();
-      expect(await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...SIGNED_STATE, trade: 'Welding' }, 'account:test')).toBe('none');
-      expect(updates).toEqual([]);
-    });
+  it('an edited optional field stops standing, the profile stays Verified and keeps its record', async () => {
+    const state = { ...VERIFIED, email: 'new@example.com' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { email: 'new@example.com' }, 'account:a')).toBe('flagged');
+    const w = lastWrite();
+    expect(w).toMatchObject({ status: 'active', signing: { kind: 'keep' }, reviewFields: ['email'], bumpItem: false });
+    expect(w.attributes.email?.valid).toBe(false);
+    expect(w.attributes.name?.valid).toBe(true);
   });
 
-  it('invalidates the record when a required field changes', async () => {
-    const { tx, updates } = fakeTx();
-    const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { name: 'Gangamma', email: 'ganga@example.com' }, 'account:test');
-    expect(result).toBe('invalidated');
-    expect(updates[0]).toMatchObject({ recordStatus: 'invalid', changedFields: ['name'], updatedBy: 'account:test', version: expect.anything() });
-    expect(updates[1]).toEqual({ verification_status: 'pending' });
+  it('an edited required field sends the profile to pending and empties the record', async () => {
+    const state = { ...VERIFIED, name: 'Ganga Devi' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { name: 'Ganga Devi' }, 'account:a')).toBe('invalidated');
+    expect(lastWrite()).toMatchObject({ status: 'pending', signing: { kind: 'clear' }, reviewFields: ['name'] });
   });
 
-  it('keeps the record when a signed required field becomes hidden', async () => {
-    const worked = { ...SIGNED_STATE, work: 'Worked before', years: '2 Years' };
-    const { tx, updates } = fakeTx(worked);
-    const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...worked, work: 'Fresher' }, 'account:test');
-    expect(result).toBe('none');
-    expect(updates).toEqual([]);
+  it('only hashes fields in the change: an unsent field is left alone', async () => {
+    const state = { ...VERIFIED, name: 'Changed without being sent' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { trade: '' }, 'account:a')).toBe('none');
   });
 
-  it('drops a field waiting to be checked once it becomes hidden', async () => {
-    const worked = { ...SIGNED_STATE, work: 'Worked before', years: '2 Years' };
-    const { tx, updates } = fakeTx(SIGNED_STATE, ['years']);
-    const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...worked, work: 'Fresher' }, 'account:test');
-    expect(result).toBe('flagged');
-    expect(updates[0]).toMatchObject({ fieldsToCheckAgain: [] });
+  it('a cleared optional field loses its entry and is not asked to be checked', async () => {
+    const state = { ...VERIFIED, email: '' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { email: '' }, 'account:a')).toBe('flagged');
+    const w = lastWrite();
+    expect(w.attributes.email).toBeUndefined();
+    expect(w).toMatchObject({ status: 'active', reviewFields: [] });
   });
 
-  it('still invalidates the record when a visible signed required field is emptied', async () => {
-    const worked = { ...SIGNED_STATE, work: 'Worked before', years: '2 Years' };
-    const { tx, updates } = fakeTx(worked);
-    const result = await applyVerificationEditCheck(tx as never, KEY_OF_ITEM, { ...worked, years: '' }, 'account:test');
-    expect(result).toBe('invalidated');
-    expect(updates[0]).toMatchObject({ changedFields: ['years'] });
+  it('a cleared required field sends the profile to pending', async () => {
+    const state = { ...VERIFIED, name: '' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { name: '' }, 'account:a')).toBe('invalidated');
+    expect(lastWrite().attributes.name).toBeUndefined();
+  });
+
+  it('a required field hidden by the change loses its tick but keeps the profile Verified', async () => {
+    const state = { ...VERIFIED, work: 'Fresher' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { work: 'Fresher' }, 'account:a')).toBe('flagged');
+    const w = lastWrite();
+    expect(w.attributes.years).toBeUndefined();
+    expect(w).toMatchObject({ status: 'active', signing: { kind: 'keep' } });
+  });
+
+  it('a required field newly shown by the change, still empty, does not make the profile Pending', async () => {
+    const fresher = { name: 'Ganga', email: 'ganga@example.com', work: 'Fresher' };
+    store.row = rowFor(fresher);
+    const state = { ...fresher, work: 'Worked before' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { work: 'Worked before' }, 'account:a')).toBe('none');
+    expect(store.writes).toHaveLength(0);
+  });
+
+  it('a field with no entry that gets a value asks for a check', async () => {
+    const state = { ...VERIFIED, trade: 'Mason' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { trade: 'Mason' }, 'account:a')).toBe('flagged');
+    expect(lastWrite()).toMatchObject({ status: 'active', reviewFields: ['trade'] });
+  });
+
+  it('a pending row stays pending and is never signed', async () => {
+    store.row = rowFor(VERIFIED, { status: 'pending' });
+    const state = { ...VERIFIED, email: 'new@example.com' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { email: 'new@example.com' }, 'account:a')).toBe('flagged');
+    expect(lastWrite()).toMatchObject({ status: 'pending', signing: { kind: 'keep' } });
+  });
+
+  it('still invalidates a required edit after verification is switched off', async () => {
+    vi.mocked(records.settingsFor).mockResolvedValueOnce(null);
+    const state = { ...VERIFIED, name: 'Ganga Devi' };
+    expect(await applyVerificationEditCheck(tx, ITEM, state, { name: 'Ganga Devi' }, 'account:a')).toBe('invalidated');
   });
 });

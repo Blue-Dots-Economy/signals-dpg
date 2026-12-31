@@ -67,6 +67,7 @@ vi.mock('@/utils/notificationClient', () => ({
 vi.mock('@/notifications/resolve_owner', () => ({
   resolveOwnerEmail: vi.fn(async () => 'recipient@test.local'),
   resolveOwnerSmsPhone: vi.fn(async () => undefined),
+  resolveProfileContacts: vi.fn(async () => []),
   resolveProviderServiceName: vi.fn(async () => 'Acme Services'),
 }));
 
@@ -99,6 +100,7 @@ const EXISTING_ACTION = {
   target_item_owner: 'usr_provider',
   requirements_snapshot: {},
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
 };
 

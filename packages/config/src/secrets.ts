@@ -85,6 +85,9 @@ export const AuthSecretsSchema = z.object({
   // Distinct caller numbers per voice principal per hour above which a
   // warning is logged.
   VOICE_NUMBERS_ALERT_PER_HOUR: z.coerce.number().int().positive().default(500),
+  // Distinct caller numbers per voice principal per hour, after which
+  // `/api/v1/voice` refuses new ones. Set it above the busiest campaign.
+  VOICE_NUMBERS_MAX_PER_HOUR: z.coerce.number().int().positive().default(2000),
 });
 
 /**
@@ -380,6 +383,8 @@ export const OptionalSchemaRegistrySecretsSchema = z.object({
 });
 
 export const NetworkRuntimeSecretsSchema = z.object({
+  /** `<network>/<domain>=<org id>:<coordinator id>`, comma-separated: who owns self sign-ups. */
+  DEFAULT_AGGREGATORS: z.string().default(''),
   SERVED_DOMAINS: z.string().min(1),
   NETWORK_CONFIG_SOURCE: z.enum(['local', 'remote']).default('local'),
   // Resolved relative to process.cwd(); the API runs from apps/api/, so the

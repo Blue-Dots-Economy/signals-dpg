@@ -33,13 +33,14 @@ const mockAuthConfig = {
   acting_org_source: 'header' as 'header' | 'claim_preferred' | 'claim_required',
   acting_org_claim_enforced: false,
   acting_org_claim_required: false,
+  service_narrowed_client_ids: [] as string[],
 };
 
 vi.mock('@/config', () => ({ authConfig: mockAuthConfig }));
 
 const { acting_org_preHandler } = await import('../acting_org.js');
 
-const ORG = 'org_bbmp';
+const ORG = '0b6f7f43-90c1-4c6c-9d2c-3c0d5d3a8a01';
 const OTHER_ORG = 'org_someone_else';
 
 const setMode = (mode: 'header' | 'claim_preferred' | 'claim_required') => {
@@ -69,9 +70,9 @@ const makeRequest = (opts: { header?: string; grant?: string[]; forwarded?: bool
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
   }) as unknown as FastifyRequest;
 
-/** Queue an existing, allowed org plus a membership row so the happy path completes. */
+/** Queue an allowed org (an aggregator has no row) plus a membership row so the happy path completes. */
 const queueResolvableOrg = (type = 'aggregator') => {
-  selectResults.push([{ id: ORG, type }], [{ id: 'mem_1' }]);
+  selectResults.push(type === 'aggregator' ? [] : [{ id: ORG, type }], [{ id: 'mem_1' }]);
 };
 
 const errorOf = (reply: { send: ReturnType<typeof vi.fn> }) =>
@@ -318,10 +319,10 @@ describe('forwarded coordinator token (#1054) — the org comes from the token i
     expect(req.acting_org).toBeUndefined();
   });
 
-  it('still runs the org checks: an unknown org is refused', async () => {
+  it('still runs the org checks: an org id that is neither known nor a uuid is refused', async () => {
     setMode('header');
     selectResults.push([]);
-    const req = makeRequest({ grant: [ORG], forwarded: true });
+    const req = makeRequest({ grant: ['org_gone'], forwarded: true });
     const reply = makeReply();
 
     await acting_org_preHandler(req, reply);
@@ -353,5 +354,39 @@ describe('forwarded coordinator token (#1054) — the org comes from the token i
     await acting_org_preHandler(req, makeReply());
 
     expect(req.acting_org?.org_type).toBe('network_service');
+  });
+});
+
+describe('an old organisation id under claim enforcement', () => {
+  const COORD = '5d0c6c0e-7f0b-4b8e-8a53-6f1f2f0f7b02';
+
+  const requestWithOldId = (grant: string[]) => {
+    selectResults.push(
+      [
+        {
+          id: 'org_old',
+          type: 'aggregator',
+          metadata: JSON.stringify({ aggregator_org_id: ORG, aggregator_coordinator_id: COORD }),
+        },
+      ],
+      [{ id: 'mem_1' }],
+    );
+    return Object.assign(makeRequest({ header: 'org_old', grant }), { service_client_id: 'voice-dpg' });
+  };
+
+  it('checks the grant against the id that was sent', async () => {
+    setMode('claim_required');
+    const req = requestWithOldId(['org_old']);
+    await acting_org_preHandler(req, makeReply());
+    expect(req.acting_org).toMatchObject({ org_id: ORG, old_org: { id: 'org_old', coordinator_id: COORD } });
+  });
+
+  it('refuses an old id the grant does not name, even when it names the new one', async () => {
+    setMode('claim_required');
+    const req = requestWithOldId([ORG]);
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(errorOf(reply)).toBe('ACTING_ORG_NOT_GRANTED');
+    expect(req.acting_org).toBeUndefined();
   });
 });

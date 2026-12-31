@@ -24,7 +24,15 @@ import {
   type UpsertParticipantRequest as UpsertBody,
 } from '@dpg/schemas';
 import { resolve_upsert_action } from './_resolve_upsert_action.js';
-import { custodianScopeFor, isCustodianOfProfile, readItemsForUser } from './_participant_items.js';
+import {
+  holdsProfileOf,
+  participantCaller,
+  participantReach,
+  readItemsForUser,
+  type ParticipantCaller,
+} from './_participant_items.js';
+import { isOnboardingAccount } from '@/services/accounts/onboarding_reach';
+import { checkProfileReach, COORDINATOR_REQUIRED, custodianOfNewProfile, type Custodian } from '@/services/authz/profile_reach';
 import {
   acceptsUserLevelConsent,
   recordParticipantConsent,
@@ -42,7 +50,7 @@ import {
   IDENTITY_MISMATCH,
   matchAccountByContact,
   notifyAggregatorInit,
-  resolveOnboardingOwnerOrg,
+  resolveOnboardingOwner,
   signUpAndOnboardUser,
   writeExistingAccountState,
   type OnboardingFields,
@@ -89,6 +97,12 @@ export const participant: FastifyPluginCallback = (app, _opts, done) => {
     handler: participant_handler,
   });
   done();
+};
+
+const PERMISSIONS_UNAVAILABLE = {
+  status: 503,
+  error: 'PERMISSIONS_UNAVAILABLE',
+  message: 'Permissions could not be checked; try again shortly.',
 };
 
 /** The matched participant account, as found by {@link matchAccountByContact}. */
@@ -235,10 +249,10 @@ function accountLevelWriteFailure(
   ctx: ParticipantCtx,
   existing: ExistingUser,
 ): ParticipantFailure | null {
-  const custodianOrgId = custodianScopeFor(ctx.request.acting_org);
+  const caller = participantCaller(ctx.request);
   if (
-    custodianOrgId !== undefined &&
-    existing.onboardedByOrgId !== custodianOrgId &&
+    caller?.org_type === 'aggregator' &&
+    !isOnboardingAccount(caller, existing) &&
     (ctx.body.age != null || acceptsUserLevelConsent(ctx.body.compliance))
   ) {
     return {
@@ -324,9 +338,7 @@ async function existingUserOk(
   namesProfile = true,
 ) {
   const { reply } = ctx;
-  const itemsList = await readItemsForUser(user_id, {
-    custodianOrgId: custodianScopeFor(ctx.request.acting_org),
-  });
+  const itemsList = await readReachedItems(ctx.request, user_id);
   return reply.code(200).send({
     user_id,
     user_existed: true,
@@ -339,27 +351,35 @@ async function existingUserOk(
 }
 
 
+/** The participant's profiles the call reaches; none when reach cannot be read after a write. */
+async function readReachedItems(request: UpsertRequest, user_id: string) {
+  const reach = await participantReach(participantCaller(request), user_id, request.log);
+  return reach === 'unavailable' ? [] : readItemsForUser(user_id, { reach: reach.where });
+}
+
+/** Who looks after a profile this call creates; undefined (the inherit rule) for a network service. */
+const newProfileCustodian = (caller: ParticipantCaller): Custodian | undefined =>
+  caller.org_type === 'aggregator' ? (custodianOfNewProfile(caller) ?? undefined) : undefined;
+
 /** `account_only`, new user: create the account, skip item creation. */
-async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
+async function handleAccountOnlyNewUser(ctx: ParticipantCtx, caller: ParticipantCaller) {
   const { request, reply, body, email_norm, phone_norm } = ctx;
   let consent_recorded = 0;
   const network = body.network ?? 'blue_dot';
   const now = new Date();
 
-  // `body.domain`, not a `?? 'seeker'` fallback — see resolveOnboardingOwnerOrg.
-  const owner = await resolveOnboardingOwnerOrg(
-    db,
-    request.acting_org!,
-    network,
-    body.domain,
-    request.log,
-  );
-  if (!owner) return reply.code(400).send(DOMAIN_REQUIRED_FOR_DEFAULT);
+  // `body.domain`, not a `?? 'seeker'` fallback — see resolveOnboardingOwner.
+  const owner = resolveOnboardingOwner(caller, network, body.domain, request.log);
+  if ('refusal' in owner) {
+    return owner.refusal === 'domain'
+      ? reply.code(400).send(DOMAIN_REQUIRED_FOR_DEFAULT)
+      : failureReply(reply, COORDINATOR_REQUIRED);
+  }
 
   const fields: OnboardingFields = {
     phone_norm,
     age: body.age,
-    owner_org_id: owner.owner_org_id,
+    owner: owner.owner,
     onboarded_by_default: owner.onboarded_by_default,
     channel: body.channel,
     source_id: body.source_id,
@@ -412,7 +432,7 @@ async function handleAccountOnlyNewUser(ctx: ParticipantCtx) {
     onboarded_at: now.toISOString(),
     items: [],
     consent_recorded,
-    onboarded_by_org_id: owner.owner_org_id,
+    onboarded_by_org_id: owner.owner?.org_id ?? null,
     onboarded_by_default: owner.onboarded_by_default,
   });
 }
@@ -468,11 +488,11 @@ async function handleUpdateItem(
   // 403 ITEM_NOT_OWNED_BY_USER rather than 404. An aggregator must also be the
   // profile's custodian. The event key comes from the row, not the body:
   // body.network / domain / item_type are optional and need not describe this item.
-  const custodianOrgId = custodianScopeFor(request.acting_org);
   const [ownerRow] = await db
     .select({
       created_by: items.created_by,
       custodian_org_id: items.custodian_org_id,
+      custodian_coordinator_id: items.custodian_coordinator_id,
       item_network: items.item_network,
       item_domain: items.item_domain,
       item_type: items.item_type,
@@ -481,10 +501,11 @@ async function handleUpdateItem(
     .from(items)
     .where(eq(items.item_id, item_id))
     .limit(1);
-  if (
-    ownerRow?.created_by !== existing.id ||
-    (custodianOrgId !== undefined && ownerRow.custodian_org_id !== custodianOrgId)
-  ) {
+  const caller = participantCaller(request);
+  const custody =
+    ownerRow && caller?.org_type === 'aggregator' ? await checkProfileReach(caller, ownerRow, request.log) : 'ok';
+  if (custody === 'unavailable') return failureReply(reply, PERMISSIONS_UNAVAILABLE);
+  if (ownerRow?.created_by !== existing.id || custody === 'not_found') {
     return reply.code(403).send({
       error: 'ITEM_NOT_OWNED_BY_USER',
       message: 'item_id does not belong to the resolved user',
@@ -608,7 +629,7 @@ async function handleUpdateItem(
 }
 
 /** `insert_item`: add another profile to an existing user. */
-async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
+async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser, caller: ParticipantCaller) {
   const { request, reply, body } = ctx;
   let consent_recorded = 0;
   let promotedDrafts: ItemEventKey[] = [];
@@ -643,7 +664,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
         item_locations: body.item_locations,
         source_id: body.source_id,
         actor: requestActor(request),
-        acting_aggregator_org_id: custodianScopeFor(request.acting_org),
+        custodian: newProfileCustodian(caller),
         log: request.log,
       });
       const { item_id } = created;
@@ -699,7 +720,7 @@ async function handleInsertItem(ctx: ParticipantCtx, existing: ExistingUser) {
 }
 
 /** `create_new_user`: onboard the account and its first profile together. */
-async function handleCreateNewUser(ctx: ParticipantCtx) {
+async function handleCreateNewUser(ctx: ParticipantCtx, caller: ParticipantCaller) {
   const { request, reply, body, email_norm, phone_norm } = ctx;
   let consent_recorded = 0;
   const network = body.network ?? 'blue_dot';
@@ -711,19 +732,17 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
 
   const now = new Date();
 
-  const owner = await resolveOnboardingOwnerOrg(
-    db,
-    request.acting_org!,
-    network,
-    body.domain,
-    request.log,
-  );
-  if (!owner) return reply.code(400).send(DOMAIN_REQUIRED_FOR_DEFAULT);
+  const owner = resolveOnboardingOwner(caller, network, body.domain, request.log);
+  if ('refusal' in owner) {
+    return owner.refusal === 'domain'
+      ? reply.code(400).send(DOMAIN_REQUIRED_FOR_DEFAULT)
+      : failureReply(reply, COORDINATOR_REQUIRED);
+  }
 
   const fields: OnboardingFields = {
     phone_norm,
     age: body.age,
-    owner_org_id: owner.owner_org_id,
+    owner: owner.owner,
     onboarded_by_default: owner.onboarded_by_default,
     channel: body.channel,
     source_id: body.source_id,
@@ -750,7 +769,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
         item_locations: body.item_locations,
         source_id: body.source_id,
         actor: requestActor(request),
-        acting_aggregator_org_id: custodianScopeFor(request.acting_org),
+        custodian: newProfileCustodian(caller),
         log: request.log,
       });
       onboarded_item_id = item_id;
@@ -798,9 +817,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
     domain,
   });
 
-  const itemsList = await readItemsForUser(result.user_id, {
-    custodianOrgId: custodianScopeFor(request.acting_org),
-  });
+  const itemsList = await readReachedItems(request, result.user_id);
   return reply.code(200).send({
     user_id: result.user_id,
     user_existed: false,
@@ -808,7 +825,7 @@ async function handleCreateNewUser(ctx: ParticipantCtx) {
     onboarded_at: now.toISOString(),
     items: itemsList,
     consent_recorded,
-    onboarded_by_org_id: owner.owner_org_id,
+    onboarded_by_org_id: owner.owner?.org_id ?? null,
     onboarded_by_default: owner.onboarded_by_default,
   });
 }
@@ -840,14 +857,16 @@ export const participant_handler = async (
   // An aggregator reaches an existing person it onboarded, or, to update one
   // profile, the person whose named profile it is the custodian of. A new
   // profile (no item_id) still needs the onboarding org.
-  const acting = request.acting_org;
-  const aggregator_owns_user = Boolean(
-    acting?.org_type === 'aggregator' &&
-    existing &&
-    (existing.onboardedByOrgId === acting.org_id ||
-      (body.item_id !== undefined &&
-        (await isCustodianOfProfile(existing.id, body.item_id, acting.org_id)))),
-  );
+  const caller = participantCaller(request);
+  let aggregator_owns_user = false;
+  if (caller?.org_type === 'aggregator' && existing) {
+    aggregator_owns_user = isOnboardingAccount(caller, existing);
+    if (!aggregator_owns_user && body.item_id !== undefined) {
+      const reach = await participantReach(caller, existing.id, request.log);
+      if (reach === 'unavailable') return failureReply(reply, PERMISSIONS_UNAVAILABLE);
+      aggregator_owns_user = await holdsProfileOf(existing.id, reach.where, body.item_id);
+    }
+  }
 
   // A create is always an insert: item_state with no item_id creates a new
   // profile every call; item_id updates that item. The per-user profile cap is
@@ -872,6 +891,9 @@ export const participant_handler = async (
     });
   }
 
+  // Unreachable: no acting org is a rejected verdict. Narrows the type.
+  if (!caller) return reply.code(403).send({ error: 'INVALID_ACTING_ORG', message: 'acting_org is required' });
+
   if (verdict.kind === 'aggregator_owned_elsewhere') {
     return reply.code(200).send({
       user_id: existing!.id,
@@ -880,6 +902,11 @@ export const participant_handler = async (
       onboarded_at: null,
       items: [],
     });
+  }
+
+  const creates = verdict.kind === 'insert_item' || !existing;
+  if (creates && caller.org_type === 'aggregator' && custodianOfNewProfile(caller) === null) {
+    return failureReply(reply, COORDINATOR_REQUIRED);
   }
 
   // A new user's phone, account-level fields from a non-onboarding custodian,
@@ -902,7 +929,7 @@ export const participant_handler = async (
   if (verdict.kind === 'account_only') {
     return existing
       ? handleAccountOnlyExistingUser(ctx, existing)
-      : handleAccountOnlyNewUser(ctx);
+      : handleAccountOnlyNewUser(ctx, caller);
   }
 
   if (verdict.kind === 'update_item') {
@@ -910,10 +937,10 @@ export const participant_handler = async (
   }
 
   if (verdict.kind === 'insert_item') {
-    return handleInsertItem(ctx, existing!);
+    return handleInsertItem(ctx, existing!, caller);
   }
 
-  return handleCreateNewUser(ctx);
+  return handleCreateNewUser(ctx, caller);
 };
 
 export default participant;

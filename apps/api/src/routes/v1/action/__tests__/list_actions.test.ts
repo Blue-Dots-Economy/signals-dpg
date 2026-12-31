@@ -74,6 +74,7 @@ const row = (n: number, over: Partial<Row> = {}): Row => ({
   target_item_instance_url: 'http://localhost',
   target_item_owner: null,
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
   requirements_snapshot: {},
   remarks: null,
@@ -157,7 +158,7 @@ describe('GET /actions', () => {
   });
 
   it('answers an empty page, with a zero total, to an org that holds nothing', async () => {
-    callerState.caller = { kind: 'org', org_id: 'o1', org_type: 'aggregator', via: 'service' };
+    callerState.caller = { kind: 'org', org_id: 'o1', org_type: 'aggregator', via: 'service', scope: { kind: 'org' } };
     vi.mocked(actionReadScope).mockResolvedValue({ kind: 'none' });
     const res = await list('?include=total');
     expect(res.statusCode).toBe(200);
@@ -235,7 +236,7 @@ describe('GET /actions', () => {
   });
 
   it('masks private names for an org caller', async () => {
-    callerState.caller = { kind: 'org', org_id: 'o1', org_type: 'aggregator', via: 'service' };
+    callerState.caller = { kind: 'org', org_id: 'o1', org_type: 'aggregator', via: 'service', scope: { kind: 'org' } };
     dbState.queue = [[]];
     const res = await list();
     expect(res.statusCode).toBe(200);

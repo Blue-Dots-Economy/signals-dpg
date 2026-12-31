@@ -75,6 +75,11 @@ void i18next
 
 export default i18next;
 
+/** The app's current language code. */
+export function currentLanguage(): string {
+  return i18next.resolvedLanguage ?? i18next.language ?? 'en';
+}
+
 /**
  * Languages for the dropdown: the VITE_ENABLED_LANGUAGES codes in order, else
  * DEFAULT_ENABLED_CODES, intersected with the discovered locale files. `name`

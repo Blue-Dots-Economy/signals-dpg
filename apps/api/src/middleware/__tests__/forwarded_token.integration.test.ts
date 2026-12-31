@@ -89,7 +89,9 @@ let networkOrg = '';
 let app: FastifyInstance;
 
 const seedOrg = async (slug: string, type: string) => {
-  const id = `org_${randomUUID()}`;
+  const id = randomUUID();
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -143,10 +145,11 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     await seedAccount(narrowedUserId, { accountType: 'service' });
     accountIds.push(narrowedUserId);
     // The QR form's token acts only for an aggregator org.
-    narrowedOrg = await seedOrg(NARROWED_CLIENT, 'aggregator');
+    narrowedOrg = await seedOrg(`qr-${run}`, 'aggregator');
+    const narrowedServiceOrg = await seedOrg(NARROWED_CLIENT, 'network_service');
     await db.insert(member).values({
       id: `mem_${randomUUID()}`,
-      organizationId: narrowedOrg,
+      organizationId: narrowedServiceOrg,
       userId: narrowedUserId,
       role: 'service',
       createdAt: new Date(),
@@ -329,6 +332,36 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toBe('MISSING_ACTING_ORG');
     });
+  });
+
+  it('checks an owner working as their own coordinator account with that account only (#1307)', async () => {
+    const own = randomUUID();
+    const token = await mint(
+      {
+        azp: PORTAL_CLIENT,
+        signals_acting_orgs: coordinatorOrg,
+        roles: ['org_admin', `acting:${own}:coordinator`],
+      },
+      ['signals-api']
+    );
+    const as = (account: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/probe',
+        headers: { authorization: `Bearer ${token}`, 'x-acting-coordinator-id': account },
+      });
+    opaInputs = [];
+
+    const res = await as(own);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().forwarded_user).toMatchObject({ user_id: own, roles: ['coordinator'] });
+    expect(opaInputs).toMatchObject([
+      { body: { input: { roles: ['coordinator'], capability: 'profiles.view' } } },
+    ]);
+
+    const refused = await as(randomUUID());
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().code).toBe('ACTING_COORDINATOR_NOT_GRANTED');
   });
 
   describe('permission check through OPA (#1052)', () => {

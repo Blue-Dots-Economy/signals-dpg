@@ -10,6 +10,7 @@ import { MatchScoreModal } from '@/components/match-score/match-score-modal';
 import { ItemCard } from '@/components/cards/item-card';
 import { ShareProfileButton } from '@/components/share/share-profile-button';
 import { formatDomainLabel } from '@/lib/domain-icons';
+import { getActionDisplay } from '@/lib/action-display';
 
 interface PrecisionInfo {
   labelKey: string;
@@ -75,9 +76,7 @@ export function MarkerPopupCard({
 
   const canMatch = !!localItem && !!networkItem;
   const canConnect = actions.length > 0 && !!onConnect;
-  const actionLabel = actions[0]
-    ? actions[0].action_type.charAt(0).toUpperCase() + actions[0].action_type.slice(1)
-    : t('map.connect');
+  const actionLabel = actions[0] ? getActionDisplay(actions[0].action_type).label : t('map.connect');
 
   const { score, isLoading, calculate, recalculate } = useMatchScore({
     localItem: localItem ?? null,
@@ -143,6 +142,7 @@ export function MarkerPopupCard({
         domainLabel={marker.domain ? formatDomainLabel(marker.domain, domains) : undefined}
         precisionLabel={t(precisionInfo.labelKey)}
         verified={networkItem?.verification_status === 'verified'}
+        verifiedFields={networkItem?.verified_fields}
         actions={actionButtons}
         headerAction={
           <ShareProfileButton

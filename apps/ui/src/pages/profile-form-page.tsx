@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { OctagonX } from 'lucide-react';
 import type { RJSFSchema } from '@rjsf/utils';
+import { humaniseFieldKey } from '@/components/cards/resolve-card-fields';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { SchemaForm } from '@/components/forms/schema-form';
@@ -17,6 +18,7 @@ import { changedProfileFields, hasProfileChanges } from '@/lib/profile-changes';
 import type { DotNetworkSchema } from '@/engine/types';
 import { RoleCard } from '@/components/cards/role-card';
 import { useNetworkTheme } from '@/theme/theme-provider';
+import { useHeroCopy } from '@/theme/use-hero-copy';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { ConsentCheckbox } from '@/components/actions/consent-checkbox';
 import { useAuth } from '@/contexts/auth-context';
@@ -26,7 +28,8 @@ import { useEditItem } from '@/hooks/use-edit-item';
 import { useVerificationSettings } from '@/hooks/use-verification-settings';
 import {
   buildVerificationFormContext,
-  PendingVerificationNote,
+  VerificationBanner,
+  focusFormField,
   ProfileVerificationPill,
 } from '@/components/verification/profile-verification';
 import { queryKeys } from '@/lib/query-keys';
@@ -38,13 +41,14 @@ import { OwnBirthYearField } from '@/components/forms/own-birth-year-field';
 import { useProfileConsentAccept } from '@/hooks/use-profile-consent-accept';
 import { withProfileDecision, type ProfileConsentDecisions } from '@/hooks/use-profile-consent-status';
 import { getAccountAge } from '@/lib/account-api';
+import { accountPrefill } from '@/lib/account-prefill';
+import { childContact } from '@/lib/child-contact';
 import { takePendingChildBirthYear } from '@/lib/pending-child-profile';
 import {
   ProfileSubjectFields,
   SELF_SUBJECT,
   childSubject,
-  subjectErrors,
-  subjectPayload,
+  missingBirthYear,
   type ProfileSubject,
 } from '@/components/forms/profile-subject-fields';
 import { apiErrorMessage, isReadableServerMessage, readApiError } from '@/lib/api-error';
@@ -88,7 +92,8 @@ export function ProfileFormPage() {
   const [searchParams] = useSearchParams();
   const { user, signOut } = useAuth();
   const queryClient = useQueryClient();
-  const { theme, brand } = useNetworkTheme();
+  const { brand } = useNetworkTheme();
+  const heroCopy = useHeroCopy();
   const { config: consentConfig, isLoading: consentLoading } = useConsentConfig();
   // Shared profile_creation consent flow: a consent record for the owner's
   // own profile, a guardian sign-off (with the guardian code) for a child's.
@@ -358,6 +363,22 @@ export function ProfileFormPage() {
   const childSelected = subjectChoiceShown && subject.kind === 'child';
   const childBirthYear = childSelected && subject.kind === 'child' ? subject.birthYear : undefined;
 
+  // A new profile starts with the account's own details as its contact. A
+  // child's profile does not: the account is the parent's.
+  const prefillAccount = !isEdit && !childSession && !childSelected;
+  const { name: accountName = '', phoneNumber: accountPhone = null, email: accountEmail = null } = user ?? {};
+  const prefill = React.useMemo(
+    () =>
+      prefillAccount
+        ? accountPrefill(
+            domains.find((d) => d.id === selectedDomain),
+            profileSchema,
+            { name: accountName, phoneNumber: accountPhone, email: accountEmail },
+          )
+        : undefined,
+    [prefillAccount, domains, selectedDomain, profileSchema, accountName, accountPhone, accountEmail],
+  );
+
   // The account's stored age, read when a child's profile is chosen.
   React.useEffect(() => {
     if (!childSelected || !user || !network) return;
@@ -576,7 +597,7 @@ export function ProfileFormPage() {
         // Plain edit (live, or no statement configured): refresh the lists now.
         refreshLists();
         if (updated.lifecycle_status === 'draft') {
-          toast.warning(t('profile.toast_saved_as_draft'), childDraftNote());
+          toast.warning(t('profile.toast_saved_as_draft', 'Saved as draft'), childDraftNote());
         } else {
           toast.success(t('profile.toast_updated'), {
             description: t('profile.toast_updated_desc'),
@@ -591,7 +612,11 @@ export function ProfileFormPage() {
         };
 
         createPayload.item_locations = item_locations;
-        if (childSelected) Object.assign(createPayload, subjectPayload(subject));
+        if (childSelected && childBirthYear !== undefined) {
+          createPayload.subject_birth_year = childBirthYear;
+          const contact = childContact(selectedDomainInfo, data, { phoneNumber: accountPhone, email: accountEmail });
+          if (contact) createPayload.subject_contact = contact;
+        }
         if (childSession && ownBirthYear !== undefined) createPayload.subject_birth_year = ownBirthYear;
 
         // A child's profile is created as a draft and signed off by the
@@ -641,7 +666,7 @@ export function ProfileFormPage() {
         // domain's browse cache for this network.
         void queryClient.invalidateQueries({ queryKey: ['browse-items', network.id] });
         if (keptDraft) {
-          toast.warning(t('profile.toast_saved_as_draft'), childDraftNote());
+          toast.warning(t('profile.toast_saved_as_draft', 'Saved as draft'), childDraftNote());
         } else {
           toast.success(t('profile.toast_created'), {
             description: t('profile.toast_created_desc'),
@@ -783,10 +808,10 @@ export function ProfileFormPage() {
         <div className="mx-auto max-w-[1040px] pb-24">
           <div className="mb-6">
             <p className="mb-2 inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">
-              {theme.portalLabel}
+              {heroCopy.portalLabel}
             </p>
             <p className="text-muted-foreground mt-1">{t('profile.choose_role')}</p>
-            <p className="text-sm text-muted-foreground/80 mt-2">{theme.subline}</p>
+            <p className="text-sm text-muted-foreground/80 mt-2">{heroCopy.subline}</p>
           </div>
           <div data-tour="role-picker" className="grid gap-4 sm:grid-cols-2">
             {selectableDomains.map((domain, idx) => {
@@ -820,7 +845,7 @@ export function ProfileFormPage() {
   const gateBlocked =
     consentPending ||
     (needsConsent && !consentChecked) ||
-    (childSelected && Object.keys(subjectErrors(subject)).length > 0) ||
+    (childSelected && missingBirthYear(subject)) ||
     (!isEdit && childSession !== null && ownBirthYear === undefined);
   // Only a request in flight disables Submit; a click otherwise shows what is missing.
   const submitDisabled = isSubmitting || consentPending;
@@ -915,9 +940,9 @@ export function ProfileFormPage() {
             </div>
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50">
-                {theme.portalLabel}
+                {heroCopy.portalLabel}
               </p>
-              <h1 className="text-xl font-bold text-white leading-tight truncate">
+              <h1 className="text-xl font-bold text-white leading-tight break-words">
                 {isEdit ? t('profile.edit_role_heading', { role: roleLabel }) : t('profile.create_role_heading', { role: roleLabel })}
               </h1>
               <p className="mt-0.5 text-xs text-white/70 leading-snug">
@@ -931,7 +956,12 @@ export function ProfileFormPage() {
         {/* Form card, flush to the hero strip. */}
         <Card className="rounded-t-none border-t-0 shadow-lg">
           <CardContent className="pt-6">
-            <PendingVerificationNote verification={ownVerification} />
+            <VerificationBanner
+              verification={ownVerification}
+              requiredFields={verificationSettings?.fields.required ?? []}
+              labelOf={(field) => schemaFieldTitle(profileSchema, field)}
+              onGoToField={focusFormField}
+            />
             {/* "Why complete your profile" prompt: per-domain from network.json,
                 with a generic i18n fallback. */}
             {showCompletionPrompt && selectedDomain && (
@@ -991,6 +1021,7 @@ export function ProfileFormPage() {
                 serverErrors={serverFieldErrors}
                 disabled={isSubmitting}
                 formData={initialData ?? undefined}
+                prefill={prefill}
                 hideSubmit
                 onValidityChange={(valid, detail) => {
                   setFormValid(valid);
@@ -1024,4 +1055,9 @@ export function ProfileFormPage() {
       </div>
     </PageShell>
   );
+}
+
+function schemaFieldTitle(schema: RJSFSchema | null, field: string): string {
+  const prop = schema?.properties?.[field];
+  return typeof prop === 'object' && typeof prop.title === 'string' ? prop.title : humaniseFieldKey(field);
 }

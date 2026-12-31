@@ -2,22 +2,20 @@ import { and, eq, sql } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import type { MoveCustodianBody } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
-import { item_metrics, organization } from '@api/db/postgres/schema';
+import { item_metrics } from '@api/db/postgres/schema';
 import { lockCustody } from '@/services/metrics/custody_lock';
 
 export type MoveCustodianOutcome =
   | { kind: 'not_found' }
   | { kind: 'retired' }
-  | { kind: 'unknown_org' }
   | { kind: 'unchanged'; from_org_id: string }
   | { kind: 'moved'; from_org_id: string | null; to_org_id: string };
 
 /**
- * Hands one profile to another custodian org, in one transaction.
+ * Hands one profile to another coordinator, in one transaction.
  *
- * The target must be an existing `aggregator` org: `organization` has no
- * active/blocked flag, so existence and type are all Signals can check. Which
- * org may receive the profile is aggregator-dpg's decision (it owns the tree).
+ * Whether the org and coordinator exist and may receive the profile is
+ * aggregator-dpg's decision: it owns both records, Signals holds only the ids.
  *
  * The profile's `item_metrics` row follows it to the new org, so the old org's
  * dashboard, export and staleness check stop seeing it (private fields
@@ -27,16 +25,10 @@ export type MoveCustodianOutcome =
  */
 export async function moveCustodian(input: MoveCustodianBody, actor: string): Promise<MoveCustodianOutcome> {
   return db.transaction(async (tx) => {
-    const [target] = await tx
-      .select({ type: organization.type })
-      .from(organization)
-      .where(eq(organization.id, input.to_org_id))
-      .limit(1);
-    if (target?.type !== 'aggregator') return { kind: 'unknown_org' };
-
     const [profile] = await tx
       .select({
         custodian_org_id: items.custodian_org_id,
+        custodian_coordinator_id: items.custodian_coordinator_id,
         lifecycle_status: items.lifecycle_status,
       })
       .from(items)
@@ -52,7 +44,7 @@ export async function moveCustodian(input: MoveCustodianBody, actor: string): Pr
       .limit(1);
     if (!profile) return { kind: 'not_found' };
     if (profile.lifecycle_status === 'retired') return { kind: 'retired' };
-    if (profile.custodian_org_id === input.to_org_id) {
+    if (profile.custodian_org_id === input.to_org_id && profile.custodian_coordinator_id === input.to_coordinator_id) {
       return { kind: 'unchanged', from_org_id: input.to_org_id };
     }
 
@@ -63,7 +55,7 @@ export async function moveCustodian(input: MoveCustodianBody, actor: string): Pr
 
     await tx
       .update(items)
-      .set({ custodian_org_id: input.to_org_id, updated_at: new Date(), updated_by: actor, version: sql`${items.version} + 1` })
+      .set({ custodian_org_id: input.to_org_id, custodian_coordinator_id: input.to_coordinator_id, updated_at: new Date(), updated_by: actor, version: sql`${items.version} + 1` })
       .where(
         and(
           eq(items.item_network, input.item_network),
@@ -75,7 +67,7 @@ export async function moveCustodian(input: MoveCustodianBody, actor: string): Pr
 
     await tx
       .update(item_metrics)
-      .set({ onboardedByOrgId: input.to_org_id })
+      .set({ onboardedByOrgId: input.to_org_id, onboardedByCoordinatorId: input.to_coordinator_id })
       .where(eq(item_metrics.itemId, input.item_id));
     await tx
       .update(item_metrics)

@@ -60,14 +60,13 @@ const {
   geocodeLocationsFromState: vi.fn(),
   findLocationOutsideCountry: vi.fn(),
   guardianConsentRequired: vi.fn(),
-  apiConfig: { allow_extra_schema_data: false, max_profiles_per_user: 3, max_wards_per_guardian: 2 },
+  apiConfig: { allow_extra_schema_data: false, max_profiles_per_user: 3, max_wards_per_guardian: 2, default_aggregators: new Map([['blue_dot/mentor', { org_id: 'org_default', coordinator_id: 'coord_default' }]]) },
   geocodingConfig: { jitter_min_meters: 100, jitter_max_meters: 250, country: 'IN' },
 }));
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 vi.mock('../verification/edit_check.js', () => ({
   applyVerificationEditCheck: vi.fn(async () => 'none'),
-  invalidateActiveVerification: vi.fn(async () => undefined),
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -581,9 +580,9 @@ describe('createItemInternal — custodian', () => {
     queue.push([{ n: 0 }]);
     queue.push([ROW]);
 
-    await createItemInternal(exec, createParams({ acting_aggregator_org_id: 'org_agg' }));
+    await createItemInternal(exec, createParams({ custodian: { org_id: 'org_agg', coordinator_id: 'coord_a' } }));
 
-    expect(rec.inserts[0].values.custodian_org_id).toBe('org_agg');
+    expect(rec.inserts[0].values).toMatchObject({ custodian_org_id: 'org_agg', custodian_coordinator_id: 'coord_a' });
   });
 
   it('records the acting caller as updated_by on create; version starts at the column default', async () => {
@@ -607,14 +606,15 @@ describe('createItemInternal — custodian', () => {
     const custodian = rec.inserts[0].values.custodian_org_id;
     expect(isSqlFragment(custodian)).toBe(true);
     if (!isSqlFragment(custodian)) return;
-    expect(custodian.text).toMatch(/SELECT custodian_org_id FROM items/);
-    expect(custodian.text).toMatch(/lifecycle_status <> 'retired'/);
-    expect(custodian.values.slice(0, 3)).toEqual(['blue_dot', 'mentor', 'u1']);
-    const lookup = custodian.values[3];
-    expect(isSqlFragment(lookup) && lookup.text).toMatch(/FROM organization/);
-    expect(isSqlFragment(lookup) && lookup.values).toContain('blue_dot/mentor');
+    const [newest, fallback] = custodian.values;
+    expect(isSqlFragment(newest) && newest.text).toMatch(/FROM items/);
+    expect(isSqlFragment(newest) && newest.text).toMatch(/lifecycle_status <> 'retired'/);
+    expect(isSqlFragment(newest) && newest.values.slice(1)).toEqual(['blue_dot', 'mentor', 'u1']);
+    expect(fallback).toBe('org_default');
+    const coordinator = rec.inserts[0].values.custodian_coordinator_id;
+    expect(isSqlFragment(coordinator) && coordinator.values[1]).toBe('coord_default');
     // Never the account's onboarding org, which may belong to another domain.
-    expect(custodian.text).not.toMatch(/onboarded_by_org_id/);
+    expect(JSON.stringify([custodian, coordinator])).not.toMatch(/onboarded_by_org_id/);
   });
 
   it('does not refuse a profile in a second domain, and records the domain on the account', async () => {

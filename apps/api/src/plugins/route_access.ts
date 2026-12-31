@@ -29,6 +29,8 @@ export const CAPABILITIES = [
  * - `signed_in`: any authenticated caller (user session, bearer token or API key).
  * - `service`: a service caller only (bearer service token or API key).
  * - `peer`: another Signals instance, through the peer instance guard.
+ * - `voice`: a voice bot's own key, on `/api/v1/voice` only. Every route there
+ *   must declare it, and gets the voice checks (`middleware/voice_checks.ts`).
  * - `public`: anyone. The route may still check its own input (a signed logout
  *   token, an OTP) and rate limits apply.
  */
@@ -42,7 +44,7 @@ export const RouteAccessSchema = z.union([
     })
     .strict(),
   z.object({ capability: z.enum(CAPABILITIES), narrowed_service: z.literal(true) }).strict(),
-  z.object({ access: z.enum(['signed_in', 'service', 'peer', 'public']) }).strict(),
+  z.object({ access: z.enum(['signed_in', 'service', 'peer', 'voice', 'public']) }).strict(),
 ]);
 
 export type RouteAccess = z.infer<typeof RouteAccessSchema>;
@@ -120,6 +122,8 @@ export function assertRouteAccess(route: RouteOptions): void {
   const methods = [route.method].flat().map(String);
   // A HEAD twin answers the same lookup as its GET, so it gets the fence too.
   if (route.config?.voice_allowed === true) attachVoiceFence(route, methods);
+  const isVoiceRoute = `${url}/`.startsWith(VOICE_PREFIX);
+  if (isVoiceRoute) attachVoiceChecks(route);
   if (methods.every((m) => m === 'HEAD') || isPluginRoute(url, methods)) return;
   const where = `${methods.join(',')} ${url}`;
   const decl: unknown = route.config?.rbac;
@@ -130,8 +134,36 @@ export function assertRouteAccess(route: RouteOptions): void {
   if (!parsed.success) {
     throw new Error(`route ${where} has an invalid config.rbac declaration`);
   }
+  if (isVoiceRoute !== ('access' in parsed.data && parsed.data.access === 'voice')) {
+    throw new Error(`route ${where}: access 'voice' goes with ${VOICE_PREFIX}, and only there`);
+  }
   if ('narrowed_service' in parsed.data) attachNarrowedRateLimit(route);
   if (route.config?.subject_scope_allowed === true) attachScopedWriteGate(route);
+}
+
+const VOICE_PREFIX = '/api/v1/voice/';
+
+/**
+ * Every voice route signs the bot in before the body is read, then checks the
+ * caller before validation, which drops the caller's number from the input.
+ * Runs twice on a GET's route options, once for its HEAD twin.
+ */
+function attachVoiceChecks(route: RouteOptions): void {
+  const onRequest = [route.onRequest ?? []].flat();
+  if (onRequest.includes(voiceSignIn)) return;
+  route.onRequest = [voiceSignIn, ...onRequest];
+  route.preValidation = [voiceCaller, ...[route.preValidation ?? []].flat()];
+}
+
+// Loaded on first use, like the scoped write gate.
+async function voiceSignIn(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const { voice_sign_in } = await import('@/middleware/voice_checks');
+  await voice_sign_in(request, reply);
+}
+
+async function voiceCaller(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const { voice_caller_check } = await import('@/middleware/voice_checks');
+  await voice_caller_check(request, reply);
 }
 
 /**

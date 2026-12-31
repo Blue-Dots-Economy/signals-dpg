@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { and, count, desc, eq, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   getDomainItemSchema,
   getDomainNamedContacts,
@@ -24,8 +24,7 @@ import {
   type AddedContactLink,
 } from './items/profile_contacts.js';
 import {
-  bindingKey,
-  defaultAggregatorQuery,
+  defaultAggregatorFor,
   resolveOwnerGateContext,
   type OwnerGateContext,
 } from './aggregator/default_aggregator.js';
@@ -51,6 +50,7 @@ import {
   getOrFetchSchemaByUrl,
 } from '@/network_schema_cache';
 import { apiConfig, getCurrentApiBaseUrl, geocodingConfig } from '@/config';
+import type { Custodian } from '@/services/authz/profile_reach';
 
 export type ItemLocation = { lat: number; lng: number; label?: string };
 export function primaryLocation(locs: ItemLocation[] | null | undefined): ItemLocation | null {
@@ -189,11 +189,8 @@ export interface CreateItemServiceParams {
   source_id?: string;
   /** `updated_by` identity (`account:<id>` or `service:<client>`) for account columns this create writes. */
   actor: string;
-  /**
-   * The aggregator org creating this profile on the person's behalf. It becomes
-   * the custodian; without one, see `inheritedCustodian`.
-   */
-  acting_aggregator_org_id?: string;
+  /** Who looks after the new profile; without one, see `inheritedCustodian`. */
+  custodian?: Custodian;
   /** Request logger for a named-contact value that could not be used. */
   log?: ContactSyncLog;
   /** Birth year of a minor subject whose guardian owns the profile (#1095). */
@@ -390,15 +387,15 @@ async function assertProfileLimit(exec: DbOrTx, params: ProfileScope): Promise<v
 
 /**
  * Refuse a second profile of the same (account, network, domain, type) held by
- * the same custodian org, inside the caller's transaction and under the
- * per-owner lock, so two concurrent creates cannot both pass. Another org may
- * still create its own profile under the same account.
+ * the same coordinator, inside the caller's transaction and under the
+ * per-owner lock, so two concurrent creates cannot both pass. Another
+ * coordinator may still create its own profile under the same account.
  *
  * @throws {ItemServiceError} 409 PROFILE_EXISTS with the held `item_id`.
  */
 export async function assertNoHeldProfile(
   exec: DbOrTx,
-  scope: ProfileScope & { custodian_org_id: string },
+  scope: ProfileScope & { custodian: Custodian },
 ): Promise<void> {
   await lockProfileOwner(exec, scope.created_by);
   const [held] = await exec
@@ -410,7 +407,10 @@ export async function assertNoHeldProfile(
         eq(items.item_domain, scope.item_domain),
         eq(items.item_type, scope.item_type),
         eq(items.created_by, scope.created_by),
-        eq(items.custodian_org_id, scope.custodian_org_id),
+        eq(items.custodian_org_id, scope.custodian.org_id),
+        scope.custodian.coordinator_id === null
+          ? isNull(items.custodian_coordinator_id)
+          : eq(items.custodian_coordinator_id, scope.custodian.coordinator_id),
         ne(items.lifecycle_status, 'retired'),
       ),
     )
@@ -475,15 +475,24 @@ export async function resolveLiveSlotFree(
  */
 const inheritedCustodian = (
   params: Pick<CreateItemServiceParams, 'created_by' | 'item_network' | 'item_domain'>,
-): SQL => sql`coalesce(
-  (SELECT custodian_org_id FROM items
+): { custodian_org_id: SQL; custodian_coordinator_id: SQL } => {
+  const newest = (column: SQL): SQL => sql`(SELECT ${column} FROM items
     WHERE item_network = ${params.item_network}
       AND item_domain = ${params.item_domain}
       AND created_by = ${params.created_by}
       AND lifecycle_status <> 'retired'
     ORDER BY created_at DESC, item_id DESC
-    LIMIT 1),
-  (${defaultAggregatorQuery(bindingKey(params.item_network, params.item_domain))}))`;
+    LIMIT 1)`;
+  const fallback = defaultAggregatorFor(params.item_network, params.item_domain);
+  const newestOrg = newest(sql`custodian_org_id`);
+  return {
+    custodian_org_id: sql`coalesce(${newestOrg}, ${fallback?.org_id ?? null}::text)`,
+    // The coordinator always comes from the same place as the org.
+    custodian_coordinator_id: sql`CASE WHEN ${newestOrg} IS NULL
+      THEN ${fallback?.coordinator_id ?? null}::uuid
+      ELSE ${newest(sql`custodian_coordinator_id`)} END`,
+  };
+};
 
 /** The `warn` of a request logger; named-contact sync logs through it. */
 export type ContactSyncLog = { warn: (obj: Record<string, unknown>, msg: string) => void };
@@ -626,7 +635,9 @@ export async function createItemInternal(
       item_private_state: encryptedPrivate,
       item_locations: itemLocations,
       created_by: params.created_by,
-      custodian_org_id: params.acting_aggregator_org_id ?? inheritedCustodian(params),
+      ...(params.custodian === undefined
+        ? inheritedCustodian(params)
+        : { custodian_org_id: params.custodian.org_id, custodian_coordinator_id: params.custodian.coordinator_id }),
       lifecycle_status: classification.lifecycle_status,
       source_id: params.source_id ?? null,
       subject_birth_year: params.subject_birth_year ?? null,
@@ -1227,6 +1238,7 @@ export async function updateItemInternal(
   let changed = false;
   let reclassify: ((tx: DbOrTx) => Promise<void>) | undefined;
   let verificationState: Record<string, unknown> | undefined;
+  let verificationDelta: Record<string, unknown> = {};
   let verificationEdit: EditCheckResult = 'none';
   let contactSync: ((tx: DbOrTx) => Promise<ContactSyncOutcome>) | undefined;
   let contacts = NO_CONTACT_SYNC;
@@ -1284,6 +1296,7 @@ export async function updateItemInternal(
     if (body.item_state) {
       const state = mergedFullState;
       verificationState = state;
+      verificationDelta = body.item_state;
       reclassify = async (tx) => {
         const lifecycle = await classifyStateUpdate(tx, existingItem, itemSchema, state);
         updateValues.lifecycle_status = lifecycle.lifecycle_status;
@@ -1321,6 +1334,7 @@ export async function updateItemInternal(
         tx,
         { network: savedRow.item_network, domain: savedRow.item_domain, itemType: savedRow.item_type, itemId: savedRow.item_id },
         verificationState,
+        verificationDelta,
         options.actor,
       );
     }

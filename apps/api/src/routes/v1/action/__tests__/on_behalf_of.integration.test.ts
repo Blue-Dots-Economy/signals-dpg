@@ -100,8 +100,10 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
   const base_url = `http://localhost:${listen_port}`;
 
   // Aggregator A — performs an on-behalf-of action successfully.
+  const COORDINATOR = randomUUID();
+  const service_org_ids: string[] = [];
   const agg_a = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
@@ -112,7 +114,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
 
   // Aggregator B — used for the 403 NOT_AUTHORIZED_FOR_TARGET case.
   const agg_b = {
-    org_id: `org_${randomUUID()}`,
+    org_id: randomUUID(),
     user_id: randomUUID(),
     member_id: `mem_${randomUUID()}`,
     apikey_id: `key_${randomUUID()}`,
@@ -246,23 +248,21 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
     // Seed aggregator + network_service orgs directly. The on-behalf-of
     // code path needs both tiers exercised end-to-end; the default seed
     // script only mints network_service orgs, so we bypass it here.
-    const seed_orgs: Array<[typeof agg_a, 'aggregator' | 'network_service']> = [
-      [agg_a, 'aggregator'],
-      [agg_b, 'aggregator'],
-      [ns, 'network_service'],
-    ];
-    for (const [v, org_type] of seed_orgs) {
+    // Each service user belongs to a service org; the aggregators have no row here.
+    for (const v of [agg_a, agg_b, ns]) {
+      const service_org_id = v === ns ? ns.org_id : `org_${v.slug}`;
+      service_org_ids.push(service_org_id);
       await db.insert(organization).values({
-        id: v.org_id,
+        id: service_org_id,
         slug: v.slug,
-        name: `${v.slug} (integration ${org_type})`,
-        type: org_type,
+        name: `${v.slug} (integration service org)`,
+        type: 'network_service',
         createdAt: now,
       });
       await seedAccount(v.user_id, { accountType: 'participant', email: v.user_email, name: v.slug });
       await db.insert(member).values({
         id: v.member_id,
-        organizationId: v.org_id,
+        organizationId: service_org_id,
         userId: v.user_id,
         role: 'service',
         createdAt: now,
@@ -297,6 +297,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -337,6 +338,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -414,7 +416,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       await Promise.all([agg_a.user_id, agg_b.user_id, ns.user_id].map((id) => deleteAccount(id)));
       await db
         .delete(organization)
-        .where(inArray(organization.id, [agg_a.org_id, agg_b.org_id, ns.org_id]));
+        .where(inArray(organization.id, service_org_ids));
     } catch (err) {
       // Don't mask the actual test failure with a cleanup blow-up.
       // eslint-disable-next-line no-console
@@ -430,6 +432,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       headers: {
         'x-api-key': agg_a.raw_key,
         'x-acting-org-id': agg_a.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {
@@ -512,6 +515,7 @@ describeIf(`POST /action/perform on-behalf-of (integration)${
       headers: {
         'x-api-key': agg_b.raw_key,
         'x-acting-org-id': agg_b.org_id,
+        'x-acting-coordinator-id': COORDINATOR,
         'content-type': 'application/json',
       },
       payload: {

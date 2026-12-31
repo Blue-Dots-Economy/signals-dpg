@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify';
 import z, { type CreatedItemResponse, type ProblemError, type WrittenItemResponse } from '@dpg/schemas';
 import { assertCustody, resolveCaller, type Caller, type CustodyCheck } from '@/services/authz/caller';
-import { checkOrgReach } from '@/services/authz/org_reach';
+import { checkProfileReach } from '@/services/authz/profile_reach';
 import { readItemById, type ItemReadRow } from '@/services/items/item_list_query';
 import { serialiseItem } from '@/services/items/read_items';
 import { isMinorProfile } from '@/services/minor_profile';
@@ -126,10 +126,7 @@ async function serviceAccountCustody(
 ): Promise<CustodyCheck> {
   if (caller.kind !== 'org') return 'not_found';
   if (serviceAccountId !== undefined && row.created_by === serviceAccountId) return 'ok';
-  if (row.custodian_org_id === null) return 'not_found';
-  const reach = await checkOrgReach({ callerOrgId: caller.org_id, custodianOrgId: row.custodian_org_id }, log);
-  if (reach.kind === 'reach') return 'ok';
-  return reach.kind === 'no_reach' ? 'not_found' : 'unavailable';
+  return checkProfileReach({ org_id: caller.org_id, scope: { kind: 'org' } }, row, log);
 }
 
 /**

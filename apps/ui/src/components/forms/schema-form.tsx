@@ -13,6 +13,7 @@ import type {
   FieldErrorProps,
 } from '@rjsf/utils';
 import { applyUriPatterns, collectUriFieldKeys, URI_FIELD_MARKER } from '@dpg/schemas/uri_fields';
+import { enumNamesOf, isObject } from '@dpg/schemas/network_labels';
 import { DatePickerWidget } from './custom-widgets/date-picker-widget';
 import { PhoneWidget } from './custom-widgets/phone-widget';
 import { acceptsListedPhone, isPhoneFieldName } from '@/components/auth/phone-input';
@@ -115,6 +116,12 @@ interface SchemaFormProps {
    * this identity changes, so an inline literal discards edits every render.
    */
   formData?: Record<string, unknown>;
+  /**
+   * Suggested values for empty top-level fields. Must be referentially stable.
+   * When it changes, suggestions the user left as they were are taken back and
+   * everything else they entered stays.
+   */
+  prefill?: Record<string, string>;
   onSubmit: (data: Record<string, unknown>) => void;
   onError?: (errors: unknown[]) => void;
   mode?: 'full' | 'compact';
@@ -256,6 +263,7 @@ function resolveLocalRef(schema: RJSFSchema, ref: string): RJSFSchema | undefine
 function generateUiSchema(
   schema: RJSFSchema,
   mode: 'full' | 'compact',
+  selectPlaceholder: string,
   submitButtonText?: string
 ): UiSchema {
   const uiSchema: Record<string, unknown> = {};
@@ -303,7 +311,7 @@ function generateUiSchema(
     }
 
     if (typed.enum && typed.type === 'string') {
-      uiSchema[key] = { 'ui:placeholder': 'Select...' };
+      uiSchema[key] = { 'ui:placeholder': selectPlaceholder };
     }
 
     // Array-of-enums renders as one multi-select (FancyMultiSelect) instead of
@@ -318,7 +326,7 @@ function generateUiSchema(
         uiSchema[key] = {
           ...(uiSchema[key] as object),
           'ui:widget': 'select',
-          'ui:placeholder': 'Select...',
+          'ui:placeholder': selectPlaceholder,
         };
       }
     }
@@ -329,6 +337,21 @@ function generateUiSchema(
       uiSchema[key] = {
         ...(uiSchema[key] as object),
         'ui:placeholder': fieldPlaceholder,
+      };
+    }
+
+    // RJSF shows option labels only from `ui:enumNames` (a multi-select's on `items`); `enumNames` holds the
+    // network's labels, translated when it has them (signals-dpg#809).
+    const optionNames = enumNamesOf(typed);
+    const itemOptionNames = enumNamesOf(typed.items);
+    if (optionNames || itemOptionNames) {
+      const current: unknown = uiSchema[key];
+      const existing = isObject(current) ? current : {};
+      const existingItems = isObject(existing.items) ? existing.items : {};
+      uiSchema[key] = {
+        ...existing,
+        ...(optionNames ? { 'ui:enumNames': optionNames } : {}),
+        ...(itemOptionNames ? { items: { ...existingItems, 'ui:enumNames': itemOptionNames } } : {}),
       };
     }
 
@@ -532,6 +555,7 @@ function UniqueFieldErrorTemplate(props: FieldErrorProps) {
 export function SchemaForm({
   schema,
   formData,
+  prefill,
   onSubmit,
   onError,
   mode = 'full',
@@ -557,10 +581,32 @@ export function SchemaForm({
     () => resolveVisibleSchema(baseSchema, formData ?? {}).formData,
   );
 
+  // Read through a ref: a translated schema is a new object, and re-seeding on
+  // it would wipe what the user typed when the language changes.
+  const baseSchemaRef = React.useRef(baseSchema);
+  React.useEffect(() => {
+    baseSchemaRef.current = baseSchema;
+  });
+
   // Re-seed when the formData identity changes (async edit-mode load).
   React.useEffect(() => {
-    setData(resolveVisibleSchema(baseSchema, formData ?? {}).formData);
-  }, [baseSchema, formData]);
+    setData(resolveVisibleSchema(baseSchemaRef.current, formData ?? {}).formData);
+  }, [formData]);
+
+  // After the re-seed above, so a formData change is filled again.
+  const appliedPrefillRef = React.useRef<Record<string, string>>({});
+  React.useEffect(() => {
+    const applied = appliedPrefillRef.current;
+    const suggested = prefill ?? {};
+    appliedPrefillRef.current = suggested;
+    if (Object.keys(applied).length === 0 && Object.keys(suggested).length === 0) return;
+    setData((prev) => {
+      const kept = Object.entries(prev).filter(
+        ([field, value]) => value !== undefined && !(field in applied && applied[field] === value),
+      );
+      return resolveVisibleSchema(baseSchemaRef.current, { ...suggested, ...Object.fromEntries(kept) }).formData;
+    });
+  }, [formData, prefill]);
 
   const resolved = resolveVisibleSchema(baseSchema, data);
   // The schema and uiSchema are memoized on the visible set; a new identity
@@ -576,12 +622,13 @@ export function SchemaForm({
     [schema, hiddenKey],
   );
 
+  const selectPlaceholder = t('form.select_placeholder');
   const uiSchema = React.useMemo(() => {
-    const ui = generateUiSchema(resolved.schema, mode, hideSubmit ? undefined : submitButtonText);
+    const ui = generateUiSchema(resolved.schema, mode, selectPlaceholder, hideSubmit ? undefined : submitButtonText);
     if (hideSubmit) ui['ui:submitButtonOptions'] = { norender: true };
     return ui;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [schema, hiddenKey, mode, hideSubmit, submitButtonText]);
+  }, [schema, hiddenKey, mode, hideSubmit, submitButtonText, selectPlaceholder]);
 
   const uriFieldKeys = React.useMemo(() => new Set(collectUriFieldKeys(baseSchema)), [baseSchema]);
 

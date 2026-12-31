@@ -16,7 +16,7 @@ There is no single auth default a new route inherits. Three patterns coexist in 
 
 **Rule of thumb:** before adding a route, check whether its group file has an `addHook`. If not, you own setting `preHandler` on every route you add.
 
-**Every route also declares who may call it** in `config.rbac` (`src/plugins/route_access.ts`): `{ access: 'public' | 'peer' | 'signed_in' | 'service' }` or `{ capability: <name> }` for a caller acting for an org, optionally with `owner: true` (the record's owner too) and `narrowed_service: true` (see `.claude/rules/auth-model.md`). The app refuses to start if a route has none or names an unknown capability. The declaration states the rule; the preHandlers above still enforce it, so set both and keep them in agreement. The one caller checked against the declared capability is a forwarded coordinator token (#1052): `auth_middleware` asks OPA (`src/services/authz/opa_decision.ts`) whether its roles hold that capability. Plugin routes (`/api/reference`, CORS preflight) are exempt.
+**Every route also declares who may call it** in `config.rbac` (`src/plugins/route_access.ts`): `{ access: 'public' | 'peer' | 'signed_in' | 'service' | 'voice' }` or `{ capability: <name> }` for a caller acting for an org, optionally with `owner: true` (the record's owner too) and `narrowed_service: true` (see `.claude/rules/auth-model.md`). The app refuses to start if a route has none or names an unknown capability. The declaration states the rule; the preHandlers above still enforce it, so set both and keep them in agreement. The one caller checked against the declared capability is a forwarded coordinator token (#1052): `auth_middleware` asks OPA (`src/services/authz/opa_decision.ts`) whether its roles hold that capability. Plugin routes (`/api/reference`, CORS preflight) are exempt.
 
 ## Two config-cache patterns, don't conflate them
 
@@ -113,10 +113,13 @@ skip. The senders:
   picks email or the SMS `login_otp` template from the contact point. A
   refusal or transport failure raises `NO_OTP_PROVIDER` (503). Generation and
   verification stay in Signals.
-- **Handover at 18** (`notifications/notify_handover.ts`) sends one
-  `guardian.profiles_handed_over` event to the guardian's email and verified
-  phone with `childName`, `profileCount` and `teamName`, keyed per child row.
-  Best effort: a refusal or transport failure is logged, never raised.
+- **Who gets an action event** (`resolveProfileContacts` in `resolve_owner.ts`,
+  #1249): the people named on the recipient's profile, once each, instead of
+  its owner. The owner is told when nobody is named, and also when no named
+  person has an email, because action events have no SMS copy yet. A minor's or
+  retired profile has no named recipients. `notify_retire.ts` applies the same
+  rule. A named person's phone needs no verification here, and their
+  idempotency key ends in their contact id.
 - **Named contact added** (`notifications/notify_contact_added.ts`, #1208) sends
   one `profile.contact_added` event per new `profile_contact` link to the linked
   contact's own phone and email (what the person signs in with), with `roleName`, `ctaUrl` and `teamName`, keyed per
@@ -125,7 +128,7 @@ skip. The senders:
   `subject_birth_year` or a retired one. Best effort. Before it is sent, a named
   contact with no account gets one (`services/items/named_contact_accounts.ts`,
   #1240): the local account on that contact (`onboarded_via = 'named_contact'`,
-  created by the profile owner, owner org = the profile's custodian), then the
+  created by the profile owner, owner org and coordinator = the profile's custodian), then the
   Keycloak identity. No consent is recorded, so the person accepts the terms at
   first sign-in, as a bulk-uploaded person does. If Keycloak refuses, the local
   account is deleted again and the link stays; the profile write never fails.
@@ -139,7 +142,7 @@ skip. The senders:
 
 ## Action routes: `/actions`, plus the `/action/perform` alias
 
-`POST /actions` with an object answers `201` with the action or a problem, and with an array answers `200` with a result per entry. Status changes are `PATCH /actions/{action_id}` (one, optional `If-Match: "<version>"`) and `PATCH /actions` (array; entries `{action_id, status, remarks?, version?}`), in `patch_actions.ts` (#1178). The older `POST /actions/{action_id}/status` and `POST /actions/status-changes` (field `action_status`) stay, deprecated, until older Signals UI builds are gone; both pairs run the same handlers in `change_action_status.ts` with a different `entryShape`. Writes share `services/actions/perform_actions.ts` and `services/actions/change_action_status.ts`. There is no `acting_as_user_id`: an org acts as the owner of a profile in its custody (`_action_access.ts`). The services keep their original error codes and `_action_problem.ts` maps them to the standard codes and statuses.
+`POST /actions` with an object answers `201` with the action or a problem, and with an array answers `200` with a result per entry. Status changes are `PATCH /actions/{action_id}` (one, optional `If-Match: "<version>"`) and `PATCH /actions` (array; entries `{action_id, status, remarks?, version?}`), in `patch_actions.ts` (#1178). The older `POST /actions/{action_id}/status` and `POST /actions/status-changes` (field `action_status`) stay, deprecated, until older Signals UI builds are gone; both pairs run the same handlers in `change_action_status.ts` with a different `entryShape`. Writes share `services/actions/perform_actions.ts` and `services/actions/change_action_status.ts`; which statuses are allowed, and in what order, is `services/actions/status_order.ts` (#1304). There is no `acting_as_user_id`: an org acts as the owner of a profile in its custody (`_action_access.ts`). The services keep their original error codes and `_action_problem.ts` maps them to the standard codes and statuses.
 
 `POST /action/perform` (`perform_action.ts`) is a deprecated alias kept for the voice bot (#1060 decision 11). It takes a **single action object** (voice tools can only send an object), still accepts `acting_as_user_id`, answers the old `{results, summary}` envelope, and sends `Deprecation` and `Sunset` (`utils/deprecation.ts`). Every other old `/item/*` and `/action/*` route was removed in #1105, except `POST /action/export`, now deprecated in favour of `POST /actions/export` (#1178); the custodian move became `POST /items/{item_id}/custodian` (#1177).
 

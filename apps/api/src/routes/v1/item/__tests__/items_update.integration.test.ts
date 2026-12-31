@@ -93,10 +93,12 @@ const { items } = await import('@dpg/database');
 const { seedAccount } = await import('@/services/accounts/__tests__/seed_account');
 const { deleteAccount } = await import('@/services/accounts/account_store');
 const { createSession } = await import('@/services/auth/browser_session');
-const { keycloakConfig } = await import('@/config');
+const { apiConfig, databasesConfig, keycloakConfig } = await import('@/config');
+const { redis } = await import('@api/db/secondary/redis');
 const { generateMinimalItemState, resolveBindings } = await import('../../__tests__/integration_helpers');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../items_routes');
+const { default: legacy_item_routes } = await import('../legacy_item_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 const orgIds: string[] = [];
@@ -111,9 +113,14 @@ let domain = '';
 let itemType = '';
 let itemState: Record<string, unknown> = {};
 
+/** The coordinator every org call in this suite is for, unless it is an owner's login. */
+const COORDINATOR = randomUUID();
+
 const seedOrg = async (slug: string, type: string) => {
   const id = randomUUID();
   orgTree.set(id, { parent: null, type, ancestors: [] });
+  // An aggregator org has no row here: aggregator-dpg owns it.
+  if (type !== 'network_service') return id;
   await db.insert(organization).values({ id, name: slug, slug, createdAt: new Date(), type });
   orgIds.push(id);
   return id;
@@ -160,10 +167,18 @@ const ownerSession = async (accountId: string): Promise<Caller> => {
 const asNarrowed = async (org: string): Promise<Caller> => ({
   authorization: `Bearer ${await mint({ azp: NARROWED_CLIENT }, ['account'])}`,
   'x-acting-org-id': org,
+  ...(org === serviceOrg ? {} : { 'x-acting-coordinator-id': COORDINATOR }),
 });
-const asCoordinator = async (org: string): Promise<Caller> => ({
+const asCoordinator = async (org: string, coordinator = COORDINATOR): Promise<Caller> => ({
   authorization: `Bearer ${await mint(
-    { azp: PORTAL_CLIENT, user_id: `usr-coord-${run}`, signals_acting_orgs: [org], roles: ['coordinator'] },
+    { azp: PORTAL_CLIENT, user_id: coordinator, signals_acting_orgs: [org], roles: ['coordinator'] },
+    ['aggregator-api', 'signals-api'],
+  )}`,
+});
+/** The org owner's login: no `user_id` claim, so it reaches the org and those below it. */
+const asOrgOwner = async (org: string): Promise<Caller> => ({
+  authorization: `Bearer ${await mint(
+    { azp: PORTAL_CLIENT, signals_acting_orgs: [org], roles: ['org_admin'] },
     ['aggregator-api', 'signals-api'],
   )}`,
 });
@@ -306,6 +321,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     registerRouteAccess(app);
     await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -390,7 +406,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       const outside = await patchItem(await asCoordinator(aggB), itemId, { item_state: itemState }, { 'if-match': etag });
       expect(outside.statusCode, outside.body).toBe(404);
       treeDown = true;
-      const down = await patchItem(await asCoordinator(aggB), itemId, { item_state: itemState }, { 'if-match': etag });
+      const down = await patchItem(await asOrgOwner(aggB), itemId, { item_state: itemState }, { 'if-match': etag });
       expect(down.statusCode, down.body).toBe(503);
       expect(down.json()).toMatchObject({ error: 'PERMISSIONS_UNAVAILABLE' });
       expect((await readRow(itemId))?.version).toBe(Number(etag.slice(1, -1)));
@@ -623,6 +639,42 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect((await readRow(itemId))?.lifecycle_status).toBe('paused');
     });
 
+    it('a service account that is not a member of the network_service org it names changes nothing', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const otherOrg = await seedOrg(`itu-non-member-${run}`, 'network_service');
+      const headers = {
+        authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+        'x-acting-org-id': otherOrg,
+      };
+      const events = async () =>
+        (await redis.xrange(databasesConfig.ingest_stream, '-', '+')).filter(([, fields]) => fields.includes(itemId)).length;
+      const before = { row: await readRow(itemId), events: await events() };
+      expect(before.events).toBeGreaterThan(0);
+
+      const key = { 'idempotency-key': `lc-${randomUUID()}` };
+      const refusal = { status: 403, code: 'acting_org_not_member', error: 'ACTING_ORG_NOT_MEMBER' };
+      for (const [id, action] of [[itemId, 'pause'], [itemId, 'unpause'], [itemId, 'retire'], [randomUUID(), 'pause']] as const) {
+        const res = await changeLifecycle(headers, id, action, key);
+        expect(res.statusCode, res.body).toBe(403);
+        expect(res.json()).toMatchObject(refusal);
+      }
+      expect({ row: await readRow(itemId), events: await events() }).toEqual(before);
+
+      // The same key works once the account is a member: the refusal was not stored.
+      await db.insert(member).values({
+        id: `mem_${randomUUID()}`,
+        organizationId: otherOrg,
+        userId: serviceAccountId,
+        role: 'member',
+        createdAt: new Date(),
+      });
+      const res = await changeLifecycle(headers, itemId, 'pause', key);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers).not.toHaveProperty('idempotent-replayed');
+      expect((await readRow(itemId))?.lifecycle_status).toBe('paused');
+      expect(await events()).toBe(before.events + 1);
+    });
+
     it('an aggregator changing a minor’s profile gets 404, as on the reads', async () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       const itemId = await createAsOrg(aggA, accountId, { subject_birth_year: new Date().getUTCFullYear() - 10 });
@@ -673,16 +725,137 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
     });
   });
 
+  // signals-dpg#1266: kept for voice bots until the rollover ends.
+  describe('POST /item/lifecycle (voice bots)', () => {
+    const asBot = async (org = serviceOrg): Promise<Caller> => ({
+      authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+      'x-acting-org-id': org,
+    });
+    const change = (headers: Caller, itemId: string, action: string) =>
+      app.inject({ method: 'POST', url: '/api/v1/item/lifecycle', headers, payload: { item_id: itemId, action } });
+    const statusOf = async (itemId: string) => (await readRow(itemId))?.lifecycle_status;
+    /** The operations published to the search index for the item, oldest first. */
+    const published = async (itemId: string) =>
+      (await redis.xrange(databasesConfig.ingest_stream, '-', '+'))
+        .map(([, fields]) => fields)
+        .filter((fields) => fields[fields.indexOf('item_id') + 1] === itemId)
+        .map((fields) => fields[fields.indexOf('op') + 1]);
+
+    it('pauses, then unpauses, a person’s listing, and tells the search index each time', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const before = (await published(itemId)).length;
+
+      const paused = await change(await asBot(), itemId, 'pause');
+      expect(paused.statusCode, paused.body).toBe(200);
+      expect(paused.json()).toEqual({ item_id: itemId, lifecycle_status: 'paused' });
+      expect(await readRow(itemId)).toMatchObject({ lifecycle_status: 'paused', updated_by: `service:${SERVICE_CLIENT}` });
+      expect((await published(itemId)).slice(before)).toEqual(['upsert']);
+
+      const resumed = await change(await asBot(), itemId, 'unpause');
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json()).toEqual({ item_id: itemId, lifecycle_status: 'live' });
+      expect(await statusOf(itemId)).toBe('live');
+      expect((await published(itemId)).slice(before)).toEqual(['upsert', 'upsert']);
+    });
+
+    it('does not retire a listing: 400, still live, nothing sent to the search index', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const before = (await published(itemId)).length;
+      const res = await change(await asBot(), itemId, 'retire');
+      expect(res.statusCode, res.body).toBe(400);
+      expect(await statusOf(itemId)).toBe('live');
+      expect((await published(itemId)).slice(before)).toEqual([]);
+    });
+
+    it('refuses a signed-in person, on their own listing too', async () => {
+      const ownerId = await seededParticipant();
+      const itemId = await createAsOwner(ownerId);
+      const res = await change(await ownerSession(ownerId), itemId, 'pause');
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toMatchObject({ error: 'SERVICE_CALLER_REQUIRED' });
+      expect(await statusOf(itemId)).toBe('live');
+    });
+
+    it('refuses an aggregator, on a listing it holds too', async () => {
+      const itemId = await createAsOrg(aggA, await accountVia(await asCoordinator(aggA)), { consent });
+      const coordinator = { 'x-acting-coordinator-id': COORDINATOR };
+      for (const headers of [{ ...(await asBot(aggA)), ...coordinator }, await asBot(aggB)]) {
+        const res = await change(headers, itemId, 'pause');
+        expect(res.statusCode, res.body).toBe(403);
+        expect(res.json()).toMatchObject({ error: 'ITEM_NOT_OWNED_BY_USER' });
+      }
+      const forwarded = await change(await asCoordinator(aggA), itemId, 'pause');
+      expect(forwarded.statusCode, forwarded.body).toBe(403);
+      expect(await statusOf(itemId)).not.toBe('paused');
+    });
+
+    it('refuses a service that names no org', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const { authorization } = await asBot();
+      const res = await change({ authorization: authorization ?? '' }, itemId, 'pause');
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toMatchObject({ error: 'ITEM_NOT_OWNED_BY_USER' });
+      expect(await statusOf(itemId)).toBe('live');
+    });
+
+    it('refuses a service that is not a member of the org it names, whether or not the item exists', async () => {
+      const otherOrg = await seedOrg(`itu-other-${run}`, 'network_service');
+      const bot = await asBot(otherOrg);
+      const expectRefused = async (itemId: string, action: string) => {
+        const res = await change(bot, itemId, action);
+        expect(res.statusCode, res.body).toBe(403);
+        expect(res.json()).toMatchObject({ error: 'ACTING_ORG_NOT_MEMBER' });
+      };
+      const itemId = await createAsOwner(await seededParticipant());
+      const before = (await published(itemId)).length;
+      await expectRefused(itemId, 'pause');
+      expect(await statusOf(itemId)).toBe('live');
+      expect((await published(itemId)).slice(before)).toEqual([]);
+
+      expect((await change(await asBot(), itemId, 'pause')).statusCode).toBe(200);
+      const paused = (await published(itemId)).length;
+      await expectRefused(itemId, 'unpause');
+      expect(await statusOf(itemId)).toBe('paused');
+      expect((await published(itemId)).slice(paused)).toEqual([]);
+
+      await expectRefused(randomUUID(), 'pause');
+    });
+
+    // For a network_service org, as on POST /items/{item_id}/lifecycle: the
+    // guardian's limit holds on the way back.
+    it('a minor’s listing: paused; unpaused only within the guardian’s limit', async () => {
+      const guardianId = await seededParticipant();
+      const itemId = await createMinorAsOwner(guardianId);
+      await db.update(items).set({ lifecycle_status: 'live' }).where(eq(items.item_id, itemId));
+      expect((await change(await asBot(), itemId, 'pause')).json()).toEqual({ item_id: itemId, lifecycle_status: 'paused' });
+
+      const cap = apiConfig.max_wards_per_guardian;
+      await createMinorAsOwner(guardianId);
+      Object.assign(apiConfig, { max_wards_per_guardian: 1 });
+      try {
+        const full = await change(await asBot(), itemId, 'unpause');
+        expect(full.statusCode, full.body).toBe(409);
+        expect(full.json()).toMatchObject({ error: 'GUARDIAN_WARD_LIMIT' });
+        expect(await statusOf(itemId)).toBe('paused');
+      } finally {
+        Object.assign(apiConfig, { max_wards_per_guardian: cap });
+      }
+
+      const resumed = await change(await asBot(), itemId, 'unpause');
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(await statusOf(itemId)).toBe('live');
+    });
+  });
+
   // signals-dpg#1105, #1177: the old /item routes are gone.
   describe('/item routes removed', () => {
-    it('PATCH, DELETE /item/:itemId and POST /item/lifecycle and /item/custodian answer 404', async () => {
+    it('PATCH, DELETE /item/:itemId and POST /item/custodian answer 404', async () => {
       const ownerId = await seededParticipant();
       const itemId = await createAsOwner(ownerId);
       const headers = await ownerSession(ownerId);
       for (const [method, url] of [
         ['PATCH', `/api/v1/item/${itemId}`],
         ['DELETE', `/api/v1/item/${itemId}`],
-        ['POST', '/api/v1/item/lifecycle'],
         ['POST', '/api/v1/item/custodian'],
       ] as const) {
         const res = await app.inject({ method, url, headers, payload: method === 'DELETE' ? undefined : { item_id: itemId } });

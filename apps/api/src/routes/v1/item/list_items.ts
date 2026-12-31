@@ -3,12 +3,11 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { SQL } from 'drizzle-orm';
 import { ItemListResponse, ListItemsQuery, PreconditionRequiredResponse, ProblemOrLegacyResponse } from '@dpg/schemas';
 import { resolveCaller, type Caller } from '@/services/authz/caller';
-import { checkOrgReach, ORG_NOT_IN_TREE } from '@/services/authz/org_reach';
+import { reachedProfiles } from '@/services/authz/profile_reach';
 import { buildItemReads } from '@/services/items/read_items';
 import {
   countItems,
   cursorCondition,
-  custodianIn,
   encodeCursor,
   listConditions,
   matchingCustodians,
@@ -172,15 +171,9 @@ function filterConditions(
   });
 }
 
-const REACH_CONCURRENCY = 8;
-
 /**
- * The custodians the caller reaches among the matching items, as SQL. An owner
- * and a network-wide service need none (`all`); an org reaches custodians
- * through the org tree, checked once per distinct custodian (at most
- * REACH_CONCURRENCY at a time) so paging stays exact. A custodian the tree
- * does not list is out of reach, as a deleted org is: one such item must not
- * turn every list into a 503. Only an outage of the tree is `unavailable`.
+ * The matching profiles the caller reaches, as SQL. An owner and a network-wide
+ * service need none (`all`); an org goes through `reachedProfiles`.
  */
 async function custodyScope(
   caller: Caller,
@@ -188,19 +181,8 @@ async function custodyScope(
   request: FastifyRequest,
 ): Promise<SQL | 'all' | 'none' | 'unavailable'> {
   if (caller.kind === 'owner' || isNetworkWide(caller)) return 'all';
-  const custodians = (await matchingCustodians(conditions)).filter((c): c is string => c !== null);
-  const reached: string[] = [];
-  for (let i = 0; i < custodians.length; i += REACH_CONCURRENCY) {
-    const batch = custodians.slice(i, i + REACH_CONCURRENCY);
-    const results = await Promise.all( // NOSONAR typescript:S9382 bounded batches of reach checks
-      batch.map((c) => checkOrgReach({ callerOrgId: caller.org_id, custodianOrgId: c }, request.log)),
-    );
-    for (const [j, reach] of results.entries()) {
-      if (reach.kind === 'reach') reached.push(batch[j] ?? '');
-      else if (reach.kind === 'unavailable' && reach.reason !== ORG_NOT_IN_TREE) return 'unavailable';
-    }
-  }
-  return custodianIn(reached.filter((c) => c !== '')) ?? 'none';
+  const reached = await reachedProfiles(caller, () => matchingCustodians(conditions), request.log);
+  return typeof reached === 'string' ? reached : reached.where;
 }
 
 function sendEmpty(reply: FastifyReply) {

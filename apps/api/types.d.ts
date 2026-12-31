@@ -16,9 +16,9 @@ declare module 'fastify' {
      * and the aggregator-facing read paths). Absent on routes that don't
      * require the preHandler — handlers MUST treat this as optional.
      *
-     * - `org_id`           — the aggregator org's id in the Signals
-     *                        organization table (mirrored from
-     *                        aggregator-dpg via POST /api/v1/admin/aggregator/upsert).
+     * - `org_id`           — aggregator-dpg's `organisations.id` for an
+     *                        aggregator, or the `organization` row's id for a
+     *                        network service.
      * - `org_type`         — 'aggregator' | 'network_service'.
      *                        The preHandler accepts both; route handlers can
      *                        narrow further (e.g. aggregator dashboards require
@@ -29,11 +29,16 @@ declare module 'fastify' {
      * - `service_user_id`  — the user that owns the apikey that authenticated
      *                        the request (i.e. the integrating DPG's service
      *                        account in Signals).
+     * - `old_org`          — set only when the call sent an aggregator's old
+     *                        organisation id: that id, and the one coordinator
+     *                        it stood for, which is all the call may reach.
+     *                        `org_id` then holds the new id. Until #1270.
      */
     acting_org?: {
       org_id: string;
       org_type: 'aggregator' | 'network_service';
       service_user_id: string;
+      old_org?: { id: string; coordinator_id: string };
     };
     /**
      * The acting-org grant carried by a verified Keycloak token — the set of
@@ -71,11 +76,11 @@ declare module 'fastify' {
     forwarded_user?: {
       /** Keycloak subject of the coordinator. */
       sub: string;
-      /** The token's `user_id` claim, when present. */
+      /** The token's `user_id` claim, or the owner's own coordinator account the call names (#1307). */
       user_id: string | undefined;
       /** The user client the token was issued to, e.g. `aggregator-portal`. */
       azp: string;
-      /** Plain entries of the `roles` claim; `acting:` entries dropped. */
+      /** That account's roles; the token's plain roles when there is no account. */
       roles: string[];
     };
     /**

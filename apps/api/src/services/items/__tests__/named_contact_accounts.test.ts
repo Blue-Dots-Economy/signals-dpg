@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 
-type ItemRow = { ownerId: string; custodianOrgId: string | null; birthYear: number | null; status: string };
+type ItemRow = { ownerId: string; custodianOrgId: string | null; custodianCoordinatorId: string | null; birthYear: number | null; status: string };
 type ContactRow = { phone: string | null; email: string | null; hasAccount: boolean };
 
 const state = vi.hoisted(() => ({
@@ -29,6 +29,7 @@ const { createNamedContactAccounts, NAMED_CONTACT_CHANNEL } = await import('../n
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as FastifyBaseLogger;
 const OWNER = '11111111-1111-4111-8111-111111111111';
+const COORDINATOR = '22222222-2222-4222-8222-222222222222';
 const notice = {
   itemId: 'itm-1',
   network: 'blue_dot',
@@ -38,7 +39,7 @@ const notice = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state.item = { ownerId: OWNER, custodianOrgId: 'org-1', birthYear: null, status: 'live' };
+  state.item = { ownerId: OWNER, custodianOrgId: 'org-1', custodianCoordinatorId: COORDINATOR, birthYear: null, status: 'live' };
   state.contacts = new Map([['c-1', { phone: '+919876543210', email: 'hm@example.com', hasAccount: false }]]);
   insertLocalUser.mockImplementation(async (input: { id: string }) => ({ ok: true, created: true, id: input.id }));
   createIdentity.mockResolvedValue({ ok: true, created: true });
@@ -60,6 +61,7 @@ describe('createNamedContactAccounts', () => {
       extra: {
         onboardedVia: NAMED_CONTACT_CHANNEL,
         onboardedByOrgId: 'org-1',
+        onboardedByCoordinatorId: COORDINATOR,
         onboardedByDefault: false,
         domains: ['provider'],
       },
@@ -80,9 +82,9 @@ describe('createNamedContactAccounts', () => {
   });
 
   it('leaves the owner org empty when the profile has no custodian', async () => {
-    state.item = { ownerId: OWNER, custodianOrgId: null, birthYear: null, status: 'live' };
+    state.item = { ownerId: OWNER, custodianOrgId: null, custodianCoordinatorId: null, birthYear: null, status: 'live' };
     await createNamedContactAccounts(notice, log);
-    expect(insertLocalUser.mock.calls[0]?.[0]).toMatchObject({ extra: { onboardedByOrgId: null } });
+    expect(insertLocalUser.mock.calls[0]?.[0]).toMatchObject({ extra: { onboardedByOrgId: null, onboardedByCoordinatorId: null } });
   });
 
   it('creates nothing when the contact already has an account', async () => {
@@ -93,9 +95,9 @@ describe('createNamedContactAccounts', () => {
   });
 
   it('creates nothing for a minor profile, a retired one, or a missing one', async () => {
-    state.item = { ownerId: OWNER, custodianOrgId: null, birthYear: 2012, status: 'live' };
+    state.item = { ownerId: OWNER, custodianOrgId: null, custodianCoordinatorId: null, birthYear: 2012, status: 'live' };
     await createNamedContactAccounts(notice, log);
-    state.item = { ownerId: OWNER, custodianOrgId: null, birthYear: null, status: 'retired' };
+    state.item = { ownerId: OWNER, custodianOrgId: null, custodianCoordinatorId: null, birthYear: null, status: 'retired' };
     await createNamedContactAccounts(notice, log);
     state.item = undefined;
     await createNamedContactAccounts(notice, log);

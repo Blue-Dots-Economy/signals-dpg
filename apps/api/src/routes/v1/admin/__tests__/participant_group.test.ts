@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // --- mocks (hoisted) -------------------------------------------------------
 
+const COORDINATOR = vi.hoisted(() => '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01');
 const {
   rowQueue,
   queries,
@@ -26,6 +27,7 @@ const {
   dbState,
   configState,
   decryptImpl,
+  networkCfgState,
   consentVersionState,
   accountState,
 } = vi.hoisted(() => ({
@@ -48,6 +50,7 @@ const {
     decryptImpl: vi.fn((_row: { item_state: Record<string, unknown> }) => ({
       mergedState: {} as Record<string, unknown>,
     })),
+    networkCfgState: { cfg: null as Record<string, unknown> | null },
     // #692: the live version per consent category, as the instance's config
     // would report it. `null` models an unconfigured category.
     consentVersionState: {
@@ -102,8 +105,6 @@ function ledgerThenable() {
 }
 
 vi.mock('@/services/verification/records', () => ({
-  loadVerificationRows: vi.fn(async () => new Map()),
-  buildVerificationBlock: vi.fn(async () => null),
   settingsFor: vi.fn(async () => null),
   itemSchemaProperties: vi.fn(async () => ({})),
 }));
@@ -144,6 +145,7 @@ vi.mock('drizzle-orm', () => ({
   eq: (a: unknown, b: unknown) => ({ op: 'eq', a, b }),
   inArray: (a: unknown, b: unknown) => ({ op: 'inArray', a, b }),
   desc: (col: unknown) => ({ op: 'desc', col }),
+  sql: (strings: TemplateStringsArray) => ({ op: 'sql', a: strings.join('') }),
   isNull: (a: unknown) => ({ op: 'isNull', a }),
   lt: (a: unknown, b: unknown) => ({ op: 'lt', a, b }),
 }));
@@ -161,6 +163,7 @@ vi.mock('@dpg/database', () => ({
     item_private_state: 'items.item_private_state',
     created_by: 'items.created_by',
     custodian_org_id: 'items.custodian_org_id',
+    custodian_coordinator_id: 'items.custodian_coordinator_id',
     subject_birth_year: 'items.subject_birth_year',
     created_at: 'items.created_at',
     updated_at: 'items.updated_at',
@@ -209,7 +212,8 @@ vi.mock('@dpg/schemas', () => ({
   GetParticipantResponse: {},
 }));
 
-vi.mock('@/config', () => ({ apiConfig: configState }));
+vi.mock('@/config', () => ({ apiConfig: configState, authConfig: { service_narrowed_client_ids: [] } }));
+vi.mock('@/services/authz/org_reach', () => ({ ORG_NOT_IN_TREE: 'x', checkOrgReach: vi.fn() }));
 
 // `@dpg/schemas` is stubbed above, so the phone reader runs the real parser
 // directly, with India as the default country (as `parseKnownPhone` does).
@@ -258,6 +262,25 @@ vi.mock('@/utils/item_decrypt', () => ({
     decryptImpl(row),
 }));
 
+vi.mock('@/network_configs', () => ({
+  getNetworkConfigById: vi.fn(async () => {
+    if (!networkCfgState.cfg) throw new Error('participant_group.test.ts: no network_configs fixture set');
+    return networkCfgState.cfg;
+  }),
+}));
+
+const readActionsForItems = vi.fn();
+const isOrgMember = vi.fn(async (_user_id: string, _org_id: string) => true);
+vi.mock('../../action/_resolve_service_participant.js', () => ({
+  is_org_member: (user_id: string, org_id: string) => isOrgMember(user_id, org_id),
+}));
+vi.mock('../_participant_items', async () => {
+  const actual = await vi.importActual<typeof import('../_participant_items')>('../_participant_items');
+  return { ...actual, readActionsForItems: (ids: string[]) => readActionsForItems(ids) };
+});
+// Its gate runs in the route's preHandler; these tests call the handler.
+vi.mock('@/middleware/rollover_call', () => ({ rolloverCall: () => [] }));
+
 import { participant_read_handler } from '../participant_read';
 
 // --- helpers ---------------------------------------------------------------
@@ -286,15 +309,22 @@ function makeReply(): FakeReply {
 
 const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
 
+/** A service token naming the coordinator, as aggregator-dpg sends. */
+const SERVICE_CALL = {
+  user: { id: 'svc' },
+  service_client_id: 'aggregator-dpg',
+  headers: { 'x-acting-coordinator-id': COORDINATOR },
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function call(handler: any, req: Record<string, unknown>) {
   const reply = makeReply();
-  return handler({ log, ...req }, reply).then(() => reply);
+  return handler({ log, ...SERVICE_CALL, ...req }, reply).then(() => reply);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function callRaw(handler: any, req: Record<string, unknown>): Promise<unknown> {
-  return handler({ log, ...req }, makeReply());
+  return handler({ log, ...SERVICE_CALL, ...req }, makeReply());
 }
 
 interface Cond {
@@ -374,6 +404,7 @@ beforeEach(() => {
   // Reset, or a version set by one test silently drives the next.
   consentVersionState.current = {};
   consentVersionState.calls.length = 0;
+  networkCfgState.cfg = null;
   accountState.lookups.length = 0;
   vi.clearAllMocks();
   decryptImpl.mockImplementation((row: { item_state: Record<string, unknown> }) => ({
@@ -712,6 +743,127 @@ describe('participant_read_handler — item + consent projection', () => {
     });
   });
 
+  it('adds each item\'s actions, and the truncated flag, only when include_actions is set', async () => {
+    const action = {
+      action_id: 'a1',
+      action_type: 'connect',
+      action_status: 'created',
+      direction: 'received',
+      counterparty_item: {
+        item_network: 'blue_dot',
+        item_domain: 'provider',
+        item_type: 'profile_1.0',
+        item_id: 'p1',
+        item_instance_url: 'http://x',
+      },
+      remarks: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    };
+    readActionsForItems.mockResolvedValueOnce(new Map([['i1', { actions: [action], truncated: true }]]));
+    rowQueue.push(withAge(onboarded, 30));
+    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(readActionsForItems).toHaveBeenCalledWith(['i1', 'i2']);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items[0]).toMatchObject({ item_id: 'i1', actions: [action], actions_truncated: true });
+    expect(items[1]).toMatchObject({ item_id: 'i2', actions: [] });
+    expect(items[1]).not.toHaveProperty('actions_truncated');
+  });
+
+  it('reads no actions for a guardian-domain item when the age is not on file', async () => {
+    networkCfgState.cfg = {
+      domains: [
+        { id: 'seeker', guardian_consent_required: true },
+        { id: 'provider' },
+      ],
+    };
+    readActionsForItems.mockResolvedValueOnce(new Map());
+    rowQueue.push(withAge(onboarded, null));
+    rowQueue.push([itemRow({ item_id: 'i1' }), itemRow({ item_id: 'i2', item_domain: 'provider' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(readActionsForItems).toHaveBeenCalledWith(['i2']);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []], ['i2', []]]);
+  });
+
+  it("reads no actions for a minor's account when an aggregator asks", async () => {
+    readActionsForItems.mockResolvedValueOnce(new Map());
+    rowQueue.push(withAge(onboarded, 17));
+    rowQueue.push([itemRow({ item_id: 'i1' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: AGG,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(reply.statusCode).toBe(200);
+    expect(readActionsForItems).toHaveBeenCalledWith([]);
+    const items = (reply.body as { items: Record<string, unknown>[] }).items;
+    expect(items.map((i) => [i.item_id, i.actions])).toEqual([['i1', []]]);
+  });
+
+  it('refuses include_actions with 403 ACTING_ORG_NOT_MEMBER when the caller is not a member of the acting org', async () => {
+    isOrgMember.mockResolvedValueOnce(false);
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(reply.statusCode).toBe(403);
+    expect((reply.body as { error: string }).error).toBe('ACTING_ORG_NOT_MEMBER');
+    expect(isOrgMember).toHaveBeenCalledWith(NETSVC.service_user_id, NETSVC.org_id);
+    expect(readActionsForItems).not.toHaveBeenCalled();
+  });
+
+  it('checks membership of the old organisation id when the call sent one', async () => {
+    isOrgMember.mockResolvedValueOnce(false);
+
+    const reply = await call(participant_read_handler, {
+      acting_org: { ...AGG, old_org: { id: 'org_old', coordinator_id: COORDINATOR } },
+      query: { email: 'a@b.com', include_actions: true },
+    });
+
+    expect(reply.statusCode).toBe(403);
+    expect(isOrgMember).toHaveBeenCalledWith(AGG.service_user_id, 'org_old');
+  });
+
+  it('reads no actions without include_actions', async () => {
+    rowQueue.push(withAge(onboarded, 30));
+    rowQueue.push([itemRow({ item_id: 'i1' })]);
+    rowQueue.push([]);
+    rowQueue.push([]);
+    consentVersionState.current = { terms: 1, privacy: 1, profile_creation: 1 };
+
+    const reply = await call(participant_read_handler, {
+      acting_org: NETSVC,
+      query: { email: 'a@b.com' },
+    });
+
+    expect(readActionsForItems).not.toHaveBeenCalled();
+    expect((reply.body as { items: Record<string, unknown>[] }).items[0]).not.toHaveProperty('actions');
+  });
+
   it('skips the item-consent query entirely when the user has no items', async () => {
     // age 17 would be a minor, but this caller is an aggregator — the U18 gate
     // is scoped to voice/network_service, so the read proceeds.
@@ -847,7 +999,13 @@ describe('participant_read_handler — item + consent projection', () => {
             { op: 'lt', a: 'items.subject_birth_year', b: new Date().getUTCFullYear() - 18 },
           ],
         },
-        { op: 'eq', a: 'items.custodian_org_id', b: AGG.org_id },
+        {
+          op: 'and',
+          args: [
+            { op: 'eq', a: 'items.custodian_org_id', b: AGG.org_id },
+            { op: 'eq', a: 'items.custodian_coordinator_id', b: COORDINATOR },
+          ],
+        },
       ],
     });
   });
