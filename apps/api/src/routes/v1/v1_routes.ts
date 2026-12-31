@@ -4,6 +4,7 @@ import legacy_item_routes from '@/routes/v1/item/legacy_item_routes';
 import action_routes from '@/routes/v1/action/action_routes';
 import actions_routes from '@/routes/v1/action/actions_routes';
 import network_routes from '@/routes/v1/network/network_routes';
+import networks_routes from '@/routes/v1/networks/networks_routes';
 import match_score_routes from '@/routes/v1/match_score/match_score_routes';
 import admin_routes from '@/routes/v1/admin/admin_routes';
 import aggregator_routes from '@/routes/v1/aggregator/aggregator_routes';
@@ -29,6 +30,7 @@ const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.register(actions_routes, { prefix: '/actions' });
   fastify.register(match_score_routes, { prefix: '/match-score' });
   fastify.register(network_routes, { prefix: '/network' });
+  fastify.register(networks_routes, { prefix: '/networks' });
   fastify.register(admin_routes, { prefix: '/admin' });
   fastify.register(aggregator_routes, { prefix: '/aggregator' });
   fastify.register(accounts_routes, { prefix: '/users' });

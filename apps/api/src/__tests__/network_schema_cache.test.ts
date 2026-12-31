@@ -16,6 +16,7 @@ const {
   getNetworkConfigs,
   refreshNetworkConfigs,
   refreshConsentConfigs,
+  refreshNetworkLabels,
 } = vi.hoisted(() => ({
   fsState: {
     files: new Map<string, string>(),
@@ -38,6 +39,7 @@ const {
   getNetworkConfigs: vi.fn(async (): Promise<unknown[]> => []),
   refreshNetworkConfigs: vi.fn(async (): Promise<unknown[]> => []),
   refreshConsentConfigs: vi.fn(async (): Promise<unknown[]> => []),
+  refreshNetworkLabels: vi.fn(async (): Promise<unknown> => new Map()),
 }));
 
 vi.mock('node:fs/promises', () => ({
@@ -146,6 +148,10 @@ vi.mock('@/network_configs', () => ({
 
 vi.mock('@/consent_configs', () => ({
   refreshConsentConfigs: () => refreshConsentConfigs(),
+}));
+
+vi.mock('@/network_labels', () => ({
+  refreshNetworkLabels: () => refreshNetworkLabels(),
 }));
 
 // --- imports under test (after the mocks) ----------------------------------
@@ -718,6 +724,10 @@ describe('refreshConsumedSchemas', () => {
 
     expect(refreshNetworkConfigs).toHaveBeenCalledTimes(1);
     expect(getNetworkConfigs).not.toHaveBeenCalled();
+    expect(refreshNetworkLabels).toHaveBeenCalledTimes(1);
+    expect(refreshNetworkLabels.mock.invocationCallOrder[0]).toBeGreaterThan(
+      refreshConsentConfigs.mock.invocationCallOrder[0] ?? Infinity
+    );
     // Only the non-null referenced URL is fetched.
     expect(fetchedUrls).toEqual(['https://s/referenced.json']);
     expect(

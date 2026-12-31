@@ -30,6 +30,11 @@ export type LoadConsentConfigOptions = {
 const DEFAULT_SUPPORT_EMAIL = 'hello@bluedotseconomy.org';
 const SUPPORT_EMAIL_PLACEHOLDER = '__SUPPORT_EMAIL__';
 
+/** Fills the `__SUPPORT_EMAIL__` placeholder in consent copy (and its translations). */
+export function withSupportEmail(text: string, supportEmail: string = DEFAULT_SUPPORT_EMAIL): string {
+  return text.split(SUPPORT_EMAIL_PLACEHOLDER).join(supportEmail);
+}
+
 async function readConsentJson(
   path: string,
   supportEmail: string
@@ -41,7 +46,7 @@ async function readConsentJson(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
-  return JSON.parse(text.split(SUPPORT_EMAIL_PLACEHOLDER).join(supportEmail));
+  return JSON.parse(withSupportEmail(text, supportEmail));
 }
 
 async function listSubdirectories(dir: string): Promise<string[]> {
