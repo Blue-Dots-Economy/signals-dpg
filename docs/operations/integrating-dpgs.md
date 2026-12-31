@@ -347,7 +347,7 @@ a `POST`. On an outgoing call it is the number that was dialled.
 
 **The call id.** Optional: the platform's own id for the call, as `X-Call-Id` or,
 like the number, as `call_id`. It is written to the logs, so a transcript can be
-matched to them, and it catches repeats (see `POST /profiles`).
+matched to them, and it catches repeats (see **Repeats** below).
 
 **Answers.** Voice platforms hide the body of any status but 200 from the bot, so
 a refusal the caller can act on is `200` with
@@ -359,11 +359,17 @@ success is `{ "ok": true, "data": { … } }`.
 |---|---|---|
 | 200 | `U18_NOT_ALLOWED` | The caller is 18 or under. |
 | 200 | `USER_BANNED` | The caller's account is suspended. |
-| 200 | `ITEM_NOT_FOUND` | No such profile among the caller's. |
+| 200 | `ITEM_NOT_FOUND` | No such profile among the caller's, or the listing is not open any more. |
+| 200 | `ACTION_NOT_FOUND` | No such request on the caller's profiles. |
 | 200 | `INVALID_INPUT` | A field is missing or wrong; `next_step` names it. |
 | 200 | `CONSENT_REQUIRED` | Terms, privacy or profile consent is missing or was withdrawn. `next_step` names what to send in `caller.consents`. |
 | 200 | `AGE_REQUIRED` | An age is needed first: send `caller.age`. |
-| 200 | `OWNER_ACTION_NEEDED` | Only the profile's owner can do it. |
+| 200 | `OWNER_ACTION_NEEDED` | Only the profile's owner can do it, or must fix something first. Do not ask the caller for it. |
+| 200 | `CONTACT_SHARING_REQUIRED` | The caller has not agreed to share contact details. `message` holds the statement to read to them. |
+| 200 | `PROFILE_NOT_LIVE` | The profile is a draft or paused. |
+| 200 | `ACTION_LIMIT_REACHED` | The two already have an open request. |
+| 200 | `SELF_ACTION_NOT_ALLOWED` | The listing is the caller's own. |
+| 200 | `INVALID_STATUS_TRANSITION` | The request can no longer change that way, or not by this caller. |
 | 200 | `APP_ONLY` | Phone numbers and email addresses are changed in the app. |
 | 200 | `INVALID_TRANSITION`, `PAUSE_NOT_ENABLED` | The profile cannot be paused or unpaused now. |
 | 200 | `PROFILE_LIMIT_REACHED` | The caller has as many profiles, or live profiles, as the network allows. |
@@ -402,6 +408,8 @@ one allows.
 - `actions` lists the kinds of request the profile can start, with the fields to
   ask for. `shares_contact` means contact details are shared on acceptance, so
   the caller must agree to that first.
+- `details` on a request is what was sent with it, for example an interview time,
+  without anything the sender's profile keeps private.
 - `allowed_statuses` on a request is what the caller can change it to now.
 - A limit on open requests or live profiles is checked when the change is made,
   so a listed action can still be refused.
@@ -462,6 +470,39 @@ profile stayed a draft because the limit on live profiles is reached.
   number and body within 10 minutes is a repeat. Only a success is remembered.
   Setting the status a profile already has changes nothing.
 - `include=matches` works as on `GET /caller`; `limit` is how many of each kind.
+
+### Sending and answering requests (#1274)
+
+| Route | What it does |
+|---|---|
+| `POST /api/v1/voice/requests` | Sends a request from one of the caller's profiles (`item_id`) to a listing (`listing_id`). |
+| `POST /api/v1/voice/requests/{action_id}/status` | `{ "status": "accepted" }`, `"rejected"` or `"cancelled"`. The receiver accepts or rejects; the sender cancels until it is answered. |
+
+```json
+{
+  "item_id": "…",
+  "listing_id": "…",
+  "details": { "role": "Welder", "interview_time": "2027-01-12T10:30:00+05:30", "interview_mode": "in_person" },
+  "share_contact": true
+}
+```
+
+Each answers with `request`, as `GET /caller` lists it, after the change. The
+profile's owner and anyone it names can use both.
+
+- **Sharing contact details.** Where the network shares them, sending and
+  accepting are first refused with `CONTACT_SHARING_REQUIRED`. Read its `message`
+  to the caller and send `share_contact: true` only if they agree.
+- **`caller`** works as on the profile routes, without `profile_creation`. A named
+  contact needs an account, an age and accepted terms of their own.
+- **`action_type`** is needed only when the profile can send the listing more than
+  one kind of request. `details` holds the fields that kind asks for, as listed in
+  `actions` on `GET /caller`.
+- **Repeats** of a create work as for profiles. Setting the status a request
+  already has changes nothing.
+- **The record.** The request's `created_by` and `updated_by` hold the person who
+  acted, owner or contact. The consent record holds them too, with the bot's
+  client id in `metadata.voice_client_id`.
 
 ## Organization types
 

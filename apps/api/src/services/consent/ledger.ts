@@ -29,6 +29,8 @@ export interface LedgerContext {
   actor?: string | null;
   onBehalfOrgId?: string | null;
   channel?: ConsentChannel | null;
+  /** The voice bot the actor used, kept in the row's `metadata`. */
+  voiceClientId?: string;
   idempotencyKey?: string | null;
 }
 
@@ -70,6 +72,7 @@ export function normaliseConsentRow(row: ConsentInsert, ctx: LedgerContext = {})
     actorClientId: row.actorClientId ?? actor.actorClientId,
     onBehalfOrgId: row.onBehalfOrgId ?? ctx.onBehalfOrgId ?? null,
     channel: row.channel ?? ctx.channel ?? null,
+    ...(ctx.voiceClientId === undefined ? {} : { metadata: { ...row.metadata, voice_client_id: ctx.voiceClientId } }),
     idempotencyKey: row.idempotencyKey ?? ctx.idempotencyKey ?? null,
   };
 }

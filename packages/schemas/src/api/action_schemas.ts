@@ -62,6 +62,8 @@ export const PerformNetworkActionBodySchema = z.object({
     .string()
     .regex(/^(account|service):[^\s]{1,200}$/)
     .optional(),
+  // The voice bot the person in `created_by` used, for the consent record.
+  voice_client_id: z.string().min(1).max(255).optional(),
   consent: ConsentAckSchema.optional(),
   guardian_otp: z.string().length(6).optional(),
 });

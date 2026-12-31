@@ -109,7 +109,7 @@ const request = async (sourceId: string, sourceOwner: string, targetId: string, 
       target_item_id: targetId,
       target_item_instance_url: 'http://localhost',
       target_item_owner: targetOwner,
-      requirements_snapshot: {},
+      requirements_snapshot: { note: 'Free from Monday', name: 'Meena Rao', phone: phones.seeker },
       created_by: ACTOR,
     })
     .returning({ action_id: item_actions.action_id });
@@ -256,6 +256,7 @@ describeIf('GET /api/v1/voice/caller (integration)', () => {
     ]);
     // Hidden until the request is accepted.
     expect(received[0].other_party.name).toBeNull();
+    expect(received[0].details).toEqual({ note: 'Free from Monday' });
 
     const capped = (await read(phones.seeker, 'include=requests&limit=1')).data;
     expect(capped.requests?.map((r) => r.action_id)).toEqual([waiting]);

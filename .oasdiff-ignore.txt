@@ -152,3 +152,5 @@ GET /api/v1/admin/participant added the optional property `items/items/actions_t
 GET /api/v1/voice/caller added the optional property `anyOf[subschema #1]/data/matches` to the response with the `200` status
 # What a draft profile still needs, in the voice caller lookup (signals-dpg#1273). No bot uses the route yet.
 GET /api/v1/voice/caller added the required property `anyOf[subschema #1]/data/profiles/items/missing_fields` to the response with the `200` status
+# What was sent with a request, in the voice caller lookup (signals-dpg#1274). No bot uses the route yet.
+GET /api/v1/voice/caller added the required property `anyOf[subschema #1]/data/requests/items/details` to the response with the `200` status

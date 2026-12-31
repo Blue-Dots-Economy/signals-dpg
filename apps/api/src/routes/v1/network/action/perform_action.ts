@@ -400,7 +400,8 @@ export const perform_network_action_handler = async (
                   ? body.created_by
                   : `account:${body.performed_by_service_user_id ?? body.source_item_owner}`,
               onBehalfOrgId: org,
-              channel: org === null ? 'self' : null,
+              channel: body.voice_client_id === undefined ? (org === null ? 'self' : null) : 'voice',
+              voiceClientId: body.voice_client_id,
             },
           );
         } catch (err) {

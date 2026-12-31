@@ -61,6 +61,8 @@ export type PerformOptions<B extends CreateActionBody> = {
   guardianApproved?: boolean;
   /** `requestActor(request)`: recorded as the action's `created_by`. */
   actor: string;
+  /** The voice bot the actor used. */
+  voiceClientId?: string;
 };
 
 // Pre-pass for a batch: gate the U18-gated subset with one guardian OTP + one
@@ -209,6 +211,7 @@ export async function performActions<B extends CreateActionBody>(
           performed_by_coordinator_id: actor.audit.performed_by_coordinator_id,
           performed_by_service_user_id: actor.audit.performed_by_service_user_id,
           created_by: options.actor,
+          voice_client_id: options.voiceClientId,
           consent: body.consent,
         },
         index,

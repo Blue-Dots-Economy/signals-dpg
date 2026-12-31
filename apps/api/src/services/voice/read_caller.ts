@@ -2,13 +2,20 @@ import { inArray } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { items } from '@dpg/database';
 import { VOICE_RESULTS_DEFAULT } from '@dpg/schemas';
-import type { NetworkConfigDocument, ReadVoiceCallerQuery, VoiceCallerData, VoiceProfileData } from '@dpg/schemas';
+import type {
+  NetworkConfigDocument,
+  ReadVoiceCallerQuery,
+  VoiceCallerData,
+  VoiceCallerRequest,
+  VoiceProfileData,
+} from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { users } from '@api/db/postgres/schema';
 import { servedNetworks } from '@/routes/v1/admin/_participant_items';
 import { readContact } from '@/services/accounts/account_store';
 import { accountConsentWithdrawn } from '@/services/consent/account_consent_gate';
 import { currentChecker, latestAccountConsent, latestProfileConsent } from '@/services/consent/latest_consent';
+import type { ActionViewRow } from '@/services/actions/action_view';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { memoizeNetworkConfigs } from '@/utils/network_config_memo';
 import { describeRequests, readRequestRows } from './caller_requests';
@@ -85,6 +92,28 @@ export async function readVoiceProfile(
         : [],
     }),
   };
+}
+
+/** One request on the caller's profile, as `GET /caller` lists it. */
+export async function readVoiceRequest(
+  caller: VoiceCaller,
+  profile: VoiceProfile,
+  row: ActionViewRow,
+  log: FastifyBaseLogger,
+): Promise<VoiceCallerRequest> {
+  const configOf = memoizeNetworkConfigs((err, network) =>
+    log.warn({ err, network }, 'network config unavailable for a voice request'),
+  );
+  const standingOf = await readStandings([profile], await readPerson(caller.account_id));
+  const [request] = await describeRequests([row], new Map([[profile.item_id, profile]]), standingOf, configOf, log);
+  if (!request) throw new Error('a voice request is not on the profile it was read for');
+  return request;
+}
+
+/** What is on file for the caller and the owner of this profile. */
+export async function readStanding(caller: VoiceCaller, profile: VoiceProfile): Promise<VoiceStanding> {
+  const standingOf = await readStandings([profile], await readPerson(caller.account_id));
+  return standingOf(profile);
 }
 
 type Person = Omit<VoiceCallerData['caller'], 'has_account'>;
