@@ -35,6 +35,8 @@ import {
   resolveServiceAccountForClient,
 } from '../../src/services/auth/service_account';
 import type { ServiceAccountErrorCode } from '../../src/services/auth/service_account';
+import { COORDINATOR_HEADER } from '../../src/services/authz/profile_reach';
+import { isAccountId } from '../../src/utils/account_id';
 
 /** Shape every auth failure shares, matching the existing middleware replies. */
 export interface AuthFailure {
@@ -356,17 +358,44 @@ const FORWARDED_GRANT_INVALID: AuthFailure = {
   message: 'A forwarded user token must grant exactly one acting org',
 };
 
+/** The named coordinator account is not one this token lists (#1307). */
+const ACTING_COORDINATOR_NOT_GRANTED: AuthFailure = {
+  status: 403,
+  code: 'ACTING_COORDINATOR_NOT_GRANTED',
+  error: 'Forbidden',
+  message: 'This token may not act as the coordinator it names',
+};
+
 /**
- * The coordinator's roles in their own org, from the `roles` claim (#1052).
- * `acting:<id>:<role>` entries belong to an owner acting as a coordinator, and
- * an owner never calls Signals, so they are dropped.
+ * The account a forwarded call is made as and that account's roles, from the
+ * token (#1052, #1307).
+ *
+ * An owner's token has no `user_id`. It lists the owner's roles plainly, and
+ * those of their own coordinator account as `acting:<account id>:<role>`. When
+ * `x-acting-coordinator-id` names that account, only its roles count, as at
+ * aggregator-dpg's edge. `null` when the token does not list the named account.
+ * A coordinator's token already names its account, so the header is ignored.
  */
-function forwardedRoles(claim: unknown): string[] {
-  const entries: unknown[] = Array.isArray(claim) ? claim : [claim];
-  const roles = entries.filter(
-    (role): role is string => typeof role === 'string' && role !== '' && !role.includes(':'),
-  );
-  return [...new Set(roles)];
+function forwardedAccount(
+  claims: KeycloakClaims,
+  header: string | string[] | undefined,
+): { user_id: string | undefined; roles: string[] } | null {
+  const claim: unknown = claims.roles;
+  const entries = (Array.isArray(claim) ? claim : [claim]).filter((role) => typeof role === 'string');
+  const rolesAfter = (prefix: string) => [
+    ...new Set(
+      entries
+        .filter((role) => role.startsWith(prefix))
+        .map((role) => role.slice(prefix.length))
+        .filter((role) => role !== '' && !role.includes(':')),
+    ),
+  ];
+  const user_id = typeof claims.user_id === 'string' ? claims.user_id : undefined;
+  if (user_id !== undefined || header === undefined) return { user_id, roles: rolesAfter('') };
+
+  const account = typeof header === 'string' ? header.trim().toLowerCase() : '';
+  const roles = isAccountId(account) ? rolesAfter(`acting:${account}:`) : [];
+  return roles.length > 0 ? { user_id: account, roles } : null;
 }
 
 /**
@@ -387,6 +416,8 @@ async function resolveForwardedSession(
   if (grant?.length !== 1 || grantIsWildcard(grant)) {
     return { ok: false, failure: FORWARDED_GRANT_INVALID };
   }
+  const account = forwardedAccount(claims, request.headers[COORDINATOR_HEADER]);
+  if (!account) return { ok: false, failure: ACTING_COORDINATOR_NOT_GRANTED };
   const service = await resolveServiceAccountForClient(forwarded.service_client_id, request.log);
   if (!service.ok) {
     return { ok: false, failure: SERVICE_FAILURES[service.code] };
@@ -403,9 +434,8 @@ async function resolveForwardedSession(
   request.service_client_id = service.client_id;
   request.forwarded_user = {
     sub: claims.sub,
-    user_id: typeof claims.user_id === 'string' ? claims.user_id : undefined,
     azp,
-    roles: forwardedRoles(claims.roles),
+    ...account,
   };
   request.log = request.log.child({
     service_client_id: service.client_id,
