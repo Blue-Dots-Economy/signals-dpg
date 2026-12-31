@@ -255,6 +255,7 @@ and `geo/resolve` must keep using the service token.
 |---|---|---|
 | 403 | `ACTING_ORG_NOT_GRANTED` | The asserted org is outside your token's grant. Not retryable — fix the grant or the assertion. |
 | 403 | `ACTING_ORG_CLAIM_MISSING` | `claim_required` is on and your token carries no grant, or a forwarded user token does not grant exactly one org. Add or fix the mapper. |
+| 403 | `ACTING_ORG_NOT_MEMBER` | `POST /api/v1/items/{item_id}/lifecycle` only: your service account is not a member of the `network_service` org you named, and no enforced grant lists that org by id (`"*"` does not count). Send your own service org's id. |
 
 The existing `400 MISSING_ACTING_ORG`, `404 ACTING_ORG_NOT_FOUND` and
 `403 ACTING_ORG_TYPE_NOT_ALLOWED` are unchanged.

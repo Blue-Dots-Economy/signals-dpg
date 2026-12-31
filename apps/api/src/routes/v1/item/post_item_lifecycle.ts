@@ -13,6 +13,7 @@ import z, {
 import { db } from '@api/db/postgres/drizzle_config';
 import { findStoredResponse, saveResponse, sendStored, type IdempotencyScope } from '@/services/idempotency';
 import { CONSENT_WITHDRAWN, PROFILE_CONSENT_WITHDRAWN } from '@/services/consent/account_consent_gate';
+import { mayActForServiceOrg } from '@/services/authz/org_membership';
 import { withIdempotencyKey } from '@/services/idempotency_route';
 import { IdempotencyHeaders } from '@/services/idempotency_headers';
 import { LIVE_LIMIT_UNPAUSE_MESSAGE, WARD_LIMIT_MESSAGE } from '@/services/item_service';
@@ -39,13 +40,20 @@ const LifecycleRuleProblem = ProblemOrLegacyResponse.extend({ errors: z.array(Pr
   [ALSO_LEGACY_JSON]: true,
 });
 
+const ACTING_ORG_NOT_MEMBER: Refusal = {
+  status: 403,
+  error: 'ACTING_ORG_NOT_MEMBER',
+  message: 'the calling service user is not a member of the org named in x-acting-org-id.',
+};
+
 const ReplayedItem = z.object({ version: z.number().int() });
 
 /**
  * POST /api/v1/items/{item_id}/lifecycle (I6, signals-dpg#1060): pause, unpause
  * or retire an item. Retire is terminal and scrubs the item's personal data.
  * A `network_service` org on its own service token may change any item
- * (end-to-end tests and the voice bot rely on it).
+ * (end-to-end tests and the voice bot rely on it), so the calling account must
+ * belong to the org it names.
  */
 export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
   fastify.route({
@@ -78,6 +86,11 @@ export const post_item_lifecycle: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     errorHandler: accountsErrorHandler,
+    // Before the handler, so a refused call neither reads the item nor gets a
+    // response stored under its Idempotency-Key.
+    preHandler: async (request, reply) => {
+      if (!(await mayActForServiceOrg(request))) return sendRefusal(request, reply, ACTING_ORG_NOT_MEMBER);
+    },
     // A replayed response (Idempotency-Key) carries the stored body only; its
     // ETag is rebuilt from it, as on the first response.
     preSerialization: async (_request, reply, payload) => {
