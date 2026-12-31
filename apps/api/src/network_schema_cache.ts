@@ -2,10 +2,10 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import type { FastifyBaseLogger } from 'fastify';
 import {
   fetchSchema,
   getDomainItemSchema,
-  SchemaFetchError,
   type NetworkConfigDocument,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -75,10 +75,11 @@ async function writeIndex(index: CachedSchemaIndex) {
 }
 
 async function cacheSchemaDocument(
-  entry: Omit<CachedSchemaIndexEntry, 'cached_at' | 'file_name'>,
+  fields: Omit<CachedSchemaIndexEntry, 'cache_key' | 'cached_at' | 'file_name'>,
   schema: Record<string, unknown>
 ): Promise<CachedSchemaIndexEntry> {
   const index = await readIndex();
+  const entry = { ...fields, cache_key: schemaCacheKey(fields) };
   const fileName = `${entry.cache_key}.json`;
   const nextEntry: CachedSchemaIndexEntry = {
     ...entry,
@@ -104,10 +105,69 @@ async function cacheSchemaDocument(
   return nextEntry;
 }
 
-function createCacheKey(parts: Array<string | undefined | null>) {
+/** The provenance fields a cache key is built from. */
+type CacheKeyFields = Pick<
+  CachedSchemaIndexEntry,
+  'kind' | 'network' | 'brand' | 'domain' | 'item_type' | 'instance_url' | 'schema_url'
+>;
+
+/**
+ * The one cache key for an entry: its provenance in a fixed order. Every
+ * writer (warm-up, refresh, first fetch) and every lookup builds keys here,
+ * so they always agree.
+ */
+function schemaCacheKey(fields: CacheKeyFields) {
   return createHash('sha256')
-    .update(parts.filter(Boolean).join('::'))
+    .update(
+      [
+        fields.kind,
+        fields.network,
+        fields.brand,
+        fields.domain,
+        fields.item_type,
+        fields.instance_url,
+        fields.schema_url,
+      ]
+        .filter(Boolean)
+        .join('::')
+    )
     .digest('hex');
+}
+
+/** Kinds written by lookups, which a refresh must keep up to date. */
+const LOOKUP_KINDS: ReadonlySet<CachedSchemaKind> = new Set([
+  'item_schema_url',
+  'instance_custom_item_schema',
+]);
+
+/**
+ * After a refresh rewrites a schema, also rewrites the other cached copies of
+ * the same schema URL in the same network, so lookups serve the new version.
+ */
+async function overwriteLookupCopies(fields: CacheKeyFields, schema: Record<string, unknown>) {
+  if (!fields.schema_url) return;
+  const ownKey = schemaCacheKey(fields);
+  const index = await readIndex();
+  const copies = index.entries.filter(
+    (entry) =>
+      entry.cache_key !== ownKey &&
+      LOOKUP_KINDS.has(entry.kind) &&
+      entry.schema_url === fields.schema_url &&
+      entry.network === fields.network
+  );
+  if (copies.length === 0) return;
+
+  const now = new Date().toISOString();
+  for (const copy of copies) {
+    await writeFile(join(SCHEMA_DIR, copy.file_name), JSON.stringify(schema, null, 2), 'utf8');
+  }
+  const refreshed = new Set(copies.map((copy) => copy.cache_key));
+  await writeIndex({
+    updated_at: now,
+    entries: index.entries.map((entry) =>
+      refreshed.has(entry.cache_key) ? { ...entry, cached_at: now } : entry
+    ),
+  });
 }
 
 async function readSchemaFile(fileName: string): Promise<Record<string, unknown>> {
@@ -115,10 +175,18 @@ async function readSchemaFile(fileName: string): Promise<Record<string, unknown>
   return JSON.parse(contents) as Record<string, unknown>;
 }
 
-async function cacheNetworkConfigSchemas(networkConfig: NetworkConfigDocument) {
+/**
+ * Caches a network config, its domain item schemas and its instance custom
+ * schemas. With `log`, a custom schema that cannot be fetched is logged and
+ * skipped so one bad schema does not stop the warm-up; without it, the error
+ * is raised.
+ */
+async function cacheNetworkConfigSchemas(
+  networkConfig: NetworkConfigDocument,
+  log?: FastifyBaseLogger
+) {
   await cacheSchemaDocument(
     {
-      cache_key: createCacheKey(['network_config', networkConfig.id]),
       kind: 'network_config',
       network: networkConfig.id,
       source: 'inline',
@@ -128,28 +196,20 @@ async function cacheNetworkConfigSchemas(networkConfig: NetworkConfigDocument) {
 
   for (const domain of networkConfig.domains) {
     for (const [itemType, schema] of Object.entries(domain.item_schemas)) {
-      await cacheSchemaDocument(
-        {
-          cache_key: createCacheKey([
-            'domain_item_schema',
-            networkConfig.id,
-            domain.id,
+      const fields = {
+        kind: 'domain_item_schema' as const,
+        network: networkConfig.id,
+        domain: domain.id,
+        item_type: itemType,
+        schema_url:
+          buildNetworkItemSchemaUrl({
+            networkConfig,
+            domain: domain.id,
             itemType,
-          ]),
-          kind: 'domain_item_schema',
-          network: networkConfig.id,
-          domain: domain.id,
-          item_type: itemType,
-          schema_url:
-            buildNetworkItemSchemaUrl({
-              networkConfig,
-              domain: domain.id,
-              itemType,
-            }) ?? undefined,
-          source: 'inline',
-        },
-        schema
-      );
+          }) ?? undefined,
+      };
+      await cacheSchemaDocument({ ...fields, source: 'inline' }, schema);
+      await overwriteLookupCopies(fields, schema);
     }
   }
 
@@ -157,31 +217,25 @@ async function cacheNetworkConfigSchemas(networkConfig: NetworkConfigDocument) {
     for (const [itemType, schemaUrl] of Object.entries(
       instance.custom_item_schema_urls
     )) {
-      const schema = (await new fetchSchema(schemaUrl).getSchema()) as Record<
-        string,
-        unknown
-      >;
+      let schema: Record<string, unknown>;
+      try {
+        schema = (await new fetchSchema(schemaUrl).getSchema()) as Record<string, unknown>;
+      } catch (err) {
+        if (!log) throw err;
+        log.warn({ err, schema_url: schemaUrl }, 'schema warm-up skipped a custom schema');
+        continue;
+      }
 
-      await cacheSchemaDocument(
-        {
-          cache_key: createCacheKey([
-            'instance_custom_item_schema',
-            networkConfig.id,
-            instance.domain_id,
-            instance.instance_url,
-            itemType,
-            schemaUrl,
-          ]),
-          kind: 'instance_custom_item_schema',
-          network: networkConfig.id,
-          domain: instance.domain_id,
-          item_type: itemType,
-          instance_url: instance.instance_url,
-          schema_url: schemaUrl,
-          source: 'remote',
-        },
-        schema
-      );
+      const fields = {
+        kind: 'instance_custom_item_schema' as const,
+        network: networkConfig.id,
+        domain: instance.domain_id,
+        item_type: itemType,
+        instance_url: instance.instance_url,
+        schema_url: schemaUrl,
+      };
+      await cacheSchemaDocument({ ...fields, source: 'remote' }, schema);
+      await overwriteLookupCopies(fields, schema);
     }
   }
 }
@@ -191,11 +245,6 @@ async function cacheConsentConfigs() {
   for (const entry of consentConfigs) {
     await cacheSchemaDocument(
       {
-        cache_key: createCacheKey([
-          'consent_config',
-          entry.network,
-          entry.brand ?? undefined,
-        ]),
         kind: 'consent_config',
         network: entry.network,
         brand: entry.brand ?? undefined,
@@ -206,9 +255,16 @@ async function cacheConsentConfigs() {
   }
 }
 
-async function cacheReferencedItemSchemas() {
+async function cacheReferencedItemSchemas(log: FastifyBaseLogger) {
+  // Provenance is read too, so the warmed entry's cache key matches the one
+  // the item read/update/lifecycle paths look up.
   const referencedSchemas = await db
-    .selectDistinct({ item_schema_url: items.item_schema_url })
+    .selectDistinct({
+      item_schema_url: items.item_schema_url,
+      item_network: items.item_network,
+      item_domain: items.item_domain,
+      item_type: items.item_type,
+    })
     .from(items);
 
   for (const entry of referencedSchemas) {
@@ -216,16 +272,17 @@ async function cacheReferencedItemSchemas() {
       continue;
     }
 
+    // One bad schema must not abort the warm-up (in local mode that would stop
+    // boot); it is fetched again on first use.
     try {
       await getOrFetchSchemaByUrl({
         schemaUrl: entry.item_schema_url,
+        network: entry.item_network,
+        domain: entry.item_domain,
+        itemType: entry.item_type,
       });
     } catch (err) {
-      if (err instanceof SchemaFetchError) {
-        continue;
-      }
-
-      throw err;
+      log.warn({ err, schema_url: entry.item_schema_url }, 'schema warm-up skipped a schema');
     }
   }
 }
@@ -240,18 +297,18 @@ export async function clearNetworkSchemaCache() {
   await rm(CACHE_ROOT, { recursive: true, force: true });
 }
 
-export async function refreshConsumedSchemas() {
+export async function refreshConsumedSchemas(log: FastifyBaseLogger) {
   const networkConfigs = await refreshNetworkConfigs();
 
   for (const networkConfig of networkConfigs) {
-    await cacheNetworkConfigSchemas(networkConfig);
+    await cacheNetworkConfigSchemas(networkConfig, log);
   }
 
   await cacheConsentConfigs();
   // Labels are built from the configs just reloaded, so rebuild them or they serve old text.
   await refreshNetworkLabels();
 
-  await cacheReferencedItemSchemas();
+  await cacheReferencedItemSchemas(log);
 
   return getCachedSchemas();
 }
@@ -299,8 +356,17 @@ export async function getOrFetchSchemaByUrl(input: {
   instanceUrl?: string;
   kind?: Extract<CachedSchemaKind, 'instance_custom_item_schema' | 'item_schema_url'>;
 }) {
+  const keyFields: CacheKeyFields = {
+    kind: input.kind ?? 'item_schema_url',
+    network: input.network,
+    domain: input.domain,
+    item_type: input.itemType,
+    instance_url: input.instanceUrl,
+    schema_url: input.schemaUrl,
+  };
+  const cacheKey = schemaCacheKey(keyFields);
   const index = await readIndex();
-  const cachedEntry = index.entries.find((entry) => entry.schema_url === input.schemaUrl);
+  const cachedEntry = index.entries.find((entry) => entry.cache_key === cacheKey);
 
   if (cachedEntry) {
     return readSchemaFile(cachedEntry.file_name);
@@ -317,23 +383,7 @@ export async function getOrFetchSchemaByUrl(input: {
     >);
 
   await cacheSchemaDocument(
-    {
-      cache_key: createCacheKey([
-        input.kind ?? 'item_schema_url',
-        input.network,
-        input.domain,
-        input.itemType,
-        input.instanceUrl,
-        input.schemaUrl,
-      ]),
-      kind: input.kind ?? 'item_schema_url',
-      network: input.network,
-      domain: input.domain,
-      item_type: input.itemType,
-      instance_url: input.instanceUrl,
-      schema_url: input.schemaUrl,
-      source: 'remote',
-    },
+    { ...keyFields, source: 'remote' },
     schema
   );
 

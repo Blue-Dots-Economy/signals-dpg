@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { FastifyBaseLogger } from 'fastify';
 
 /**
  * Gives one integration file its own, fully built network schema cache.
@@ -22,7 +23,7 @@ export function isolateSchemaCache(prefix: string): { warm: () => Promise<void>;
   return {
     warm: async () => {
       const { refreshConsumedSchemas } = await import('@/network_schema_cache');
-      await refreshConsumedSchemas();
+      await refreshConsumedSchemas({ warn: console.warn } as unknown as FastifyBaseLogger);
       await cacheOwnItemSchemas();
     },
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
