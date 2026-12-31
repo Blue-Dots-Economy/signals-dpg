@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { voiceErrorHandler } from '@/utils/voice_answer';
 import { read_voice_caller } from './read_voice_caller';
+import { save_voice_profiles } from './save_voice_profiles';
 import { search_voice_listings } from './search_voice_listings';
 
 /**
@@ -12,6 +13,7 @@ const voice_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.setErrorHandler(voiceErrorHandler);
   fastify.register(read_voice_caller);
   fastify.register(search_voice_listings);
+  fastify.register(save_voice_profiles);
 };
 
 export default voice_routes;

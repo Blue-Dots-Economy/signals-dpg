@@ -28,6 +28,8 @@ export type IdempotencyScope = {
   route: string;
   key: string;
   requestHash: string;
+  /** How long the answer is kept; 24 hours when left out. */
+  ttlMs?: number;
 };
 
 export type KeyRead = { ok: true; scope: IdempotencyScope | null } | { ok: false };
@@ -106,7 +108,7 @@ export async function saveResponse(
     responseStatus: status,
     responseBody: body,
     createdAt: now,
-    expiresAt: new Date(now.getTime() + TTL_MS),
+    expiresAt: new Date(now.getTime() + (scope.ttlMs ?? TTL_MS)),
   });
 }
 

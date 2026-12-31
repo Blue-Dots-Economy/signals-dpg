@@ -1,7 +1,8 @@
 import { inArray } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { items } from '@dpg/database';
-import type { NetworkConfigDocument, ReadVoiceCallerQuery, VoiceCallerData } from '@dpg/schemas';
+import { VOICE_RESULTS_DEFAULT } from '@dpg/schemas';
+import type { NetworkConfigDocument, ReadVoiceCallerQuery, VoiceCallerData, VoiceProfileData } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { users } from '@api/db/postgres/schema';
 import { servedNetworks } from '@/routes/v1/admin/_participant_items';
@@ -11,10 +12,10 @@ import { currentChecker, latestAccountConsent, latestProfileConsent } from '@/se
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { memoizeNetworkConfigs } from '@/utils/network_config_memo';
 import { describeRequests, readRequestRows } from './caller_requests';
-import { withoutContactFields } from './profile_details';
-import { profileAbilities, requestNeeds, startableActions, type VoiceStanding } from './profile_rules';
+import { searchableWords, withoutContactFields } from './profile_details';
+import { missingFields, profileAbilities, requestNeeds, startableActions, type VoiceStanding } from './profile_rules';
 import { matchesFor } from './search_listings';
-import { listVoiceProfiles, type VoiceCaller, type VoiceProfile } from './voice_caller';
+import { findVoiceProfile, listVoiceProfiles, type VoiceCaller, type VoiceProfile } from './voice_caller';
 
 /** Everything a bot needs at the start of a call, and what the caller may do next. */
 export async function readVoiceCaller(
@@ -52,6 +53,36 @@ export async function readVoiceCaller(
     }),
     ...(include.has('matches') && {
       matches: matchFor ? await matchesFor(caller, matchFor, query.limit, configOf, log) : [],
+    }),
+  };
+}
+
+/** One of the caller's profiles as it is now, or null when it is no longer theirs. */
+export async function readVoiceProfile(
+  caller: VoiceCaller,
+  itemId: string,
+  query: { matches?: boolean; fields?: string; limit?: number },
+  log: FastifyBaseLogger,
+): Promise<Omit<VoiceProfileData, 'message'> | null> {
+  const configOf = memoizeNetworkConfigs((err, network) =>
+    log.warn({ err, network }, 'network config unavailable for a voice profile'),
+  );
+  const [person, found] = await Promise.all([readPerson(caller.account_id), findVoiceProfile(caller, itemId)]);
+  if (found === null) return null;
+  const standingOf = await readStandings([found], person);
+  const [profile] = await describeProfiles([found], standingOf, configOf, undefined, log);
+  if (!profile) return null;
+  const config = await configOf(found.item_network);
+  const words = config ? searchableWords(config, found, profile.details) : undefined;
+  const wanted = query.fields?.split(',').map((f) => f.trim());
+  return {
+    profile: wanted
+      ? { ...profile, details: Object.fromEntries(Object.entries(profile.details).filter(([f]) => wanted.includes(f))) }
+      : profile,
+    ...(query.matches && {
+      matches: profile.can.includes('start_request')
+        ? await matchesFor(caller, found, query.limit ?? VOICE_RESULTS_DEFAULT, configOf, log, words)
+        : [],
     }),
   };
 }
@@ -137,7 +168,8 @@ async function describeProfiles(
       const consent = consents.get(profile.item_id);
       const state = states.get(profile.item_id);
       // Without the network's rules, contact fields cannot be told apart and nothing can be promised.
-      const details = config && state ? withoutContactFields(config, profile.item_domain, readState(state, log)) : {};
+      const full = state ? readState(state, log) : {};
+      const details = config ? withoutContactFields(config, profile.item_domain, full) : {};
       return {
         item_id: profile.item_id,
         network: profile.item_network,
@@ -149,6 +181,7 @@ async function describeProfiles(
         details: wanted ? Object.fromEntries(Object.entries(details).filter(([field]) => wanted.has(field))) : details,
         can: config ? profileAbilities(config, profile, standing) : [],
         needs: config ? requestNeeds(config, profile, standing) : [],
+        missing_fields: config ? missingFields(config, profile, full) : [],
         actions: config ? startableActions(config, profile) : [],
       };
     }),

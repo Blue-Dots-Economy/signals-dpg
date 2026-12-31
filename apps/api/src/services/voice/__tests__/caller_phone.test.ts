@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/config', () => ({ authConfig: { phone_countries: ['IN'] } }));
-const { readCallerPhone } = await import('../caller_phone');
+const { readCallerPhone, readCallId } = await import('../caller_phone');
 
 const PHONE = '+919876543210';
 const get = (query: unknown, header?: string) =>
@@ -37,5 +37,20 @@ describe('readCallerPhone', () => {
 
   it('refuses a good number beside one it cannot read', () => {
     expect(post({ caller_phone: 'unknown' }, PHONE)).toEqual({ ok: false, code: 'CALLER_PHONE_INVALID' });
+  });
+});
+
+describe('readCallId', () => {
+  const read = (headers: Record<string, string>, body: unknown = {}) => readCallId({ method: 'POST', headers, query: {}, body });
+
+  it('takes the header first, then the field', () => {
+    expect(read({ 'x-call-id': 'a' }, { call_id: 'b' })).toBe('a');
+    expect(read({}, { call_id: 'b' })).toBe('b');
+  });
+
+  it('leaves out one it cannot use', () => {
+    expect(read({})).toBeUndefined();
+    expect(read({}, { call_id: 'has spaces' })).toBeUndefined();
+    expect(read({}, { call_id: 42 })).toBeUndefined();
   });
 });

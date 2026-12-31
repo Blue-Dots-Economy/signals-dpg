@@ -5,8 +5,8 @@ import {
   DiscoverItemsBodySchema,
   type NetworkConfigDocument,
   type SearchVoiceListingsBody,
-  type VoiceCallerData,
   type VoiceListing,
+  type VoiceMatches,
   type VoiceSearchData,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -79,9 +79,9 @@ export function chooseKind(
   );
   return {
     code: 'INVALID_INPUT',
-    message: 'I need to know what kind of listing to look for.',
+    message: 'I need to know which kind you mean.',
     next_step:
-      choices.length > 0 ? `Search again with one of these: ${choices.join('; ')}` : 'This profile has nothing to search for.',
+      choices.length > 0 ? `Send one of these: ${choices.join('; ')}` : 'This profile has nothing to search for.',
   };
 }
 
@@ -115,6 +115,8 @@ export interface ListingSearch {
   profile: VoiceProfile | null;
   kind: ListingKind;
   q?: string;
+  /** The profile in words, for one that search has not indexed yet and so cannot rank by. */
+  described?: string;
   fields?: string;
   limit: number;
 }
@@ -129,7 +131,7 @@ export async function searchListings(
   configOf: ConfigReader,
   log: FastifyBaseLogger,
 ): Promise<VoiceSearchData> {
-  const { caller, profile, kind, limit } = search;
+  const { caller, profile, kind, described, limit } = search;
   const config = await configOf(kind.network);
   if (!config) throw new Error(`network config unavailable: ${kind.network}`);
 
@@ -144,13 +146,13 @@ export async function searchListings(
       item_network: kind.network,
       item_domain: kind.domain,
       item_type: kind.item_type,
-      q: search.q,
-      anchor_item_id: profile?.item_id,
+      q: search.q ?? described,
+      anchor_item_id: described === undefined ? profile?.item_id : undefined,
       limit: PAGE,
       offset: page * PAGE,
     });
     const { items, meta } = await discoverItems(body, config, log);
-    matched &&= meta.anchor_applied && meta.sort_applied === 'relevance';
+    matched &&= (meta.anchor_applied || described !== undefined) && meta.sort_applied === 'relevance';
     for (const item of items) {
       if (listings.size === limit) break;
       if (hidden.has(item.item_id) || (item.created_by !== null && owners.has(item.created_by))) continue;
@@ -192,14 +194,15 @@ export async function matchesFor(
   limit: number,
   configOf: ConfigReader,
   log: FastifyBaseLogger,
-): Promise<VoiceCallerData['matches']> {
+  described?: string,
+): Promise<VoiceMatches> {
   try {
     const kinds = await listingKinds(configOf, profile);
     return await Promise.all(
       kinds.map(async (kind) => ({
         item_id: profile.item_id,
         domain: kind.domain,
-        ...(await searchListings({ caller, profile, kind, limit }, configOf, log)),
+        ...(await searchListings({ caller, profile, kind, described, limit }, configOf, log)),
       })),
     );
   } catch (err) {
