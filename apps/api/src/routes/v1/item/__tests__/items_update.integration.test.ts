@@ -639,7 +639,7 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
 
     it('a service account that is not a member of the network_service org it names changes nothing', async () => {
       const itemId = await createAsOwner(await seededParticipant());
-      const otherOrg = await seedOrg(`itu-other-${run}`, 'network_service');
+      const otherOrg = await seedOrg(`itu-non-member-${run}`, 'network_service');
       const headers = {
         authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
         'x-acting-org-id': otherOrg,
