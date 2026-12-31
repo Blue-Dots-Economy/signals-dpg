@@ -148,3 +148,5 @@ POST /api/v1/items/{item_id}/custodian the `org_id` request property `format` ch
 # A participant's requests in the lookup, for voice bots until the rollover ends (signals-dpg#1266). Additive only: both fields appear only when the caller sends include_actions=true.
 GET /api/v1/admin/participant added the optional property `items/items/actions` to the response with the `200` status
 GET /api/v1/admin/participant added the optional property `items/items/actions_truncated` to the response with the `200` status
+# Top listings in the voice caller lookup (signals-dpg#1272). Additive only: the field appears only when the caller sends include=matches, and no bot uses the route yet.
+GET /api/v1/voice/caller added the optional property `anyOf[subschema #1]/data/matches` to the response with the `200` status
