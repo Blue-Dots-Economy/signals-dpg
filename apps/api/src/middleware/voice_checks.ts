@@ -43,6 +43,19 @@ const CALLER_PHONE_MESSAGES = {
   CALLER_PHONE_CONFLICT: 'X-Caller-Phone and caller_phone hold different numbers.',
 };
 
+const CALLER_REFUSALS = {
+  minor: {
+    code: 'U18_NOT_ALLOWED',
+    message: 'I can only help people over 18 on the phone.',
+    next_step: 'Point them to the app, with their parent or guardian.',
+  },
+  suspended: {
+    code: 'USER_BANNED',
+    message: 'This account is suspended, so I cannot help with it on the phone.',
+    next_step: 'Tell the caller to contact support, and end the call.',
+  },
+};
+
 const ItemParams = z.object({ item_id: z.string() });
 
 export async function voice_sign_in(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
@@ -77,13 +90,7 @@ export async function voice_caller_check(
   if (!admitted) return tooMany(reply, NUMBERS_WINDOW_SEC);
 
   const caller = await findVoiceCaller(number.phone);
-  if (caller === 'minor') {
-    return refuseVoiceRequest(reply, {
-      code: 'U18_NOT_ALLOWED',
-      message: 'I can only help people over 18 on the phone.',
-      next_step: 'Point them to the app, with their parent or guardian.',
-    });
-  }
+  if (typeof caller === 'string') return refuseVoiceRequest(reply, CALLER_REFUSALS[caller]);
   request.voice = caller;
 
   const params = ItemParams.safeParse(request.params);

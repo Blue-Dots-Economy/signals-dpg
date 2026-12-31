@@ -344,7 +344,7 @@ a `POST`. On an outgoing call it is the number that was dialled.
 - The request reaches only the profiles that number owns or is named on. A
   minor's profile, a retired one and anyone else's are answered exactly like an
   id that does not exist.
-- A caller aged 18 or under is refused.
+- A caller aged 18 or under, or whose account is suspended, is refused.
 
 **Answers.** Voice platforms hide the body of any status but 200 from the bot, so
 a refusal the caller can act on is `200` with
@@ -354,6 +354,7 @@ Other statuses have the same body and are faults the caller cannot fix.
 | Status | `code` | Meaning |
 |---|---|---|
 | 200 | `U18_NOT_ALLOWED` | The caller is 18 or under. |
+| 200 | `USER_BANNED` | The caller's account is suspended. |
 | 200 | `ITEM_NOT_FOUND` | No such profile among the caller's. |
 | 400 | `CALLER_PHONE_REQUIRED`, `CALLER_PHONE_INVALID` | No number, or not a phone number with its country code. |
 | 400 | `CALLER_PHONE_CONFLICT` | The header and the field hold different numbers. |

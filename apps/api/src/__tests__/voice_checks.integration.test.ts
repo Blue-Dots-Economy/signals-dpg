@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const describeIf = pg_url ? describe : describe.skip;
@@ -25,7 +25,7 @@ vi.mock('@/services/voice/voice_key', () => ({
 }));
 
 const { db } = await import('@api/db/postgres/drizzle_config');
-const { profile_contact } = await import('@api/db/postgres/schema');
+const { profile_contact, users } = await import('@api/db/postgres/schema');
 const { items, ensureItemPartition } = await import('@dpg/database');
 const store = await import('@/services/accounts/account_store');
 const { keycloakConfig } = await import('@/config');
@@ -35,7 +35,7 @@ const { auth_middleware } = await import('@api/plugins/auth/auth_middleware');
 const NETWORK = 'blue_dot';
 const DOMAIN = 'seeker';
 const stamp = String(Date.now()).slice(-8);
-const phones = { owner: `+9198${stamp}`, manager: `+9197${stamp}`, child: `+9196${stamp}`, minor: `+9195${stamp}`, stranger: `+9194${stamp}` };
+const phones = { owner: `+9198${stamp}`, manager: `+9197${stamp}`, child: `+9196${stamp}`, minor: `+9195${stamp}`, stranger: `+9194${stamp}`, suspended: `+9192${stamp}` };
 const birthYear = new Date().getUTCFullYear() - 12;
 const accounts: string[] = [];
 const itemIds: string[] = [];
@@ -158,6 +158,14 @@ describeIf('voice checks (integration)', () => {
     const wards = await profile(ownerId, { subject_birth_year: birthYear });
     await name(wards, phones.child, 'subject');
     expect((await read(owned, phones.child)).body).toMatchObject({ ok: false, code: 'U18_NOT_ALLOWED' });
+  });
+
+  it('refuses a suspended account, on its own profile too', async () => {
+    const id = await participant(phones.suspended, 40);
+    const theirs = await profile(id);
+    expect((await read(theirs, phones.suspended)).body).toMatchObject({ ok: true });
+    await db.update(users).set({ banned: true }).where(eq(users.id, id));
+    expect((await read(theirs, phones.suspended)).body).toMatchObject({ ok: false, code: 'USER_BANNED' });
   });
 
   it('stops new numbers past the hourly limit, also when they arrive together', async () => {

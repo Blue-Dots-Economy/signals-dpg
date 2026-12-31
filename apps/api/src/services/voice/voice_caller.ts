@@ -26,10 +26,11 @@ export interface VoiceProfile {
   relation: 'owner' | 'contact';
 }
 
-/** The caller, or `minor` when the number belongs to someone 18 or under. */
-export async function findVoiceCaller(phone: string): Promise<VoiceCaller | 'minor'> {
+/** The caller, or why they are refused: 18 or under, or an account that is suspended. */
+export async function findVoiceCaller(phone: string): Promise<VoiceCaller | 'minor' | 'suspended'> {
   const account = await findAccountByPhone(phone);
   if (account) {
+    if (account.banned) return 'suspended';
     if (account.age !== null && isMinor(account.age)) return 'minor';
     return { phone, contact_id: account.contactId, account_id: account.id };
   }
