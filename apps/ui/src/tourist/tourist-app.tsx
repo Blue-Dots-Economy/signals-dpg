@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { RJSFSchema } from '@rjsf/utils';
 import { fetchNetworkConfig, fetchNetworkItems, PROFILE_FETCH_LIMIT } from '@/lib/network-api';
 import { queryKeys } from '@/lib/query-keys';
+import { localizeNetwork } from '@/lib/network-labels';
+import { useNetworkLabels } from '@/hooks/use-network-config';
 import type { Item } from '@/lib/item-api';
 import { useBrowserLocation } from '@/hooks/use-browser-location';
 import { useGeolocationPermission } from '@/hooks/use-geolocation-permission';
@@ -51,7 +53,11 @@ export function TouristApp() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const network = configQuery.data ?? null;
+  const labels = useNetworkLabels(ORANGE_NETWORK_ID);
+  const network = React.useMemo(
+    () => (configQuery.data ? localizeNetwork(configQuery.data, labels) : null),
+    [configQuery.data, labels],
+  );
   const domain = network?.domains.find((d) => d.id === ORANGE_DOMAIN_ID) ?? null;
   const itemType = domain?.item_schemas ? Object.keys(domain.item_schemas)[0] ?? 'profile_1.0' : 'profile_1.0';
   const schema = (domain?.item_schemas?.[itemType] ?? null) as RJSFSchema | null;
