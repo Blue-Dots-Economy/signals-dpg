@@ -38,6 +38,18 @@ describe('GET /networks/{network_id}/labels', () => {
     });
   });
 
+  it('keeps a Vary value set before it, such as CORS Origin', async () => {
+    const app = Fastify();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.addHook('onRequest', async (_req, reply) => {
+      reply.header('vary', 'Origin');
+    });
+    await app.register(get_network_labels, { prefix: '/networks' });
+    const res = await app.inject({ url: '/networks/blue_dot/labels', headers: { 'accept-language': 'hi' } });
+    expect(res.headers.vary).toBe('Origin, Accept-Language');
+  });
+
   it('falls back to English for a language the network has no labels in', async () => {
     const res = await (await buildApp()).inject({ url: '/networks/blue_dot/labels', headers: { 'accept-language': 'fr-FR,fr' } });
     expect(res.statusCode).toBe(200);

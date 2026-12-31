@@ -35,6 +35,15 @@ export const get_network_labels: FastifyPluginAsyncZod = async (fastify) => {
   });
 };
 
+/** Adds `name` to a `Vary` value, keeping what CORS already put there (`Origin`). */
+function withVary(current: ReturnType<FastifyReply['getHeader']>, name: string): string {
+  const names = (Array.isArray(current) ? current.join(',') : String(current ?? ''))
+    .split(',')
+    .map((n) => n.trim())
+    .filter(Boolean);
+  return names.some((n) => n === '*' || n.toLowerCase() === name.toLowerCase()) ? names.join(', ') : [...names, name].join(', ');
+}
+
 /** `If-None-Match` names this ETag (a list, weak or `*` included). */
 function matchesEtag(ifNoneMatch: string | undefined, etag: string): boolean {
   if (!ifNoneMatch) return false;
@@ -55,7 +64,7 @@ async function getLabelsHandler(request: LabelsRequest, reply: FastifyReply) {
   }
   reply
     .header('content-language', locale)
-    .header('vary', 'Accept-Language')
+    .header('vary', withVary(reply.getHeader('vary'), 'Accept-Language'))
     .header('etag', set.etag)
     .header('cache-control', CACHE_CONTROL);
   if (matchesEtag(request.headers['if-none-match'], set.etag)) return reply.code(304).send();
