@@ -25,6 +25,7 @@ export interface LocaleLabels {
 export type NetworkLabelSets = Map<string, Map<string, LocaleLabels>>;
 
 let labelsPromise: Promise<NetworkLabelSets> | null = null;
+let lastGood: NetworkLabelSets | null = null;
 
 function withEtag(labels: LabelTree): LocaleLabels {
   const hash = createHash('sha256').update(JSON.stringify(labels)).digest('base64url');
@@ -44,7 +45,8 @@ function treeWithSupportEmail(tree: LabelTree): LabelTree {
 
 /**
  * Translated consent text (signals-dpg#1277) from `locales/consent.<locale>.json`, kept only where it matches a
- * version in the network's consent.json. Consent config is read from disk only, so remote mode has none.
+ * version in the network's consent.json, plus `roles`: the noun for each domain id inside consent sentences.
+ * Consent config is read from disk only, so remote mode has none.
  */
 async function loadConsentLabels(network: NetworkConfigDocument, locale: string): Promise<LabelTree | null> {
   if (apiConfig.consent_config_source !== 'local') return null;
@@ -57,49 +59,80 @@ async function loadConsentLabels(network: NetworkConfigDocument, locale: string)
     file: `consent.${locale}.json`,
   });
   if (!file) return null;
-  const picked = pickTranslated(consentLabels(consent.config), treeWithSupportEmail(localeFileLabels(file)));
+  const roles = Object.fromEntries(network.domains.map((d) => [d.id, d.id]));
+  const english = { ...consentLabels(consent.config), roles };
+  const picked = pickTranslated(english, treeWithSupportEmail(localeFileLabels(file)));
   return Object.keys(picked).length > 0 ? picked : null;
 }
 
-async function loadForNetwork(network: NetworkConfigDocument): Promise<Map<string, LocaleLabels>> {
+async function loadLocale(network: NetworkConfigDocument, english: LabelTree, locale: string): Promise<LocaleLabels | null> {
+  const [file, consent] = await Promise.all([
+    loadNetworkLocale(
+      apiConfig.network_config_source === 'local'
+        ? { source: 'local', networkLocalFile: apiConfig.network_config_local_file, locale }
+        : { source: 'remote', networkSourceUrl: network.source_url, locale },
+    ),
+    loadConsentLabels(network, locale),
+  ]);
+  if (!file && !consent) return null;
+  const labels = file ? mergeLabels(english, localeFileLabels(file)) : english;
+  return withEtag(consent ? { ...labels, consent } : labels);
+}
+
+/** A language that fails to load is logged and skipped, or keeps its `previous` copy, so English always serves. */
+async function loadForNetwork(
+  network: NetworkConfigDocument,
+  previous: Map<string, LocaleLabels> | undefined,
+): Promise<Map<string, LocaleLabels>> {
   const english = buildEnglishLabels(network);
   const sets = new Map<string, LocaleLabels>([[ENGLISH, withEtag(english)]]);
   const locales = (network.languages?.supported ?? []).filter((l) => l !== ENGLISH);
-  const files = await Promise.all(
-    locales.map((locale) =>
-      Promise.all([
-        loadNetworkLocale(
-          apiConfig.network_config_source === 'local'
-            ? { source: 'local', networkLocalFile: apiConfig.network_config_local_file, locale }
-            : { source: 'remote', networkSourceUrl: network.source_url, locale },
-        ),
-        loadConsentLabels(network, locale),
-      ]).then(([file, consent]) => [locale, file, consent] as const),
-    ),
+  const loaded = await Promise.all(
+    locales.map(async (locale) => {
+      try {
+        return [locale, await loadLocale(network, english, locale)] as const;
+      } catch (err) {
+        const kept = previous?.get(locale) ?? null;
+        console.warn(
+          `[network-labels] ${network.id} "${locale}" labels failed to load; ${kept ? 'keeping the previous copy' : 'serving English'}`,
+          err,
+        );
+        return [locale, kept] as const;
+      }
+    }),
   );
-  for (const [locale, file, consent] of files) {
-    if (!file && !consent) continue;
-    const labels = file ? mergeLabels(english, localeFileLabels(file)) : english;
-    sets.set(locale, withEtag(consent ? { ...labels, consent } : labels));
+  for (const [locale, set] of loaded) {
+    if (set) sets.set(locale, set);
   }
   return sets;
 }
 
-async function load(): Promise<NetworkLabelSets> {
+async function load(previous: NetworkLabelSets | null): Promise<NetworkLabelSets> {
   const served = new Set(apiConfig.served_domains.map((b) => b.network));
   const networks = (await getNetworkConfigs()).filter((n) => served.has(n.id));
-  const entries = await Promise.all(networks.map(async (n) => [n.id, await loadForNetwork(n)] as const));
+  const entries = await Promise.all(networks.map(async (n) => [n.id, await loadForNetwork(n, previous?.get(n.id))] as const));
   return new Map(entries);
 }
 
-/** The served networks' labels (signals-dpg#809), cached until refreshed. Awaited at boot, so a bad locale file fails it. */
+/** The served networks' labels (signals-dpg#809), cached until refreshed. */
 export function getNetworkLabels(): Promise<NetworkLabelSets> {
   return labelsPromise ?? refreshNetworkLabels();
 }
 
-/** Rebuilds the labels from the current network configs; called when those configs are refreshed. */
+/** Rebuilds the labels from the current network configs; a failed rebuild keeps the last good labels. */
 export function refreshNetworkLabels(): Promise<NetworkLabelSets> {
-  const pending = load();
+  const previous = lastGood;
+  const pending = load(previous).then(
+    (sets) => {
+      lastGood = sets;
+      return sets;
+    },
+    (err: unknown) => {
+      if (!previous) throw err;
+      console.warn('[network-labels] refresh failed; keeping the previous labels', err);
+      return previous;
+    },
+  );
   pending.catch(() => {
     if (labelsPromise === pending) labelsPromise = null;
   });

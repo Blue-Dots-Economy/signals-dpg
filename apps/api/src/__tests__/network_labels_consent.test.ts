@@ -83,6 +83,16 @@ describe('getNetworkLabels consent text (#1277)', () => {
     expect(at(blue?.get('en')?.labels, 'consent')).toBeUndefined();
   });
 
+  it('keeps role nouns only for the network domain ids', async () => {
+    vi.mocked(loadNetworkLocale).mockImplementation(async (opts) =>
+      opts.file === 'consent.kn.json'
+        ? { roles: { seeker: 'ಉದ್ಯೋಗಾಕಾಂಕ್ಷಿ', provider: 'ಉದ್ಯೋಗದಾತ', tourist: 'x' }, documents: { privacy: { '1': { title: 'ಗೌಪ್ಯತೆ' } } } }
+        : null,
+    );
+    const kn = (await load()).get('blue_dot')?.get('kn')?.labels;
+    expect(at(kn, 'consent', 'roles')).toEqual({ seeker: 'ಉದ್ಯೋಗಾಕಾಂಕ್ಷಿ', provider: 'ಉದ್ಯೋಗದಾತ' });
+  });
+
   it('adds no consent group when the consent file has nothing that matches', async () => {
     const unmatched: NetworkLocaleFile = { documents: { terms: { '7': { title: 'शर्तें' } } } };
     const labels: NetworkLocaleFile = { network: {} };

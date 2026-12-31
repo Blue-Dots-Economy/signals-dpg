@@ -92,9 +92,31 @@ describe('getNetworkLabels', () => {
     expect(after?.etag).not.toBe(before?.etag);
   });
 
-  it('fails when a locale file is invalid, so the boot fails', async () => {
+  it('skips a language whose file fails to load and still serves the others', async () => {
+    vi.mocked(getNetworkConfigs).mockResolvedValue([network('blue_dot', ['en', 'hi', 'mr'])]);
+    vi.mocked(loadNetworkLocale).mockImplementation(async (opts) => {
+      if (opts.locale === 'hi') throw new Error('locales/hi.json: invalid');
+      return { schemas: { 'seeker/profile_1.0': { title: 'प्रोफाइल' } } };
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const blue = (await load()).get('blue_dot');
+    expect([...(blue?.keys() ?? [])]).toEqual(['en', 'mr']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"hi" labels failed to load; serving English'), expect.any(Error));
+  });
+
+  it('keeps the last good copy of a language, and of all labels, when a refresh fails', async () => {
     vi.mocked(getNetworkConfigs).mockResolvedValue([network('blue_dot', ['en', 'hi'])]);
-    vi.mocked(loadNetworkLocale).mockRejectedValue(new Error('locales/hi.json: invalid'));
-    await expect(load()).rejects.toThrow(/hi\.json/);
+    vi.mocked(loadNetworkLocale).mockResolvedValueOnce({ schemas: { 'seeker/profile_1.0': { title: 'प्रोफ़ाइल' } } });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { getNetworkLabels, refreshNetworkLabels } = await import('@/network_labels');
+    const before = (await getNetworkLabels()).get('blue_dot')?.get('hi');
+
+    vi.mocked(loadNetworkLocale).mockRejectedValueOnce(new Error('unreachable'));
+    await refreshNetworkLabels();
+    expect((await getNetworkLabels()).get('blue_dot')?.get('hi')).toBe(before);
+
+    vi.mocked(getNetworkConfigs).mockRejectedValueOnce(new Error('config down'));
+    await refreshNetworkLabels();
+    expect((await getNetworkLabels()).get('blue_dot')?.get('hi')).toBe(before);
   });
 });
