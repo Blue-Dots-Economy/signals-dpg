@@ -5,7 +5,11 @@ import { isAccountId } from '@/utils/account_id';
 import { callerChannel } from './caller_channel';
 import { checkOrgReach, ORG_NOT_IN_TREE } from './org_reach';
 
-/** Names the coordinator a service acts for; ignored on a forwarded token. */
+/**
+ * Names the coordinator a service acts for. On an owner's forwarded token it
+ * names the owner's own coordinator account (`resolve_session.ts`, #1307); on a
+ * coordinator's it is ignored.
+ */
 export const COORDINATOR_HEADER = 'x-acting-coordinator-id';
 
 /** aggregator-dpg's owner roles: the login reaches its whole org. */

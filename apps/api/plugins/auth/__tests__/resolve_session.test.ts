@@ -791,6 +791,63 @@ describe('forwarded coordinator token (#1054)', () => {
     });
   });
 
+  describe('an owner working as their own coordinator account (#1307)', () => {
+    const OWN = '7b0c2f5e-1d34-4a6b-9c8d-0e1f2a3b4c5d';
+    const OTHER = '9d8e7f6a-5b4c-4d3e-8f2a-1b0c9d8e7f6a';
+    const { user_id: _omit, ...loginClaims } = coordinatorClaims;
+    const ownerClaims = {
+      ...loginClaims,
+      roles: ['org_admin', `acting:${OWN}:coordinator`, `acting:${OWN}:pii_access`],
+    };
+
+    async function resolveNaming(header: string | string[] | undefined, claims: object = ownerClaims) {
+      verifyKeycloakToken.mockResolvedValue({ ok: true, claims });
+      const request = makeRequest('Bearer a.b.c');
+      if (header !== undefined) request.headers['x-acting-coordinator-id'] = header;
+      return { result: await resolveKeycloakSession(request), request };
+    }
+
+    it.each([OWN, ` ${OWN.toUpperCase()} `])('uses only the roles of the account named (%j)', async (header) => {
+      const { result, request } = await resolveNaming(header);
+
+      expect(result.ok).toBe(true);
+      expect(request.forwarded_user).toMatchObject({ user_id: OWN, roles: ['coordinator', 'pii_access'] });
+    });
+
+    it('uses the owner roles when no account is named', async () => {
+      const { request } = await resolveNaming(undefined);
+
+      expect(request.forwarded_user?.user_id).toBeUndefined();
+      expect(request.forwarded_user?.roles).toEqual(['org_admin']);
+    });
+
+    it.each([
+      ['an account the token does not list', OTHER],
+      ['an empty value', ''],
+      ['a value that is not an account id', 'coordinator'],
+      ['a repeated header', [OWN, OWN]],
+    ])('refuses %s before any user is set', async (_label, header) => {
+      const { result, request } = await resolveNaming(header);
+
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { status: 403, code: 'ACTING_COORDINATOR_NOT_GRANTED' },
+      });
+      expect(request.user).toBeUndefined();
+      expect(request.forwarded_user).toBeUndefined();
+      expect(resolveServiceAccountForClient).not.toHaveBeenCalled();
+    });
+
+    it("keeps a coordinator token's own account and roles, whatever the header names", async () => {
+      const { request } = await resolveNaming(OTHER, {
+        ...coordinatorClaims,
+        roles: ['coordinator', `acting:${OTHER}:org_admin`],
+      });
+
+      expect(request.forwarded_user).toMatchObject({ user_id: 'usr_coordinator_1', roles: ['coordinator'] });
+    });
+  });
+
   it('maps a missing paired service account to the service failure', async () => {
     verifyKeycloakToken.mockResolvedValue({ ok: true, claims: coordinatorClaims });
     resolveServiceAccountForClient.mockResolvedValue({

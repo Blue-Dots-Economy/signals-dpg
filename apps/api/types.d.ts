@@ -76,11 +76,11 @@ declare module 'fastify' {
     forwarded_user?: {
       /** Keycloak subject of the coordinator. */
       sub: string;
-      /** The token's `user_id` claim, when present. */
+      /** The token's `user_id` claim, or the owner's own coordinator account the call names (#1307). */
       user_id: string | undefined;
       /** The user client the token was issued to, e.g. `aggregator-portal`. */
       azp: string;
-      /** Plain entries of the `roles` claim; `acting:` entries dropped. */
+      /** That account's roles; the token's plain roles when there is no account. */
       roles: string[];
     };
     /**

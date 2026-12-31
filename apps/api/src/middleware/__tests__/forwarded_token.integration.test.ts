@@ -334,6 +334,36 @@ describeIf('forwarded coordinator token (integration, #1054)', () => {
     });
   });
 
+  it('checks an owner working as their own coordinator account with that account only (#1307)', async () => {
+    const own = randomUUID();
+    const token = await mint(
+      {
+        azp: PORTAL_CLIENT,
+        signals_acting_orgs: coordinatorOrg,
+        roles: ['org_admin', `acting:${own}:coordinator`],
+      },
+      ['signals-api']
+    );
+    const as = (account: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/probe',
+        headers: { authorization: `Bearer ${token}`, 'x-acting-coordinator-id': account },
+      });
+    opaInputs = [];
+
+    const res = await as(own);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().forwarded_user).toMatchObject({ user_id: own, roles: ['coordinator'] });
+    expect(opaInputs).toMatchObject([
+      { body: { input: { roles: ['coordinator'], capability: 'profiles.view' } } },
+    ]);
+
+    const refused = await as(randomUUID());
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().code).toBe('ACTING_COORDINATOR_NOT_GRANTED');
+  });
+
   describe('permission check through OPA (#1052)', () => {
     it('asks OPA with the plain roles and the route capability, and continues on allow', async () => {
       opaResult = { allow: true, reasons: [], mode: 'enforce' };

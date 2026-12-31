@@ -224,8 +224,12 @@ its service token. Signals then:
   the coordinator (`sub`, `user_id`, `azp`) is logged for audit;
 - asks OPA whether the coordinator's roles allow the route's capability. The
   roles come from the token's `roles` claim (a string or a list), which
-  aggregator-dpg keeps in step with its database; `acting:<id>:<role>` entries
-  are ignored and no role is inherited from a parent org. The policy, role
+  aggregator-dpg keeps in step with its database, and no role is inherited from
+  a parent org. For an owner working as their own coordinator account, also send
+  `x-acting-coordinator-id: <account id>`: only the token's
+  `acting:<account id>:<role>` roles then count and only that coordinator's
+  profiles are reached. An account the token does not list is
+  `403 ACTING_COORDINATOR_NOT_GRANTED`. The policy, role
   catalogue and org tree come from aggregator-dpg as an OPA bundle. A refusal
   is `403 CAPABILITY_NOT_HELD` (when the policy is in `log` mode it is only
   logged); no answer from OPA is `503 PERMISSIONS_UNAVAILABLE`, in every mode;
