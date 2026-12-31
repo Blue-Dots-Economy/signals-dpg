@@ -13,6 +13,8 @@ const PROSE = [
   '[&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_table]:text-xs',
   '[&_th]:border [&_th]:border-border [&_th]:p-2 [&_th]:text-left [&_th]:font-semibold [&_th]:bg-muted',
   '[&_td]:border [&_td]:border-border [&_td]:p-2 [&_td]:align-top',
+  // Long Indic words otherwise set the table's min width past a phone screen.
+  '[&_th]:[overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]',
   '[&_blockquote]:border-l-4 [&_blockquote]:pl-4 [&_blockquote]:italic',
   '[&_pre]:bg-muted [&_pre]:rounded [&_pre]:p-3 [&_code]:bg-muted [&_code]:rounded [&_code]:px-1',
   '[&_hr]:border-border',
