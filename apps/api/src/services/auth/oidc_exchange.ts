@@ -52,6 +52,8 @@ export function buildAuthorizeUrl(input: {
   state: string;
   nonce: string;
   challenge: string;
+  /** The app's language for the sign-in pages; Keycloak falls back to the realm default. */
+  uiLocales?: string;
 }): string {
   const url = new URL(`${realmUrl(keycloakConfig.base_url)}/auth`);
   url.searchParams.set('client_id', keycloakConfig.ui_client_id);
@@ -62,6 +64,7 @@ export function buildAuthorizeUrl(input: {
   url.searchParams.set('nonce', input.nonce);
   url.searchParams.set('code_challenge', input.challenge);
   url.searchParams.set('code_challenge_method', 'S256');
+  if (input.uiLocales) url.searchParams.set('ui_locales', input.uiLocales);
   return url.toString();
 }
 

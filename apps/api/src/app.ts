@@ -33,6 +33,7 @@ import { requestLogOptions } from '@/request_log';
 import health_routes from '@/routes/health/health_route';
 import { getNetworkConfigs } from '@/network_configs';
 import { getFeatureConfig } from '@/feature_configs';
+import { getNetworkLabels } from '@/network_labels';
 import {
   clearNetworkSchemaCache,
   refreshConsumedSchemas,
@@ -267,6 +268,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   const networkConfigs = await getNetworkConfigs();
   await getFeatureConfig();
+  await getNetworkLabels();
 
   const networkAllowedOrigins = networkConfigs.flatMap((networkConfig) =>
     getAllowedInstanceOriginsFromNetworkConfig(

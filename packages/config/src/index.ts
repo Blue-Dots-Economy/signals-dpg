@@ -6,6 +6,7 @@ export * from './default_aggregators';
 export * from './feature_config_loader';
 export * from './login_channels';
 export * from './network_config_loader';
+export * from './network_locale_loader';
 export * from './network_runtime';
 export * from './secrets';
 export * from './time_zone';
