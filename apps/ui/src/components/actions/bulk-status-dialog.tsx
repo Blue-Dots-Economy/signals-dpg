@@ -18,6 +18,8 @@ import { GuardianOtpDialog } from './guardian-otp-dialog';
 import { MinorBulkNoteDialog } from './minor-bulk-note-dialog';
 import { useUpdateActionStatusBulk } from '@/hooks/use-actions';
 import { useNetworkConfig } from '@/hooks/use-network-config';
+import { useExchangeActionsEnabled } from '@/hooks/use-exchange-actions-enabled';
+import { interactionLookupNetwork } from '@/lib/profile-actions';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
 import { ConsentCheckbox } from './consent-checkbox';
@@ -82,6 +84,7 @@ export function BulkStatusDialog({
     first?.target_item_network ?? null,
   );
 
+  const exchangeActionsOn = useExchangeActionsEnabled();
   const interaction = React.useMemo(() => {
     if (!networkConfig || !first) return null;
     const actionDef = networkConfig.actions?.[first.action_type];
@@ -91,14 +94,14 @@ export function BulkStatusDialog({
         const fromNet = i.from_network ?? networkConfig.id;
         const toNet = i.to_network ?? networkConfig.id;
         return (
-          fromNet === first.source_item_network &&
+          fromNet === interactionLookupNetwork(networkConfig, first.source_item_network, exchangeActionsOn) &&
           i.from_domain === first.source_item_domain &&
-          toNet === first.target_item_network &&
+          toNet === interactionLookupNetwork(networkConfig, first.target_item_network, exchangeActionsOn) &&
           i.to_domain === first.target_item_domain
         );
       }) ?? null
     );
-  }, [networkConfig, first]);
+  }, [networkConfig, first, exchangeActionsOn]);
 
   const { config } = useConsentConfig();
   const { brand } = useNetworkTheme();

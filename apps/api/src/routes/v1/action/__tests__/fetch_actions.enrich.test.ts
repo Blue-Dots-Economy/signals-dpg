@@ -24,7 +24,9 @@ import {
  * expects — the plain Fastify default querystring parser does not do this.
  */
 
+vi.mock('@/services/actions/exchange_peer', () => ({ exchangePeerOf: vi.fn(async () => null) }));
 vi.mock('@/config', () => ({
+  signalsSearchConfig: { exchange_network_id: '' },
   apiConfig: {
     domain: 'http://source.local',
     port: 3000,

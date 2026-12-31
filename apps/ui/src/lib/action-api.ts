@@ -38,9 +38,20 @@ export interface ContactDetailsResponse {
   revealed: boolean;
   /** When not revealed: `self` = viewer's own profile not live; `other` = counterparty's. */
   reveal_blocked_reason?: 'self' | 'other' | 'retired';
+  /** Set on an action with another exchange; the other party is not stored here. */
+  exchange?: string;
   other_actor: {
-    item: ContactDetailsOtherActorItem;
+    item?: ContactDetailsOtherActorItem;
+    /** Another exchange's party: only the contact it sent after acceptance. */
+    contact?: ExchangeContact;
   };
+}
+
+/** Contact received from another exchange (name, email, phone; absent keys omitted). */
+export interface ExchangeContact {
+  name?: string;
+  email?: string;
+  phone?: string;
 }
 
 /** Error thrown by getActionContactDetails on a non-2xx response. */
@@ -78,6 +89,16 @@ export interface TargetItemRef extends ItemRef {
  * into the caller's PerformActionPayload (see action-modal.tsx and home-page.tsx).
  */
 export const ACTION_CONSENT_SENTINEL = '__consent' as const;
+
+/**
+ * The form's own fields from an ActionModal submit. A draft put back into the
+ * form must not carry the consent block: the requirement schema forbids extra
+ * keys, so the form would flag it as an invalid entry.
+ */
+export function withoutConsent(formData: Record<string, unknown>): Record<string, unknown> {
+  const { [ACTION_CONSENT_SENTINEL]: _consent, ...fields } = formData;
+  return fields;
+}
 
 /**
  * Body for `POST /api/v1/action/perform`. Use `performActionsBulk` for
@@ -160,6 +181,8 @@ export interface Action {
   created_at: string;
   updated_at: string;
   ownership_roles: ('initiated' | 'received')[];
+  /** The other exchange's id, on a row that crosses exchanges; absent otherwise. */
+  exchange?: string;
   // Resolved server-side from each item's display_name_field; falls back to the item id.
   source_item_name?: string | null;
   target_item_name?: string | null;

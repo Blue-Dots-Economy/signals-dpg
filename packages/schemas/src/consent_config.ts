@@ -32,12 +32,26 @@ function documentWith<T extends z.ZodTypeAny>(versionSchema: T) {
     });
 }
 
+// An exchange stage may carry a full notice the user reads before ticking:
+// `title` and markdown `content`, with `statement` as the tick-box label.
+const ExchangeStatementVersion = StatementVersion.extend({
+  title: z.string().trim().min(1).optional(),
+  content: z.string().trim().min(1).optional(),
+}).refine((v) => (v.title === undefined) === (v.content === undefined), {
+  message: 'title and content go together',
+});
+
 const ContentDocument = documentWith(ContentVersion);
 const StatementDocument = documentWith(StatementVersion);
+const ExchangeStatementDocument = documentWith(ExchangeStatementVersion);
 
+// The exchange statements are for actions between Blue Dots exchanges; a
+// config without them cannot take part in those (CONSENT_VERSION_UNCONFIGURED).
 const ActionStages = z.object({
   initiate: StatementDocument,
   accept: StatementDocument,
+  exchange_initiate: ExchangeStatementDocument.optional(),
+  exchange_accept: ExchangeStatementDocument.optional(),
 });
 
 // U18 (minor) document set, versioned separately and never aliased to the

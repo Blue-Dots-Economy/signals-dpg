@@ -183,7 +183,11 @@ const fetch_network_markers_handler = async (
       ? await earlyCopies
       : await copiesAt(Math.max(0, offset - ownTotal), slots);
     const ownIds = new Set(result.markers.map((marker) => marker.item_id));
+    const duplicates = copyPage.markers.filter((copy) => ownIds.has(copy.item_id)).length;
     const copies = copyPage.markers.filter((copy) => !ownIds.has(copy.item_id)).slice(0, slots);
+    // Copies left out (malformed) or shown as own markers are not counted, so
+    // the total matches the pins and the map does not read itself as cut short.
+    const copyTotal = Math.max(0, copyPage.total - copyPage.leftOut - duplicates);
 
     reply.header('x-network-partial', String(result.meta.partial));
     return reply.code(200).send(
@@ -191,7 +195,7 @@ const fetch_network_markers_handler = async (
         ? result
         : {
             ...result,
-            meta: { ...result.meta, total: ownTotal + copyPage.total },
+            meta: { ...result.meta, total: ownTotal + copyTotal },
             markers: [...result.markers, ...copies],
           }
     );
@@ -218,9 +222,10 @@ type CopyRecord = {
   item_network: string;
 };
 
-/** One page of copy markers, and how many copies match in all. */
-type CopyPage = { markers: MarkerResponse[]; total: number };
-const NO_COPIES: CopyPage = { markers: [], total: 0 };
+/** One page of copy markers, how many copies match in all, and how many of
+ *  this page's records were left out as markers. */
+type CopyPage = { markers: MarkerResponse[]; total: number; leftOut: number };
+const NO_COPIES: CopyPage = { markers: [], total: 0, leftOut: 0 };
 /** Which copies a page asks for: their own offset and how many. */
 type CopyWindow = { offset: number; limit: number };
 
@@ -299,10 +304,8 @@ async function fetchExchangeCopyMarkers(
       },
       request.log
     );
-    return {
-      markers: toCopyMarkers(result.items as CopyRecord[], query.item_network, request.log),
-      total: result.meta.total,
-    };
+    const markers = toCopyMarkers(result.items as CopyRecord[], query.item_network, request.log);
+    return { markers, total: result.meta.total, leftOut: result.items.length - markers.length };
   } catch (err) {
     request.log.warn(
       { err, itemNetwork: query.item_network, itemDomain: query.item_domain },

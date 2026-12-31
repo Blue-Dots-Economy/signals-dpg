@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import z, {
+  configNamesNetwork,
   getActionInteraction,
   UpdateActionStatusBodySchema,
   BulkUpdateActionStatusResponseSchema,
@@ -36,6 +37,17 @@ import {
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow, actionConsentRow } from '@/services/guardian_consent_rows';
 import type { GuardianOtpLog } from '@/services/guardian_otp';
+import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
+import { EXCHANGE_FAILED_STATUS, isExchangeCopyRow } from '@/services/actions/exchange_copy';
+import {
+  applyPeerStatus,
+  ownerContactFor,
+  ownerResponseBlock,
+  storeRequesterContact,
+  type ExchangeStatusEntry,
+} from '@/services/actions/exchange_status';
+import { copyRowInteraction, type ActionRow } from '@/services/actions/exchange_peer';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
 
 const BulkUpdateActionStatusBodySchema = z.array(z.unknown());
 
@@ -107,7 +119,7 @@ async function buildBulkGuardianAcceptGate(
         toNetwork: existingAction.target_item_network,
         toDomain: existingAction.target_item_domain,
         toItemType: existingAction.target_item_type,
-      });
+      }, storedActionLookup());
     } catch {
       continue; // the per-item handler surfaces the real INVALID_ACTION_EVENT
     }
@@ -130,6 +142,56 @@ async function buildBulkGuardianAcceptGate(
   }
   if (gateItems.length === 0) return new Map();
   return guardianBulkActionGate({ items: gateItems, stage: 'accept', otp, log });
+}
+
+/**
+ * A user's cancel of a copy row (R25-3). Checked as for a local cancel (source
+ * owner, nothing answered yet) and handed to the Exchange Adapter to send to
+ * the holding exchange; the row stays as it is until that exchange answers.
+ * Any other status change, or a cancel not through the Adapter, is refused.
+ */
+async function prepareCancel(
+  row: ActionRow,
+  requestedStatus: string,
+  callerId: string,
+  request: FastifyRequest,
+): Promise<ExchangeStatusEntry> {
+  const notLocal = new BulkItemFailure(
+    'EXCHANGE_ACTION_NOT_LOCAL',
+    'This request was sent to another exchange; its status changes there.',
+  );
+  if (!(await isExchangeAdapterCaller(request))) throw notLocal;
+  const interaction = await copyRowInteraction(row).catch(() => null);
+  const cancelStatuses = interaction?.metric_categories?.cancel ?? [];
+  if (!cancelStatuses.includes(requestedStatus) || row.action_status === EXCHANGE_FAILED_STATUS) throw notLocal;
+
+  if (cancelStatuses.includes(row.action_status)) {
+    throw new BulkItemFailure(
+      'ACTION_CANCELLED',
+      'This request was cancelled. Please refresh to see the latest status.',
+    );
+  }
+  if (row.source_item_owner !== callerId) {
+    throw new BulkItemFailure('NOT_SOURCE_ITEM_OWNER', 'A request may only be cancelled by the source item owner.');
+  }
+  if (row.update_count > 0) {
+    throw new BulkItemFailure(
+      'RECEIVER_ALREADY_ACTED',
+      'Cannot cancel; the receiver has already responded to this request.',
+    );
+  }
+  return {
+    action_id: row.action_id,
+    action_type: row.action_type,
+    action_status: row.action_status,
+    update_count: row.update_count,
+    exchange: {
+      peer: row.partition_network,
+      kind: 'cancel',
+      action_id: row.action_id,
+      action_status: requestedStatus,
+    },
+  };
 }
 
 /**
@@ -184,9 +246,51 @@ export const update_action_status_handler = async (
         throw new BulkItemFailure('ACTION_NOT_FOUND', 'Action does not exist on this instance');
       }
 
+      // A copy row (an action on another exchange's record) changes only when
+      // the Exchange Adapter brings the holding exchange's answer (C102).
+      const copyRow = await isExchangeCopyRow(existingAction);
+      // The other exchange the Adapter acts for on a request this exchange
+      // holds: its cancel or its contact (C102 additions).
+      let requesterPeer: string | null = null;
+      if (body.exchange) {
+        const notExchangeRow = new BulkItemFailure(
+          'NOT_EXCHANGE_ROW',
+          'Only the Exchange Adapter may apply another exchange\'s answer, and only to that exchange\'s action.',
+        );
+        if (!(await isExchangeAdapterCaller(request))) throw notExchangeRow;
+        if (copyRow) {
+          if (existingAction.partition_network !== body.exchange.peer) throw notExchangeRow;
+          if (body.exchange.update_count === undefined) {
+            throw new BulkItemFailure('INVALID_PAYLOAD', 'exchange.update_count: required for another exchange\'s status');
+          }
+          return applyPeerStatus(
+            existingAction,
+            body.exchange.peer,
+            {
+              status: body.action_status,
+              updateCount: body.exchange.update_count,
+              errorCode: body.exchange.error_code,
+              remarks: body.remarks,
+              contact: body.exchange.contact,
+            },
+            request.log,
+          );
+        }
+        if (existingAction.source_item_network !== body.exchange.peer) throw notExchangeRow;
+        requesterPeer = body.exchange.peer;
+      } else if (copyRow) {
+        return prepareCancel(existingAction, body.action_status, callerId, request);
+      }
+
       let interaction: ReturnType<typeof getActionInteraction>;
+      // An applicant from another exchange: their item is on that exchange,
+      // never on this instance, whatever its instance URL says.
+      let sourceFromExchange = false;
       try {
         const networkConfig = await getNetworkConfigById(existingAction.target_item_network);
+        sourceFromExchange =
+          storedActionLookup().foreignNetworksAsLocal === true &&
+          !configNamesNetwork(networkConfig, existingAction.source_item_network);
         interaction = getActionInteraction(networkConfig, {
           actionType: existingAction.action_type,
           fromNetwork: existingAction.source_item_network,
@@ -195,12 +299,25 @@ export const update_action_status_handler = async (
           toNetwork: existingAction.target_item_network,
           toDomain: existingAction.target_item_domain,
           toItemType: existingAction.target_item_type,
-        });
+        }, storedActionLookup());
       } catch (err) {
         throw new BulkItemFailure(
           'INVALID_ACTION_EVENT',
           err instanceof Error ? err.message : 'Invalid action event',
         );
+      }
+
+      if (requesterPeer && !sourceFromExchange) {
+        throw new BulkItemFailure(
+          'NOT_EXCHANGE_ROW',
+          'Only the Exchange Adapter may apply another exchange\'s answer, and only to that exchange\'s action.',
+        );
+      }
+      if (requesterPeer && body.exchange?.contact) {
+        if (body.action_status !== existingAction.action_status) {
+          throw new BulkItemFailure('INVALID_PAYLOAD', 'action_status: must be the request\'s current status');
+        }
+        return storeRequesterContact(existingAction, interaction, body.exchange.contact);
       }
 
       // Cancellation is terminal for both parties, so the receiver cannot
@@ -218,9 +335,17 @@ export const update_action_status_handler = async (
       // Withdrawal is de-escalation, so it is not gated on either side's
       // liveness. Every other transition is a receiver response.
       const isCancellation = cancelStatuses.includes(body.action_status);
+      if (requesterPeer && !isCancellation) {
+        throw new BulkItemFailure(
+          'INVALID_ACTION_EVENT',
+          'The Exchange Adapter may only cancel or add contact details to a request.',
+        );
+      }
 
       if (isCancellation) {
-        if (existingAction.source_item_owner !== callerId) {
+        // The Adapter acts for the source of this exchange request only; it
+        // has checked the sending exchange's signature and agreement.
+        if (!requesterPeer && existingAction.source_item_owner !== callerId) {
           throw new BulkItemFailure(
             'NOT_SOURCE_ITEM_OWNER',
             'A request may only be cancelled by the source item owner.',
@@ -255,6 +380,7 @@ export const update_action_status_handler = async (
         }
 
         if (
+          !sourceFromExchange &&
           isCurrentInstanceItem({
             item_network: existingAction.source_item_network,
             item_domain: existingAction.source_item_domain,
@@ -317,14 +443,47 @@ export const update_action_status_handler = async (
         if (guardianGateFail) throw guardianGateFail;
       }
 
-      if (requiresReceiverConsent && !body.consent?.acknowledged) {
+      // The record owner answering a request from another exchange (R24-2):
+      // every response needs the exchange_accept statement, not only a reveal.
+      const exchangeResponse = sourceFromExchange && !isCancellation;
+      const consentStage = exchangeResponse ? 'exchange_accept' : 'accept';
+      const needsConsent = requiresReceiverConsent || exchangeResponse;
+
+      if (needsConsent && !body.consent?.acknowledged) {
         throw new BulkItemFailure(
           'CONSENT_REQUIRED',
-          'Receiver consent acknowledgment required to transition to this status.',
+          exchangeResponse
+            ? 'Consent to respond to a request from another exchange is required.'
+            : 'Receiver consent acknowledgment required to transition to this status.',
         );
       }
 
-      if (requiresReceiverConsent && body.consent?.acknowledged) {
+      let exchangeAcceptVersion: number | null = null;
+      if (exchangeResponse) {
+        exchangeAcceptVersion = await resolveConsentVersion({
+          network: existingAction.target_item_network,
+          brand: body.consent?.brand,
+          category: 'action',
+          actionType: existingAction.action_type,
+          stage: 'exchange_accept',
+        });
+        if (exchangeAcceptVersion === null) {
+          throw new BulkItemFailure(
+            'CONSENT_VERSION_UNCONFIGURED',
+            `exchange_accept consent is not configured for ${existingAction.action_type}.`,
+          );
+        }
+      }
+
+      // Adapter B sends the answer on to the requesting exchange: the status,
+      // and the owner's contact when it reveals (C114). Read before anything
+      // is changed, so a failure here changes nothing.
+      const forAdapter = exchangeResponse && (await isExchangeAdapterCaller(request));
+      const ownerContact = forAdapter
+        ? await ownerContactFor(existingAction, interaction, body.action_status, request.log)
+        : null;
+
+      if (needsConsent && body.consent?.acknowledged) {
         request.log.info(
           {
             side: 'receiver',
@@ -430,16 +589,18 @@ export const update_action_status_handler = async (
 
           if (!row) return { kind: 'conflict' as const };
 
-          if (requiresReceiverConsent && body.consent?.acknowledged) {
+          if (needsConsent && body.consent?.acknowledged) {
             // Version derived server-side from the loaded consent config, never
             // trusted from the client.
-            const acceptVersion = await resolveConsentVersion({
-              network: row.target_item_network,
-              brand: body.consent.brand,
-              category: 'action',
-              actionType: row.action_type,
-              stage: 'accept',
-            });
+            const acceptVersion =
+              exchangeAcceptVersion ??
+              (await resolveConsentVersion({
+                network: row.target_item_network,
+                brand: body.consent.brand,
+                category: 'action',
+                actionType: row.action_type,
+                stage: 'accept',
+              }));
             if (acceptVersion === null) {
               throw new ConsentWriteError(
                 `accept consent version not configured for ${row.action_type}`,
@@ -448,7 +609,8 @@ export const update_action_status_handler = async (
             try {
               await tx.insert(consent_record).values(actionConsentRow({
                 actionType: row.action_type,
-                actionStage: 'accept',
+                actionStage: consentStage,
+                ...(exchangeResponse ? { exchange: row.source_item_network } : {}),
                 userId: callerId,
                 itemId: row.target_item_id,
                 actionId: body.action_id,
@@ -474,7 +636,7 @@ export const update_action_status_handler = async (
               network: row.target_item_network,
               category: 'action',
               actionType: row.action_type,
-              stage: 'accept',
+              stage: consentStage,
             });
             if (guardianVersion === null) {
               throw new ConsentWriteError(
@@ -484,7 +646,8 @@ export const update_action_status_handler = async (
             try {
               await tx.insert(consent_record).values(guardianActionConsentRow({
                 actionType: row.action_type,
-                actionStage: 'accept',
+                actionStage: consentStage,
+                ...(exchangeResponse ? { exchange: row.source_item_network } : {}),
                 userId: callerId,
                 itemId: row.target_item_id,
                 actionId: body.action_id,
@@ -528,7 +691,7 @@ export const update_action_status_handler = async (
         item_instance_url: updatedAction.target_item_instance_url,
       });
       const sourceItemSnapshot =
-        updatedAction.source_item_instance_url === getCurrentApiBaseUrl()
+        !sourceFromExchange && updatedAction.source_item_instance_url === getCurrentApiBaseUrl()
           ? await fetchLocalItemSnapshot(db, {
               item_network: updatedAction.source_item_network,
               item_domain: updatedAction.source_item_domain,
@@ -583,7 +746,8 @@ export const update_action_status_handler = async (
             updateCount: updatedAction.update_count,
             currentInstanceUrl: getCurrentApiBaseUrl(),
             source: {
-              ownerUserId: storedEvent.source_item_owner,
+              // The requesting user of another exchange is a reference, not one of this exchange's users (R25-6).
+              ownerUserId: sourceFromExchange ? null : storedEvent.source_item_owner,
               itemId: updatedAction.source_item_id,
               domain: updatedAction.source_item_domain,
               network: updatedAction.source_item_network,
@@ -608,6 +772,9 @@ export const update_action_status_handler = async (
         action_type: updatedAction.action_type,
         action_status: updatedAction.action_status,
         update_count: updatedAction.update_count,
+        ...(forAdapter
+          ? { exchange: ownerResponseBlock(updatedAction, updatedAction.source_item_network, ownerContact) }
+          : {}),
       };
     },
     {

@@ -6,7 +6,7 @@
   "domains": [
     {
       "description": "People looking for jobs.",
-      "minimum_cache_ttl_seconds": 300,
+      "minimum_cache_ttl_seconds": 5,
       "status_rules": [
         {
           "status": "new",
@@ -893,7 +893,7 @@
     },
     {
       "description": "Employers and recruiters posting jobs.",
-      "minimum_cache_ttl_seconds": 300,
+      "minimum_cache_ttl_seconds": 5,
       "status_rules": [
         {
           "status": "new",

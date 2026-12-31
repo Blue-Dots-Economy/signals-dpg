@@ -27,10 +27,16 @@ export async function ensureItemPartition(
   }
 }
 
+/**
+ * `targetForeignKey: false` is for a partition named by another exchange's id:
+ * its rows point at copies, which signals-search deletes on expiry, and the
+ * action must outlive the copy. A local network partition gets the target key.
+ */
 export async function ensureActionPartition(
   db: NodePgDatabase<any>,
   network: string,
-  actionType: string
+  actionType: string,
+  options: { targetForeignKey?: boolean } = {}
 ) {
   assertValidPartitionKey(network, 'partition_network');
   assertValidPartitionKey(actionType, 'action_type');
@@ -44,8 +50,59 @@ export async function ensureActionPartition(
       actionType,
       'a'
     );
+    if (options.targetForeignKey ?? true) {
+      await ensureActionTargetForeignKey(db, buildPartitionTableName([network], 'a'));
+    }
   } catch (err) {
     handlePartitionError(err, `action partition "${network}/${actionType}"`);
+  }
+}
+
+/** Name of the target foreign key on an item_actions network partition (as migration 0022). */
+function actionTargetForeignKeyName(networkPartitionTableName: string) {
+  return `${networkPartitionTableName.slice(0, 50)}_target_fk`;
+}
+
+async function ensureActionTargetForeignKey(
+  db: NodePgDatabase<any>,
+  networkPartitionTableName: string
+) {
+  const constraintName = actionTargetForeignKeyName(networkPartitionTableName);
+  const result = (await db.execute(
+    sql.raw(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace ns ON ns.oid = t.relnamespace
+        WHERE ns.nspname = current_schema()
+          AND t.relname = '${escapeSqlLiteral(networkPartitionTableName)}'
+          AND c.conname = '${escapeSqlLiteral(constraintName)}'
+      ) AS present;
+    `)
+  )) as { rows?: Array<{ present: boolean }> };
+  if (result.rows?.[0]?.present) return;
+
+  try {
+    await db.execute(
+      sql.raw(`
+        ALTER TABLE ${quoteIdentifier(networkPartitionTableName)}
+        ADD CONSTRAINT ${quoteIdentifier(constraintName)}
+        FOREIGN KEY (target_item_network, target_item_domain, target_item_type, target_item_id)
+        REFERENCES items (item_network, item_domain, item_type, item_id)
+        ON DELETE CASCADE;
+      `)
+    );
+  } catch (err) {
+    // A concurrent call added it first.
+    if (
+      err instanceof DrizzleQueryError &&
+      err.cause instanceof DatabaseError &&
+      err.cause.code === '42710'
+    ) {
+      return;
+    }
+    throw err;
   }
 }
 

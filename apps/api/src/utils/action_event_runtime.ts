@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import z, {
+  configNamesNetwork,
   PerformActionBodySchema,
   PerformNetworkActionBodySchema,
   StoreEventBodySchema,
@@ -10,6 +11,7 @@ import { action_events, items } from '@dpg/database';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { apiConfig, getCurrentApiBaseUrl } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
+import { exchangeActionsOn } from '@/services/actions/exchange_lookup';
 import { decryptItemPrivate } from './item_decrypt';
 
 type ActionItemRef = z.infer<typeof PerformNetworkActionBodySchema>['source_item'];
@@ -130,7 +132,7 @@ export async function fetchLocalItemSnapshot(
 }
 
 export async function insertActionEvent(
-  db: NodePgDatabase<any>,
+  db: Pick<NodePgDatabase<any>, 'insert'>,
   event: StoredActionEvent
 ) {
   const [created] = await db
@@ -325,6 +327,22 @@ async function isRegisteredSourceInstance(
   });
 }
 
+/**
+ * Whether the source item belongs to another Blue Dots exchange: exchange
+ * actions are on and this instance's network config (the target's) does not
+ * name the source network. Any lookup failure answers false, leaving the
+ * SSRF guard in charge.
+ */
+async function isOtherExchangeItem(event: StoredActionEvent): Promise<boolean> {
+  if (!exchangeActionsOn()) return false;
+  try {
+    const holding = await getNetworkConfigById(event.target_item.item_network);
+    return !configNamesNetwork(holding, event.source_item.item_network);
+  } catch {
+    return false;
+  }
+}
+
 export async function mirrorActionEventToSourceInstance(
   event: StoredActionEvent,
   log: FastifyBaseLogger
@@ -333,6 +351,19 @@ export async function mirrorActionEventToSourceInstance(
     normalizeInstanceUrl(event.source_item.item_instance_url) ===
     normalizeInstanceUrl(getCurrentApiBaseUrl())
   ) {
+    return;
+  }
+
+  // Another Blue Dots exchange's item: its status changes reach that exchange
+  // through the Exchange Adapter, not this mirror.
+  if (await isOtherExchangeItem(event)) {
+    log.debug(
+      {
+        action_id: event.action_id,
+        source_item_network: event.source_item.item_network,
+      },
+      'Skipping action event mirror: source item is on another exchange'
+    );
     return;
   }
 

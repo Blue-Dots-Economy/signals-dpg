@@ -234,6 +234,8 @@ export const signalsSearchConfig = {
   // Blue Dots exchange network: copies of it are included in the native
   // fallback (utils/exchange_copies.ts). Unset: the fallback is local only.
   exchange_network_id: signalsSearch.EXCHANGE_NETWORK_ID,
+  // Actions on copies through the Exchange Adapter (perform on a copy target).
+  exchange_actions_enabled: signalsSearch.EXCHANGE_ACTIONS_ENABLED,
 };
 
 /**

@@ -3,6 +3,7 @@ import { item_actions } from '@dpg/database';
 import { getActionInteraction } from '@dpg/schemas';
 import { getNetworkConfigById } from '@/network_configs';
 import type { DbOrTx } from '@/services/item_service';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
 
 type WarnLogger = { warn: (obj: unknown, msg?: string) => void };
 
@@ -97,7 +98,7 @@ export async function cancelItemConnections(
         toNetwork: a.target_item_network,
         toDomain: a.target_item_domain,
         toItemType: a.target_item_type,
-      });
+      }, storedActionLookup());
     } catch (err) {
       logger?.warn({ err, action_id: a.action_id }, 'retire: interaction unresolved — cancelling with fallback status');
     }

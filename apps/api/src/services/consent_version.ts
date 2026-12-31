@@ -18,7 +18,7 @@ export type ConsentDocumentCategory =
   | 'profile_creation'
   | 'guardian_declaration';
 /** Stage of an action-consent statement. */
-export type ActionStage = 'initiate' | 'accept';
+export type ActionStage = 'initiate' | 'accept' | 'exchange_initiate' | 'exchange_accept';
 
 interface DocLike {
   current_version?: number;

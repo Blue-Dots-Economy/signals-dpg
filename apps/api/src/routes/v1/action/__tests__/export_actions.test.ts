@@ -15,6 +15,10 @@ import {
  * services/action_export/__tests__/build_export.test.ts.
  */
 
+vi.mock('@/services/actions/exchange_lookup', () => ({
+  exchangeActionsOn: () => false,
+  storedActionLookup: () => ({ foreignNetworksAsLocal: false }),
+}));
 vi.mock('@/config', () => ({
   apiConfig: { export_max_rows: 2, export_timezone: 'Asia/Kolkata', export_rate_limit_per_hour: 3 },
   getCurrentApiBaseUrl: () => 'http://here.local',

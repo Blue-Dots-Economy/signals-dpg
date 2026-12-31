@@ -44,6 +44,8 @@ const statusStyles: Record<string, StatusStyleShape> = {
   // Still waiting on the receiver, like `created` — own labels, pending colour.
   submitted: { labelKey: 'actions.status_pill_submitted', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
   invited: { labelKey: 'actions.status_pill_invited', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
+  // Sent to another exchange, which has not answered yet.
+  requested: { labelKey: 'actions.status_pill_pending', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', icon: <Clock className="h-3 w-3" /> },
   new: { labelKey: 'actions.status_pill_new', cls: 'bg-primary/10 text-primary', dot: 'bg-primary', icon: <Sparkles className="h-3 w-3" /> },
   accepted: { labelKey: 'actions.status_pill_accepted', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', icon: <Check className="h-3 w-3" /> },
   completed: { labelKey: 'actions.status_pill_completed', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', icon: <CheckCircle2 className="h-3 w-3" /> },

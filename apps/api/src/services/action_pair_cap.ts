@@ -40,6 +40,8 @@ export function terminalStatuses(cfg: NetworkConfig): string[] {
     'rejected',
     'declined',
     'withdrawn',
+    // An action another exchange refused (Exchange Adapter, copy rows only).
+    'failed',
   ]);
   for (const action of Object.values(cfg.actions ?? {})) {
     for (const interaction of action.interactions ?? []) {

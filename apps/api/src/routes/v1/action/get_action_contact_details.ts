@@ -3,6 +3,7 @@ import z, {
   ActionContactDetailsParamsSchema,
   ActionContactDetailsResponseSchema,
   getInteractionPiiRevealStatuses,
+  interactionInputOf,
 } from '@dpg/schemas';
 import { item_actions } from '@dpg/database';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -10,10 +11,14 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { pii_reveal_audit } from '@api/db/postgres/schema';
-import { getCurrentApiBaseUrl } from '@/config';
+import { getCurrentApiBaseUrl, signalsSearchConfig } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
 import { fetchLocalItems } from '@/utils/item_fetch_runtime';
 import { fetchLocalItemSnapshot } from '@/utils/action_event_runtime';
+import { copyRowInteraction, exchangePeerOf } from '@/services/actions/exchange_peer';
+import { storedContact } from '@/services/actions/exchange_contact';
+import { storedActionLookup } from '@/services/actions/exchange_lookup';
+import { CANONICAL, resolveNameFallbackField, type DomainConfigForName } from '@/utils/contact_fields';
 
 type Params = z.infer<typeof ActionContactDetailsParamsSchema>;
 
@@ -70,6 +75,11 @@ export const get_action_contact_details_handler = async (
       message: 'Caller is not a participant in this action',
     });
   }
+
+  // The other party is on another exchange: its contact was sent with its
+  // answer (or, for the requester, after acceptance) and is stored here.
+  const peer = await exchangePeerOf(action);
+  if (peer) return replyForExchangeAction(request, reply, action, peer, callerIsSource);
 
   const other = callerIsSource
     ? {
@@ -149,7 +159,7 @@ export const get_action_contact_details_handler = async (
       toNetwork: action.target_item_network,
       toDomain: action.target_item_domain,
       toItemType: action.target_item_type,
-    });
+    }, storedActionLookup());
   } catch (err) {
     request.log.error({ err, action_id }, 'Failed to resolve interaction for reveal');
     return reply.code(500).send({
@@ -249,3 +259,185 @@ export const get_action_contact_details_handler = async (
     },
   });
 };
+
+/**
+ * Contact details for an action whose other side is on another exchange (E4):
+ * served from the contact stored on its status event, only while the status
+ * reveals and the viewer's own profile is live, and audited as a local reveal.
+ * The other side's record is answered from this exchange's copy of it, which
+ * holds only what that exchange shares, so the profile shows as a local one
+ * does: its shared fields before the status reveals, with the contact after.
+ */
+async function replyForExchangeAction(
+  request: Req,
+  reply: FastifyReply,
+  action: typeof item_actions.$inferSelect,
+  peer: string,
+  callerIsSource: boolean,
+) {
+  const userId = request.user.id;
+  const actingSide = peer === action.target_item_network;
+  let revealStatuses: readonly string[];
+  try {
+    revealStatuses = actingSide
+      ? (await copyRowInteraction(action)).reveals_pii_on_status
+      : getInteractionPiiRevealStatuses(
+          await getNetworkConfigById(action.target_item_network),
+          interactionInputOf(action),
+          storedActionLookup(),
+        );
+  } catch (err) {
+    request.log.error({ err, action_id: action.action_id }, 'Failed to resolve interaction for reveal');
+    return reply.code(500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to resolve action interaction',
+    });
+  }
+  const copy = await otherSideCopy(request, action, peer, callerIsSource);
+  if (!revealStatuses.includes(action.action_status)) {
+    if (!copy) {
+      return reply.code(403).send({
+        error: 'PII_NOT_REVEALED',
+        message: 'Contact details are not currently available for this action',
+      });
+    }
+    reply.header('Cache-Control', 'no-store');
+    return reply.code(200).send({
+      action_id: action.action_id,
+      action_status: action.action_status,
+      revealed: false,
+      exchange: peer,
+      other_actor: { item: copy },
+    });
+  }
+
+  const callerSnapshot = await fetchLocalItemSnapshot(
+    db,
+    callerIsSource
+      ? {
+          item_network: action.source_item_network,
+          item_domain: action.source_item_domain,
+          item_type: action.source_item_type,
+          item_id: action.source_item_id,
+          item_instance_url: action.source_item_instance_url,
+        }
+      : {
+          item_network: action.target_item_network,
+          item_domain: action.target_item_domain,
+          item_type: action.target_item_type,
+          item_id: action.target_item_id,
+          item_instance_url: action.target_item_instance_url,
+        },
+  );
+  const callerLive = callerSnapshot ? callerSnapshot.lifecycle_status === 'live' : true;
+
+  let contact: Awaited<ReturnType<typeof storedContact>> = null;
+  try {
+    contact = callerLive ? await storedContact(action.action_id) : null;
+  } catch (err) {
+    request.log.error({ err, action_id: action.action_id }, 'Failed to read the stored exchange contact');
+    return reply.code(500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to read contact details',
+    });
+  }
+
+  if (contact) {
+    try {
+      await db.insert(pii_reveal_audit).values({
+        actionId: action.action_id,
+        viewerUserId: userId,
+        revealedItemId: callerIsSource ? action.target_item_id : action.source_item_id,
+        revealedItemOwner: (callerIsSource ? action.target_item_owner : action.source_item_owner) ?? '',
+        revealedActionType: action.action_type,
+        revealedActionStatusAtView: action.action_status,
+      });
+    } catch (err) {
+      request.log.error(
+        { err, action_id: action.action_id, viewer_user_id: userId },
+        'Failed to write pii_reveal_audit row',
+      );
+    }
+  }
+
+  reply.header('Cache-Control', 'no-store');
+  return reply.code(200).send({
+    action_id: action.action_id,
+    action_status: action.action_status,
+    revealed: contact !== null,
+    ...(callerLive ? {} : { reveal_blocked_reason: 'self' as const }),
+    exchange: peer,
+    other_actor: {
+      ...(copy ? { item: contact ? await withContact(request, copy, contact) : copy } : {}),
+      ...(contact ? { contact } : {}),
+    },
+  });
+}
+
+/**
+ * The copy with the revealed contact in its own fields, as a local reveal shows
+ * the private fields in the record: each of name, email and phone goes to the
+ * field the domain's `contact_fields` names in this exchange's network (name
+ * falls back to the display name field). A value with no field stays in
+ * `contact` only.
+ */
+async function withContact<T extends { item_domain: string; item_type: string; item_state: unknown }>(
+  request: Req,
+  copy: T,
+  contact: NonNullable<Awaited<ReturnType<typeof storedContact>>>,
+): Promise<T> {
+  try {
+    const network = signalsSearchConfig.exchange_network_id;
+    if (!network) return copy;
+    const config = await getNetworkConfigById(network);
+    const domain = config.domains.find((entry) => entry.id === copy.item_domain);
+    const fields: Partial<Record<(typeof CANONICAL)[number], string>> = { ...domain?.contact_fields };
+    fields.name ??= resolveNameFallbackField(domain as DomainConfigForName | undefined, copy.item_type);
+    const state = { ...(copy.item_state as Record<string, unknown>) };
+    for (const key of CANONICAL) {
+      const field = fields[key];
+      const value = contact[key];
+      if (field && value) state[field] = value;
+    }
+    return { ...copy, item_state: state };
+  } catch (err) {
+    request.log.warn({ err }, 'Failed to place the contact in the copy');
+    return copy;
+  }
+}
+
+/**
+ * This exchange's copy of the other side's record, by its id under the other
+ * exchange's id, or undefined when none is held (it expired, or this exchange
+ * does not copy that record type). The copy carries no private fields.
+ */
+async function otherSideCopy(
+  request: Req,
+  action: typeof item_actions.$inferSelect,
+  peer: string,
+  callerIsSource: boolean,
+) {
+  const other = callerIsSource
+    ? { id: action.target_item_id, domain: action.target_item_domain }
+    : { id: action.source_item_id, domain: action.source_item_domain };
+  try {
+    const { items: found } = await fetchLocalItems({
+      item_id: other.id,
+      item_network: peer,
+      item_domain: other.domain,
+      limit: 1,
+      offset: 0,
+      includePrivateState: false,
+    });
+    const [item] = found;
+    if (!item || item.lifecycle_status !== 'live') return undefined;
+    return {
+      ...item,
+      created_at: item.created_at instanceof Date ? item.created_at : new Date(item.created_at as string),
+      updated_at: item.updated_at instanceof Date ? item.updated_at : new Date(item.updated_at as string),
+    };
+  } catch (err) {
+    request.log.warn({ err, action_id: action.action_id }, 'Failed to read the copy of the other side');
+    return undefined;
+  }
+}

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ActionContactDetailsResponseSchema,
   ConsentAckSchema,
+  ExchangeContactSchema,
   PerformActionBodySchema,
   PerformNetworkActionBodySchema,
   UpdateActionStatusBodySchema,
@@ -204,5 +206,48 @@ describe('PerformNetworkActionBodySchema with consent', () => {
     expect(parsed.consent?.acknowledged).toBe(true);
     expect(parsed.consent?.version).toBe(2);
     expect(parsed.consent?.brand).toBe('sanketika');
+  });
+});
+
+describe('UpdateActionStatusBodySchema exchange block (C102 additions)', () => {
+  const ID = '33333333-3333-4333-8333-333333333333';
+
+  it('takes a cancel with only the peer, and a contact update with the peer and contact', () => {
+    expect(
+      UpdateActionStatusBodySchema.parse({ action_id: ID, action_status: 'cancelled', exchange: { peer: 'exchange-a.local' } }),
+    ).toMatchObject({ exchange: { peer: 'exchange-a.local' } });
+    const contact = { name: 'Asha', email: 'asha@example.org', phone: '+911234567890' };
+    expect(
+      UpdateActionStatusBodySchema.parse({
+        action_id: ID,
+        action_status: 'accepted',
+        exchange: { peer: 'exchange-a.local', contact },
+      }).exchange?.contact,
+    ).toEqual(contact);
+  });
+
+  it('refuses anything but the canonical contact keys', () => {
+    expect(() =>
+      UpdateActionStatusBodySchema.parse({
+        action_id: ID,
+        action_status: 'accepted',
+        exchange: { peer: 'p', contact: { name: 'Asha', aadhaar: '1234' } },
+      }),
+    ).toThrow();
+    expect(() => ExchangeContactSchema.parse({ name: '' })).toThrow();
+  });
+});
+
+describe('ActionContactDetailsResponseSchema for an exchange row', () => {
+  it('carries the stored contact and the other exchange in place of the other party\'s item', () => {
+    const parsed = ActionContactDetailsResponseSchema.parse({
+      action_id: '33333333-3333-4333-8333-333333333333',
+      action_status: 'accepted',
+      revealed: true,
+      exchange: 'exchange-b.local',
+      other_actor: { contact: { name: 'Asha' } },
+    });
+    expect(parsed.other_actor.contact).toEqual({ name: 'Asha' });
+    expect(parsed.other_actor.item).toBeUndefined();
   });
 });

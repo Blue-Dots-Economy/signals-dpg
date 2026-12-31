@@ -192,6 +192,11 @@ export interface AuthConfigResponse {
   /** False: a minor sends or accepts one request at a time (#917). Absent on older APIs. */
   minorBulkActionsEnabled?: boolean;
   /**
+   * True only when this instance allows actions on other exchanges' records
+   * (copies). Absent on older APIs, read as false.
+   */
+  exchangeActionsEnabled?: boolean;
+  /**
    * The network whose browse includes other Blue Dots exchanges' records, or
    * null without the exchange layer; the Source filter shows for it only.
    * Absent on older APIs.

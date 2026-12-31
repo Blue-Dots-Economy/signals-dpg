@@ -15,7 +15,7 @@ import { useNetworkTheme } from '@/theme/theme-provider';
 import { resolveCardFields, formatCardValue } from '@/components/cards/resolve-card-fields';
 import { UriValue } from '@/components/cards/uri-value';
 import { queryKeys } from '@/lib/query-keys';
-import type { Item } from '@/lib/item-api';
+import { isOtherExchangeItem, type Item } from '@/lib/item-api';
 import type { User } from '@/lib/auth-api';
 import type { DotActionSchema, DotNetworkSchema } from '@/engine/types';
 import { performAction, ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
@@ -254,12 +254,8 @@ function ProfileActionRow({
           : undefined;
 
       const currentApiUrl = apiConfig.getUrl();
-      const sourceInstanceUrl = activeItem.item_instance_url?.includes('localhost')
-        ? currentApiUrl
-        : resolveTargetInstanceUrl(activeItem, net, currentApiUrl);
-      const targetInstanceUrl = item.item_instance_url?.includes('localhost')
-        ? currentApiUrl
-        : resolveTargetInstanceUrl(item, net, currentApiUrl);
+      const sourceInstanceUrl = resolveTargetInstanceUrl(activeItem, net, currentApiUrl);
+      const targetInstanceUrl = resolveTargetInstanceUrl(item, net, currentApiUrl);
 
       await performAction(
         {
@@ -316,6 +312,7 @@ function ProfileActionRow({
     <>
       <ActionHandler
         onActionSubmit={onActionSubmit}
+        exchangeOf={() => (isOtherExchangeItem(item, net?.id) ? item.item_network : null)}
         // Confirm before the guardian OTP only for a minor whose active
         // profile's domain requires guardian consent.
         guardianConfirmRequired={

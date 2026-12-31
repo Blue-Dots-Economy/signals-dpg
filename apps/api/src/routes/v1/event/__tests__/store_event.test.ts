@@ -19,6 +19,10 @@ const {
   insertActionEvent: vi.fn(),
 }));
 
+vi.mock('@/services/actions/exchange_lookup', () => ({
+  exchangeActionsOn: () => false,
+  storedActionLookup: () => ({ foreignNetworksAsLocal: false }),
+}));
 vi.mock('@api/db/postgres/drizzle_config', () => ({ db: {} }));
 
 vi.mock('@api/plugins/auth/auth_middleware', () => ({
@@ -226,6 +230,7 @@ describe('store_event_handler', () => {
         fromDomain: 'seeker',
         toDomain: 'provider',
       }),
+      { foreignNetworksAsLocal: false },
     );
   });
 

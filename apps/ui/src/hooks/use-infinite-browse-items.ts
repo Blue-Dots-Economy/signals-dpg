@@ -260,6 +260,14 @@ export function useInfiniteBrowseItems(
       };
     },
     getNextPageParam: (lastPage, allPages) => {
+      // Discover leaves out a record it cannot serve (a malformed copy from
+      // another exchange), so a short page is not the end: the next page starts
+      // at the server's offset + limit, and an empty page ends the list.
+      if (lastPage.meta.source !== 'native') {
+        if (lastPage.items.length === 0 || lastPage.meta.limit <= 0) return undefined;
+        const next = lastPage.meta.offset + lastPage.meta.limit;
+        return next < lastPage.meta.total ? next : undefined;
+      }
       const loaded = allPages.reduce((n, p) => n + p.items.length, 0);
       // Stop on a short page as well as at the reported total: meta.total sums
       // Redis-cached per-instance counts and can overstate the real row count

@@ -42,7 +42,7 @@ import { MapCountPill } from '@/components/map/map-count-pill';
 import { MarkerDetailSheet } from '@/components/map/marker-detail-sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
 import '@/components/map/providers';
-import { performAction, performActionsBulk, type Item } from '@/lib/item-api';
+import { isOtherExchangeItem, performAction, performActionsBulk, type Item } from '@/lib/item-api';
 import { BulkSingleError } from '@/lib/bulk';
 import { apiErrorMessage, isReadableServerMessage } from '@/lib/api-error';
 import { resolveBulkOutcome } from '@/lib/bulk-outcome';
@@ -53,7 +53,7 @@ import { ActionModal } from '@/components/actions/action-modal';
 import { CheckSquare, List } from 'lucide-react';
 import { getRuntimeEnv } from '@/lib/runtime-env';
 import { formatDomainLabel, pluralizeDomainLabel } from '@/lib/domain-icons';
-import { ACTION_CONSENT_SENTINEL, guardianOtpErrorOf, type PerformActionPayload } from '@/lib/action-api';
+import { ACTION_CONSENT_SENTINEL, guardianOtpErrorOf, withoutConsent, type PerformActionPayload } from '@/lib/action-api';
 import { ActionAbortedError } from '@/lib/action-abort';
 import { BrowseEmptyState } from '@/components/browse-empty-state';
 import { useAuth } from '@/contexts/auth-context';
@@ -121,6 +121,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { GuardianOtpDialog } from '@/components/actions/guardian-otp-dialog';
 import { MinorBulkNoteDialog } from '@/components/actions/minor-bulk-note-dialog';
 import { useMinorBulkBlocked } from '@/hooks/use-minor-bulk-blocked';
+import { useExchangeActionsEnabled } from '@/hooks/use-exchange-actions-enabled';
 import { GuardianOtpPurpose } from '@/components/consent/u18/guardian-otp-purpose';
 import { U18GuardianFlow } from '@/components/consent/u18/u18-guardian-flow';
 import { isGuardianConsentRequiredDomain } from '@/lib/guardian-consent';
@@ -231,6 +232,7 @@ function MarkerDetailPopup({
   cardVariant?: 'popup' | 'list';
 }>) {
   const { t } = useTranslation();
+  const exchangeActionsEnabled = useExchangeActionsEnabled();
   const { data: popupNetworkConfig } = useNetworkConfig(networkId ?? null);
   // Marker ids are `${item_id}#${locationIndex}` — strip the suffix to look up the item.
   const baseItemId = marker.id.includes('#') ? marker.id.split('#')[0] : marker.id;
@@ -263,12 +265,15 @@ function MarkerDetailPopup({
   );
 
   React.useEffect(() => {
-    // A copy has no actions, so it is never a connect target.
-    if (item && !copy) onItemResolved?.(item);
-  }, [item, copy, onItemResolved]);
+    // A copy is a connect target only when the instance allows acting on it.
+    if (item && (!copy || exchangeActionsEnabled)) onItemResolved?.(item);
+  }, [item, copy, exchangeActionsEnabled, onItemResolved]);
 
   if (copy) {
-    // The fetched copy when it arrived, else the marker's fields; no actions.
+    // The fetched copy when it arrived, else the marker's fields. Actions
+    // only once the full record is here (it is the action's target) and the
+    // instance allows them.
+    const canActOnCopy = exchangeActionsEnabled && !!item && !!localItem && !!connectAction;
     const copyState = (item?.item_state as Record<string, unknown> | undefined) ?? copy.item_state ?? {};
     const copyTitle = cardConfig?.title_field
       ? String(copyState[cardConfig.title_field] ?? '').trim()
@@ -281,6 +286,11 @@ function MarkerDetailPopup({
         domains={popupNetworkConfig?.domains}
         cardVariant={cardVariant}
         originExchangeName={copy.item_network || t('cards.other_exchange', 'another exchange')}
+        exchangeActionsEnabled={canActOnCopy}
+        actions={canActOnCopy ? [connectAction] : []}
+        onConnect={canActOnCopy ? () => onConnect?.(baseItemId) : undefined}
+        connectDisabled={connectDisabled}
+        connectDisabledReason={connectDisabledReason}
       />
     );
   }
@@ -573,15 +583,12 @@ function splitActionConsent(formData: Record<string, unknown>): {
 }
 
 /**
- * Where an item lives, for an action payload. A stored localhost
- * `item_instance_url` means the item was created on the API this build talks
- * to, so the configured URL is used; anything else resolves through the
- * network config.
+ * Where an item lives, for an action payload. The stored `item_instance_url`
+ * is what the API checks, and the API this build calls can sit behind another
+ * address (the Exchange front), so it is never substituted for it.
  */
 function instanceUrlForAction(item: Item, network: DotNetworkSchema): string {
-  return item.item_instance_url?.includes('localhost')
-    ? apiConfig.getUrl()
-    : resolveTargetInstanceUrl(item, network, apiConfig.getUrl());
+  return resolveTargetInstanceUrl(item, network, apiConfig.getUrl());
 }
 
 /**
@@ -1316,6 +1323,7 @@ export function HomePage() {
 
   // Bulk off for minors (#917): say "one at a time" before anything is sent.
   const minorBulkBlocked = useMinorBulkBlocked(network, wardDomain);
+  const exchangeActionsEnabled = useExchangeActionsEnabled();
 
   const handleBulkConnect = React.useCallback(
     async (actionType: string, formData: Record<string, unknown>, confirmed = false) => {
@@ -1324,7 +1332,7 @@ export function HomePage() {
         setBulkConnectOpen(false);
         return;
       }
-      setBulkConnectDraft(formData);
+      setBulkConnectDraft(withoutConsent(formData));
       // Minor ward: confirm before the bulk perform below sends the guardian OTP.
       if (
         !confirmed &&
@@ -2185,6 +2193,13 @@ export function HomePage() {
         />
       )}
       <ActionHandler
+          // A copy of another exchange's record asks for the exchange consent.
+          exchangeOf={(targetItemId) => {
+            const target =
+              singleDomainItems.find((i) => i.item_id === targetItemId) ??
+              (mapDetailItem?.item_id === targetItemId ? mapDetailItem : undefined);
+            return target && isOtherExchangeItem(target, network?.id) ? target.item_network : null;
+          }}
           // Minor on a guardian-gated domain: confirm before the guardian OTP
           // is dispatched (the server issues it on the first submit).
           guardianConfirmRequired={
@@ -2232,7 +2247,7 @@ export function HomePage() {
 
             const targetItemInstanceUrl = instanceUrlForAction(targetItem, network);
 
-            await performAction(
+            const performed = await performAction(
               {
                 action_type: actionType,
                 source_item: {
@@ -2256,9 +2271,17 @@ export function HomePage() {
             );
             // New actions surface without waiting for the poll.
             void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all });
-            toast.success(t('home.toast_action_sent', { action: actionType.charAt(0).toUpperCase() + actionType.slice(1) }), {
-              description: t('home.toast_action_sent_desc'),
-            });
+            const actionLabel = actionType.charAt(0).toUpperCase() + actionType.slice(1);
+            // `requested`: the other exchange has not answered yet.
+            if (performed?.action_status === 'requested') {
+              toast.success(t('home.toast_action_pending', { action: actionLabel }), {
+                description: t('home.toast_action_pending_desc'),
+              });
+            } else {
+              toast.success(t('home.toast_action_sent', { action: actionLabel }), {
+                description: t('home.toast_action_sent_desc'),
+              });
+            }
           }}
         >
           {(triggerAction) =>
@@ -2328,6 +2351,7 @@ export function HomePage() {
                   // sort the server applied.
                   sortApplied={listSortApplied}
                   relevanceBasis={relevanceBasis}
+                  exchangeActionsEnabled={exchangeActionsEnabled}
                 />
                 <div ref={singleDomainSentinelRef} aria-hidden="true" className="h-px w-full" />
               </>

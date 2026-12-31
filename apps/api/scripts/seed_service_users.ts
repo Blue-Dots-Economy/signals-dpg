@@ -2,8 +2,8 @@
  * Local-dev seed for the integrating-DPG service users.
  *
  * Each service user lives inside an organization with type='network_service'
- * and owns one apikey, except aggregator-dpg, which authenticates with a
- * Keycloak token instead. Run after `pnpm db:push:api` so the auth tables exist.
+ * and owns one apikey, except aggregator-dpg and exchange-adapter, which
+ * authenticate with a Keycloak token instead. Run after `pnpm db:push:api` so the auth tables exist.
  *
  * Run from repo root:  pnpm db:seed:services:api
  * Run inside apps/api: pnpm db:seed:services
@@ -57,9 +57,9 @@ const SERVICES = [
   { slug: 'aggregator-dpg', user_email: 'aggregator-dpg-svc@signals.local', apikey: false },
   { slug: 'raya-voice-bot', user_email: 'raya-voice-bot-svc@signals.local', apikey: true },
   { slug: 'signals-search', user_email: 'signals-search-svc@signals.local', apikey: true },
-  // Blue Dots Exchange Adapter: its key is the only one signals-search accepts
-  // for sync, publish and purge (signals-search EXCHANGE_ADAPTER_USER_ID).
-  { slug: 'exchange-adapter', user_email: 'exchange-adapter-svc@signals.local', apikey: true },
+  // Blue Dots Exchange Adapter: authenticates with a Keycloak token (client
+  // exchange-adapter), like aggregator-dpg.
+  { slug: 'exchange-adapter', user_email: 'exchange-adapter-svc@signals.local', apikey: false },
 ] as const;
 
 const env_for = (slug: string, suffix: string): string | undefined =>

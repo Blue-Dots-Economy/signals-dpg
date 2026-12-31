@@ -1,4 +1,4 @@
-import type { NetworkConfigDocument } from '@dpg/schemas';
+import type { ExchangeGate, NetworkConfigDocument } from '@dpg/schemas';
 
 /**
  * Under-18 check from the stored age, a registration-time snapshot of
@@ -19,4 +19,16 @@ export function guardianConsentRequired(
 ): boolean {
   const domain = networkConfig.domains.find((entry) => entry.id === domainId);
   return domain?.guardian_consent_required ?? false;
+}
+
+/**
+ * The channel rule applied by the holding exchange to an action from another
+ * exchange (R23-1), which cannot run the guardian OTP itself: refused on the
+ * external channel unless the actor is an adult, and on the self channel for a
+ * minor without a verified guardian. A missing statement is refused.
+ */
+export function exchangeGateBlocked(gate: ExchangeGate | undefined): boolean {
+  if (!gate) return true;
+  if (gate.channel === 'external') return gate.age !== 'adult';
+  return gate.age === 'minor' && gate.guardian !== 'verified';
 }

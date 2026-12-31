@@ -1513,6 +1513,9 @@
                             "nullable": true,
                             "type": "number"
                           },
+                          "exchange": {
+                            "type": "string"
+                          },
                           "counterparty": {
                             "nullable": true,
                             "type": "object",
@@ -1765,6 +1768,23 @@
                               },
                               "target_item_id": {
                                 "type": "string"
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "request": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "request"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -1901,6 +1921,23 @@
                               },
                               "target_item_id": {
                                 "type": "string"
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "request": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "request"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2068,6 +2105,23 @@
                               },
                               "target_item_id": {
                                 "type": "string"
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "request": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "request"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2204,6 +2258,23 @@
                               },
                               "target_item_id": {
                                 "type": "string"
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "request": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "request"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2363,6 +2434,23 @@
                               },
                               "target_item_id": {
                                 "type": "string"
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "request": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "request"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2524,6 +2612,57 @@
                                 "type": "integer",
                                 "minimum": 0,
                                 "maximum": 9007199254740991
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "status",
+                                      "cancel",
+                                      "contact"
+                                    ]
+                                  },
+                                  "action_id": {
+                                    "type": "string"
+                                  },
+                                  "action_status": {
+                                    "type": "string"
+                                  },
+                                  "update_count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "contact": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "email": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "phone": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "kind",
+                                  "action_id"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2652,6 +2791,57 @@
                                 "type": "integer",
                                 "minimum": 0,
                                 "maximum": 9007199254740991
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "status",
+                                      "cancel",
+                                      "contact"
+                                    ]
+                                  },
+                                  "action_id": {
+                                    "type": "string"
+                                  },
+                                  "action_status": {
+                                    "type": "string"
+                                  },
+                                  "update_count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "contact": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "email": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "phone": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "kind",
+                                  "action_id"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2803,6 +2993,57 @@
                                 "type": "integer",
                                 "minimum": 0,
                                 "maximum": 9007199254740991
+                              },
+                              "exchange": {
+                                "type": "object",
+                                "properties": {
+                                  "peer": {
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "status",
+                                      "cancel",
+                                      "contact"
+                                    ]
+                                  },
+                                  "action_id": {
+                                    "type": "string"
+                                  },
+                                  "action_status": {
+                                    "type": "string"
+                                  },
+                                  "update_count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "contact": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "email": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "phone": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "peer",
+                                  "kind",
+                                  "action_id"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -2950,6 +3191,9 @@
                         "retired"
                       ]
                     },
+                    "exchange": {
+                      "type": "string"
+                    },
                     "other_actor": {
                       "type": "object",
                       "properties": {
@@ -3076,11 +3320,26 @@
                             "updated_at"
                           ],
                           "additionalProperties": false
+                        },
+                        "contact": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "email": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "phone": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "additionalProperties": false
                         }
                       },
-                      "required": [
-                        "item"
-                      ],
                       "additionalProperties": false
                     }
                   },
@@ -6162,6 +6421,44 @@
                     "type": "string",
                     "minLength": 6,
                     "maxLength": 6
+                  },
+                  "action_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "exchange_gate": {
+                    "type": "object",
+                    "properties": {
+                      "channel": {
+                        "type": "string",
+                        "enum": [
+                          "self",
+                          "external"
+                        ]
+                      },
+                      "age": {
+                        "type": "string",
+                        "enum": [
+                          "adult",
+                          "minor",
+                          "unknown"
+                        ]
+                      },
+                      "guardian": {
+                        "type": "string",
+                        "enum": [
+                          "not_required",
+                          "verified"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "channel",
+                      "age",
+                      "guardian"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -6180,6 +6477,47 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "action_id": {
+                      "type": "string"
+                    },
+                    "action_type": {
+                      "type": "string"
+                    },
+                    "action_status": {
+                      "type": "string"
+                    },
+                    "update_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "source_item_id": {
+                      "type": "string"
+                    },
+                    "target_item_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "action_id",
+                    "action_type",
+                    "action_status",
+                    "update_count",
+                    "source_item_id",
+                    "target_item_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "201": {
             "description": "Default Response",
             "content": {
@@ -9219,6 +9557,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "exchangeActionsEnabled": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -9228,7 +9569,8 @@
                     "keycloak",
                     "minorBulkActionsEnabled",
                     "exchangeNetworkId",
-                    "exchangeOnlyDomains"
+                    "exchangeOnlyDomains",
+                    "exchangeActionsEnabled"
                   ],
                   "additionalProperties": false
                 }

@@ -1,41 +1,57 @@
-import { and, eq } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
-import { db } from '@api/db/postgres/drizzle_config';
-import {
-  member as memberTable,
-  organization as organizationTable,
-} from '@api/db/postgres/schema/auth';
-import { verifyApiKey } from '@api/plugins/auth/verify_api_key';
-
-/** The Exchange Adapter's service organization (`seed_service_users.ts`). */
-export const EXCHANGE_ADAPTER_ORG_SLUG = 'exchange-adapter';
-const SERVICE_MEMBER_ROLE = 'service';
+import { keycloakConfig } from '@/config';
+import { extractBearerToken, verifyKeycloakToken } from '@/utils/keycloak_token';
+import { resolveServiceAccount, serviceClientId } from '@/services/auth/service_account';
 
 /**
- * True when the request's `x-api-key` belongs to the Exchange Adapter's
- * service user. Discover and markers are public routes with no auth
- * middleware, so the key is read here; a missing or invalid key is a public
- * caller, as before. The Adapter gets this exchange's own records only: never
- * copies of other exchanges' records.
+ * The Exchange Adapter's service organization (`seed_service_users.ts`) and its
+ * Keycloak client id: the service path maps a client id to `organization.slug`.
  */
-export async function isExchangeAdapterCaller(request: FastifyRequest): Promise<boolean> {
-  const key = request.headers['x-api-key'];
-  if (typeof key !== 'string' || key === '') return false;
+export const EXCHANGE_ADAPTER_ORG_SLUG = 'exchange-adapter';
 
-  const verified = await verifyApiKey(key);
-  if (!verified.valid || !verified.userId) return false;
+/**
+ * Header the Adapter's token travels in on calls that also carry the user's own
+ * credentials (perform), where `Authorization` belongs to the user.
+ */
+export const EXCHANGE_SERVICE_TOKEN_HEADER = 'x-exchange-service-token';
 
-  const [row] = await db
-    .select({ id: organizationTable.id })
-    .from(memberTable)
-    .innerJoin(organizationTable, eq(organizationTable.id, memberTable.organizationId))
-    .where(
-      and(
-        eq(memberTable.userId, verified.userId),
-        eq(memberTable.role, SERVICE_MEMBER_ROLE),
-        eq(organizationTable.slug, EXCHANGE_ADAPTER_ORG_SLUG),
-      ),
-    )
-    .limit(1);
-  return Boolean(row);
+const verdicts = new WeakMap<FastifyRequest, Promise<boolean>>();
+
+function adapterToken(request: FastifyRequest): string | undefined {
+  return (
+    extractBearerToken(request.headers[EXCHANGE_SERVICE_TOKEN_HEADER]) ??
+    extractBearerToken(request.headers.authorization)
+  );
+}
+
+async function checkAdapterToken(request: FastifyRequest): Promise<boolean> {
+  const token = adapterToken(request);
+  if (!token) return false;
+
+  const verified = await verifyKeycloakToken(token);
+  if (!verified.ok) {
+    // Keycloak being unreachable is not a verdict on the caller: callers decide
+    // what an unchecked caller gets.
+    if (verified.code === 'KEYCLOAK_UNAVAILABLE') throw new Error(verified.message);
+    return false;
+  }
+  if (serviceClientId(verified.claims) !== EXCHANGE_ADAPTER_ORG_SLUG) return false;
+  if (!keycloakConfig.service_client_ids.includes(EXCHANGE_ADAPTER_ORG_SLUG)) return false;
+
+  const account = await resolveServiceAccount(verified.claims, request.log);
+  return account.ok;
+}
+
+/**
+ * True when the request carries a valid Keycloak client-credentials token of
+ * the Exchange Adapter, in `x-exchange-service-token` or `Authorization`. The
+ * Adapter is never recognised by `x-api-key`. Throws when Keycloak cannot be
+ * reached. Checked once per request.
+ */
+export function isExchangeAdapterCaller(request: FastifyRequest): Promise<boolean> {
+  const known = verdicts.get(request);
+  if (known) return known;
+  const verdict = checkAdapterToken(request);
+  verdicts.set(request, verdict);
+  return verdict;
 }

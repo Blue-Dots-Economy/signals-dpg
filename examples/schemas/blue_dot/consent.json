@@ -54,6 +54,54 @@
             "effective_from": "2026-06-01"
           }
         ]
+      },
+      "exchange_initiate": {
+        "current_version": 3,
+        "versions": [
+          {
+            "version": 1,
+            "statement": "I agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__, another Blue Dots exchange, and my contact details if they accept my request.",
+            "effective_from": "2026-12-24"
+          },
+          {
+            "version": 2,
+            "title": "Sharing your details with another Blue Dots exchange",
+            "content": "This __COUNTERPARTY__ is listed on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you send this request.\n\n**1. Who receives your details**\n\nYour request goes to __EXCHANGE__, so that this __COUNTERPARTY__ can see it and answer it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you send the request:** the answers you give in this request, a reference to your profile, and your age group (adult or minor). Your name and contact details are not sent at this point.\n- **Only if the __COUNTERPARTY__ accepts:** your contact details (name, email and phone), so that they can get in touch with you.\n- Nothing else from your account or your profile is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ can consider your request and, if they accept it, contact you about it.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Your contact details are shown to the __COUNTERPARTY__ only after they accept, and every view is recorded.\n\n**5. How long your details are kept**\n\n[To be confirmed: how long __EXCHANGE__ keeps your details after the request ends.]\n\n**6. Your choices**\n\n- You do not have to agree. If you do not, the request is not sent and nothing is shared.\n- You can withdraw the request from My Actions until the __COUNTERPARTY__ answers it. Nothing more is shared after that.\n- Once the __COUNTERPARTY__ has accepted and your contact details have been shared, they cannot be taken back through this app. [To be confirmed: how to ask __EXCHANGE__ to delete them.]\n\n**7. Questions or complaints**\n\n[To be confirmed: grievance contact for this exchange (name, email and phone).]",
+            "statement": "I have read this notice and agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__ as described above.",
+            "effective_from": "2026-12-28"
+          },
+          {
+            "version": 3,
+            "title": "Sharing your details with another Blue Dots exchange",
+            "content": "This __COUNTERPARTY__ is listed on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you send this request.\n\n**1. Who receives your details**\n\nYour request goes to __EXCHANGE__, so that this __COUNTERPARTY__ can see it and answer it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you send the request:** the answers you give in this request, a reference to your profile, and your age group (adult or minor). Your name and contact details are not sent at this point.\n- **Only if the __COUNTERPARTY__ accepts:** your contact details (name, email and phone), so that they can get in touch with you.\n- Nothing else from your account or your profile is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ can consider your request and, if they accept it, contact you about it.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Your contact details are shown to the __COUNTERPARTY__ only after they accept, and every view is recorded.\n\n**5. Your choices**\n\n- You do not have to agree. If you do not, the request is not sent and nothing is shared.\n- You can withdraw the request from My Actions until the __COUNTERPARTY__ answers it. Nothing more is shared after that.\n- Once the __COUNTERPARTY__ has accepted and your contact details have been shared, they cannot be taken back through this app.",
+            "statement": "I have read this notice and agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__ as described above.",
+            "effective_from": "2026-12-28"
+          }
+        ]
+      },
+      "exchange_accept": {
+        "current_version": 3,
+        "versions": [
+          {
+            "version": 1,
+            "statement": "This request comes from __EXCHANGE__, another Blue Dots exchange. I agree to respond to it, and if I accept, to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__.",
+            "effective_from": "2026-12-24"
+          },
+          {
+            "version": 2,
+            "title": "Responding to a request from another Blue Dots exchange",
+            "content": "This request comes from a __COUNTERPARTY__ on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you respond.\n\n**1. Who receives your details**\n\nYour response goes to __EXCHANGE__, so that the __COUNTERPARTY__ who sent the request can see it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you respond:** your answer to the request (for example accepted or rejected).\n- **Only if you accept:** your contact details (name, email and phone), so that the __COUNTERPARTY__ can get in touch with you. You then also receive the __COUNTERPARTY__'s contact details.\n- If you reject the request, no contact details are shared either way.\n- Nothing else from your account or your listing is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ knows your answer and, if you accept, can contact you about the request.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Every view of contact details is recorded.\n\n**5. How long your details are kept**\n\n[To be confirmed: how long __EXCHANGE__ keeps your details after the request ends.]\n\n**6. Your choices**\n\n- You do not have to respond. You can reject the request, and then no contact details are shared.\n- Once you have accepted and your contact details have been shared, they cannot be taken back through this app. [To be confirmed: how to ask __EXCHANGE__ to delete them.]\n\n**7. Questions or complaints**\n\n[To be confirmed: grievance contact for this exchange (name, email and phone).]",
+            "statement": "I have read this notice and agree to respond to this request, and to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__ if I accept.",
+            "effective_from": "2026-12-28"
+          },
+          {
+            "version": 3,
+            "title": "Responding to a request from another Blue Dots exchange",
+            "content": "This request comes from a __COUNTERPARTY__ on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you respond.\n\n**1. Who receives your details**\n\nYour response goes to __EXCHANGE__, so that the __COUNTERPARTY__ who sent the request can see it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you respond:** your answer to the request (for example accepted or rejected).\n- **Only if you accept:** your contact details (name, email and phone), so that the __COUNTERPARTY__ can get in touch with you. You then also receive the __COUNTERPARTY__'s contact details.\n- If you reject the request, no contact details are shared either way.\n- Nothing else from your account or your listing is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ knows your answer and, if you accept, can contact you about the request.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Every view of contact details is recorded.\n\n**5. Your choices**\n\n- You do not have to respond. You can reject the request, and then no contact details are shared.\n- Once you have accepted and your contact details have been shared, they cannot be taken back through this app.",
+            "statement": "I have read this notice and agree to respond to this request, and to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__ if I accept.",
+            "effective_from": "2026-12-28"
+          }
+        ]
       }
     },
     "apply": {
@@ -74,6 +122,54 @@
             "version": 1,
             "statement": "I agree to share my contact details (name, email, phone) with this __COUNTERPARTY__.",
             "effective_from": "2026-06-01"
+          }
+        ]
+      },
+      "exchange_initiate": {
+        "current_version": 3,
+        "versions": [
+          {
+            "version": 1,
+            "statement": "I agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__, another Blue Dots exchange, and my contact details if they accept my request.",
+            "effective_from": "2026-12-24"
+          },
+          {
+            "version": 2,
+            "title": "Sharing your details with another Blue Dots exchange",
+            "content": "This __COUNTERPARTY__ is listed on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you send this request.\n\n**1. Who receives your details**\n\nYour request goes to __EXCHANGE__, so that this __COUNTERPARTY__ can see it and answer it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you send the request:** the answers you give in this request, a reference to your profile, and your age group (adult or minor). Your name and contact details are not sent at this point.\n- **Only if the __COUNTERPARTY__ accepts:** your contact details (name, email and phone), so that they can get in touch with you.\n- Nothing else from your account or your profile is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ can consider your request and, if they accept it, contact you about it.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Your contact details are shown to the __COUNTERPARTY__ only after they accept, and every view is recorded.\n\n**5. How long your details are kept**\n\n[To be confirmed: how long __EXCHANGE__ keeps your details after the request ends.]\n\n**6. Your choices**\n\n- You do not have to agree. If you do not, the request is not sent and nothing is shared.\n- You can withdraw the request from My Actions until the __COUNTERPARTY__ answers it. Nothing more is shared after that.\n- Once the __COUNTERPARTY__ has accepted and your contact details have been shared, they cannot be taken back through this app. [To be confirmed: how to ask __EXCHANGE__ to delete them.]\n\n**7. Questions or complaints**\n\n[To be confirmed: grievance contact for this exchange (name, email and phone).]",
+            "statement": "I have read this notice and agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__ as described above.",
+            "effective_from": "2026-12-28"
+          },
+          {
+            "version": 3,
+            "title": "Sharing your details with another Blue Dots exchange",
+            "content": "This __COUNTERPARTY__ is listed on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you send this request.\n\n**1. Who receives your details**\n\nYour request goes to __EXCHANGE__, so that this __COUNTERPARTY__ can see it and answer it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you send the request:** the answers you give in this request, a reference to your profile, and your age group (adult or minor). Your name and contact details are not sent at this point.\n- **Only if the __COUNTERPARTY__ accepts:** your contact details (name, email and phone), so that they can get in touch with you.\n- Nothing else from your account or your profile is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ can consider your request and, if they accept it, contact you about it.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Your contact details are shown to the __COUNTERPARTY__ only after they accept, and every view is recorded.\n\n**5. Your choices**\n\n- You do not have to agree. If you do not, the request is not sent and nothing is shared.\n- You can withdraw the request from My Actions until the __COUNTERPARTY__ answers it. Nothing more is shared after that.\n- Once the __COUNTERPARTY__ has accepted and your contact details have been shared, they cannot be taken back through this app.",
+            "statement": "I have read this notice and agree to share my details with this __COUNTERPARTY__ on __EXCHANGE__ as described above.",
+            "effective_from": "2026-12-28"
+          }
+        ]
+      },
+      "exchange_accept": {
+        "current_version": 3,
+        "versions": [
+          {
+            "version": 1,
+            "statement": "This request comes from __EXCHANGE__, another Blue Dots exchange. I agree to respond to it, and if I accept, to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__.",
+            "effective_from": "2026-12-24"
+          },
+          {
+            "version": 2,
+            "title": "Responding to a request from another Blue Dots exchange",
+            "content": "This request comes from a __COUNTERPARTY__ on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you respond.\n\n**1. Who receives your details**\n\nYour response goes to __EXCHANGE__, so that the __COUNTERPARTY__ who sent the request can see it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you respond:** your answer to the request (for example accepted or rejected).\n- **Only if you accept:** your contact details (name, email and phone), so that the __COUNTERPARTY__ can get in touch with you. You then also receive the __COUNTERPARTY__'s contact details.\n- If you reject the request, no contact details are shared either way.\n- Nothing else from your account or your listing is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ knows your answer and, if you accept, can contact you about the request.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Every view of contact details is recorded.\n\n**5. How long your details are kept**\n\n[To be confirmed: how long __EXCHANGE__ keeps your details after the request ends.]\n\n**6. Your choices**\n\n- You do not have to respond. You can reject the request, and then no contact details are shared.\n- Once you have accepted and your contact details have been shared, they cannot be taken back through this app. [To be confirmed: how to ask __EXCHANGE__ to delete them.]\n\n**7. Questions or complaints**\n\n[To be confirmed: grievance contact for this exchange (name, email and phone).]",
+            "statement": "I have read this notice and agree to respond to this request, and to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__ if I accept.",
+            "effective_from": "2026-12-28"
+          },
+          {
+            "version": 3,
+            "title": "Responding to a request from another Blue Dots exchange",
+            "content": "This request comes from a __COUNTERPARTY__ on **__EXCHANGE__**, a separate Blue Dots exchange run by a different operator. Please read how your details are handled before you respond.\n\n**1. Who receives your details**\n\nYour response goes to __EXCHANGE__, so that the __COUNTERPARTY__ who sent the request can see it. __EXCHANGE__ handles your details under its own operator's responsibility.\n\n**2. What is shared, and when**\n\n- **When you respond:** your answer to the request (for example accepted or rejected).\n- **Only if you accept:** your contact details (name, email and phone), so that the __COUNTERPARTY__ can get in touch with you. You then also receive the __COUNTERPARTY__'s contact details.\n- If you reject the request, no contact details are shared either way.\n- Nothing else from your account or your listing is shared.\n\n**3. Why it is shared**\n\nOnly so that the __COUNTERPARTY__ knows your answer and, if you accept, can contact you about the request.\n\n**4. How your details are protected**\n\n- Your details are encrypted while they travel to __EXCHANGE__, so no one in between can read them.\n- They are stored encrypted on both exchanges.\n- Every view of contact details is recorded.\n\n**5. Your choices**\n\n- You do not have to respond. You can reject the request, and then no contact details are shared.\n- Once you have accepted and your contact details have been shared, they cannot be taken back through this app.",
+            "statement": "I have read this notice and agree to respond to this request, and to share my contact details with this __COUNTERPARTY__ on __EXCHANGE__ if I accept.",
+            "effective_from": "2026-12-28"
           }
         ]
       }

@@ -36,6 +36,11 @@ interface CardGridProps {
   /** The sort the server applied, so each card's pill shows what ordered it. */
   sortApplied?: BrowseSort;
   relevanceBasis?: 'profile' | 'search' | null;
+  /**
+   * The instance allows actions on other exchanges' records: copies then show
+   * the configured actions. Match score, Share and bulk select stay hidden.
+   */
+  exchangeActionsEnabled?: boolean;
   /** Selection mode passthrough (browse bulk connect). */
   selection?: {
     selectMode: boolean;
@@ -66,6 +71,7 @@ export function CardGrid({
   selection,
   sortApplied,
   relevanceBasis,
+  exchangeActionsEnabled = false,
 }: Readonly<CardGridProps>) {
   const gridRef = useEqualRowHeights<HTMLDivElement>();
 
@@ -108,10 +114,10 @@ export function CardGrid({
 
         const actionsDisabled = openActionItemIds?.has(item.id) ?? false;
 
-        // Another exchange's record: shown with where it comes from,
-        // and read-only until acting across exchanges arrives. It has
-        // no actions, no match score (signals-search scores only records it
-        // indexed itself), no Share and no bulk select.
+        // Another exchange's record: shown with where it comes from. Actions
+        // only when the instance allows them (`exchangeActionsEnabled`);
+        // never a match score (signals-search scores only records it indexed
+        // itself), Share or bulk select.
         const fromOtherExchange = isOtherExchangeItem(fullItem, networkId);
 
         const cardElement = fromOtherExchange ? (
@@ -121,9 +127,15 @@ export function CardGrid({
             schemaDescription={schemaDescription}
             cardConfig={cardConfig}
             data={item.data}
+            actions={exchangeActionsEnabled ? actions : undefined}
             selectionMode={selection?.selectMode ?? false}
+            onAction={
+              exchangeActionsEnabled ? (type, actionSchema) => onAction?.(item.id, type, actionSchema) : undefined
+            }
             onClick={() => onItemClick?.(item.id)}
             shareItem={null}
+            actionsDisabled={actionsDisabled}
+            actionsDisabledReason={openActionReason}
             networkItem={networkItem}
             localItem={localItem ?? null}
             sortApplied={sortApplied}

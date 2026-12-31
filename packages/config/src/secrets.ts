@@ -266,6 +266,13 @@ export const SignalsSearchSecretsSchema = z.object({
   // fallback of discover and markers also returns copies of other exchanges'
   // records of that network, by the same rule as signals-search /v2/discover.
   EXCHANGE_NETWORK_ID: z.string().min(1).optional(),
+  // Actions on copies of other exchanges' records (sent through the Exchange
+  // Adapter). Off until the product owner allows personal details to go to
+  // another exchange.
+  EXCHANGE_ACTIONS_ENABLED: z
+    .string()
+    .default('false')
+    .transform((val) => val === 'true'),
 });
 
 export const SchemaRegistrySecretsSchema = z.object({

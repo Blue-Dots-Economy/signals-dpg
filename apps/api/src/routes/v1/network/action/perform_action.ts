@@ -27,6 +27,7 @@ import {
 import { resolveConsentVersion } from '@/services/consent_version';
 import { apiConfig, getCurrentApiBaseUrl } from '@/config';
 import { getNetworkConfigById } from '@/network_configs';
+import { exchangeActionsOn } from '@/services/actions/exchange_lookup';
 import {
   isServedDomainBinding,
   replyForUnservedDomain,
@@ -41,7 +42,9 @@ import {
 } from '@/utils/action_event_runtime';
 import { dispatchActionNotifications } from '@/notifications/notify_actions';
 import { public_rate_limit } from '@/middleware/public_rate_limit';
-import { peer_instance_guard_strict } from '@/middleware/peer_instance_guard';
+import { peer_or_exchange_adapter_guard } from '@/middleware/exchange_adapter_guard';
+import { isExchangeAdapterCaller } from '@/utils/exchange_adapter_caller';
+import { exchangeGateBlocked, guardianConsentRequired } from '@/services/minor';
 
 type PerformNetworkActionRequest = FastifyRequest<{
   Body: z.infer<typeof PerformNetworkActionBodySchema>;
@@ -102,17 +105,19 @@ export const perform_network_action: FastifyPluginAsyncZod = async function (
     method: 'POST',
     // Peer-only (AUTH-VULN-05). This body asserts identity (`source_item_owner`,
     // `performed_by_*`) that the handler cannot check independently, so the
-    // HMAC guard binds it to a peer holding INSTANCE_SHARED_SECRET. Strict
-    // guard: unlike the *_local reads, this route never had a legitimate
-    // unsigned caller, so it ignores PEER_AUTH_MODE=permissive.
+    // HMAC guard binds it to a peer holding INSTANCE_SHARED_SECRET, or the
+    // Exchange Adapter's token binds it to the Adapter, which has checked the
+    // sending exchange's signature and agreement. Strict: this route never had
+    // a legitimate unsigned caller, so it ignores PEER_AUTH_MODE=permissive.
     preHandler: [
-      peer_instance_guard_strict,
+      peer_or_exchange_adapter_guard,
       public_rate_limit('network_action_perform', 100),
     ],
     schema: {
       tags: ['network'],
       body: PerformNetworkActionBodySchema,
       response: {
+        200: PerformNetworkActionResponseSchema,
         201: PerformNetworkActionResponseSchema,
       },
     },
@@ -146,21 +151,46 @@ export const perform_network_action_handler = async (
     });
   }
 
+  // An action sent by another exchange through the Exchange Adapter (R2.1).
+  const fromAdapter = await isExchangeAdapterCaller(request).catch(() => false);
+  if (!fromAdapter && (body.action_id !== undefined || body.exchange_gate !== undefined)) {
+    return reply.code(400).send({
+      error: 'INVALID_ACTION_REQUEST',
+      message: 'action_id and exchange_gate are accepted from the Exchange Adapter only',
+    });
+  }
+  if (fromAdapter && !exchangeActionsOn()) {
+    return reply.code(409).send({
+      error: 'EXCHANGE_ACTIONS_DISABLED',
+      message: 'Actions between exchanges are not enabled on this exchange',
+    });
+  }
+  if (body.action_id !== undefined) {
+    const stored = await storedExchangeAction(body.target_item.item_network, body.action_type, body.action_id);
+    if (stored) return replyForStoredAction(reply, body, stored);
+  }
+
   let interaction: ReturnType<typeof getActionInteraction>;
   let networkConfig: Awaited<ReturnType<typeof getNetworkConfigById>>;
   try {
     networkConfig = await getNetworkConfigById(
       body.target_item.item_network
     );
-    interaction = getActionInteraction(networkConfig, {
-      actionType: body.action_type,
-      fromNetwork: body.source_item.item_network,
-      fromDomain: body.source_item.item_domain,
-      fromItemType: body.source_item.item_type,
-      toNetwork: body.target_item.item_network,
-      toDomain: body.target_item.item_domain,
-      toItemType: body.target_item.item_type,
-    });
+    interaction = getActionInteraction(
+      networkConfig,
+      {
+        actionType: body.action_type,
+        fromNetwork: body.source_item.item_network,
+        fromDomain: body.source_item.item_domain,
+        fromItemType: body.source_item.item_type,
+        toNetwork: body.target_item.item_network,
+        toDomain: body.target_item.item_domain,
+        toItemType: body.target_item.item_type,
+      },
+      // The Exchange Adapter admitted the sender under an agreement, so the
+      // sender's exchange id takes this network's own interaction.
+      { foreignNetworksAsLocal: fromAdapter }
+    );
 
     validateAgainstJsonSchema(
       interaction.requirement_schema,
@@ -173,6 +203,21 @@ export const perform_network_action_handler = async (
       error: 'INVALID_ACTION_REQUEST',
       message: err instanceof Error ? err.message : 'Invalid action request',
       ...(err instanceof JsonSchemaValidationError ? { fields: err.fields } : {}),
+    });
+  }
+
+  // Channel rule for an action from another exchange (R23-1): the acting
+  // exchange ran the guardian gate and states its result; this exchange
+  // applies its own config to it, since it cannot run the guardian OTP.
+  if (
+    fromAdapter &&
+    guardianConsentRequired(networkConfig, body.source_item.item_domain) &&
+    exchangeGateBlocked(body.exchange_gate)
+  ) {
+    return reply.code(403).send({
+      error: 'MINOR_ACTION_CHANNEL_BLOCKED',
+      message:
+        "This participant is a minor; actions for minors must be completed in the app and can't be performed via this channel.",
     });
   }
 
@@ -199,7 +244,9 @@ export const perform_network_action_handler = async (
   }
 
   let sourceItemSnapshot = null;
-  if (isCurrentInstanceItem(body.source_item)) {
+  // From the Adapter the source is another exchange's item, never on this
+  // instance, whatever its instance URL says.
+  if (!fromAdapter && isCurrentInstanceItem(body.source_item)) {
     sourceItemSnapshot = await fetchLocalItemSnapshot(db, body.source_item);
 
     if (!sourceItemSnapshot) {
@@ -286,6 +333,7 @@ export const perform_network_action_handler = async (
   // write endpoint every perform funnels through, under a pair-scoped advisory
   // lock so concurrent submits cannot both land.
   let capExceeded = false;
+  let repeated = false;
   const created = await db
     .transaction(async (tx) => {
       await assertPairCapAvailable(tx, {
@@ -298,6 +346,7 @@ export const perform_network_action_handler = async (
       const [row] = await tx
         .insert(item_actions)
         .values({
+          ...(body.action_id !== undefined ? { action_id: body.action_id } : {}),
           action_type: body.action_type,
           partition_network: body.target_item.item_network,
           action_status: actionStatus,
@@ -328,7 +377,9 @@ export const perform_network_action_handler = async (
           target_item_id: item_actions.target_item_id,
         });
 
-      if (body.consent) {
+      // Consent stays with the exchange whose user gave it (R24-4): an action
+      // from another exchange carries no consent row here.
+      if (body.consent && !fromAdapter) {
         // Version derived server-side from the loaded consent config, never
         // trusted from the client.
         const initiateVersion = await resolveConsentVersion({
@@ -373,8 +424,18 @@ export const perform_network_action_handler = async (
         return null;
       }
       if (err instanceof ConsentWriteError) return null;
+      // The same action_id sent twice at once: the second insert loses.
+      if (body.action_id !== undefined && isUniqueViolation(err)) {
+        repeated = true;
+        return null;
+      }
       throw err;
     });
+
+  if (repeated && body.action_id !== undefined) {
+    const stored = await storedExchangeAction(body.target_item.item_network, body.action_type, body.action_id);
+    if (stored) return replyForStoredAction(reply, body, stored);
+  }
 
   if (capExceeded) {
     return reply.code(409).send({
@@ -472,3 +533,80 @@ export const perform_network_action_handler = async (
 
   return reply.code(201).send(created);
 };
+
+type StoredAction = {
+  action_id: string;
+  action_type: string;
+  action_status: string;
+  update_count: number;
+  source_item_network: string;
+  source_item_id: string;
+  target_item_id: string;
+};
+
+async function storedExchangeAction(
+  network: string,
+  actionType: string,
+  actionId: string,
+): Promise<StoredAction | null> {
+  const [row] = await db
+    .select({
+      action_id: item_actions.action_id,
+      action_type: item_actions.action_type,
+      action_status: item_actions.action_status,
+      update_count: item_actions.update_count,
+      source_item_network: item_actions.source_item_network,
+      source_item_id: item_actions.source_item_id,
+      target_item_id: item_actions.target_item_id,
+    })
+    .from(item_actions)
+    .where(
+      and(
+        eq(item_actions.partition_network, network),
+        eq(item_actions.action_type, actionType),
+        eq(item_actions.action_id, actionId),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * A repeat of the same request gets the stored action; an action_id that is
+ * already another action's is refused, so no exchange can read an action it
+ * did not send by guessing its id.
+ */
+function replyForStoredAction(
+  reply: FastifyReply,
+  body: z.infer<typeof PerformNetworkActionBodySchema>,
+  stored: StoredAction,
+) {
+  const sameRequest =
+    stored.source_item_network === body.source_item.item_network &&
+    stored.source_item_id === body.source_item.item_id &&
+    stored.target_item_id === body.target_item.item_id;
+  if (!sameRequest) {
+    return reply.code(409).send({
+      error: 'ACTION_ID_CONFLICT',
+      message: 'This action_id belongs to another action.',
+    });
+  }
+  return reply.code(200).send({
+    action_id: stored.action_id,
+    action_type: stored.action_type,
+    action_status: stored.action_status,
+    update_count: stored.update_count,
+    source_item_id: stored.source_item_id,
+    target_item_id: stored.target_item_id,
+  });
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  const cause = err instanceof Error && 'cause' in err ? err.cause : undefined;
+  return (
+    typeof cause === 'object' &&
+    cause !== null &&
+    'code' in cause &&
+    cause.code === '23505'
+  );
+}

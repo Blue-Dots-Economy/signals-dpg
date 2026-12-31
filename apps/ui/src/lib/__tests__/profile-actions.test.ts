@@ -5,6 +5,7 @@ import {
   getActionsForDomain,
   resolveTargetInstanceUrl,
   computeOpenActionItemIds,
+  interactionLookupNetwork,
 } from '@/lib/profile-actions';
 
 const network = {
@@ -93,6 +94,17 @@ describe('resolveTargetInstanceUrl', () => {
     ).toBe('http://localhost:2742');
   });
 
+  it('keeps the stored localhost URL when the app calls the API through another port', () => {
+    // The Exchange front (2744) sits before the API (2742); the API checks the stored URL.
+    expect(
+      resolveTargetInstanceUrl(
+        item({ item_instance_url: 'http://localhost:2742' }),
+        network,
+        'http://localhost:2744',
+      ),
+    ).toBe('http://localhost:2742');
+  });
+
   it('falls back to the current API URL when nothing else resolves', () => {
     expect(
       resolveTargetInstanceUrl(item({ item_domain: 'seeker' }), network, 'https://api.example'),
@@ -119,5 +131,37 @@ describe('computeOpenActionItemIds', () => {
     expect(set.has('c')).toBe(false); // accepted (terminal)
     expect(set.has('y')).toBe(false); // unrelated pair
     expect(set.size).toBe(2);
+  });
+
+  it('frees the pair when another exchange refused the action (failed)', () => {
+    const set = computeOpenActionItemIds(
+      [
+        { action_status: 'failed', source_item_id: 'me', target_item_id: 'copy' },
+        { action_status: 'requested', source_item_id: 'me', target_item_id: 'pending-copy' },
+      ],
+      'me',
+    );
+    expect(set.has('copy')).toBe(false);
+    expect(set.has('pending-copy')).toBe(true);
+  });
+});
+
+describe('interactionLookupNetwork', () => {
+  const named = {
+    id: 'blue_dot',
+    actions: { apply: { interactions: [{ from_network: 'yellow_dot', from_domain: 'seeker', to_domain: 'provider' }] } },
+  } as unknown as DotNetworkSchema;
+
+  it("matches another exchange's id as this network while exchange actions are on", () => {
+    expect(interactionLookupNetwork(named, 'exchange-a.local', true)).toBe('blue_dot');
+  });
+
+  it('keeps a network the config names, and this network itself', () => {
+    expect(interactionLookupNetwork(named, 'yellow_dot', true)).toBe('yellow_dot');
+    expect(interactionLookupNetwork(named, 'blue_dot', true)).toBe('blue_dot');
+  });
+
+  it('changes nothing while exchange actions are off', () => {
+    expect(interactionLookupNetwork(named, 'exchange-a.local', false)).toBe('exchange-a.local');
   });
 });

@@ -324,7 +324,7 @@ const discover_items_handler = async (
     // If the key cannot be checked, answer as for the Adapter: own records
     // only, so the Adapter never receives copies, and the request still answers.
     const adapterCaller = await isExchangeAdapterCaller(request).catch((err: unknown) => {
-      request.log.warn({ err }, 'API key could not be checked; discover returns own records only');
+      request.log.warn({ err }, 'Adapter token could not be checked; discover returns own records only');
       return true;
     });
     const ownOnly = <T extends { item_id: string; item_network: string }>(items: T[]): T[] =>

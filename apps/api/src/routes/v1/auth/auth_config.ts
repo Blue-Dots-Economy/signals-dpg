@@ -35,6 +35,8 @@ const AuthConfigResponse = z.object({
   // Domains of the exchange network this instance does not serve: their
   // records are copies from other exchanges only.
   exchangeOnlyDomains: z.array(z.string()),
+  /** True: the UI offers actions on other exchanges' records (EXCHANGE_ACTIONS_ENABLED). */
+  exchangeActionsEnabled: z.boolean(),
 });
 
 /**
@@ -71,6 +73,9 @@ export const auth_config: FastifyPluginAsyncZod = async function (fastify) {
         minorBulkActionsEnabled: apiConfig.minor_bulk_actions_enabled,
         exchangeNetworkId: signalsSearchConfig.exchange_network_id || null,
         exchangeOnlyDomains: await exchangeOnlyDomains(),
+        exchangeActionsEnabled: Boolean(
+          signalsSearchConfig.exchange_network_id && signalsSearchConfig.exchange_actions_enabled,
+        ),
       });
     },
   });

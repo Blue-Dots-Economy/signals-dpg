@@ -71,3 +71,25 @@ describe('bulk response schemas', () => {
     ).toHaveLength(1);
   });
 });
+
+describe('update-status exchange block (C114)', () => {
+  const entry = { index: 0, status: 'success', action_id: 'a', action_type: 'apply', action_status: 'accepted', update_count: 1 };
+  const envelope = (exchange: unknown) => ({
+    results: [{ ...entry, exchange }],
+    summary: { total: 1, succeeded: 1, failed: 0 },
+  });
+
+  it('keeps a status block with the contact, a prepared cancel and a contact block', () => {
+    for (const exchange of [
+      { peer: 'exchange-a.local', kind: 'status', action_id: 'a', action_status: 'accepted', update_count: 1, contact: { name: 'Asha' } },
+      { peer: 'exchange-b.local', kind: 'cancel', action_id: 'a', action_status: 'cancelled' },
+      { peer: 'exchange-b.local', kind: 'contact', action_id: 'a', contact: { email: 'a@example.org' } },
+    ]) {
+      expect(BulkUpdateActionStatusResponseSchema.parse(envelope(exchange)).results[0]).toMatchObject({ exchange });
+    }
+  });
+
+  it('refuses an unknown kind', () => {
+    expect(() => BulkUpdateActionStatusResponseSchema.parse(envelope({ peer: 'p', kind: 'other', action_id: 'a' }))).toThrow();
+  });
+});

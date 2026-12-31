@@ -522,6 +522,38 @@ export function interactionInputOf(row: ActionRowSides): ActionInteractionInput 
   };
 }
 
+/** How an interaction lookup treats a network the config does not name. */
+export interface InteractionLookupOptions {
+  /**
+   * Look up a side whose network the config never names (another Blue Dots
+   * exchange's id) as this network's own. Callers set it only for actions the
+   * Exchange Adapter admitted under an agreement; otherwise such a side has no
+   * interaction.
+   */
+  foreignNetworksAsLocal?: boolean;
+}
+
+/**
+ * Whether the config names a network: its own id or one its interactions
+ * name. A network it does not name is another Blue Dots exchange's id, whose
+ * items are never on this instance.
+ */
+export function configNamesNetwork(networkConfig: NetworkConfigDocument, network: string): boolean {
+  return namedNetworks(networkConfig).has(network);
+}
+
+/** Network ids the config's interactions name, its own id included. */
+function namedNetworks(networkConfig: NetworkConfigDocument): Set<string> {
+  const named = new Set<string>([networkConfig.id]);
+  for (const action of Object.values(networkConfig.actions)) {
+    for (const entry of action.interactions) {
+      if (entry.from_network) named.add(entry.from_network);
+      if (entry.to_network) named.add(entry.to_network);
+    }
+  }
+  return named;
+}
+
 export function getActionInteraction(
   networkConfig: NetworkConfigDocument,
   input: {
@@ -532,7 +564,8 @@ export function getActionInteraction(
     toNetwork: string;
     toDomain: string;
     toItemType?: string;
-  }
+  },
+  options: InteractionLookupOptions = {}
 ) {
   const action = networkConfig.actions[input.actionType];
 
@@ -542,15 +575,23 @@ export function getActionInteraction(
     );
   }
 
+  let lookupFrom = input.fromNetwork;
+  let lookupTo = input.toNetwork;
+  if (options.foreignNetworksAsLocal) {
+    const named = namedNetworks(networkConfig);
+    if (!named.has(lookupFrom)) lookupFrom = networkConfig.id;
+    if (!named.has(lookupTo)) lookupTo = networkConfig.id;
+  }
+
   const interaction = action.interactions.find((entry) => {
     const fromNetwork = entry.from_network ?? networkConfig.id;
     const toNetwork = entry.to_network ?? networkConfig.id;
 
     return (
-      fromNetwork === input.fromNetwork &&
+      fromNetwork === lookupFrom &&
       entry.from_domain === input.fromDomain &&
       matchesAllowedItemType(entry.from_items, input.fromItemType) &&
-      toNetwork === input.toNetwork &&
+      toNetwork === lookupTo &&
       entry.to_domain === input.toDomain &&
       matchesAllowedItemType(entry.to_items, input.toItemType)
     );
@@ -575,9 +616,10 @@ export function getInteractionPiiRevealStatuses(
     toNetwork: string;
     toDomain: string;
     toItemType?: string;
-  }
+  },
+  options: InteractionLookupOptions = {}
 ): readonly string[] {
-  const interaction = getActionInteraction(networkConfig, input);
+  const interaction = getActionInteraction(networkConfig, input, options);
   return interaction.reveals_pii_on_status;
 }
 
@@ -598,9 +640,10 @@ export function getInteractionExportRequesterDomains(
     toNetwork: string;
     toDomain: string;
     toItemType?: string;
-  }
+  },
+  options: InteractionLookupOptions = {}
 ): readonly string[] {
-  const interaction = getActionInteraction(networkConfig, input);
+  const interaction = getActionInteraction(networkConfig, input, options);
   return interaction.export?.requester_domains ?? [];
 }
 
@@ -624,9 +667,10 @@ export function getInteractionColumnFields(
     toDomain: string;
     toItemType?: string;
   },
-  counterpartySide: 'from' | 'to'
+  counterpartySide: 'from' | 'to',
+  options: InteractionLookupOptions = {}
 ): readonly string[] {
-  const interaction = getActionInteraction(networkConfig, input);
+  const interaction = getActionInteraction(networkConfig, input, options);
   return interaction.column_fields?.[counterpartySide] ?? [];
 }
 

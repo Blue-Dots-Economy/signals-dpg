@@ -5,7 +5,7 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 // Adjust the shape if necessary based on Task 4's actual DB call pattern.
 const selectResults: {
   organization: Array<{ id: string; type: string }>;
-  member: Array<{ id: string }>;
+  member: Array<{ id: string; org_slug?: string }>;
   nextTable: 'organization' | 'member';
 } = { organization: [], member: [], nextTable: 'organization' };
 
@@ -191,5 +191,23 @@ describe('acting_org preHandler', () => {
     await acting_org_preHandler(req, reply);
     expect(reply.code).not.toHaveBeenCalled();
     expect((req as any).acting_org?.org_id).toBe('org_bbmp');
+  });
+
+  // The Exchange Adapter only reads records and relays actions users make
+  // themselves; acting for an org would let it pause or retire any user's record.
+  it('replies 403 ACTING_ORG_NOT_ALLOWED when the caller is the Exchange Adapter', async () => {
+    selectResults.organization = [{ id: 'org_ops', type: 'network_service' }];
+    selectResults.member = [{ id: 'mem_adapter', org_slug: 'exchange-adapter' }];
+    const req = makeRequest({
+      headers: { 'x-acting-org-id': 'org_ops' },
+      user: { id: 'svc_user_adapter' },
+    });
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(reply.code).toHaveBeenCalledWith(403);
+    expect(reply.send).toHaveBeenCalledWith(
+      expect.objectContaining({ error: 'ACTING_ORG_NOT_ALLOWED' }),
+    );
+    expect((req as any).acting_org).toBeUndefined();
   });
 });

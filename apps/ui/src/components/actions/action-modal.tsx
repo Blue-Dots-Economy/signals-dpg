@@ -8,9 +8,14 @@ import { SchemaForm } from '@/components/forms/schema-form';
 import { resolveRefs } from '@/engine/schema/resolve-schema';
 import { ActionModalHeader } from './action-modal-header';
 import { ConsentCheckbox } from './consent-checkbox';
+import { ExchangeConsentNotice } from './exchange-consent-notice';
 import { getActionDisplay } from '@/lib/action-display';
 import { ACTION_CONSENT_SENTINEL } from '@/lib/action-api';
-import { renderConsentStatement } from '@/lib/consent-copy';
+import {
+  currentExchangeStatement,
+  renderConsentStatement,
+  renderExchangeConsentStatement,
+} from '@/lib/consent-copy';
 import { cn } from '@/lib/utils';
 import { useConsentConfig } from '@/hooks/use-consent-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -42,6 +47,11 @@ interface ActionModalProps {
   minor?: boolean;
   /** The server's per-field messages from the last failed submit. */
   serverErrors?: Record<string, string>;
+  /**
+   * The exchange holding the target, when it is a copy of another exchange's
+   * record: the dialog then asks for the `exchange_initiate` statement, always.
+   */
+  exchange?: string | null;
 }
 
 const ACTION_FORM_ID = 'action-requirement-form';
@@ -66,6 +76,7 @@ export function ActionModal({
   initialData,
   minor = false,
   serverErrors,
+  exchange = null,
 }: ActionModalProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -73,15 +84,26 @@ export function ActionModal({
   const { config } = useConsentConfig();
   const { brand } = useNetworkTheme();
   const actionType = actionSchema.action_type;
-  const initDoc = config?.actions?.[actionType]?.initiate;
+  const actionDocs = config?.actions?.[actionType];
+  const initDoc = actionDocs?.initiate;
   const initVersion = initDoc?.versions.find((v) => v.version === initDoc.current_version);
+  // On a copy the exchange statement stands in for the initiate one; a config
+  // without it shows an empty statement, as a missing initiate does.
+  const exchangeDoc = exchange ? currentExchangeStatement(actionDocs, 'exchange_initiate') : null;
   // Initiate stage: the actor shares details with the item they're connecting
   // to, so the counterparty noun is the target domain.
-  const consentText = renderConsentStatement(
-    initVersion?.statement ?? '',
-    actionSchema.to_domain,
-  );
-  const consentRequired = (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
+  const consentText = exchange
+    ? renderExchangeConsentStatement(exchangeDoc?.statement ?? '', actionSchema.to_domain, exchange)
+    : renderConsentStatement(initVersion?.statement ?? '', actionSchema.to_domain);
+  // The full notice, when the config has one, is read before the tick.
+  const exchangeNotice =
+    exchange && exchangeDoc?.notice
+      ? {
+          title: renderExchangeConsentStatement(exchangeDoc.notice.title, actionSchema.to_domain, exchange),
+          content: renderExchangeConsentStatement(exchangeDoc.notice.content, actionSchema.to_domain, exchange),
+        }
+      : null;
+  const consentRequired = exchange !== null || (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentAttempted, setConsentAttempted] = useState(false);
   // Read at submit time: a minor's tick submits in the same event, before state updates.
@@ -114,7 +136,7 @@ export function ActionModal({
     if (consentRequired) {
       payload[ACTION_CONSENT_SENTINEL] = {
         acknowledged: true as const,
-        version: initDoc?.current_version ?? 1,
+        version: (exchange ? exchangeDoc?.version : initDoc?.current_version) ?? 1,
         brand: brand === 'standard' ? null : brand,
       };
     }
@@ -140,6 +162,16 @@ export function ActionModal({
     } else submitPayload({});
   };
 
+  const consentError =
+    consentAttempted && !consentChecked
+      ? t('actions.consent_required_error', 'Tick the box to agree before you confirm.')
+      : undefined;
+  const onConsentChange = (v: boolean) => {
+    consentRef.current = v;
+    setConsentChecked(v);
+    if (v && minor) handleMinorConsentTick();
+  };
+
   const formContent = (
     <>
       {resolvedSchema ? (
@@ -155,21 +187,24 @@ export function ActionModal({
       ) : (
         <p className="text-muted-foreground text-sm">{t('actions.modal_no_form')}</p>
       )}
-      {consentRequired && (
+      {consentRequired && exchangeNotice && (
+        <ExchangeConsentNotice
+          title={exchangeNotice.title}
+          content={exchangeNotice.content}
+          statement={consentText}
+          id={CONSENT_ID}
+          checked={consentChecked}
+          error={consentError}
+          onCheckedChange={onConsentChange}
+        />
+      )}
+      {consentRequired && !exchangeNotice && (
         <ConsentCheckbox
           text={consentText}
           id={CONSENT_ID}
           checked={consentChecked}
-          error={
-            consentAttempted && !consentChecked
-              ? t('actions.consent_required_error', 'Tick the box to agree before you confirm.')
-              : undefined
-          }
-          onCheckedChange={(v) => {
-            consentRef.current = v;
-            setConsentChecked(v);
-            if (v && minor) handleMinorConsentTick();
-          }}
+          error={consentError}
+          onCheckedChange={onConsentChange}
         />
       )}
     </>

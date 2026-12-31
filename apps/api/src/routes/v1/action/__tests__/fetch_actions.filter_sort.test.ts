@@ -18,6 +18,7 @@ import {
  */
 
 vi.mock('@/config', () => ({
+  signalsSearchConfig: { exchange_network_id: '' },
   apiConfig: {
     domain: 'http://source.local',
     port: 3000,

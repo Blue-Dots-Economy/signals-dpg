@@ -179,20 +179,38 @@ CREATE TABLE IF NOT EXISTS item_actions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-  CONSTRAINT item_actions_pk PRIMARY KEY (partition_network, action_type, action_id),
-  CONSTRAINT item_actions_target_item_fk FOREIGN KEY (
-    target_item_network,
-    target_item_domain,
-    target_item_type,
-    target_item_id
-  ) REFERENCES items (
-    item_network,
-    item_domain,
-    item_type,
-    item_id
-  ) ON DELETE CASCADE
+  CONSTRAINT item_actions_pk PRIMARY KEY (partition_network, action_type, action_id)
 )
 PARTITION BY LIST (partition_network);
+
+-- The target foreign key is on each local network partition, added by
+-- ensureActionPartition, not on the parent: an action on a copy of another
+-- exchange's record must outlive the copy. Upgrade guard for databases created
+-- with the key on the parent; it runs only while that key exists, when every
+-- partition is a local network's.
+DO $$
+DECLARE
+  partition_name text;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'item_actions'::regclass AND conname = 'item_actions_target_item_fk'
+  ) THEN
+    ALTER TABLE item_actions DROP CONSTRAINT item_actions_target_item_fk;
+    FOR partition_name IN
+      SELECT child.relname
+      FROM pg_inherits i
+      JOIN pg_class child ON child.oid = i.inhrelid
+      WHERE i.inhparent = 'item_actions'::regclass
+    LOOP
+      EXECUTE format(
+        'ALTER TABLE %I ADD CONSTRAINT %I FOREIGN KEY (target_item_network, target_item_domain, target_item_type, target_item_id) REFERENCES items (item_network, item_domain, item_type, item_id) ON DELETE CASCADE',
+        partition_name,
+        left(partition_name, 50) || '_target_fk'
+      );
+    END LOOP;
+  END IF;
+END $$;
 
 -- Plan A: audit trail for on-behalf-of action filing.
 ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_org_id TEXT;
