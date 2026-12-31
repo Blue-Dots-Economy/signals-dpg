@@ -316,6 +316,55 @@ Turn on `enforce` only after a release in `log` shows no unexpected refusals
 call to them logs one until the bot moves), the caller-number source is decided, and the voice clients exist in Keycloak
 (bluedots-automation#419).
 
+## Voice routes: signing in and naming the caller (#1271)
+
+Every route under `/api/v1/voice` makes these checks. The fence above does not
+apply there, and `VOICE_FENCE_MODE` does not switch them off. No such route is
+served yet.
+
+**The key.** Each bot has its own Keycloak client. Its key is
+`<client id>.<client secret>`, sent as `X-API-Key`; it does not change until the
+secret does. A platform that can fetch tokens may send
+`Authorization: Bearer <token>` from the same client instead.
+
+- List the client id in `VOICE_CLIENT_IDS`, and in neither
+  `KEYCLOAK_SERVICE_CLIENT_IDS` nor `KEYCLOAK_ACCEPTED_CLIENT_IDS`: a client in
+  one of those is refused here, and a voice key is refused on every other route.
+- A client turned off in Keycloak is refused within 5 minutes. A token the
+  platform fetched itself is accepted until it expires.
+- To change a key without a break, add a second client, move the bot, then turn
+  off the first.
+- Voice routes ignore `x-acting-org-id`.
+
+**The caller.** Every request carries the number on the call, with its country
+code (`+91…` or `91…`): in the `X-Caller-Phone` header or, where the platform
+cannot fill a header, as `caller_phone` in the query of a `GET` or the body of
+a `POST`. On an outgoing call it is the number that was dialled.
+
+- The request reaches only the profiles that number owns or is named on. A
+  minor's profile, a retired one and anyone else's are answered exactly like an
+  id that does not exist.
+- A caller aged 18 or under is refused.
+
+**Answers.** Voice platforms hide the body of any status but 200 from the bot, so
+a refusal the caller can act on is `200` with
+`{ "ok": false, "code", "message", "next_step" }`. `message` is safe to say aloud.
+Other statuses have the same body and are faults the caller cannot fix.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 200 | `U18_NOT_ALLOWED` | The caller is 18 or under. |
+| 200 | `ITEM_NOT_FOUND` | No such profile among the caller's. |
+| 400 | `CALLER_PHONE_REQUIRED`, `CALLER_PHONE_INVALID` | No number, or not a phone number with its country code. |
+| 400 | `CALLER_PHONE_CONFLICT` | The header and the field hold different numbers. |
+| 401 | `UNAUTHORIZED`, `INVALID_API_KEY` | No key, or a wrong one. |
+| 429 | `RATE_LIMITED` | Past `VOICE_RATE_LIMIT_PER_MINUTE`, or a new number past `VOICE_NUMBERS_MAX_PER_HOUR`. See `Retry-After`. |
+| 503 | `IDENTITY_PROVIDER_UNAVAILABLE` | Keycloak could not check the key. |
+
+`VOICE_NUMBERS_MAX_PER_HOUR` (default 2000) is how many different numbers one bot
+may call for in an hour. Numbers already used in that hour go on. Set it above
+the instance's busiest campaign.
+
 ## Organization types
 
 The `organization.type` text column on the `organization` table carries one of

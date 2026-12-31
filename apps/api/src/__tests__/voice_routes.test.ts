@@ -76,6 +76,12 @@ describe('routes open to a voice caller', () => {
       expect(chain.map((h) => h.name), name(route).join()).toContain('voiceFence');
     }
 
+    // Each `/api/v1/voice` route signs the bot in, then checks the caller, before anything else.
+    for (const route of routes.filter((r) => `${r.url}/`.startsWith('/api/v1/voice/'))) {
+      expect([route.onRequest ?? []].flat()[0]?.name, name(route).join()).toBe('voiceSignIn');
+      expect([route.preValidation ?? []].flat()[0]?.name, name(route).join()).toBe('voiceCaller');
+    }
+
     await app.close();
     vi.doUnmock('@/plugins/route_access');
   });
