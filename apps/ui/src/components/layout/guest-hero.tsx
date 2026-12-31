@@ -25,7 +25,7 @@ export function GuestHero() {
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/50">
               {portalLabel}
             </p>
-            <h2 className="truncate text-sm font-bold leading-tight text-white/95 sm:text-base lg:text-lg">
+            <h2 className="break-words text-sm font-bold leading-tight text-white/95 sm:truncate sm:text-base lg:text-lg">
               {taglineLead ? <>{taglineLead}{' '}</> : null}
               <span className="text-brand-hero-highlight">{taglineHighlight}</span>
               {taglineTail ? ` ${taglineTail}` : ''}
