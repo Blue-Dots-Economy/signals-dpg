@@ -19,6 +19,7 @@ import { auth_signup } from '@/routes/v1/auth/signup';
 import { user_domains } from '@/routes/v1/user/user_domains';
 import geo_routes from '@/routes/v1/geo/geo_routes';
 import { submit_support } from '@/routes/v1/support/submit_support';
+import voice_routes from '@/routes/v1/voice/voice_routes';
 import { support_config } from '@/routes/v1/support/support_config';
 
 const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
@@ -44,6 +45,7 @@ const v1_routes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.register(geo_routes, { prefix: '/geo' });
   fastify.register(submit_support, { prefix: '/support' });
   fastify.register(support_config, { prefix: '/support' });
+  fastify.register(voice_routes, { prefix: '/voice' });
 };
 
 export default v1_routes;

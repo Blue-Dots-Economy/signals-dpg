@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { items } from '@dpg/database';
 import { RESERVED_CONTACT_ROLES } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
@@ -6,6 +6,7 @@ import { profile_contact, user_identities } from '@api/db/postgres/schema';
 import { findAccountByPhone, findContactIdByValue } from '@/services/accounts/account_store';
 import { isMinor } from '@/services/minor';
 import { minorBirthYearFloor, minorItemIds } from '@/services/minor_profile';
+import { servedNetworks } from '@/routes/v1/admin/_participant_items';
 import { isAccountId } from '@/utils/account_id';
 
 /** Who a voice request is for, from the number on the call. */
@@ -23,6 +24,8 @@ export interface VoiceProfile {
   item_network: string;
   item_domain: string;
   item_type: string;
+  lifecycle_status: string;
+  owner_id: string;
   relation: 'owner' | 'contact';
 }
 
@@ -71,15 +74,15 @@ async function isChildsContact(contactId: string): Promise<boolean> {
 }
 
 /**
- * The profile, when the caller owns it or is named on it. Null for any other,
- * for a minor's or a retired one, and for an id that names nothing: the bot
- * must not learn which.
+ * The caller's profiles in the networks this instance serves, newest first:
+ * the ones they own and the ones that name them. Never a minor's or a retired
+ * one.
  */
-export async function findVoiceProfile(
+export async function listVoiceProfiles(
   caller: Pick<VoiceCaller, 'contact_id' | 'account_id'>,
-  itemId: string,
-): Promise<VoiceProfile | null> {
-  if (caller.contact_id === null || !isAccountId(itemId)) return null;
+  itemId?: string,
+): Promise<VoiceProfile[]> {
+  if (caller.contact_id === null) return [];
   const owned = caller.account_id === null ? undefined : eq(items.created_by, caller.account_id);
   const named = and(
     isNull(items.subject_birth_year),
@@ -89,18 +92,41 @@ export async function findVoiceProfile(
       notInArray(profile_contact.role, [...RESERVED_CONTACT_ROLES]),
     )})`,
   );
-  const [row] = await db
+  const rows = await db
     .select({
       item_id: items.item_id,
       item_network: items.item_network,
       item_domain: items.item_domain,
       item_type: items.item_type,
-      created_by: items.created_by,
+      lifecycle_status: items.lifecycle_status,
+      owner_id: items.created_by,
     })
     .from(items)
-    .where(and(eq(items.item_id, itemId), ne(items.lifecycle_status, 'retired'), or(owned, named)))
-    .limit(1);
-  if (!row || (await minorItemIds([itemId])).has(itemId)) return null;
-  const { created_by, ...profile } = row;
-  return { ...profile, relation: created_by === caller.account_id ? 'owner' : 'contact' };
+    .where(
+      and(
+        inArray(items.item_network, servedNetworks()),
+        ne(items.lifecycle_status, 'retired'),
+        or(owned, named),
+        itemId === undefined ? undefined : eq(items.item_id, itemId),
+      ),
+    )
+    .orderBy(desc(items.created_at), desc(items.item_id));
+  const minors = await minorItemIds(rows.map((row) => row.item_id));
+  return rows
+    .filter((row) => !minors.has(row.item_id))
+    .map((row) => ({ ...row, relation: row.owner_id === caller.account_id ? 'owner' : 'contact' }));
+}
+
+/**
+ * The profile, when the caller owns it or is named on it. Null for any other,
+ * for a minor's or a retired one, and for an id that names nothing: the bot
+ * must not learn which.
+ */
+export async function findVoiceProfile(
+  caller: Pick<VoiceCaller, 'contact_id' | 'account_id'>,
+  itemId: string,
+): Promise<VoiceProfile | null> {
+  if (!isAccountId(itemId)) return null;
+  const [profile] = await listVoiceProfiles(caller, itemId);
+  return profile ?? null;
 }

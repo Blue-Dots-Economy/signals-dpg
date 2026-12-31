@@ -1,12 +1,8 @@
-import type { FastifyReply } from 'fastify';
+import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import type z from '@dpg/schemas';
+import type { VoiceRefusal as VoiceRefusalBody } from '@dpg/schemas';
 
-export interface VoiceRefusal {
-  code: string;
-  /** Plain English, safe to say aloud. */
-  message: string;
-  /** What the bot should do next. */
-  next_step?: string;
-}
+export type VoiceRefusal = Omit<z.infer<typeof VoiceRefusalBody>, 'ok'>;
 
 /**
  * Refuses a voice request. Voice platforms hide the body of any status but 200
@@ -28,3 +24,25 @@ export const PROFILE_NOT_FOUND: VoiceRefusal = {
   message: 'I could not find that profile.',
   next_step: "Read the caller's profiles again.",
 };
+
+/**
+ * Errors on a voice route, in the same body as its refusals. A wrong or missing
+ * field is a 200 that names it, because the bot can ask for it again.
+ */
+export function voiceErrorHandler(error: FastifyError, request: FastifyRequest, reply: FastifyReply): FastifyReply {
+  const [first] = error.validation ?? [];
+  if (first) {
+    const field = first.instancePath.split('/').filter(Boolean).join('.') || 'the request';
+    return refuseVoiceRequest(reply, {
+      code: 'INVALID_INPUT',
+      message: 'Something I was given is missing or not right.',
+      next_step: `Fix ${field} and try again: ${first.message ?? 'not valid'}`,
+    });
+  }
+  const status = error.statusCode ?? 500;
+  if (status >= 400 && status < 500) {
+    return refuseVoiceRequest(reply, { code: 'INVALID_REQUEST', message: 'The request could not be read.' }, status);
+  }
+  request.log.error({ err: error }, 'voice route failed');
+  return refuseVoiceRequest(reply, { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' }, 500);
+}
