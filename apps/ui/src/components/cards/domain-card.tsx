@@ -10,6 +10,7 @@ import type { BrowseSort } from '@/lib/browse-discover';
 import { ShareProfileButton } from '@/components/share/share-profile-button';
 import type { Item } from '@/lib/item-api';
 import type { MatchScoreResult } from '@/lib/match-score-api';
+import { ExchangeOriginBadge } from './exchange-origin-badge';
 
 interface DomainCardProps {
   schema: RJSFSchema;
@@ -46,6 +47,12 @@ interface DomainCardProps {
   /** Disable the action CTAs: an open action already exists for this pair. */
   actionsDisabled?: boolean;
   actionsDisabledReason?: string;
+  /**
+   * Set for another exchange's record: shows "from <name>" in the header in
+   * place of the Share button (the public page serves only this exchange's
+   * records).
+   */
+  originExchangeName?: string;
   /** Overrides the tag otherwise read from `networkItem` / `shareItem`. */
   verified?: boolean;
   /** Overrides the ticked details otherwise read from `networkItem` / `shareItem`. */
@@ -74,6 +81,7 @@ export function DomainCard({
   shareItem,
   actionsDisabled = false,
   actionsDisabledReason,
+  originExchangeName,
   verified,
   verifiedFields,
 }: Readonly<DomainCardProps>) {
@@ -163,10 +171,14 @@ export function DomainCard({
       onClick={selectionMode ? undefined : onClick}
       actions={footer}
       headerAction={
-        <ShareProfileButton
-          item={shareItem}
-          className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
-        />
+        originExchangeName ? (
+          <ExchangeOriginBadge exchange={originExchangeName} />
+        ) : (
+          <ShareProfileButton
+            item={shareItem}
+            className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
+          />
+        )
       }
     />
   );

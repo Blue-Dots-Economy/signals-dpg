@@ -1,5 +1,10 @@
 import type z from '@dpg/schemas';
-import type { DiscoverItemsBodySchema, DiscoverSort, NetworkConfigDocument } from '@dpg/schemas';
+import {
+  DiscoverResponseItemSchema,
+  type DiscoverItemsBodySchema,
+  type DiscoverSort,
+  type NetworkConfigDocument,
+} from '@dpg/schemas';
 import type { FastifyBaseLogger } from 'fastify';
 import { resolveAllowedFacetFilters, resolveTextSearchFields } from '@/utils/facet_guard';
 import {
@@ -10,11 +15,15 @@ import {
   type SignalsSearchFacetInput,
 } from '@/services/signals_search_client';
 import { fetchItemsAcrossInstances } from '@/utils/inter_instance_fetch';
+import { exchangeCopiesFor } from '@/utils/exchange_copies';
+import { fetchLocalItems, type ItemFetchFilters } from '@/utils/item_fetch_runtime';
 import { signalsSearchConfig } from '@/config';
 
 // Mirrors signals-search's default `s_dwithin` radius. Used only to report
 // `meta.distance_meters`; never sent, so signals-search applies its own default.
 const DEFAULT_SEARCH_DISTANCE_METERS = 30000;
+
+type ExchangeScope = NonNullable<z.infer<typeof DiscoverItemsBodySchema>['exchange_scope']>;
 
 /**
  * Default and validate the requested order. Mirrors `resolveSort` in
@@ -182,6 +191,17 @@ function buildSearchInput(input: {
   };
 }
 
+/** signals-search's counts of this network's records and copies, for the
+ *  Source filter. Absent when the exchange layer is off. An
+ *  exchange-only domain has no local records here: rows signals-search
+ *  still counts (e.g. from before the domain stopped being served) are not
+ *  reported. */
+function exchangeTotals(meta: { totalLocal?: number; totalOther?: number }, exchangeOnly: boolean) {
+  return meta.totalLocal !== undefined && meta.totalOther !== undefined
+    ? { totalLocal: exchangeOnly ? 0 : meta.totalLocal, totalOther: meta.totalOther }
+    : {};
+}
+
 /** Drops rows without a Verified status when the caller asked for Verified only (an older signals-search ignores the filter). */
 function keepVerifiedWhenAsked(searchItems: SignalsSearchItem[], verified: boolean | undefined): SignalsSearchItem[] {
   return verified ? searchItems.filter((item) => item.verification_status === 'verified') : searchItems;
@@ -206,6 +226,26 @@ function mapSignalsSearchItemToDiscoverItem(item: SignalsSearchItem) {
     score: item.score,
     distanceMeters: item.distanceMeters,
   };
+}
+
+/**
+ * Leaves out a record the response cannot carry (an id, URL or location
+ * another exchange sent malformed), so one bad copy never fails the list.
+ */
+function keepFitting<T extends { item_id: string; item_network: string }>(
+  items: T[],
+  log: FastifyBaseLogger
+): T[] {
+  return items.filter((item) => {
+    const checked = DiscoverResponseItemSchema.safeParse(item);
+    if (!checked.success) {
+      log.warn(
+        { itemId: item.item_id, itemNetwork: item.item_network, issues: checked.error.issues },
+        'record left out of discover: it does not fit the response'
+      );
+    }
+    return checked.success;
+  });
 }
 
 type NativeFetchResult = Awaited<ReturnType<typeof fetchItemsAcrossInstances>>;
@@ -235,12 +275,26 @@ function mapNativeItemToDiscoverItem(item: NativeItem) {
  * One page of public listings: signals-search first, the native fetch when it
  * is unavailable. The caller checks that the domain is served and the item type
  * exists.
+ *
+ * `exchange` says which Blue Dots exchange records the caller may get. By
+ * default this exchange's own only: a copy of another exchange's record cannot
+ * be acted on here, so only a caller that shows copies asks for them.
+ * `exchangeOnly` marks a domain this instance does not serve, whose records
+ * are copies only.
  */
 export async function discoverItems(
   body: z.infer<typeof DiscoverItemsBodySchema>,
   networkConfig: NetworkConfigDocument,
   log: FastifyBaseLogger,
+  exchange: { ownOnly: boolean; exchangeOnly: boolean } = { ownOnly: true, exchangeOnly: false },
 ) {
+  const { ownOnly, exchangeOnly } = exchange;
+  let requestedScope: ExchangeScope | undefined = body.exchange_scope;
+  if (ownOnly) requestedScope = 'local';
+  else if (exchangeOnly) requestedScope = 'other';
+  const allowed = <T extends { item_id: string; item_network: string }>(found: T[]): T[] =>
+    keepFitting(ownOnly ? found.filter((item) => item.item_network === body.item_network) : found, log);
+
   // Server-resolved: the client's field list is never trusted, even though
   // item_state is already the masked public projection (defense-in-depth).
   const allowedFilters = resolveAllowedFacetFilters(
@@ -284,14 +338,17 @@ export async function discoverItems(
     hasOrderingCenter: hasOrderingCenter || hasRadiusCenter,
   });
 
-  const searchInput = buildSearchInput({
-    body,
-    filters: allowedFilters,
-    sortApplied,
-    hasBbox,
-    hasRadiusCenter,
-    hasOrderingCenter,
-  });
+  const searchInput = {
+    ...buildSearchInput({
+      body,
+      filters: allowedFilters,
+      sortApplied,
+      hasBbox,
+      hasRadiusCenter,
+      hasOrderingCenter,
+    }),
+    ...(requestedScope ? { exchangeScope: requestedScope } : {}),
+  };
 
   // Native fallback for a timeout, a non-2xx/invalid response, or an
   // unconfigured signals-search: an outage must never surface as a 5xx. `q`
@@ -311,9 +368,14 @@ export async function discoverItems(
       'signals-search unavailable; falling back to native item fetch for discover (search/filters applied natively, no ranking)'
     );
 
-    const nativeResult = await fetchItemsAcrossInstances({
-      networkConfig,
-      filters: {
+    // Copies of other exchanges' records, by the /v2/discover rule, when this
+    // exchange's network is browsed (EXCHANGE_NETWORK_ID).
+    const scope = requestedScope ?? 'all';
+    const exchangeCopies = scope === 'local'
+      ? undefined
+      : await exchangeCopiesFor(body.item_network, scope === 'other' ? { only: true } : undefined);
+    const nativeFilters: ItemFetchFilters = {
+        ...(exchangeCopies ? { exchange_copies: exchangeCopies } : {}),
         item_network: body.item_network,
         item_domain: body.item_domain,
         item_type: body.item_type,
@@ -338,11 +400,20 @@ export async function discoverItems(
               ),
             }
           : undefined,
-      },
-      log: log,
-    });
+    };
+    // Copies only are read from this instance alone: other instances of the
+    // network return their own records, never copies. No copies here (not the
+    // exchange's network) is an empty page.
+    let nativeResult: Awaited<ReturnType<typeof fetchLocalItems>>;
+    if (scope !== 'other') {
+      nativeResult = await fetchItemsAcrossInstances({ networkConfig, filters: nativeFilters, log });
+    } else if (exchangeCopies) {
+      nativeResult = await fetchLocalItems(nativeFilters, log);
+    } else {
+      nativeResult = { meta: { total: 0, limit: body.limit, offset: body.offset }, items: [] };
+    }
 
-    const items = nativeResult.items.map(mapNativeItemToDiscoverItem);
+    const items = allowed(nativeResult.items.map(mapNativeItemToDiscoverItem));
 
     return {
       meta: {
@@ -379,7 +450,7 @@ export async function discoverItems(
     }
 
     // signals-search's order is the ranked order; no local re-read by id.
-    const items = keepVerifiedWhenAsked(searchResult.items, body.verified).map(mapSignalsSearchItemToDiscoverItem);
+    const items = allowed(keepVerifiedWhenAsked(searchResult.items, body.verified).map(mapSignalsSearchItemToDiscoverItem));
 
     return {
       meta: {
@@ -387,6 +458,7 @@ export async function discoverItems(
         limit: searchResult.meta.limit,
         offset: searchResult.meta.offset,
         source: 'signals_search' as const,
+        ...exchangeTotals(searchResult.meta, exchangeOnly),
         degraded: false,
         distance_meters: effectiveDistanceMeters,
         // Reached only when signals-search did NOT reject the anchor, so an
@@ -434,7 +506,7 @@ export async function discoverItems(
           anchorItemId: undefined,
         });
 
-        const items = keepVerifiedWhenAsked(retryResult.items, body.verified).map(mapSignalsSearchItemToDiscoverItem);
+        const items = allowed(keepVerifiedWhenAsked(retryResult.items, body.verified).map(mapSignalsSearchItemToDiscoverItem));
 
         return {
           meta: {
@@ -442,6 +514,7 @@ export async function discoverItems(
             limit: retryResult.meta.limit,
             offset: retryResult.meta.offset,
             source: 'signals_search' as const,
+            ...exchangeTotals(retryResult.meta, exchangeOnly),
             degraded: false,
             distance_meters: effectiveDistanceMeters,
             // The only way the caller can tell the anchor was dropped.

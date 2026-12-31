@@ -11,7 +11,7 @@ import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { phoneLookupHash } from '@dpg/auth';
-import { ensureActionPartition, ensureItemPartition } from '@dpg/database';
+import { ensureActionPartition, ensureItemPartition, SYSTEM_USER_ID } from '@dpg/database';
 import { HOLD_BEFORE_TAG, runMigrations } from '../../scripts/migrate.mjs';
 import { copyAccounts } from '../../scripts/account_cutover/run.mjs';
 
@@ -122,10 +122,45 @@ async function scalar(url: string, query: string): Promise<unknown> {
 }
 
 describe('account copy inside the migrate step (integration)', () => {
-  it('fresh install: no key, no users → migrations complete', async () => {
+  it('fresh install: no key, no users → migrations complete, with the system account copies belong to', async () => {
     const url = await newDatabase();
     await expect(runMigrations({ url })).resolves.toBeUndefined();
-    expect(await scalar(url, `SELECT count(*)::int AS v FROM users`)).toBe(0);
+    expect(await scalar(url, `SELECT string_agg(id::text || ' ' || account_type::text, ',') AS v FROM users`)).toBe(
+      `${SYSTEM_USER_ID} service`,
+    );
+  });
+
+  it('exchange release first: the old system user and the copies it owns move to the system account', async () => {
+    const url = await oldInstance();
+    const person = randomUUID();
+    const exchange = 'exchange-b.local';
+    // What the exchange release's own 0023_items_copies and one publish left behind.
+    await withClient(url, async (c) => {
+      await c.query('ALTER TABLE items ADD COLUMN expires_at timestamptz');
+      await addUser(c, 'system');
+      await addUser(c, person, { phone: '+919800000009' });
+      await addItemAndAction(c, person, person);
+      await ensureItemPartition(drizzle(c), exchange, domain);
+      await c.query(
+        `INSERT INTO items (item_network, item_domain, item_type, item_instance_url, item_schema_url, created_by, expires_at)
+         VALUES ($1, $2, 'profile_1.0', 'http://b', 'http://b/schema', 'system', now() + interval '1 hour')`,
+        [exchange, domain],
+      );
+    });
+
+    await runMigrations({ url, piiKey });
+
+    await withClient(url, async (c) => {
+      const owners = await c.query(
+        `SELECT i.item_network, u.id::text, u.account_type::text, u.contact_id, i.expires_at IS NOT NULL AS expires
+           FROM items i JOIN users u ON u.id = i.created_by ORDER BY i.item_network`,
+      );
+      expect(owners.rows).toEqual([
+        { item_network: network, id: person, account_type: 'participant', contact_id: expect.any(String), expires: false },
+        { item_network: exchange, id: SYSTEM_USER_ID, account_type: 'service', contact_id: null, expires: true },
+      ]);
+    });
+    await expect(runMigrations({ url, piiKey })).resolves.toBeUndefined();
   });
 
   it('old instance: every account gets users/user_identities rows, ids equal old ids minus usr_', async () => {
@@ -161,7 +196,7 @@ describe('account copy inside the migrate step (integration)', () => {
 
     await withClient(url, async (c) => {
       const accounts = await c.query<{ id: string; account_type: string }>(
-        `SELECT id::text, account_type::text FROM users ORDER BY account_type`,
+        `SELECT id::text, account_type::text FROM users WHERE id <> '${SYSTEM_USER_ID}' ORDER BY account_type`,
       );
       expect(accounts.rows).toEqual([
         { id: person, account_type: 'participant' },
@@ -258,7 +293,7 @@ describe('account copy inside the migrate step (integration)', () => {
     await runMigrations({ url, piiKey, log: (m) => log.push(m) });
     expect(log.join('\n')).not.toContain('usr_ stripped');
     expect(log).toContain('  no "user" table: nothing to copy');
-    expect(await scalar(url, `SELECT count(*)::int AS v FROM users`)).toBe(2);
+    expect(await scalar(url, `SELECT count(*)::int AS v FROM users WHERE id <> '${SYSTEM_USER_ID}'`)).toBe(2);
     expect(await scalar(url, `SELECT count(*)::int AS v FROM user_identities`)).toBe(2);
   });
 

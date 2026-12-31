@@ -27,6 +27,8 @@ apps/ui/dist/
 .env.*
 !.env.example
 !.env.*.example
+# Stack B's local settings hold a key (local-setup/stack-b.env.example is the template)
+local-setup/stack-b.env
 
 # System Files
 .DS_Store

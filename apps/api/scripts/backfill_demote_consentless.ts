@@ -20,6 +20,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 import { sql } from 'drizzle-orm';
+import { SYSTEM_USER_ID } from '@dpg/database';
 
 dotenv.config({ path: '../../.env' });
 
@@ -39,6 +40,9 @@ async function main() {
     UPDATE items
     SET lifecycle_status = 'draft', updated_at = now(), updated_by = ${ACTOR}, version = version + 1
     WHERE lifecycle_status = 'live'
+      -- Copies from other exchanges (owner: the system user) carry their home
+      -- exchange's status and have no consent rows here.
+      AND created_by <> ${SYSTEM_USER_ID}
       AND item_id NOT IN (
         SELECT item_id FROM consent_record
         WHERE level = 'item'

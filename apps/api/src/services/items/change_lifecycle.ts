@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { db } from '@api/db/postgres/drizzle_config';
-import { items } from '@dpg/database';
+import { items, SYSTEM_USER_ID } from '@dpg/database';
 import { and, eq, sql } from 'drizzle-orm';
 import { decryptItemPrivate } from '@/utils/item_decrypt';
 import { getOrFetchSchemaByUrl } from '@/network_schema_cache';
@@ -201,7 +201,9 @@ export async function changeItemLifecycle(input: {
       .where(eq(items.item_id, item_id))
       .limit(1);
 
-    if (!existing) {
+    // A copy from another Blue Dots exchange is owned by the system account and
+    // follows its home exchange's lifecycle: never transitioned here.
+    if (!existing || existing.created_by === SYSTEM_USER_ID) {
       return { notFound: true } as const;
     }
 

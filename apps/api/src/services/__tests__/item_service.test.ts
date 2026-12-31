@@ -135,6 +135,7 @@ vi.mock('@dpg/auth', () => ({
 }));
 
 vi.mock('@dpg/database', () => ({
+  SYSTEM_USER_ID: 'system',
   items: {
     item_network: 'items.item_network',
     item_domain: 'items.item_domain',
@@ -1234,16 +1235,35 @@ describe('updateItemInternal — ownership scoping', () => {
     expect(rec.updates[0].where).toEqual({ op: 'and', conds: [ownership, statusDraft] });
   });
 
-  it('scopes an admin update on the item id only', async () => {
+  it('scopes an admin update on the item id, never a copy from another exchange', async () => {
     const { exec, queue, rec } = makeExec();
     queue.push([existingItem]);
     queue.push([updatedRow]);
 
     await updateItemInternal(exec, 'i1', 'admin', true, {}, { actor: 'account:test' });
 
-    expect(rec.updates[0].where).toEqual({
+    const notACopy = {
       op: 'and',
-      conds: [{ op: 'eq', col: 'items.item_id', val: 'i1' }, statusDraft],
+      conds: [
+        { op: 'eq', col: 'items.item_id', val: 'i1' },
+        { op: 'ne', col: 'items.created_by', val: 'system' },
+      ],
+    };
+    expect(rec.updates[0].where).toEqual({ op: 'and', conds: [notACopy, statusDraft] });
+  });
+
+  it('404 for an admin editing the state of a copy from another exchange', async () => {
+    const { exec, rec } = makeExec();
+
+    await expect(
+      updateItemInternal(exec, 'copy-1', 'admin', true, { item_state: { name: 'B' } }, { actor: 'account:test' }),
+    ).rejects.toMatchObject({ statusCode: 404, errorCode: 'ITEM_NOT_FOUND_OR_FORBIDDEN' });
+    expect(rec.selectWheres[0]).toEqual({
+      op: 'and',
+      conds: [
+        { op: 'eq', col: 'items.item_id', val: 'copy-1' },
+        { op: 'ne', col: 'items.created_by', val: 'system' },
+      ],
     });
   });
 

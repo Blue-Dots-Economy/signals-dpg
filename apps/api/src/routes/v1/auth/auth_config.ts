@@ -1,6 +1,7 @@
 import z from '@dpg/schemas';
 import { type FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { apiConfig, authConfig, keycloakConfig } from '@/config';
+import { apiConfig, authConfig, keycloakConfig, signalsSearchConfig } from '@/config';
+import { exchangeOnlyDomains } from '@/utils/exchange_copies';
 
 const KeycloakPublicConfig = z.object({
   /** Browser-facing Keycloak base URL. */
@@ -27,6 +28,15 @@ const AuthConfigResponse = z.object({
   minorBulkActionsEnabled: z.boolean(),
   /** MINOR_SESSIONS_ENABLED: whether the UI offers minor sign-up and child sign-ins. */
   minor_sessions_enabled: z.boolean(),
+  /**
+   * The network whose browse lists include records copied from other Blue Dots
+   * exchanges (EXCHANGE_NETWORK_ID), or null without the exchange layer. The
+   * UI shows the Source filter for this network only.
+   */
+  exchangeNetworkId: z.string().nullable(),
+  // Domains of the exchange network this instance does not serve: their
+  // records are copies from other exchanges only.
+  exchangeOnlyDomains: z.array(z.string()),
 });
 
 /**
@@ -63,6 +73,8 @@ export const auth_config: FastifyPluginAsyncZod = async function (fastify) {
             : null,
         minorBulkActionsEnabled: apiConfig.minor_bulk_actions_enabled,
         minor_sessions_enabled: apiConfig.minor_sessions_enabled,
+        exchangeNetworkId: signalsSearchConfig.exchange_network_id || null,
+        exchangeOnlyDomains: await exchangeOnlyDomains(),
       });
     },
   });
