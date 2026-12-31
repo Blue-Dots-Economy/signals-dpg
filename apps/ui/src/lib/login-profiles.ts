@@ -10,7 +10,7 @@ const DRAFTS_PAGE = 100;
 /**
  * The current user's own profiles across a network's domains, reduced to what
  * the post-login redirect needs: one completed profile if there is one, and
- * the first page of drafts. A failing domain contributes an empty list so it
+ * the first page of drafts. A failing request contributes an empty list so it
  * never blocks the decision.
  */
 export async function fetchMyProfilesLite(networkId: string): Promise<ProfileLite[]> {
@@ -21,19 +21,18 @@ export async function fetchMyProfilesLite(networkId: string): Promise<ProfileLit
         ? Object.keys(domain.item_schemas)[0] ?? 'profile'
         : 'profile';
       const query = { item_network: networkId, item_domain: domain.id, item_type: itemType };
+      // Each request fails on its own, so a failed drafts page never hides a completed profile.
       return Promise.all([
         // Retired counts as set up, so a retired-only user is not sent to create.
-        fetchItems({ ...query, lifecycle_status: COMPLETED, limit: 1 }),
-        fetchItems({ ...query, lifecycle_status: ['draft'], limit: DRAFTS_PAGE }),
-      ])
-        .then(([completed, drafts]) =>
-          [...completed.data, ...drafts.data].map((i) => ({
-            item_id: i.item_id,
-            item_domain: i.item_domain,
-            lifecycle_status: i.lifecycle_status ?? '',
-          })),
-        )
-        .catch((): ProfileLite[] => []);
+        fetchItems({ ...query, lifecycle_status: COMPLETED, limit: 1 }).then((r) => r.data, () => []),
+        fetchItems({ ...query, lifecycle_status: ['draft'], limit: DRAFTS_PAGE }).then((r) => r.data, () => []),
+      ]).then(([completed, drafts]) =>
+        [...completed, ...drafts].map((i) => ({
+          item_id: i.item_id,
+          item_domain: i.item_domain,
+          lifecycle_status: i.lifecycle_status ?? '',
+        })),
+      );
     }),
   );
   return perDomain.flat();

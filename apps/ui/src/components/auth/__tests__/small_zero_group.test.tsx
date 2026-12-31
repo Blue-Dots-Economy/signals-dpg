@@ -350,6 +350,20 @@ describe('fetchMyProfilesLite', () => {
     ]);
   });
 
+  it('keeps a completed profile when only the drafts request fails, so a returning user is not treated as new', async () => {
+    mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema]));
+    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
+      query.lifecycle_status?.includes('draft') === true
+        ? Promise.reject(new Error('drafts request failed'))
+        : Promise.resolve(itemsResponse([makeItem('s-1', 'student', 'live')])),
+    );
+    const { fetchMyProfilesLite } = await import('@/lib/login-profiles');
+
+    await expect(fetchMyProfilesLite('blue_dot')).resolves.toEqual([
+      { item_id: 's-1', item_domain: 'student', lifecycle_status: 'live' },
+    ]);
+  });
+
   it('reads one page per status group and finds an older live profile behind a page of newer drafts', async () => {
     mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema]));
     const drafts = Array.from({ length: 100 }, (_, i) => makeItem(`d-${i}`, 'student', 'draft'));
