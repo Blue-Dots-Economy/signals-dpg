@@ -1173,7 +1173,9 @@ are checked one by one: a failing entry does not fail the others.
 ```
 
 - `action_status` is the new status: `accepted` or `rejected` by the receiver,
-  `cancelled` by the sender before the receiver answers.
+  `cancelled` by the sender before the receiver answers. After accepting, the
+  receiver can only set `completed`. `rejected`, `cancelled` and `completed` are
+  final. The last release accepted any text, in any order.
 - Repeating a change that finished succeeds and changes nothing. A repeat sent
   while the first call is still running gives `ACTION_CONFLICT`.
 - `CONSENT_REQUIRED` means one of two things, and the message says which: the
@@ -1192,6 +1194,8 @@ are checked one by one: a failing entry does not fail the others.
 | `item_id` not the participant's | `403 FORBIDDEN_ITEM` | n/a |
 | Not the receiver, or not the sender | n/a | `NOT_TARGET_ITEM_OWNER`, `NOT_SOURCE_ITEM_OWNER` |
 | Withdrawing after the receiver answered | n/a | `RECEIVER_ALREADY_ACTED` |
+| A status the network does not define | n/a | `ACTION_STATUS_UNKNOWN` |
+| A status that does not follow the current one | n/a | `INVALID_STATUS_TRANSITION` |
 
 ### Pausing a listing
 

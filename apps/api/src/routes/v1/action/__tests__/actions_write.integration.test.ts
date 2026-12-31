@@ -686,6 +686,26 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
       expect(cancel.json()).toMatchObject({ action_status: 'cancelled' });
     });
 
+    it('takes only the statuses the network defines, in their order (#1304)', async () => {
+      const { employer, actionId } = await openApplication();
+      const owner = await ownerSession(employer);
+      const change = (status: string) => changeStatus(owner, actionId, { status, consent: ack });
+      const refused = async (status: string, httpStatus: number, code: string) => {
+        const before = await actionRow(actionId);
+        const res = await change(status);
+        expect(res.statusCode, `${status}: ${res.body}`).toBe(httpStatus);
+        expect(res.json()).toMatchObject({ code });
+        expect(await actionRow(actionId)).toEqual(before);
+      };
+
+      await refused('banana', 422, 'action_status_unknown');
+      await refused('completed', 409, 'invalid_status_transition');
+      expect((await change('accepted')).statusCode).toBe(200);
+      for (const status of ['created', 'rejected', 'accepted']) await refused(status, 409, 'invalid_status_transition');
+      expect((await change('completed')).statusCode).toBe(200);
+      for (const status of ['created', 'accepted', 'rejected']) await refused(status, 409, 'invalid_status_transition');
+    });
+
     it('a person named on the job posting answers the application as its owner, recorded as them', async () => {
       const { employer, targetId, actionId } = await openApplication();
       const hiringManager = await namedOn(targetId, PROVIDER);
@@ -878,10 +898,10 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
         method: 'POST',
         url: `/api/v1/actions/${actionId}/status`,
         headers: owner,
-        payload: JSON.stringify({ action_status: 'shortlisted' }),
+        payload: JSON.stringify({ action_status: 'accepted', consent: ack }),
       });
       expect(one.statusCode, one.body).toBe(200);
-      expect(one.json()).toEqual({ action_id: actionId, action_type: expect.any(String), action_status: 'shortlisted', update_count: 1 });
+      expect(one.json()).toEqual({ action_id: actionId, action_type: expect.any(String), action_status: 'accepted', update_count: 1 });
       expect(one.headers.deprecation).toMatch(/^@\d+$/);
       expect(one.headers.link).toContain('/api/v1/actions/{action_id}');
 
@@ -889,10 +909,10 @@ describeIf('POST /actions, PATCH /actions/{id}, PATCH /actions (integration, #11
         method: 'POST',
         url: '/api/v1/actions/status-changes',
         headers: owner,
-        payload: JSON.stringify([{ action_id: actionId, action_status: 'rejected' }]),
+        payload: JSON.stringify([{ action_id: actionId, action_status: 'completed', consent: ack }]),
       });
       expect(batch.statusCode, batch.body).toBe(200);
-      expect(batch.json().results[0]).toMatchObject({ status: 'success', action_status: 'rejected' });
+      expect(batch.json().results[0]).toMatchObject({ status: 'success', action_status: 'completed' });
       expect(batch.headers.sunset).toEqual(expect.any(String));
     });
 
