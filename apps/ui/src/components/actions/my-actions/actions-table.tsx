@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { format, isToday, isYesterday } from 'date-fns';
+import { isToday, isYesterday } from 'date-fns';
+import { currentLanguage } from '@/i18n';
+import { formatClock, formatDayTime } from '@/lib/format-time';
 import {
   AlertCircle,
   ArrowDownLeft,
@@ -204,10 +206,11 @@ const toneClass: Record<BulkCommand['tone'], string> = {
 
 function when(iso: string, t: Translate): string {
   const d = new Date(iso);
-  const clock = format(d, 'h:mm a');
+  const language = currentLanguage();
+  const clock = formatClock(d, language);
   if (isToday(d)) return `${t('my_actions.today', 'Today')}, ${clock}`;
   if (isYesterday(d)) return `${t('my_actions.yesterday', 'Yesterday')}, ${clock}`;
-  return format(d, 'd MMM, h:mm a');
+  return formatDayTime(d, language);
 }
 
 function SelectBox({

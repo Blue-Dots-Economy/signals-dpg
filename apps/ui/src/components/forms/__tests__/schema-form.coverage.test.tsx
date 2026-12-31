@@ -431,7 +431,7 @@ describe('SchemaForm $ref normalisation', () => {
     expect(screen.getByText('Services')).toBeInTheDocument();
     // One FancyMultiSelect combobox input for the whole array — RJSF's default
     // array UI would instead render an "Add" button plus one control per row.
-    const combo = screen.getByPlaceholderText('Select ...');
+    const combo = screen.getByPlaceholderText('Select…');
     expect(screen.queryByRole('button', { name: /add/i })).not.toBeInTheDocument();
 
     // The options come from the $ref'd $defs enum, proving the ref resolved.
