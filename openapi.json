@@ -31575,6 +31575,13 @@
                                     },
                                     "description": "What stands in the way of starting or answering a request."
                                   },
+                                  "missing_fields": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "description": "Fields a draft still needs before it can go live."
+                                  },
                                   "actions": {
                                     "type": "array",
                                     "items": {
@@ -31649,6 +31656,7 @@
                                   "details",
                                   "can",
                                   "needs",
+                                  "missing_fields",
                                   "actions"
                                 ],
                                 "additionalProperties": false
@@ -32021,6 +32029,1155 @@
                           "required": [
                             "matched_to_profile",
                             "listings"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "description": "What went wrong, for the bot to branch on."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "Plain English, safe to say aloud."
+                        },
+                        "next_step": {
+                          "description": "What the bot should do next.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice/profiles": {
+      "post": {
+        "operationId": "createVoiceProfile",
+        "summary": "Create a profile for the caller",
+        "tags": [
+          "voice"
+        ],
+        "description": "Opens an account too when the caller has none. The same body sent again in the same call makes nothing new and answers with the first profile.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caller_phone": {
+                    "description": "The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.",
+                    "type": "string"
+                  },
+                  "call_id": {
+                    "description": "The platform's id for this call, when it cannot send the `X-Call-Id` header.",
+                    "type": "string"
+                  },
+                  "caller": {
+                    "description": "What the caller said about themselves. It is saved first, and stays saved when the rest is refused.",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "Kept only when no name is on file.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "age": {
+                        "description": "In years.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 120
+                      },
+                      "consents": {
+                        "description": "What the caller agreed to on this call. The server records the current version of each document.",
+                        "maxItems": 3,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "platform_terms",
+                            "privacy",
+                            "profile_creation"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "network": {
+                    "type": "string"
+                  },
+                  "domain": {
+                    "description": "The kind of profile. Needed only when there is more than one to choose from.",
+                    "type": "string"
+                  },
+                  "item_type": {
+                    "type": "string"
+                  },
+                  "details": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "description": "The profile's fields. The caller's own number is filled in where the network keeps the profile's phone, unless another is sent."
+                  },
+                  "include": {
+                    "description": "Adds the top listings for the new profile.",
+                    "type": "string",
+                    "enum": [
+                      "matches"
+                    ]
+                  },
+                  "fields": {
+                    "description": "Comma-separated profile fields to return in `details`. Every field when left out.",
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "limit": {
+                    "default": 5,
+                    "description": "How many matches of each kind.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  }
+                },
+                "required": [
+                  "details"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-caller-phone",
+            "required": false,
+            "description": "The number on the call, with its country code. Or send it as `caller_phone`."
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "profile": {
+                              "type": "object",
+                              "properties": {
+                                "item_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "network": {
+                                  "type": "string"
+                                },
+                                "domain": {
+                                  "type": "string"
+                                },
+                                "item_type": {
+                                  "type": "string"
+                                },
+                                "relation": {
+                                  "type": "string",
+                                  "enum": [
+                                    "owner",
+                                    "contact"
+                                  ],
+                                  "description": "`owner`: the caller owns it. `contact`: it names the caller."
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "consent_given": {
+                                  "type": "boolean",
+                                  "description": "Consent for this profile is on file at the current version."
+                                },
+                                "details": {
+                                  "type": "object",
+                                  "additionalProperties": {},
+                                  "description": "The profile, without phone numbers or email addresses."
+                                },
+                                "can": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "edit",
+                                      "pause",
+                                      "unpause",
+                                      "start_request",
+                                      "answer_request"
+                                    ]
+                                  },
+                                  "description": "What the caller can do with it now."
+                                },
+                                "needs": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "AGE_REQUIRED",
+                                      "CONSENT_REQUIRED",
+                                      "OWNER_ACTION_NEEDED",
+                                      "PROFILE_NOT_LIVE"
+                                    ]
+                                  },
+                                  "description": "What stands in the way of starting or answering a request."
+                                },
+                                "missing_fields": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "Fields a draft still needs before it can go live."
+                                },
+                                "actions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "action_type": {
+                                        "type": "string"
+                                      },
+                                      "to_network": {
+                                        "type": "string"
+                                      },
+                                      "to_domain": {
+                                        "type": "string"
+                                      },
+                                      "shares_contact": {
+                                        "type": "boolean",
+                                        "description": "Contact details are shared once the request is accepted, so the caller must agree to that first."
+                                      },
+                                      "fields": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "type": "string"
+                                            },
+                                            "format": {
+                                              "type": "string"
+                                            },
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "required"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "description": "What to ask the caller for."
+                                      }
+                                    },
+                                    "required": [
+                                      "action_type",
+                                      "to_network",
+                                      "to_domain",
+                                      "shares_contact",
+                                      "fields"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "description": "The kinds of request this profile can start."
+                                }
+                              },
+                              "required": [
+                                "item_id",
+                                "network",
+                                "domain",
+                                "item_type",
+                                "relation",
+                                "status",
+                                "consent_given",
+                                "details",
+                                "can",
+                                "needs",
+                                "missing_fields",
+                                "actions"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "message": {
+                              "description": "Something the caller should know about the result, safe to say aloud.",
+                              "type": "string"
+                            },
+                            "matches": {
+                              "description": "One entry for each kind of listing. Empty when no profile can start a request; null when the search failed.",
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "matched_to_profile": {
+                                    "type": "boolean",
+                                    "description": "The listings are ordered by how well they fit the profile. When false, do not call them matches."
+                                  },
+                                  "listings": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "item_id": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "network": {
+                                          "type": "string"
+                                        },
+                                        "domain": {
+                                          "type": "string"
+                                        },
+                                        "item_type": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "nullable": true,
+                                          "description": "Null when the network keeps it hidden.",
+                                          "type": "string"
+                                        },
+                                        "details": {
+                                          "type": "object",
+                                          "additionalProperties": {},
+                                          "description": "The network's own short summary of the listing, or the `fields` asked for."
+                                        }
+                                      },
+                                      "required": [
+                                        "item_id",
+                                        "network",
+                                        "domain",
+                                        "item_type",
+                                        "name",
+                                        "details"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                    "description": "The profile they were found for."
+                                  },
+                                  "domain": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "matched_to_profile",
+                                  "listings",
+                                  "item_id",
+                                  "domain"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "description": "What went wrong, for the bot to branch on."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "Plain English, safe to say aloud."
+                        },
+                        "next_step": {
+                          "description": "What the bot should do next.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice/profiles/{item_id}": {
+      "post": {
+        "operationId": "updateVoiceProfile",
+        "summary": "Change one of the caller's profiles",
+        "tags": [
+          "voice"
+        ],
+        "description": "Only its owner can. Fields that are not sent stay as they are. Phone numbers and email addresses are changed in the app.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caller_phone": {
+                    "description": "The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.",
+                    "type": "string"
+                  },
+                  "call_id": {
+                    "description": "The platform's id for this call, when it cannot send the `X-Call-Id` header.",
+                    "type": "string"
+                  },
+                  "caller": {
+                    "description": "What the caller said about themselves. It is saved first, and stays saved when the rest is refused.",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "Kept only when no name is on file.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "age": {
+                        "description": "In years.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 120
+                      },
+                      "consents": {
+                        "description": "What the caller agreed to on this call. The server records the current version of each document.",
+                        "maxItems": 3,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "platform_terms",
+                            "privacy",
+                            "profile_creation"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "details": {
+                    "description": "Only the fields to change. The others stay as they are.",
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "fields": {
+                    "description": "Comma-separated profile fields to return in `details`. Every field when left out.",
+                    "type": "string",
+                    "maxLength": 1000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "item_id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-caller-phone",
+            "required": false,
+            "description": "The number on the call, with its country code. Or send it as `caller_phone`."
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "profile": {
+                              "type": "object",
+                              "properties": {
+                                "item_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "network": {
+                                  "type": "string"
+                                },
+                                "domain": {
+                                  "type": "string"
+                                },
+                                "item_type": {
+                                  "type": "string"
+                                },
+                                "relation": {
+                                  "type": "string",
+                                  "enum": [
+                                    "owner",
+                                    "contact"
+                                  ],
+                                  "description": "`owner`: the caller owns it. `contact`: it names the caller."
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "consent_given": {
+                                  "type": "boolean",
+                                  "description": "Consent for this profile is on file at the current version."
+                                },
+                                "details": {
+                                  "type": "object",
+                                  "additionalProperties": {},
+                                  "description": "The profile, without phone numbers or email addresses."
+                                },
+                                "can": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "edit",
+                                      "pause",
+                                      "unpause",
+                                      "start_request",
+                                      "answer_request"
+                                    ]
+                                  },
+                                  "description": "What the caller can do with it now."
+                                },
+                                "needs": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "AGE_REQUIRED",
+                                      "CONSENT_REQUIRED",
+                                      "OWNER_ACTION_NEEDED",
+                                      "PROFILE_NOT_LIVE"
+                                    ]
+                                  },
+                                  "description": "What stands in the way of starting or answering a request."
+                                },
+                                "missing_fields": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "Fields a draft still needs before it can go live."
+                                },
+                                "actions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "action_type": {
+                                        "type": "string"
+                                      },
+                                      "to_network": {
+                                        "type": "string"
+                                      },
+                                      "to_domain": {
+                                        "type": "string"
+                                      },
+                                      "shares_contact": {
+                                        "type": "boolean",
+                                        "description": "Contact details are shared once the request is accepted, so the caller must agree to that first."
+                                      },
+                                      "fields": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "type": "string"
+                                            },
+                                            "format": {
+                                              "type": "string"
+                                            },
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "required"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "description": "What to ask the caller for."
+                                      }
+                                    },
+                                    "required": [
+                                      "action_type",
+                                      "to_network",
+                                      "to_domain",
+                                      "shares_contact",
+                                      "fields"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "description": "The kinds of request this profile can start."
+                                }
+                              },
+                              "required": [
+                                "item_id",
+                                "network",
+                                "domain",
+                                "item_type",
+                                "relation",
+                                "status",
+                                "consent_given",
+                                "details",
+                                "can",
+                                "needs",
+                                "missing_fields",
+                                "actions"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "message": {
+                              "description": "Something the caller should know about the result, safe to say aloud.",
+                              "type": "string"
+                            },
+                            "matches": {
+                              "description": "One entry for each kind of listing. Empty when no profile can start a request; null when the search failed.",
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "matched_to_profile": {
+                                    "type": "boolean",
+                                    "description": "The listings are ordered by how well they fit the profile. When false, do not call them matches."
+                                  },
+                                  "listings": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "item_id": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "network": {
+                                          "type": "string"
+                                        },
+                                        "domain": {
+                                          "type": "string"
+                                        },
+                                        "item_type": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "nullable": true,
+                                          "description": "Null when the network keeps it hidden.",
+                                          "type": "string"
+                                        },
+                                        "details": {
+                                          "type": "object",
+                                          "additionalProperties": {},
+                                          "description": "The network's own short summary of the listing, or the `fields` asked for."
+                                        }
+                                      },
+                                      "required": [
+                                        "item_id",
+                                        "network",
+                                        "domain",
+                                        "item_type",
+                                        "name",
+                                        "details"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                    "description": "The profile they were found for."
+                                  },
+                                  "domain": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "matched_to_profile",
+                                  "listings",
+                                  "item_id",
+                                  "domain"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "description": "What went wrong, for the bot to branch on."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "Plain English, safe to say aloud."
+                        },
+                        "next_step": {
+                          "description": "What the bot should do next.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice/profiles/{item_id}/status": {
+      "post": {
+        "operationId": "changeVoiceProfileStatus",
+        "summary": "Pause or unpause one of the caller's profiles",
+        "tags": [
+          "voice"
+        ],
+        "description": "Its owner and anyone it names can. Setting the status it already has changes nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caller_phone": {
+                    "description": "The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.",
+                    "type": "string"
+                  },
+                  "call_id": {
+                    "description": "The platform's id for this call, when it cannot send the `X-Call-Id` header.",
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pause",
+                      "unpause"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "item_id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-caller-phone",
+            "required": false,
+            "description": "The number on the call, with its country code. Or send it as `caller_phone`."
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "profile": {
+                              "type": "object",
+                              "properties": {
+                                "item_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "network": {
+                                  "type": "string"
+                                },
+                                "domain": {
+                                  "type": "string"
+                                },
+                                "item_type": {
+                                  "type": "string"
+                                },
+                                "relation": {
+                                  "type": "string",
+                                  "enum": [
+                                    "owner",
+                                    "contact"
+                                  ],
+                                  "description": "`owner`: the caller owns it. `contact`: it names the caller."
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "consent_given": {
+                                  "type": "boolean",
+                                  "description": "Consent for this profile is on file at the current version."
+                                },
+                                "details": {
+                                  "type": "object",
+                                  "additionalProperties": {},
+                                  "description": "The profile, without phone numbers or email addresses."
+                                },
+                                "can": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "edit",
+                                      "pause",
+                                      "unpause",
+                                      "start_request",
+                                      "answer_request"
+                                    ]
+                                  },
+                                  "description": "What the caller can do with it now."
+                                },
+                                "needs": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "AGE_REQUIRED",
+                                      "CONSENT_REQUIRED",
+                                      "OWNER_ACTION_NEEDED",
+                                      "PROFILE_NOT_LIVE"
+                                    ]
+                                  },
+                                  "description": "What stands in the way of starting or answering a request."
+                                },
+                                "missing_fields": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "Fields a draft still needs before it can go live."
+                                },
+                                "actions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "action_type": {
+                                        "type": "string"
+                                      },
+                                      "to_network": {
+                                        "type": "string"
+                                      },
+                                      "to_domain": {
+                                        "type": "string"
+                                      },
+                                      "shares_contact": {
+                                        "type": "boolean",
+                                        "description": "Contact details are shared once the request is accepted, so the caller must agree to that first."
+                                      },
+                                      "fields": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "type": "string"
+                                            },
+                                            "format": {
+                                              "type": "string"
+                                            },
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "required"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "description": "What to ask the caller for."
+                                      }
+                                    },
+                                    "required": [
+                                      "action_type",
+                                      "to_network",
+                                      "to_domain",
+                                      "shares_contact",
+                                      "fields"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "description": "The kinds of request this profile can start."
+                                }
+                              },
+                              "required": [
+                                "item_id",
+                                "network",
+                                "domain",
+                                "item_type",
+                                "relation",
+                                "status",
+                                "consent_given",
+                                "details",
+                                "can",
+                                "needs",
+                                "missing_fields",
+                                "actions"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "message": {
+                              "description": "Something the caller should know about the result, safe to say aloud.",
+                              "type": "string"
+                            },
+                            "matches": {
+                              "description": "One entry for each kind of listing. Empty when no profile can start a request; null when the search failed.",
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "matched_to_profile": {
+                                    "type": "boolean",
+                                    "description": "The listings are ordered by how well they fit the profile. When false, do not call them matches."
+                                  },
+                                  "listings": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "item_id": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "network": {
+                                          "type": "string"
+                                        },
+                                        "domain": {
+                                          "type": "string"
+                                        },
+                                        "item_type": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "nullable": true,
+                                          "description": "Null when the network keeps it hidden.",
+                                          "type": "string"
+                                        },
+                                        "details": {
+                                          "type": "object",
+                                          "additionalProperties": {},
+                                          "description": "The network's own short summary of the listing, or the `fields` asked for."
+                                        }
+                                      },
+                                      "required": [
+                                        "item_id",
+                                        "network",
+                                        "domain",
+                                        "item_type",
+                                        "name",
+                                        "details"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                    "description": "The profile they were found for."
+                                  },
+                                  "domain": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "matched_to_profile",
+                                  "listings",
+                                  "item_id",
+                                  "domain"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "profile"
                           ],
                           "additionalProperties": false
                         }

@@ -345,6 +345,10 @@ a `POST`. On an outgoing call it is the number that was dialled.
   id that does not exist.
 - A caller aged 18 or under, or whose account is suspended, is refused.
 
+**The call id.** Optional: the platform's own id for the call, as `X-Call-Id` or,
+like the number, as `call_id`. It is written to the logs, so a transcript can be
+matched to them, and it catches repeats (see `POST /profiles`).
+
 **Answers.** Voice platforms hide the body of any status but 200 from the bot, so
 a refusal the caller can act on is `200` with
 `{ "ok": false, "code", "message", "next_step" }`. `message` is safe to say aloud.
@@ -357,6 +361,13 @@ success is `{ "ok": true, "data": { … } }`.
 | 200 | `USER_BANNED` | The caller's account is suspended. |
 | 200 | `ITEM_NOT_FOUND` | No such profile among the caller's. |
 | 200 | `INVALID_INPUT` | A field is missing or wrong; `next_step` names it. |
+| 200 | `CONSENT_REQUIRED` | Terms, privacy or profile consent is missing or was withdrawn. `next_step` names what to send in `caller.consents`. |
+| 200 | `AGE_REQUIRED` | An age is needed first: send `caller.age`. |
+| 200 | `OWNER_ACTION_NEEDED` | Only the profile's owner can do it. |
+| 200 | `APP_ONLY` | Phone numbers and email addresses are changed in the app. |
+| 200 | `INVALID_TRANSITION`, `PAUSE_NOT_ENABLED` | The profile cannot be paused or unpaused now. |
+| 200 | `PROFILE_LIMIT_REACHED` | The caller has as many profiles, or live profiles, as the network allows. |
+| 200 | `INVALID_PHONE` | No account can be opened: the number is not a mobile in one of the instance's countries. |
 | 400 | `CALLER_PHONE_REQUIRED`, `CALLER_PHONE_INVALID` | No number, or not a phone number with its country code. |
 | 400 | `CALLER_PHONE_CONFLICT` | The header and the field hold different numbers. |
 | 401 | `UNAUTHORIZED`, `INVALID_API_KEY` | No key, or a wrong one. |
@@ -387,6 +398,7 @@ one allows.
   `unpause`, `start_request`, `answer_request`. `needs` lists what stands in the
   way of starting or answering a request, as the code that call would refuse
   with. `OWNER_ACTION_NEEDED` means only the profile's owner can fix it.
+- `missing_fields` lists what a draft still needs before it can go live.
 - `actions` lists the kinds of request the profile can start, with the fields to
   ask for. `shares_contact` means contact details are shared on acceptance, so
   the caller must agree to that first.
@@ -409,6 +421,47 @@ The top public listings, by words (`q`), for one of the caller's profiles
 - `matched_to_profile` is false when the order does not come from the profile: no
   `item_id` was sent, search could not use the profile, or signals-search was
   unavailable and the newest are returned instead. Do not call those matches.
+
+### Creating, changing and pausing a profile (#1273)
+
+| Route | What it does |
+|---|---|
+| `POST /api/v1/voice/profiles` | Creates a profile, and the caller's account when they have none. |
+| `POST /api/v1/voice/profiles/{item_id}` | Changes the fields sent in `details`; the others stay as they are. Owner only. |
+| `POST /api/v1/voice/profiles/{item_id}/status` | `{ "status": "pause" }` or `"unpause"`. The owner, or anyone the profile names. |
+
+```json
+{
+  "domain": "seeker",
+  "caller": { "name": "Meena Rao", "age": 30, "consents": ["platform_terms", "privacy", "profile_creation"] },
+  "details": { "name": "Meena Rao", "location": "Hubli", "age": 30 },
+  "include": "matches"
+}
+```
+
+Each answers with `profile`, as `GET /caller` describes it, after the change.
+`message`, when present, is something to tell the caller, for example that the
+profile stayed a draft because the limit on live profiles is reached.
+
+- **`caller`** is what the person on the call said about themselves; the server
+  records the current version of each document. It is saved first and stays saved
+  when the rest is refused. `name` is kept only when none is on file. Leave out
+  what `GET /caller` shows is on file.
+- **Opening an account** needs a name, both `platform_terms` and `privacy` where
+  the network has them and, where it asks for one, an age. Nothing is saved until
+  they are all there.
+- **The caller's own number** is filled in where the network keeps the profile's
+  phone, unless `details` holds another. After that, phone numbers and email
+  addresses change only in the app.
+- **Consent for a profile** is `profile_creation`. To give it for a profile that
+  exists, send it in `caller` to the change route, with or without `details`.
+- **Who looks after a new profile** is whoever looks after the caller's newest one
+  in that network and domain, else the instance's default. A change never moves it.
+- **Repeats.** The same create sent again in the same call within 24 hours makes
+  nothing new and answers with the first profile. Without a call id, the same
+  number and body within 10 minutes is a repeat. Only a success is remembered.
+  Setting the status a profile already has changes nothing.
+- `include=matches` works as on `GET /caller`; `limit` is how many of each kind.
 
 ## Organization types
 

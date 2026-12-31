@@ -4,6 +4,7 @@ import type {
   VoiceProfileNeed,
   VoiceStartableAction,
 } from '@dpg/schemas';
+import { is_populated } from '@/services/metrics/profile_completion';
 import { guardianConsentRequired } from '@/services/minor';
 import type { VoiceProfile } from './voice_caller';
 
@@ -66,7 +67,19 @@ export function profileAbilities(
   return can;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+/** Required fields the profile does not have, which keep it a draft. */
+export function missingFields(
+  config: NetworkConfigDocument,
+  profile: Pick<VoiceProfile, 'item_domain' | 'item_type' | 'lifecycle_status'>,
+  state: Record<string, unknown>,
+): string[] {
+  if (profile.lifecycle_status !== 'draft') return [];
+  const schema = config.domains.find((d) => d.id === profile.item_domain)?.item_schemas[profile.item_type];
+  const required: unknown[] = Array.isArray(schema?.required) ? schema.required : [];
+  return required.filter((field) => typeof field === 'string').filter((field) => !is_populated(state[field]));
+}
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 

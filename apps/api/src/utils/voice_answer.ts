@@ -18,6 +18,20 @@ export function refuseVoiceRequest(reply: FastifyReply, refusal: VoiceRefusal, s
     .send(JSON.stringify({ ok: false, ...refusal }));
 }
 
+/** People who are not helped on voice at all. */
+export const CALLER_REFUSALS = {
+  minor: {
+    code: 'U18_NOT_ALLOWED',
+    message: 'I can only help people over 18 on the phone.',
+    next_step: 'Point them to the app, with their parent or guardian.',
+  },
+  suspended: {
+    code: 'USER_BANNED',
+    message: 'This account is suspended, so I cannot help with it on the phone.',
+    next_step: 'Tell the caller to contact support, and end the call.',
+  },
+} satisfies Record<string, VoiceRefusal>;
+
 /** The one answer for a profile that is missing, not the caller's, or a minor's. */
 export const PROFILE_NOT_FOUND: VoiceRefusal = {
   code: 'ITEM_NOT_FOUND',

@@ -7,10 +7,10 @@ import {
   overVoiceRateLimit,
   RATE_WINDOW_SEC,
 } from '@/services/authz/voice_limits';
-import { readCallerPhone } from '@/services/voice/caller_phone';
+import { readCallerPhone, readCallId } from '@/services/voice/caller_phone';
 import { findVoiceCaller, findVoiceProfile, type VoiceCaller, type VoiceProfile } from '@/services/voice/voice_caller';
 import { signInVoiceBot } from '@/services/voice/voice_key';
-import { PROFILE_NOT_FOUND, refuseVoiceRequest } from '@/utils/voice_answer';
+import { CALLER_REFUSALS, PROFILE_NOT_FOUND, refuseVoiceRequest } from '@/utils/voice_answer';
 
 /**
  * The checks on every `/api/v1/voice` route, attached by `registerRouteAccess`
@@ -23,6 +23,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** The signed-in voice bot. */
     voice_client_id?: string;
+    /** The platform's id for the call, when it sent one. */
+    voice_call_id?: string;
     /** Who the voice request is for. */
     voice?: VoiceCaller;
     /** The profile named in the path of a voice route. */
@@ -43,19 +45,6 @@ const CALLER_PHONE_MESSAGES = {
   CALLER_PHONE_CONFLICT: 'X-Caller-Phone and caller_phone hold different numbers.',
 };
 
-const CALLER_REFUSALS = {
-  minor: {
-    code: 'U18_NOT_ALLOWED',
-    message: 'I can only help people over 18 on the phone.',
-    next_step: 'Point them to the app, with their parent or guardian.',
-  },
-  suspended: {
-    code: 'USER_BANNED',
-    message: 'This account is suspended, so I cannot help with it on the phone.',
-    next_step: 'Tell the caller to contact support, and end the call.',
-  },
-};
-
 const ItemParams = z.object({ item_id: z.string() });
 
 export async function voice_sign_in(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
@@ -67,6 +56,8 @@ export async function voice_sign_in(request: FastifyRequest, reply: FastifyReply
     return refuseVoiceRequest(reply, refusal, status);
   }
   request.voice_client_id = signIn.client_id;
+  // Who writes are recorded as (`requestActor`, the consent ledger).
+  request.service_client_id = signIn.client_id;
   request.log = request.log.child({ voice_client_id: signIn.client_id });
   if (await overVoiceRateLimit(signIn.client_id, request.log)) return tooMany(reply, RATE_WINDOW_SEC);
   return undefined;
@@ -78,6 +69,12 @@ export async function voice_caller_check(
 ): Promise<FastifyReply | undefined> {
   const client = request.voice_client_id;
   if (client === undefined) throw new Error('voice_caller_check ran before voice_sign_in');
+
+  const callId = readCallId(request);
+  if (callId !== undefined) {
+    request.voice_call_id = callId;
+    request.log = request.log.child({ voice_call_id: callId });
+  }
 
   const number = readCallerPhone(request);
   if (!number.ok) {
