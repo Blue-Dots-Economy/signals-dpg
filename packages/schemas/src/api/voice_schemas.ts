@@ -91,6 +91,9 @@ const VoiceCallerProfile = z.object({
   actions: z.array(VoiceStartableAction).describe('The kinds of request this profile can start.'),
 });
 
+export const VoiceRequestStatus = z.enum(['accepted', 'rejected', 'cancelled']);
+export type VoiceRequestStatus = z.infer<typeof VoiceRequestStatus>;
+
 const VoiceCallerRequest = z.object({
   action_id: z.uuid(),
   action_type: z.string(),
@@ -103,7 +106,8 @@ const VoiceCallerRequest = z.object({
     name: z.string().nullable().describe('Null while the network keeps it hidden.'),
     details: z.record(z.string(), z.unknown()),
   }),
-  allowed_statuses: z.array(z.enum(['accepted', 'rejected', 'cancelled'])).describe('What the caller can change it to now.'),
+  details: z.record(z.string(), z.unknown()).describe('What was sent with the request, for example an interview time.'),
+  allowed_statuses: z.array(VoiceRequestStatus).describe('What the caller can change it to now.'),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
 });
@@ -259,3 +263,35 @@ export const VoiceProfileData = z.object({
 export type VoiceProfileData = z.infer<typeof VoiceProfileData>;
 
 export const VoiceProfileResponse = voiceAnswer(VoiceProfileData);
+
+const requestFields = {
+  ...callFields,
+  caller: VoiceCallerDetails.extend({
+    consents: z.array(VoiceConsent.exclude(['profile_creation'])).max(2).optional(),
+  })
+    .optional()
+    .describe('What the caller said about themselves. It is saved first, and stays saved when the rest is refused.'),
+  share_contact: z
+    .boolean()
+    .optional()
+    .describe('True once the caller agreed to the statement read to them. Without it the refusal holds the statement.'),
+};
+
+export const CreateVoiceRequestBody = z.object({
+  ...requestFields,
+  item_id: z.uuid().describe("The caller's profile the request is from."),
+  listing_id: z.uuid().describe('The listing it is for.'),
+  action_type: z.string().optional().describe('Needed only when there is more than one kind to choose from.'),
+  details: z.record(z.string(), z.unknown()).default({}).describe('The fields this kind of request asks for.'),
+});
+export type CreateVoiceRequestBody = z.infer<typeof CreateVoiceRequestBody>;
+
+export const ChangeVoiceRequestStatusBody = z.object({ ...requestFields, status: VoiceRequestStatus });
+export type ChangeVoiceRequestStatusBody = z.infer<typeof ChangeVoiceRequestStatusBody>;
+
+export const VoiceRequestParams = z.object({ action_id: z.string() });
+
+export const VoiceRequestData = z.object({ request: VoiceCallerRequest });
+export type VoiceRequestData = z.infer<typeof VoiceRequestData>;
+
+export const VoiceRequestResponse = voiceAnswer(VoiceRequestData);

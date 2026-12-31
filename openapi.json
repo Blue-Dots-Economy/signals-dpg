@@ -18642,6 +18642,11 @@
                     "type": "string",
                     "pattern": "^(account|service):[^\\s]{1,200}$"
                   },
+                  "voice_client_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
                   "consent": {
                     "type": "object",
                     "properties": {
@@ -31725,6 +31730,11 @@
                                     ],
                                     "additionalProperties": false
                                   },
+                                  "details": {
+                                    "type": "object",
+                                    "additionalProperties": {},
+                                    "description": "What was sent with the request, for example an interview time."
+                                  },
                                   "allowed_statuses": {
                                     "type": "array",
                                     "items": {
@@ -31755,6 +31765,7 @@
                                   "direction",
                                   "item_id",
                                   "other_party",
+                                  "details",
                                   "allowed_statuses",
                                   "created_at",
                                   "updated_at"
@@ -33178,6 +33189,539 @@
                           },
                           "required": [
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "description": "What went wrong, for the bot to branch on."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "Plain English, safe to say aloud."
+                        },
+                        "next_step": {
+                          "description": "What the bot should do next.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice/requests": {
+      "post": {
+        "operationId": "createVoiceRequest",
+        "summary": "Send a request from one of the caller's profiles to a listing",
+        "tags": [
+          "voice"
+        ],
+        "description": "The profile owner and anyone it names can. The same body sent again in the same call makes nothing new and answers with the first request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caller_phone": {
+                    "description": "The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.",
+                    "type": "string"
+                  },
+                  "call_id": {
+                    "description": "The platform's id for this call, when it cannot send the `X-Call-Id` header.",
+                    "type": "string"
+                  },
+                  "caller": {
+                    "description": "What the caller said about themselves. It is saved first, and stays saved when the rest is refused.",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "Kept only when no name is on file.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "age": {
+                        "description": "In years.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 120
+                      },
+                      "consents": {
+                        "maxItems": 2,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "platform_terms",
+                            "privacy"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "share_contact": {
+                    "description": "True once the caller agreed to the statement read to them. Without it the refusal holds the statement.",
+                    "type": "boolean"
+                  },
+                  "item_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "description": "The caller's profile the request is from."
+                  },
+                  "listing_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "description": "The listing it is for."
+                  },
+                  "action_type": {
+                    "description": "Needed only when there is more than one kind to choose from.",
+                    "type": "string"
+                  },
+                  "details": {
+                    "default": {},
+                    "description": "The fields this kind of request asks for.",
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "listing_id"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-caller-phone",
+            "required": false,
+            "description": "The number on the call, with its country code. Or send it as `caller_phone`."
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "request": {
+                              "type": "object",
+                              "properties": {
+                                "action_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "action_type": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "direction": {
+                                  "type": "string",
+                                  "enum": [
+                                    "sent",
+                                    "received"
+                                  ]
+                                },
+                                "item_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "description": "The caller's profile."
+                                },
+                                "other_party": {
+                                  "type": "object",
+                                  "properties": {
+                                    "item_id": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    "domain": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "nullable": true,
+                                      "description": "Null while the network keeps it hidden.",
+                                      "type": "string"
+                                    },
+                                    "details": {
+                                      "type": "object",
+                                      "additionalProperties": {}
+                                    }
+                                  },
+                                  "required": [
+                                    "item_id",
+                                    "domain",
+                                    "name",
+                                    "details"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "details": {
+                                  "type": "object",
+                                  "additionalProperties": {},
+                                  "description": "What was sent with the request, for example an interview time."
+                                },
+                                "allowed_statuses": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted",
+                                      "rejected",
+                                      "cancelled"
+                                    ]
+                                  },
+                                  "description": "What the caller can change it to now."
+                                },
+                                "created_at": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                "updated_at": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                }
+                              },
+                              "required": [
+                                "action_id",
+                                "action_type",
+                                "status",
+                                "direction",
+                                "item_id",
+                                "other_party",
+                                "details",
+                                "allowed_statuses",
+                                "created_at",
+                                "updated_at"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "request"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "description": "What went wrong, for the bot to branch on."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "Plain English, safe to say aloud."
+                        },
+                        "next_step": {
+                          "description": "What the bot should do next.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice/requests/{action_id}/status": {
+      "post": {
+        "operationId": "changeVoiceRequestStatus",
+        "summary": "Accept, reject or withdraw a request on one of the caller's profiles",
+        "tags": [
+          "voice"
+        ],
+        "description": "The receiver accepts or rejects it; the sender withdraws it until it is answered. Setting the status it already has changes nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caller_phone": {
+                    "description": "The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.",
+                    "type": "string"
+                  },
+                  "call_id": {
+                    "description": "The platform's id for this call, when it cannot send the `X-Call-Id` header.",
+                    "type": "string"
+                  },
+                  "caller": {
+                    "description": "What the caller said about themselves. It is saved first, and stays saved when the rest is refused.",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "description": "Kept only when no name is on file.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "age": {
+                        "description": "In years.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 120
+                      },
+                      "consents": {
+                        "maxItems": 2,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "platform_terms",
+                            "privacy"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "share_contact": {
+                    "description": "True once the caller agreed to the statement read to them. Without it the refusal holds the statement.",
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "accepted",
+                      "rejected",
+                      "cancelled"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "action_id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-caller-phone",
+            "required": false,
+            "description": "The number on the call, with its country code. Or send it as `caller_phone`."
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "request": {
+                              "type": "object",
+                              "properties": {
+                                "action_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "action_type": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "direction": {
+                                  "type": "string",
+                                  "enum": [
+                                    "sent",
+                                    "received"
+                                  ]
+                                },
+                                "item_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "description": "The caller's profile."
+                                },
+                                "other_party": {
+                                  "type": "object",
+                                  "properties": {
+                                    "item_id": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    "domain": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "nullable": true,
+                                      "description": "Null while the network keeps it hidden.",
+                                      "type": "string"
+                                    },
+                                    "details": {
+                                      "type": "object",
+                                      "additionalProperties": {}
+                                    }
+                                  },
+                                  "required": [
+                                    "item_id",
+                                    "domain",
+                                    "name",
+                                    "details"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "details": {
+                                  "type": "object",
+                                  "additionalProperties": {},
+                                  "description": "What was sent with the request, for example an interview time."
+                                },
+                                "allowed_statuses": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted",
+                                      "rejected",
+                                      "cancelled"
+                                    ]
+                                  },
+                                  "description": "What the caller can change it to now."
+                                },
+                                "created_at": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                "updated_at": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                }
+                              },
+                              "required": [
+                                "action_id",
+                                "action_type",
+                                "status",
+                                "direction",
+                                "item_id",
+                                "other_party",
+                                "details",
+                                "allowed_statuses",
+                                "created_at",
+                                "updated_at"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "request"
                           ],
                           "additionalProperties": false
                         }

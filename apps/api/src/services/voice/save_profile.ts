@@ -34,6 +34,7 @@ import {
   type KnownCaller,
 } from './caller_details';
 import { withoutContactFields } from './profile_details';
+import { keep } from './repeats';
 import type { ListingKind } from './search_listings';
 import { findVoiceProfile, type VoiceCaller, type VoiceProfile } from './voice_caller';
 
@@ -90,7 +91,7 @@ export async function createVoiceProfile(
     consentUserId: known.account_id,
     consent: { kind: 'participant', channel: 'voice' },
     idemScope: repeat,
-    response: async (_tx, created) => ({ item_id: created.itemId }),
+    response: async (_tx, created) => keep(created.itemId),
   });
   if (outcome.ok) return { caller: known, item_id: outcome.created.itemId, ...liveLimitMessage(outcome.created) };
   if (outcome.reason === 'partition_failed') throw new Error('storage for a voice profile could not be prepared');

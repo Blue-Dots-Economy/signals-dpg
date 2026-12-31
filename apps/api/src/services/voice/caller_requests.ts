@@ -3,9 +3,12 @@ import type { FastifyBaseLogger } from 'fastify';
 import { item_actions, items } from '@dpg/database';
 import {
   getActionInteraction,
+  getDomainItemSchema,
   interactionInputOf,
+  splitItemStateByPrivacy,
   type NetworkConfigDocument,
   type VoiceCallerRequest,
+  type VoiceRequestStatus,
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { servedNetworks } from '@/routes/v1/admin/_participant_items';
@@ -17,7 +20,6 @@ import { partyNeeds, requestNeeds, type VoiceStanding } from './profile_rules';
 import type { VoiceProfile } from './voice_caller';
 
 type ConfigReader = (network: string) => Promise<NetworkConfigDocument | null>;
-type AllowedStatus = VoiceCallerRequest['allowed_statuses'][number];
 
 /** The requests on these profiles, open ones first, then the latest changed. */
 export async function readRequestRows(
@@ -62,7 +64,7 @@ export function allowedStatuses(input: {
   profile: VoiceProfile;
   standing: VoiceStanding;
   other_live: boolean;
-}): AllowedStatus[] {
+}): VoiceRequestStatus[] {
   const { config, row, direction, profile, standing } = input;
   const interaction = getActionInteraction(config, interactionInputOf(row));
   if (direction === 'sent') {
@@ -74,6 +76,13 @@ export function allowedStatuses(input: {
   return (['accepted', 'rejected'] as const).filter(
     (status) => isStatusDefined(interaction, status) && mayAnswerWith(interaction, row.action_status, status),
   );
+}
+
+/** What was sent with the request, without anything the sender's profile keeps private. */
+function sentDetails(config: NetworkConfigDocument, row: ActionViewRow): Record<string, unknown> {
+  const { source_item_domain: domain, source_item_type: itemType, requirements_snapshot: sent } = row;
+  const { publicState } = splitItemStateByPrivacy(getDomainItemSchema(config, domain, itemType), sent);
+  return withoutContactFields(config, domain, publicState);
 }
 
 /** The rows as the caller may hear them. The other party's phone and email are never in them. */
@@ -113,17 +122,20 @@ export async function describeRequests(
           : [row.source_item_id, { id: row.target_item_id, network: row.target_item_network, domain: row.target_item_domain }];
       const profile = profiles.get(mine);
       if (!profile) return null;
-      const [config, otherConfig, counterparty, standing] = await Promise.all([
+      const [config, senderConfig, otherConfig, counterparty, standing] = await Promise.all([
         configOf(row.target_item_network),
+        configOf(row.source_item_network),
         configOf(other.network),
         view.counterpartyFor(row),
         standingOf(profile),
       ]);
-      let allowed: AllowedStatus[] = [];
+      let allowed: VoiceRequestStatus[] = [];
+      let details: Record<string, unknown> = {};
       try {
         // A profile on another instance is not here to check; the answer itself is not held up by it either.
         const other_live = (statusOf.get(other.id) ?? 'live') === 'live';
         if (config) allowed = allowedStatuses({ config, row, direction, profile, standing, other_live });
+        if (senderConfig) details = sentDetails(senderConfig, row);
       } catch (err) {
         log.warn({ err, action_id: row.action_id }, 'the network no longer defines this kind of request');
       }
@@ -141,6 +153,7 @@ export async function describeRequests(
             ? withoutContactFields(otherConfig, other.domain, counterparty?.column_fields ?? {})
             : {},
         },
+        details,
         allowed_statuses: allowed,
         created_at: row.created_at.toISOString(),
         updated_at: row.updated_at.toISOString(),
