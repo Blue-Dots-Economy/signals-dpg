@@ -27392,8 +27392,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "maxLength": 35
+              "type": "string"
             },
             "in": "query",
             "name": "ui_locales",
