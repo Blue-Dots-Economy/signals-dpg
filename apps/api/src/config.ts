@@ -118,6 +118,8 @@ export const authConfig = {
   voice_rate_limit_per_minute: auth.VOICE_RATE_LIMIT_PER_MINUTE,
   /** Distinct caller numbers per voice principal per hour before a warning. */
   voice_numbers_alert_per_hour: auth.VOICE_NUMBERS_ALERT_PER_HOUR,
+  /** Distinct caller numbers per voice principal per hour before `/api/v1/voice` refuses new ones. */
+  voice_numbers_max_per_hour: auth.VOICE_NUMBERS_MAX_PER_HOUR,
 };
 
 /**
@@ -184,6 +186,16 @@ export const keycloakConfig = {
     session: parseKeycloakAcceptedClientIds(keycloak.KEYCLOAK_ACCEPTED_CLIENT_IDS),
     service: parseKeycloakAcceptedClientIds(keycloak.KEYCLOAK_SERVICE_CLIENT_IDS),
   }),
+  /**
+   * Voice bots that sign in on `/api/v1/voice`. A client that can also call the
+   * other routes is left out: a voice key must work on the voice routes only.
+   */
+  voice_client_ids: parseKeycloakAcceptedClientIds(auth.VOICE_CLIENT_IDS).filter(
+    (id) =>
+      ![keycloak.KEYCLOAK_ACCEPTED_CLIENT_IDS, keycloak.KEYCLOAK_SERVICE_CLIENT_IDS].some((list) =>
+        parseKeycloakAcceptedClientIds(list).includes(id),
+      ),
+  ),
   jwks_cache_max_age_ms: keycloak.KEYCLOAK_JWKS_CACHE_MAX_AGE_MS,
   clock_tolerance_seconds: keycloak.KEYCLOAK_CLOCK_TOLERANCE_SECONDS,
 };

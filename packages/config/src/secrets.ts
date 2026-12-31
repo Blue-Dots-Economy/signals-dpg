@@ -85,6 +85,9 @@ export const AuthSecretsSchema = z.object({
   // Distinct caller numbers per voice principal per hour above which a
   // warning is logged.
   VOICE_NUMBERS_ALERT_PER_HOUR: z.coerce.number().int().positive().default(500),
+  // Distinct caller numbers per voice principal per hour, after which
+  // `/api/v1/voice` refuses new ones. Set it above the busiest campaign.
+  VOICE_NUMBERS_MAX_PER_HOUR: z.coerce.number().int().positive().default(2000),
 });
 
 /**

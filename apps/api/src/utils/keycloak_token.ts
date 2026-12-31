@@ -176,19 +176,8 @@ function verifyForwardedAudience(
   return { ok: true, claims };
 }
 
-/**
- * Verify a Keycloak access token: signature against the realm JWKS, `iss`,
- * `exp`/`nbf`, and — the part that matters in a shared realm — that the token
- * was issued to a client signals serves.
- *
- * Keycloak puts the requesting client in `azp` and typically only `account` in
- * `aud`, so `azp` is checked first and `aud` is accepted as a fallback for
- * tokens shaped by an explicit audience mapper. Either must intersect
- * `keycloakConfig.accepted_client_ids`; neither matching is a rejection.
- */
-export async function verifyKeycloakToken(
-  token: string
-): Promise<KeycloakTokenResult> {
+/** Signature against the realm JWKS, `iss`, `exp`/`nbf` and `sub`. Says nothing about which client the token is for. */
+async function verifyRealmToken(token: string): Promise<KeycloakTokenResult> {
   if (!keycloakConfig.issuer || !keycloakConfig.jwks_uri) {
     return {
       ok: false,
@@ -230,17 +219,49 @@ export async function verifyKeycloakToken(
     };
   }
 
-  const audiences = toAudienceList(payload.aud);
-  const azp = typeof payload.azp === 'string' ? payload.azp : undefined;
+  return { ok: true, claims: { ...payload, sub: payload.sub, aud: toAudienceList(payload.aud) } as KeycloakClaims };
+}
+
+/**
+ * Verify a voice bot's token (`/api/v1/voice` only). Judged by `azp` alone:
+ * an audience mapper on another client must not admit it.
+ */
+export async function verifyVoiceToken(
+  token: string,
+): Promise<{ ok: true; client_id: string; exp: number } | { ok: false; code: KeycloakTokenErrorCode; message: string }> {
+  const verified = await verifyRealmToken(token);
+  if (!verified.ok) return verified;
+  const { azp, exp } = verified.claims;
+  if (typeof azp !== 'string' || !keycloakConfig.voice_client_ids.includes(azp)) {
+    return { ok: false, code: 'TOKEN_CLIENT_REJECTED', message: 'Token was not issued to a voice client' };
+  }
+  return { ok: true, client_id: azp, exp };
+}
+
+/**
+ * Verify a Keycloak access token: signature against the realm JWKS, `iss`,
+ * `exp`/`nbf`, and — the part that matters in a shared realm — that the token
+ * was issued to a client signals serves.
+ *
+ * Keycloak puts the requesting client in `azp` and typically only `account` in
+ * `aud`, so `azp` is checked first and `aud` is accepted as a fallback for
+ * tokens shaped by an explicit audience mapper. Either must intersect
+ * `keycloakConfig.accepted_client_ids`; neither matching is a rejection.
+ */
+export async function verifyKeycloakToken(
+  token: string
+): Promise<KeycloakTokenResult> {
+  const verified = await verifyRealmToken(token);
+  if (!verified.ok) return verified;
+  const { claims } = verified;
+
+  const audiences = claims.aud;
+  const azp = typeof claims.azp === 'string' ? claims.azp : undefined;
 
   // A forwarded user client is judged by its own rule only: the shared realm
   // lets its token carry `signals-ui` in `aud` too, which must not admit it.
   if (azp !== undefined && forwardedPairFor(azp) !== undefined) {
-    return verifyForwardedAudience(azp, audiences, {
-      ...payload,
-      sub: payload.sub,
-      aud: audiences,
-    } as KeycloakClaims);
+    return verifyForwardedAudience(azp, audiences, claims);
   }
 
   const accepted = keycloakConfig.accepted_client_ids;
@@ -257,10 +278,7 @@ export async function verifyKeycloakToken(
     };
   }
 
-  return {
-    ok: true,
-    claims: { ...payload, sub: payload.sub, aud: audiences } as KeycloakClaims,
-  };
+  return { ok: true, claims };
 }
 
 /** The `events` member that marks a back-channel logout token (OIDC Back-Channel Logout 1.0, §2.4). */
