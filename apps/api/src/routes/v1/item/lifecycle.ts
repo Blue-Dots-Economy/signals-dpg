@@ -11,6 +11,7 @@ import {
   type LifecycleRefusal,
 } from '@/services/items/change_lifecycle';
 import { requestActor } from '@/utils/audit_actor';
+import { is_org_member } from '../action/_resolve_service_participant.js';
 
 const PauseBody = ItemLifecycleBody.extend({ action: ItemLifecycleBody.shape.action.exclude(['retire']) });
 type ItemLifecycleRequest = FastifyRequest<{ Body: z.infer<typeof PauseBody> }>;
@@ -66,12 +67,21 @@ export const item_lifecycle: FastifyPluginAsyncZod = function (fastify) {
 
 async function item_lifecycle_handler(request: ItemLifecycleRequest, reply: FastifyReply) {
   const { item_id, action } = request.body;
+  const { acting_org } = request;
+  const forServiceOrg = acting_org?.org_type === 'network_service';
   try {
+    // Before the item is read, so the answer says nothing about it.
+    if (forServiceOrg && !(await is_org_member(acting_org.service_user_id, acting_org.org_id))) {
+      return reply.code(403).send({
+        error: 'ACTING_ORG_NOT_MEMBER',
+        message: 'the calling service user is not a member of the org named in x-acting-org-id.',
+      });
+    }
     const result = await changeItemLifecycle({
       item_id,
       action,
       actor: requestActor(request),
-      mayChange: () => request.acting_org?.org_type === 'network_service',
+      mayChange: () => forServiceOrg,
       log: request.log,
     });
     if (!('lifecycle_status' in result)) {

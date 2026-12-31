@@ -10,8 +10,9 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestLogOptions } from '@/request_log';
 
-const { changeItemLifecycle, caller } = vi.hoisted(() => ({
+const { changeItemLifecycle, isOrgMember, caller } = vi.hoisted(() => ({
   changeItemLifecycle: vi.fn(),
+  isOrgMember: vi.fn(),
   caller: { auth: {} as object, acting_org: undefined as object | undefined },
 }));
 
@@ -35,6 +36,7 @@ vi.mock('@/services/item_service', () => ({
   LIVE_LIMIT_UNPAUSE_MESSAGE: 'LIVE_LIMIT_UNPAUSE',
   WARD_LIMIT_MESSAGE: () => 'WARD_LIMIT',
 }));
+vi.mock('../../action/_resolve_service_participant.js', () => ({ is_org_member: isOrgMember }));
 vi.mock('@/utils/service_principal', () => ({ resolveServicePrincipal: async () => 'voice-bot' }));
 
 const { default: legacy_item_routes } = await import('../legacy_item_routes');
@@ -69,6 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   caller.auth = BOT;
   caller.acting_org = SERVICE_ORG;
+  isOrgMember.mockResolvedValue(true);
   // As the service: it asks `mayChange` about the stored owner before anything else.
   changeItemLifecycle.mockImplementation(
     async (input: { item_id: string; mayChange: (createdBy: string) => boolean }) =>
@@ -117,6 +120,28 @@ describe('POST /item/lifecycle — who may call', () => {
     const res = await post();
     expect(res.statusCode).toBe(403);
     expect(res.json()).toEqual({ error: 'ITEM_NOT_OWNED_BY_USER', message: 'You do not own this item' });
+  });
+});
+
+describe('POST /item/lifecycle — membership of the acting org', () => {
+  it.each(['pause', 'unpause'])('403 ACTING_ORG_NOT_MEMBER on %s, before the item is read', async (action) => {
+    isOrgMember.mockResolvedValue(false);
+    const res = await post({ item_id: ITEM_ID, action });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({
+      error: 'ACTING_ORG_NOT_MEMBER',
+      message: 'the calling service user is not a member of the org named in x-acting-org-id.',
+    });
+    expect(isOrgMember).toHaveBeenCalledWith('usr_bot', 'org_ns');
+    expect(changeItemLifecycle).not.toHaveBeenCalled();
+  });
+
+  it('500, and no change, when the membership cannot be read', async () => {
+    isOrgMember.mockRejectedValue(new Error('down'));
+    const res = await post();
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: 'INTERNAL_SERVER_ERROR', message: 'Failed to update item lifecycle' });
+    expect(changeItemLifecycle).not.toHaveBeenCalled();
   });
 });
 

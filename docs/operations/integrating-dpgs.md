@@ -1194,6 +1194,9 @@ are checked one by one: a failing entry does not fail the others.
 `"unpause"`, for a `network_service` acting org. It answers `item_id` and
 `lifecycle_status`.
 
+- The service account must be a member of the acting org, as for listing and
+  answering requests. If not, it is `403 ACTING_ORG_NOT_MEMBER`. The last release
+  did not check this here.
 - `retire` was accepted in the last release and is now a 400. A person can still
   retire their own listing in the app.
 - Unpausing is `422 CONSENT_REQUIRED` while consent is withdrawn: this profile's,

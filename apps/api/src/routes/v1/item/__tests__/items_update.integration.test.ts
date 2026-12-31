@@ -762,6 +762,29 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect(await statusOf(itemId)).toBe('live');
     });
 
+    it('refuses a service that is not a member of the org it names, whether or not the item exists', async () => {
+      const otherOrg = await seedOrg(`itu-other-${run}`, 'network_service');
+      const bot = await asBot(otherOrg);
+      const expectRefused = async (itemId: string, action: string) => {
+        const res = await change(bot, itemId, action);
+        expect(res.statusCode, res.body).toBe(403);
+        expect(res.json()).toMatchObject({ error: 'ACTING_ORG_NOT_MEMBER' });
+      };
+      const itemId = await createAsOwner(await seededParticipant());
+      const before = (await published(itemId)).length;
+      await expectRefused(itemId, 'pause');
+      expect(await statusOf(itemId)).toBe('live');
+      expect((await published(itemId)).slice(before)).toEqual([]);
+
+      expect((await change(await asBot(), itemId, 'pause')).statusCode).toBe(200);
+      const paused = (await published(itemId)).length;
+      await expectRefused(itemId, 'unpause');
+      expect(await statusOf(itemId)).toBe('paused');
+      expect((await published(itemId)).slice(paused)).toEqual([]);
+
+      await expectRefused(randomUUID(), 'pause');
+    });
+
     // For a network_service org, as on POST /items/{item_id}/lifecycle: the
     // guardian's limit holds on the way back.
     it('a minor’s listing: paused; unpaused only within the guardian’s limit', async () => {
