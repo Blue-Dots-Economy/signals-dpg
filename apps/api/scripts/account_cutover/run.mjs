@@ -18,6 +18,7 @@ import {
   counts,
   findBadValues,
   listPending,
+  renameSystemUser,
   stripPrefix,
   takenHashes,
   userTableExists,
@@ -65,6 +66,7 @@ export async function copyAccounts(client, { piiKey, log = () => {} } = {}) {
   await client.query('BEGIN');
   try {
     await client.query('LOCK TABLE "user" IN SHARE ROW EXCLUSIVE MODE');
+    await renameSystemUser(client);
     const pending = await listPending(client);
     let key = null;
     if (pending.length > 0) {

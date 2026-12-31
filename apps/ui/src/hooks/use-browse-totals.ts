@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { fetchDiscover, fetchNetworkMarkers } from '@/lib/network-api';
+import { fetchDiscover, fetchNetworkMarkers, type ExchangeScope } from '@/lib/network-api';
 import { queryKeys } from '@/lib/query-keys';
 import { resolveFacetFieldLabels } from '@/lib/facet-fields';
 import type { DotNetworkSchema, DotNetworkDomain } from '@/engine/types';
@@ -55,6 +55,8 @@ export function useBrowseTotals(
   anchorFor?: (domain: string) => string | undefined,
   /** Count only Verified profiles. */
   verified: boolean = false,
+  // Blue Dots exchange: own records only or copies only, as the map's pins.
+  exchangeScope?: Exclude<ExchangeScope, 'all'>,
 ): UseBrowseTotalsResult {
   const q = search.trim();
   const active = network && enabled ? domains : [];
@@ -88,7 +90,7 @@ export function useBrowseTotals(
   const results = useQueries({
     queries: routed.flatMap(({ domain, itemType, anchor, filters: domainFilters, satisfiable }) => {
       // `anchor` is in the key because it changes what a typed query matches.
-      const keyBase = { filters: domainFilters, q, satisfiable, anchor: anchor ?? null, verified };
+      const keyBase = { filters: domainFilters, q, satisfiable, anchor: anchor ?? null, verified, exchangeScope: exchangeScope ?? null };
       return [
         {
           queryKey: queryKeys.browseTotals(network!.id, domain.id, { ...keyBase, kind: 'all' }),
@@ -106,6 +108,7 @@ export function useBrowseTotals(
                 // Absent when the interaction matrix forbids it.
                 ...(anchor ? { anchor_item_id: anchor } : {}),
                 ...(verified ? { verified } : {}),
+                ...(exchangeScope ? { exchange_scope: exchangeScope } : {}),
                 ...(Object.keys(domainFilters).length > 0
                   ? {
                       filters: Object.entries(domainFilters).map(([field, values]) => ({
@@ -140,6 +143,7 @@ export function useBrowseTotals(
                 ...(q ? { q } : {}),
                 ...(verified ? { verified } : {}),
                 ...(Object.keys(domainFilters).length > 0 ? { item_state: domainFilters } : {}),
+                ...(exchangeScope ? { exchange_scope: exchangeScope } : {}),
               },
               signal,
             ).then((r) => ({

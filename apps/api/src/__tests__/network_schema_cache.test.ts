@@ -114,6 +114,8 @@ vi.mock('drizzle-orm', () => ({
   and: (...conditions: any[]) => ({ op: 'and', conditions }),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   eq: (left: any, right: any) => ({ op: 'eq', left, right }),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  inArray: (left: any, right: any) => ({ op: 'inArray', left, right }),
 }));
 
 function nextRows() {
@@ -781,7 +783,29 @@ describe('refreshConsumedSchemas', () => {
     expect(result.some((entry) => entry.kind === 'network_config')).toBe(true);
   });
 
+  it('warms only items of the configured networks, never copies from other exchanges', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
+    dbState.rows = [{ item_schema_url: 'https://s/referenced.json' }];
+
+    await refreshConsumedSchemas(log);
+
+    expect(dbState.lastWhere).toEqual({
+      op: 'inArray',
+      left: 'items.item_network',
+      right: [makeNetworkConfig().id],
+    });
+  });
+
+  it('queries no items when no network is configured', async () => {
+    dbState.rows = [{ item_schema_url: 'https://other-exchange/schema.json' }];
+
+    await refreshConsumedSchemas(log);
+
+    expect(fetchedUrls).toEqual([]);
+  });
+
   it('skips a referenced schema whose fetch raises SchemaFetchError', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
     dbState.rows = [
       { item_schema_url: 'https://s/broken.json' },
       { item_schema_url: 'https://s/ok.json' },
@@ -794,10 +818,13 @@ describe('refreshConsumedSchemas', () => {
 
     const result = await refreshConsumedSchemas(log);
 
-    expect(result.map((entry) => entry.schema_url)).toEqual(['https://s/ok.json']);
+    const urls = result.map((entry) => entry.schema_url);
+    expect(urls).toContain('https://s/ok.json');
+    expect(urls).not.toContain('https://s/broken.json');
   });
 
   it('skips and logs any other error, and still warms the remaining schemas', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
     dbState.rows = [
       { item_schema_url: 'https://s/first.json' },
       { item_schema_url: 'https://s/boom.json' },
@@ -811,10 +838,9 @@ describe('refreshConsumedSchemas', () => {
 
     const result = await refreshConsumedSchemas(log);
 
-    expect(result.map((entry) => entry.schema_url)).toEqual([
-      'https://s/first.json',
-      'https://s/last.json',
-    ]);
+    const warmed = result.map((entry) => entry.schema_url);
+    expect(warmed).toEqual(expect.arrayContaining(['https://s/first.json', 'https://s/last.json']));
+    expect(warmed).not.toContain('https://s/boom.json');
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ schema_url: 'https://s/boom.json' }),
       expect.any(String)
@@ -822,6 +848,7 @@ describe('refreshConsumedSchemas', () => {
   });
 
   it('warms under the provenance the item read paths look up, so they hit the cache', async () => {
+    refreshNetworkConfigs.mockResolvedValue([makeNetworkConfig()]);
     dbState.rows = [
       {
         item_schema_url: 'https://s/profile.json',

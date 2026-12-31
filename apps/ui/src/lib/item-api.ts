@@ -87,6 +87,15 @@ export interface Item {
   distanceMeters?: number;
 }
 
+/** Another exchange's record, held here as a read-only copy: stored
+ *  under the id of the exchange that holds it, not the network browsed. */
+export function isOtherExchangeItem(
+  item: Pick<Item, 'item_network'> | null | undefined,
+  networkId: string | null | undefined,
+): boolean {
+  return Boolean(item && networkId && item.item_network !== networkId);
+}
+
 /** An item read by id with the tag a later write must send as `If-Match`. */
 export type EditableItem = Item & { etag: string };
 

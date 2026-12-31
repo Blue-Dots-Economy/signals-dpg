@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
-export type ChipKind = 'domain' | 'facet' | 'search' | 'sort' | 'area';
+export type ChipKind = 'domain' | 'facet' | 'search' | 'sort' | 'area' | 'source';
 
 export interface AppliedChip {
   kind: ChipKind;
@@ -30,6 +30,7 @@ const KIND_STYLES: Record<ChipKind, string> = {
   search: 'bg-accent text-accent-foreground border-border border-dashed',
   sort: 'bg-muted text-muted-foreground border-border',
   area: 'bg-accent text-accent-foreground border-border',
+  source: 'bg-accent text-accent-foreground border-border',
 };
 
 /**

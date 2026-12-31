@@ -181,6 +181,17 @@ export interface AuthConfigResponse {
    * up on a parent or guardian's account. Absent on older APIs, read as off.
    */
   minor_sessions_enabled?: boolean;
+  /**
+   * The network whose browse includes other Blue Dots exchanges' records, or
+   * null without the exchange layer; the Source filter shows for it only.
+   * Absent on older APIs.
+   */
+  exchangeNetworkId?: string | null;
+  /**
+   * Domains of that network this instance does not serve: their records are
+   * copies from other exchanges only. Absent on older APIs.
+   */
+  exchangeOnlyDomains?: string[];
 }
 
 export interface SignupResponse {

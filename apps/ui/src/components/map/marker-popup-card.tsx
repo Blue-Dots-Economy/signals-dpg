@@ -11,6 +11,7 @@ import { ItemCard } from '@/components/cards/item-card';
 import { ShareProfileButton } from '@/components/share/share-profile-button';
 import { formatDomainLabel } from '@/lib/domain-icons';
 import { getActionDisplay } from '@/lib/action-display';
+import { ExchangeOriginBadge } from '@/components/cards/exchange-origin-badge';
 
 interface PrecisionInfo {
   labelKey: string;
@@ -54,6 +55,11 @@ interface MarkerPopupCardProps {
    * browse card, for the phone map's bottom sheet.
    */
   cardVariant?: 'popup' | 'list';
+  /**
+   * Set for another exchange's record: shows "from <name>" in place of Share,
+   * and no actions or match score.
+   */
+  originExchangeName?: string;
 }
 
 export function MarkerPopupCard({
@@ -69,13 +75,15 @@ export function MarkerPopupCard({
   cardConfig,
   domains,
   cardVariant = 'popup',
+  originExchangeName,
 }: Readonly<MarkerPopupCardProps>) {
   const { t } = useTranslation();
   const precisionInfo = getPrecisionInfo(marker.precision);
   const [modalOpen, setModalOpen] = React.useState(false);
 
-  const canMatch = !!localItem && !!networkItem;
-  const canConnect = actions.length > 0 && !!onConnect;
+  const isCopy = !!originExchangeName;
+  const canMatch = !isCopy && !!localItem && !!networkItem;
+  const canConnect = !isCopy && actions.length > 0 && !!onConnect;
   const actionLabel = actions[0] ? getActionDisplay(actions[0].action_type).label : t('map.connect');
 
   const { score, isLoading, calculate, recalculate } = useMatchScore({
@@ -119,7 +127,7 @@ export function MarkerPopupCard({
           </span>
         )}
       </>
-    ) : onViewDetails ? (
+    ) : onViewDetails && !isCopy ? (
       <Button
         variant="link"
         size="sm"
@@ -145,10 +153,14 @@ export function MarkerPopupCard({
         verifiedFields={networkItem?.verified_fields}
         actions={actionButtons}
         headerAction={
-          <ShareProfileButton
-            item={networkItem}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
-          />
+          isCopy ? (
+            <ExchangeOriginBadge exchange={originExchangeName!} />
+          ) : (
+            <ShareProfileButton
+              item={networkItem}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-white hover:bg-white/25"
+            />
+          )
         }
       />
 

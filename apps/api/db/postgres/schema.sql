@@ -194,6 +194,20 @@ COMMENT ON COLUMN item_search.source_updated_at IS
 CREATE INDEX IF NOT EXISTS item_search_live
   ON item_search (item_network, item_domain, item_type) WHERE lifecycle_status = 'live';
 
+-- ── Copies from other Blue Dots exchanges (drizzle/0059_items_copies.sql) ────
+-- A record copied from another exchange is a row of items with item_network =
+-- that exchange's id (its own partition, created by signals-search),
+-- created_by = the system account and expires_at set; local records have
+-- expires_at NULL. The system account is a service account with no contact,
+-- organization membership, API key or login.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+COMMENT ON COLUMN items.expires_at IS
+  'When a copy of another exchange''s record stops being shown and may be deleted; null for this exchange''s own records. Written by signals-search. Personal data: none.';
+
+INSERT INTO users (id, account_type, created_by, updated_by)
+VALUES ('00000000-0000-4000-8000-000000000001', 'service', 'service:migration', 'service:migration')
+ON CONFLICT (id) DO NOTHING;
+
 -- ─── core/create_actions_events.sql ───
 
 CREATE TABLE IF NOT EXISTS item_actions (

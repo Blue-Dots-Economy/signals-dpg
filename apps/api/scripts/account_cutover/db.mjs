@@ -48,6 +48,20 @@ export const DROPPED_USER_FKS = [
   'apikey_user_id_user_id_fk',
 ];
 
+/**
+ * The old owner of records copied from other Blue Dots exchanges (only a
+ * database that ran the exchange release before this one has it) and the uuid
+ * it becomes: SYSTEM_USER_ID in @dpg/database.
+ */
+const OLD_SYSTEM_ID = 'system';
+export const SYSTEM_ACCOUNT_ID = '00000000-0000-4000-8000-000000000001';
+
+/** Gives the old `system` user and the copies it owns its uuid. Run inside the copy's transaction, before the checks. */
+export async function renameSystemUser(db) {
+  await db.query('UPDATE "user" SET id = $1 WHERE id = $2', [SYSTEM_ACCOUNT_ID, OLD_SYSTEM_ID]);
+  await db.query('UPDATE items SET created_by = $1 WHERE created_by = $2', [SYSTEM_ACCOUNT_ID, OLD_SYSTEM_ID]);
+}
+
 const UUID_SQL = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const SAMPLE = 5;
 
@@ -117,8 +131,9 @@ export async function listPending(db) {
   if (!(await userTableExists(db))) return [];
   const { rows } = await db.query(
     `SELECT u.id, u.name, u.email, u.phone_number,
-            EXISTS (SELECT 1 FROM member m
-                     WHERE m.user_id IN (u.id, regexp_replace(u.id, '^usr_', '')) AND m.role = 'service') AS is_service
+            (u.id = '${SYSTEM_ACCOUNT_ID}'
+             OR EXISTS (SELECT 1 FROM member m
+                         WHERE m.user_id IN (u.id, regexp_replace(u.id, '^usr_', '')) AND m.role = 'service')) AS is_service
        FROM "user" u
       WHERE NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.provider = 'keycloak' AND i.subject = u.id)
       ORDER BY u.created_at, u.id`,

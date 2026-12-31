@@ -10,6 +10,11 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
+// Owner of every record copied from another Blue Dots exchange: a service
+// account seeded by drizzle/0059_items_copies.sql with no organization
+// membership, API key or login. signals-search writes the same id.
+export const SYSTEM_USER_ID = '00000000-0000-4000-8000-000000000001';
+
 // Drizzle reference table for the partitioned `items` parent table.
 export const items = pgTable(
   'items',
@@ -51,6 +56,9 @@ export const items = pgTable(
     version: integer('version').notNull().default(1),
     // Set only when the subject is not the owner (a minor's profile, #1095).
     subject_birth_year: smallint('subject_birth_year'),
+    // `expires_at` (drizzle/0059) is deliberately not modelled: only
+    // signals-search reads or writes it, and @dpg/schemas derives the item
+    // request and response schemas from this table.
   },
   (table) => [
     primaryKey({

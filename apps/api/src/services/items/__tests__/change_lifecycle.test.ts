@@ -148,6 +148,7 @@ vi.mock('@dpg/database', () => ({
     lifecycle_status: 'items.lifecycle_status',
     created_by: 'items.created_by',
   },
+  SYSTEM_USER_ID: 'system',
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -289,6 +290,12 @@ beforeEach(() => {
 describe('changeItemLifecycle — access', () => {
   it('notFound when the item row does not exist', async () => {
     expect(await change('pause')).toEqual({ notFound: true });
+  });
+
+  it('not found for a copy from another exchange, with no write', async () => {
+    rowQueue.push([existingItem({ created_by: 'system' })]);
+    expect(await change('retire', () => true)).toEqual({ notFound: true });
+    expect(updates).toHaveLength(0);
   });
 
   it('forbidden when mayChange refuses the owner, with no write', async () => {

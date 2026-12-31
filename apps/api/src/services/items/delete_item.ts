@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { db } from '@api/db/postgres/drizzle_config';
-import { items } from '@dpg/database';
+import { items, SYSTEM_USER_ID } from '@dpg/database';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import { publishItemEvent } from '@/utils/publish_item_event';
 import { removeProfileContacts } from '@/services/items/profile_contacts';
@@ -24,9 +24,11 @@ export async function deleteItem(input: {
   log: FastifyBaseLogger;
 }): Promise<DeleteItemOutcome> {
   const { itemId, log } = input;
+  // A copy from another exchange (owned by the system account) is removed only
+  // by signals-search, when it expires or its exchange is purged.
   const filter =
     input.ownerId === undefined
-      ? eq(items.item_id, itemId)
+      ? and(eq(items.item_id, itemId), ne(items.created_by, SYSTEM_USER_ID))
       : and(eq(items.item_id, itemId), eq(items.created_by, input.ownerId));
 
   const result = await db.transaction(async (tx) => {

@@ -10,7 +10,7 @@ import {
 } from '@dpg/schemas';
 import { db } from '@api/db/postgres/drizzle_config';
 import { items } from '@dpg/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getNetworkConfigs, refreshNetworkConfigs } from '@/network_configs';
 import { refreshConsentConfigs } from '@/consent_configs';
 import { refreshNetworkLabels } from '@/network_labels';
@@ -255,7 +255,11 @@ async function cacheConsentConfigs() {
   }
 }
 
-async function cacheReferencedItemSchemas(log: FastifyBaseLogger) {
+// Only items of the configured networks: a record copied from another
+// exchange is stored under that exchange's id as item_network, and its
+// item_schema_url points at the other exchange, which is never fetched here.
+async function cacheReferencedItemSchemas(networkIds: string[], log: FastifyBaseLogger) {
+  if (networkIds.length === 0) return;
   // Provenance is read too, so the warmed entry's cache key matches the one
   // the item read/update/lifecycle paths look up.
   const referencedSchemas = await db
@@ -265,7 +269,8 @@ async function cacheReferencedItemSchemas(log: FastifyBaseLogger) {
       item_domain: items.item_domain,
       item_type: items.item_type,
     })
-    .from(items);
+    .from(items)
+    .where(inArray(items.item_network, networkIds));
 
   for (const entry of referencedSchemas) {
     if (!entry.item_schema_url) {
@@ -308,7 +313,7 @@ export async function refreshConsumedSchemas(log: FastifyBaseLogger) {
   // Labels are built from the configs just reloaded, so rebuild them or they serve old text.
   await refreshNetworkLabels();
 
-  await cacheReferencedItemSchemas(log);
+  await cacheReferencedItemSchemas(networkConfigs.map((config) => config.id), log);
 
   return getCachedSchemas();
 }

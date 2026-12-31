@@ -64,6 +64,9 @@ const SERVICES = [
   { slug: 'aggregator-dpg', apikey: false },
   { slug: 'raya-voice-bot', apikey: true },
   { slug: 'signals-search', apikey: true },
+  // Blue Dots Exchange Adapter: its key is the only one signals-search accepts
+  // for sync, publish and purge (signals-search EXCHANGE_ADAPTER_USER_ID).
+  { slug: 'exchange-adapter', apikey: true },
 ] as const;
 
 const env_for = (slug: string, suffix: string): string | undefined =>

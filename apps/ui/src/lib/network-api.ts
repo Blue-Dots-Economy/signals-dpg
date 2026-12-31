@@ -106,6 +106,12 @@ export interface Marker {
   item_locations: ItemLocation[];
   /** Null or missing from an instance that does not send it: read it as not verified. */
   verification_status?: 'pending' | 'verified' | null;
+  // Set only on another exchange's record, from signals-search /v2/discover:
+  // its popup uses these instead of a by-id fetch. item_network is
+  // the id of the exchange that holds it.
+  item_type?: string;
+  item_state?: Record<string, unknown>;
+  item_network?: string;
 }
 
 export interface MarkersResponse {
@@ -147,6 +153,9 @@ export interface FetchNetworkMarkersQuery {
   limit?: number;
   offset?: number;
   cache_ttl_seconds?: number;
+  // Blue Dots exchange: own markers only (`local`), other
+  // exchanges' copies only (`other`); absent for both.
+  exchange_scope?: ExchangeScope;
 }
 
 export async function fetchNetworkMarkers(
@@ -197,6 +206,7 @@ export async function fetchNetworkMarkers(
   if (query.cache_ttl_seconds !== undefined) {
     params.set('cache_ttl_seconds', String(query.cache_ttl_seconds));
   }
+  if (query.exchange_scope) params.set('exchange_scope', query.exchange_scope);
 
   const response = await networkApiClient.get<MarkersResponse>(
     '/api/v1/network/item/markers',
@@ -241,8 +251,14 @@ export interface FetchDiscoverQuery {
   // nearest-first without bounding it.
   ordering_latitude?: number;
   ordering_longitude?: number;
+  // Blue Dots exchange: this network's records only (`local`) or
+  // other exchanges' copies only (`other`); absent for both.
+  exchange_scope?: ExchangeScope;
   verified?: boolean;
 }
+
+/** Which records a browse shows when the exchange layer is on. */
+export type ExchangeScope = 'all' | 'local' | 'other';
 
 export type DiscoverSource = 'signals_search' | 'native_fallback';
 
@@ -272,6 +288,11 @@ export interface DiscoverResponse {
      * (nothing to embed), which is a normal state, not an edge case.
      */
     anchor_applied: boolean;
+    // Blue Dots exchange: this network's records and other exchanges' copies
+    // matching the request, whatever `exchange_scope` returned. Absent without
+    // the exchange layer and on the native fallback.
+    totalLocal?: number;
+    totalOther?: number;
   };
 }
 
@@ -296,6 +317,7 @@ const OPTIONAL_DISCOVER_BODY_KEYS = [
   'sort',
   'ordering_latitude',
   'ordering_longitude',
+  'exchange_scope',
   'verified',
 ] as const satisfies readonly (keyof FetchDiscoverQuery)[];
 
