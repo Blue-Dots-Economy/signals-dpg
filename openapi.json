@@ -31397,13 +31397,15 @@
             "schema": {
               "type": "string",
               "enum": [
-                "requests"
+                "requests",
+                "matches",
+                "requests,matches"
               ]
             },
             "in": "query",
             "name": "include",
             "required": false,
-            "description": "`requests` adds the requests on the caller's profiles."
+            "description": "`requests` adds the requests on the caller's profiles, `matches` the top listings for their newest profile that can start one."
           },
           {
             "schema": {
@@ -31754,12 +31756,271 @@
                             },
                             "more_requests": {
                               "type": "boolean"
+                            },
+                            "matches": {
+                              "description": "One entry for each kind of listing. Empty when no profile can start a request; null when the search failed.",
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "matched_to_profile": {
+                                    "type": "boolean",
+                                    "description": "The listings are ordered by how well they fit the profile. When false, do not call them matches."
+                                  },
+                                  "listings": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "item_id": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "network": {
+                                          "type": "string"
+                                        },
+                                        "domain": {
+                                          "type": "string"
+                                        },
+                                        "item_type": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "nullable": true,
+                                          "description": "Null when the network keeps it hidden.",
+                                          "type": "string"
+                                        },
+                                        "details": {
+                                          "type": "object",
+                                          "additionalProperties": {},
+                                          "description": "The network's own short summary of the listing, or the `fields` asked for."
+                                        }
+                                      },
+                                      "required": [
+                                        "item_id",
+                                        "network",
+                                        "domain",
+                                        "item_type",
+                                        "name",
+                                        "details"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                    "description": "The profile they were found for."
+                                  },
+                                  "domain": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "matched_to_profile",
+                                  "listings",
+                                  "item_id",
+                                  "domain"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
                             "caller",
                             "profiles",
                             "more_profiles"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "description": "What went wrong, for the bot to branch on."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "Plain English, safe to say aloud."
+                        },
+                        "next_step": {
+                          "description": "What the bot should do next.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice/search": {
+      "post": {
+        "operationId": "searchVoiceListings",
+        "summary": "Search listings for the caller",
+        "tags": [
+          "voice"
+        ],
+        "description": "Top public listings, by words or for one of the caller's profiles. Listings that already have an open request, and the caller's own, are left out.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caller_phone": {
+                    "description": "The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.",
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "description": "One of the caller's profiles, to find listings for.",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "q": {
+                    "description": "What to look for, in words.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "network": {
+                    "type": "string"
+                  },
+                  "domain": {
+                    "description": "The kind of listing. Needed only when there is more than one to choose from.",
+                    "type": "string"
+                  },
+                  "item_type": {
+                    "type": "string"
+                  },
+                  "fields": {
+                    "description": "Comma-separated listing fields to return in `details` instead of the short summary.",
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "limit": {
+                    "default": 5,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-caller-phone",
+            "required": false,
+            "description": "The number on the call, with its country code. Or send it as `caller_phone`."
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "matched_to_profile": {
+                              "type": "boolean",
+                              "description": "The listings are ordered by how well they fit the profile. When false, do not call them matches."
+                            },
+                            "listings": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "network": {
+                                    "type": "string"
+                                  },
+                                  "domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "nullable": true,
+                                    "description": "Null when the network keeps it hidden.",
+                                    "type": "string"
+                                  },
+                                  "details": {
+                                    "type": "object",
+                                    "additionalProperties": {},
+                                    "description": "The network's own short summary of the listing, or the `fields` asked for."
+                                  }
+                                },
+                                "required": [
+                                  "item_id",
+                                  "network",
+                                  "domain",
+                                  "item_type",
+                                  "name",
+                                  "details"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "matched_to_profile",
+                            "listings"
                           ],
                           "additionalProperties": false
                         }

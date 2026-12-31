@@ -1,6 +1,6 @@
 /**
- * `GET /api/v1/voice/caller` (#1065) against real Postgres and Redis. Keycloak
- * is a stand-in for the key only.
+ * `GET /api/v1/voice/caller` (#1065) and `POST /api/v1/voice/search` (#1272)
+ * against real Postgres and Redis. Keycloak and signals-search are stand-ins.
  */
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -8,6 +8,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import type { VoiceCallerData } from '@dpg/schemas';
+import type { SearchSignalsInput, SearchSignalsResult } from '@/services/signals_search_client';
 
 const pg_url = process.env.POSTGRES_URL ?? process.env.POSTGRES_USER;
 const blueDot = (process.env.SERVED_DOMAINS ?? '').includes('blue_dot/provider');
@@ -17,6 +18,11 @@ const BOT = `voice-${randomUUID().slice(0, 8)}`;
 if (!/^https?:\/\//.test(process.env.API_DOMAIN ?? '')) process.env.API_DOMAIN = 'http://localhost';
 process.env.VOICE_CLIENT_IDS = BOT;
 process.env.NETWORK_CONFIG_LOCAL_FILE ??= '../../examples/schemas/blue_dot/network.json';
+const searchSignals = vi.hoisted(() => vi.fn<(input: SearchSignalsInput) => Promise<SearchSignalsResult>>());
+vi.mock('@/services/signals_search_client', async (original) => ({
+  ...(await original<typeof import('@/services/signals_search_client')>()),
+  searchSignals,
+}));
 vi.mock('@/services/voice/voice_key', () => ({ signInVoiceBot: async () => ({ ok: true, client_id: BOT }) }));
 
 const { isolateSchemaCache } = await import('../routes/v1/__tests__/isolated_schema_cache');
@@ -284,5 +290,94 @@ describeIf('GET /api/v1/voice/caller (integration)', () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
     expect(body.next_step).toContain('limit');
+  });
+
+  describe('search', () => {
+    const search = async (phone: string, body: Record<string, unknown>) => {
+      const res = await app.inject({ method: 'POST', url: '/api/v1/voice/search', headers: { 'x-caller-phone': phone }, payload: body });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json();
+    };
+    const row = (item_id: string, created_by: string | null, item_state: Record<string, unknown> = {}) => ({
+      item_id,
+      created_by,
+      item_network: NETWORK,
+      item_domain: 'provider',
+      item_type: SCHEMAS.provider,
+      item_state: { jobProviderName: 'Works', role: 'Fitter', salaryMin: 9000, hiringManagerName: 'A***', ...item_state },
+      item_locations: [],
+      item_instance_url: null,
+      item_schema_url: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      lifecycle_status: 'live',
+    });
+    /** signals-search holding these rows, paged as it pages them. */
+    const holds = (rows: ReturnType<typeof row>[]) =>
+      searchSignals.mockImplementation(async ({ limit, offset, sort }) => ({
+        items: rows.slice(offset, offset + limit),
+        meta: { total: rows.length, limit, offset, sort_applied: sort },
+      }));
+    const ids = (body: { data: { listings: { item_id: string }[] } }) => body.data.listings.map((l) => l.item_id);
+
+    it('ranks for a profile and leaves out open requests and the caller\'s own', async () => {
+      const busy = await profile(employer, 'provider', { jobProviderName: 'Shet Works', role: 'Painter' });
+      await request(resume, seeker, busy, employer, 'created', 0);
+      const done = await profile(employer, 'provider', { jobProviderName: 'Shet Works', role: 'Driver' });
+      await request(resume, seeker, done, employer, 'rejected', 1);
+      const fresh = randomUUID();
+      holds([row(busy, employer), row(randomUUID(), seeker), row(fresh, null, { role: '+91 98450 11111' }), row(done, employer)]);
+
+      const body = await search(phones.seeker, { item_id: resume });
+      expect(searchSignals.mock.lastCall?.[0]).toMatchObject({ anchorItemId: resume, domain: 'provider' });
+      expect(ids(body)).toEqual([fresh, done]);
+      expect(body.data.matched_to_profile).toBe(true);
+      // The hidden manager name, the number typed as a role and the salary nobody asked for are not in it.
+      expect(body.data.listings[0]).toMatchObject({ name: 'Works', details: {} });
+      expect(body.data.listings[1].details).toEqual({ role: 'Fitter' });
+      const chosen = await search(phones.seeker, { item_id: resume, fields: 'salaryMin,hiringManagerName' });
+      expect(chosen.data.listings[1].details).toEqual({ salaryMin: 9000 });
+    });
+
+    it('returns 5 by default and 10 at most, reading on past what it leaves out', async () => {
+      const others = Array.from({ length: 12 }, () => row(randomUUID(), null));
+      holds([...Array.from({ length: 60 }, () => row(randomUUID(), seeker)), ...others]);
+      expect(ids(await search(phones.seeker, { item_id: resume }))).toEqual(others.slice(0, 5).map((o) => o.item_id));
+      expect(ids(await search(phones.seeker, { item_id: resume, limit: 10 }))).toHaveLength(10);
+      expect(await search(phones.seeker, { item_id: resume, limit: 11 })).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+    });
+
+    it('searches by words for a caller with no profile, and does not call the results matches', async () => {
+      holds([row(randomUUID(), null)]);
+      const body = await search(phones.stranger, { q: 'fitter in Hubli', domain: 'provider' });
+      expect(searchSignals.mock.lastCall?.[0]).toMatchObject({ q: 'fitter in Hubli', anchorItemId: undefined });
+      expect(body.data.matched_to_profile).toBe(false);
+      expect(body.data.listings).toHaveLength(1);
+    });
+
+    it('asks which kind of listing when there is more than one', async () => {
+      const body = await search(phones.stranger, { q: 'fitter' });
+      expect(body).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+      expect(body.next_step).toContain('domain seeker');
+      expect(body.next_step).toContain('domain provider');
+      expect(await search(phones.stranger, {})).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+    });
+
+    it("answers someone else's profile as one that does not exist", async () => {
+      const theirs = await search(phones.seeker, { item_id: posting });
+      expect(theirs).toMatchObject({ ok: false, code: 'ITEM_NOT_FOUND' });
+      expect(await search(phones.seeker, { item_id: randomUUID() })).toEqual(theirs);
+    });
+
+    it('adds the top matches to the caller lookup', async () => {
+      const listing = randomUUID();
+      holds([row(listing, null)]);
+      const { data } = await read(phones.seeker, 'include=requests,matches');
+      expect(data.requests).toBeDefined();
+      expect(data.matches).toHaveLength(1);
+      expect(data.matches?.[0]).toMatchObject({ domain: 'provider', matched_to_profile: true, listings: [{ item_id: listing }] });
+      expect((await read(phones.stranger, 'include=matches')).data.matches).toEqual([]);
+      expect((await read(phones.seeker)).data).not.toHaveProperty('matches');
+    });
   });
 });

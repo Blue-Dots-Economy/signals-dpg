@@ -23,7 +23,12 @@ export const ReadVoiceCallerQuery = z.object({
     .string()
     .optional()
     .describe('The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.'),
-  include: z.enum(['requests']).optional().describe("`requests` adds the requests on the caller's profiles."),
+  include: z
+    .enum(['requests', 'matches', 'requests,matches'])
+    .optional()
+    .describe(
+      "`requests` adds the requests on the caller's profiles, `matches` the top listings for their newest profile that can start one.",
+    ),
   fields: z
     .string()
     .max(1000)
@@ -103,6 +108,50 @@ const VoiceCallerRequest = z.object({
 });
 export type VoiceCallerRequest = z.infer<typeof VoiceCallerRequest>;
 
+const VoiceListing = z.object({
+  item_id: z.uuid(),
+  network: z.string(),
+  domain: z.string(),
+  item_type: z.string(),
+  name: z.string().nullable().describe('Null when the network keeps it hidden.'),
+  details: z.record(z.string(), z.unknown()).describe("The network's own short summary of the listing, or the `fields` asked for."),
+});
+export type VoiceListing = z.infer<typeof VoiceListing>;
+
+export const VoiceSearchData = z.object({
+  matched_to_profile: z
+    .boolean()
+    .describe('The listings are ordered by how well they fit the profile. When false, do not call them matches.'),
+  listings: z.array(VoiceListing),
+});
+export type VoiceSearchData = z.infer<typeof VoiceSearchData>;
+
+export const SearchVoiceListingsBody = z
+  .object({
+    caller_phone: z
+      .string()
+      .optional()
+      .describe('The number on the call, with its country code, when the platform cannot send the `X-Caller-Phone` header.'),
+    item_id: z.uuid().optional().describe("One of the caller's profiles, to find listings for."),
+    q: z.string().trim().min(1).max(500).optional().describe('What to look for, in words.'),
+    network: z.string().optional(),
+    domain: z.string().optional().describe('The kind of listing. Needed only when there is more than one to choose from.'),
+    item_type: z.string().optional(),
+    fields: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe('Comma-separated listing fields to return in `details` instead of the short summary.'),
+    limit: z.number().int().min(1).max(VOICE_RESULTS_MAX).default(VOICE_RESULTS_DEFAULT),
+  })
+  .refine((body) => body.item_id !== undefined || body.q !== undefined, {
+    message: "send item_id (one of the caller's profiles), q (what to look for), or both",
+    path: ['q'],
+  });
+export type SearchVoiceListingsBody = z.infer<typeof SearchVoiceListingsBody>;
+
+export const SearchVoiceListingsResponse = voiceAnswer(VoiceSearchData);
+
 export const VoiceCallerData = z.object({
   caller: z.object({
     has_account: z.boolean(),
@@ -116,6 +165,11 @@ export const VoiceCallerData = z.object({
   more_profiles: z.boolean(),
   requests: z.array(VoiceCallerRequest).optional().describe('Open ones first, then the latest changed.'),
   more_requests: z.boolean().optional(),
+  matches: z
+    .array(VoiceSearchData.extend({ item_id: z.uuid().describe('The profile they were found for.'), domain: z.string() }))
+    .nullable()
+    .optional()
+    .describe('One entry for each kind of listing. Empty when no profile can start a request; null when the search failed.'),
 });
 export type VoiceCallerData = z.infer<typeof VoiceCallerData>;
 
