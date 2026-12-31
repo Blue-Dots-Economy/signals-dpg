@@ -639,6 +639,42 @@ describeIf('PATCH, DELETE /items/{item_id} and POST /items/{item_id}/lifecycle (
       expect((await readRow(itemId))?.lifecycle_status).toBe('paused');
     });
 
+    it('a service account that is not a member of the network_service org it names changes nothing', async () => {
+      const itemId = await createAsOwner(await seededParticipant());
+      const otherOrg = await seedOrg(`itu-non-member-${run}`, 'network_service');
+      const headers = {
+        authorization: `Bearer ${await mint({ azp: SERVICE_CLIENT }, ['account'])}`,
+        'x-acting-org-id': otherOrg,
+      };
+      const events = async () =>
+        (await redis.xrange(databasesConfig.ingest_stream, '-', '+')).filter(([, fields]) => fields.includes(itemId)).length;
+      const before = { row: await readRow(itemId), events: await events() };
+      expect(before.events).toBeGreaterThan(0);
+
+      const key = { 'idempotency-key': `lc-${randomUUID()}` };
+      const refusal = { status: 403, code: 'acting_org_not_member', error: 'ACTING_ORG_NOT_MEMBER' };
+      for (const [id, action] of [[itemId, 'pause'], [itemId, 'unpause'], [itemId, 'retire'], [randomUUID(), 'pause']] as const) {
+        const res = await changeLifecycle(headers, id, action, key);
+        expect(res.statusCode, res.body).toBe(403);
+        expect(res.json()).toMatchObject(refusal);
+      }
+      expect({ row: await readRow(itemId), events: await events() }).toEqual(before);
+
+      // The same key works once the account is a member: the refusal was not stored.
+      await db.insert(member).values({
+        id: `mem_${randomUUID()}`,
+        organizationId: otherOrg,
+        userId: serviceAccountId,
+        role: 'member',
+        createdAt: new Date(),
+      });
+      const res = await changeLifecycle(headers, itemId, 'pause', key);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers).not.toHaveProperty('idempotent-replayed');
+      expect((await readRow(itemId))?.lifecycle_status).toBe('paused');
+      expect(await events()).toBe(before.events + 1);
+    });
+
     it('an aggregator changing a minor’s profile gets 404, as on the reads', async () => {
       const accountId = await accountVia(await asCoordinator(aggA));
       const itemId = await createAsOrg(aggA, accountId, { subject_birth_year: new Date().getUTCFullYear() - 10 });

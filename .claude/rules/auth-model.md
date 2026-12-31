@@ -53,7 +53,7 @@ A bearer token is then forked by *kind* of caller. A client-credentials token (a
 - **Org owner:** the org and those below it in the org tree.
 - **Forwarded token:** the coordinator is the verified `user_id` claim. Without that claim the caller is the owner's login, and reaches the org only with the `org_admin` or `network_admin` role.
 - **Service client acting for an aggregator:** names the coordinator in `x-acting-coordinator-id`, which is ignored on a forwarded token. Naming none reaches no profile, and a create, the dashboard and the export answer `400 COORDINATOR_REQUIRED`.
-- **A `network_service` org on its own service token:** network-wide, as before.
+- **A `network_service` org on its own service token:** network-wide, as before. `POST /items/{item_id}/lifecycle` also needs the account to be a member of the org it names, or an enforced grant listing that org by id (`mayActForServiceOrg` in `services/authz/org_membership.ts`), else `403 ACTING_ORG_NOT_MEMBER`.
 
 Connections and events carry no owner of their own: their reach is read from the profile. The capability check (OPA) runs as well; it does not replace this one. `src/__tests__/org_reach_routes.test.ts` pins every route that acts for an org.
 
