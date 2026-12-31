@@ -277,6 +277,7 @@ export async function buildActionView(rows: readonly ActionViewRow[], options: A
     passesSearch,
     resolveRevealStatuses,
     displayName,
+    visibleName,
     counterpartyFor,
     ownershipRoles,
   };

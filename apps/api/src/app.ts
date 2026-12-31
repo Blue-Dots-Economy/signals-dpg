@@ -118,6 +118,17 @@ const documentAuthTransform: typeof baseJsonSchemaTransform = (data) => {
     schema.security = [];
   } else if (PEER_OPERATION_URLS.has(url)) {
     schema.security = [{ peerAuth: [] }];
+  } else if (url.startsWith('/api/v1/voice/')) {
+    schema.security = [{ apiKeyAuth: [] }];
+    schema.headers = {
+      type: 'object',
+      properties: {
+        'x-caller-phone': {
+          type: 'string',
+          description: 'The number on the call, with its country code. Or send it as `caller_phone`.',
+        },
+      },
+    };
   }
 
   const actingOrgRequired =
@@ -354,6 +365,11 @@ export async function buildApp(): Promise<FastifyInstance> {
           { name: 'auth', description: 'Auth configuration and signup pre-checks.' },
           { name: 'user', description: 'Per-user domain preferences.' },
           { name: 'support', description: 'Contact-support form submission.' },
+          {
+            name: 'voice',
+            description:
+              'Calls a voice bot makes for the person on the line, signed in with the key of its own client. A refusal the caller can act on is a 200 with `ok: false`; 400, 401, 429, 500 and 503 carry the same body and are faults they cannot fix.',
+          },
         ],
         // Deployments are per network instance, so the published spec carries a
         // substitute-your-host URL (from the dump env's API_DOMAIN) plus a

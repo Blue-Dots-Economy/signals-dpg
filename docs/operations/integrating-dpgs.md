@@ -319,8 +319,7 @@ call to them logs one until the bot moves), the caller-number source is decided,
 ## Voice routes: signing in and naming the caller (#1271)
 
 Every route under `/api/v1/voice` makes these checks. The fence above does not
-apply there, and `VOICE_FENCE_MODE` does not switch them off. No such route is
-served yet.
+apply there, and `VOICE_FENCE_MODE` does not switch them off.
 
 **The key.** Each bot has its own Keycloak client. Its key is
 `<client id>.<client secret>`, sent as `X-API-Key`; it does not change until the
@@ -349,13 +348,15 @@ a `POST`. On an outgoing call it is the number that was dialled.
 **Answers.** Voice platforms hide the body of any status but 200 from the bot, so
 a refusal the caller can act on is `200` with
 `{ "ok": false, "code", "message", "next_step" }`. `message` is safe to say aloud.
-Other statuses have the same body and are faults the caller cannot fix.
+Other statuses have the same body and are faults the caller cannot fix. A
+success is `{ "ok": true, "data": { … } }`.
 
 | Status | `code` | Meaning |
 |---|---|---|
 | 200 | `U18_NOT_ALLOWED` | The caller is 18 or under. |
 | 200 | `USER_BANNED` | The caller's account is suspended. |
 | 200 | `ITEM_NOT_FOUND` | No such profile among the caller's. |
+| 200 | `INVALID_INPUT` | A field is missing or wrong; `next_step` names it. |
 | 400 | `CALLER_PHONE_REQUIRED`, `CALLER_PHONE_INVALID` | No number, or not a phone number with its country code. |
 | 400 | `CALLER_PHONE_CONFLICT` | The header and the field hold different numbers. |
 | 401 | `UNAUTHORIZED`, `INVALID_API_KEY` | No key, or a wrong one. |
@@ -365,6 +366,32 @@ Other statuses have the same body and are faults the caller cannot fix.
 `VOICE_NUMBERS_MAX_PER_HOUR` (default 2000) is how many different numbers one bot
 may call for in an hour. Numbers already used in that hour go on. Set it above
 the instance's busiest campaign.
+
+### `GET /api/v1/voice/caller` (#1065)
+
+The first call of a conversation: who is calling, their profiles, and what each
+one allows.
+
+| Query | Meaning |
+|---|---|
+| `include=requests` | Adds the requests on the caller's profiles, open ones first. |
+| `fields=role,positions` | Keeps only these profile fields in `details`. |
+| `limit` | How many profiles, and how many requests: 5 by default, 10 at most. `more_profiles` and `more_requests` say when there are others. |
+
+- `relation` is `owner` or `contact` (the profile names the caller).
+- `details` holds the profile, private fields included, without phone numbers or
+  email addresses. The other party's are never returned either, even after a
+  request is accepted: point the caller to the app.
+- `can` lists what the caller can do with the profile now: `edit`, `pause`,
+  `unpause`, `start_request`, `answer_request`. `needs` lists what stands in the
+  way of starting or answering a request, as the code that call would refuse
+  with. `OWNER_ACTION_NEEDED` means only the profile's owner can fix it.
+- `actions` lists the kinds of request the profile can start, with the fields to
+  ask for. `shares_contact` means contact details are shared on acceptance, so
+  the caller must agree to that first.
+- `allowed_statuses` on a request is what the caller can change it to now.
+- A limit on open requests or live profiles is checked when the change is made,
+  so a listed action can still be refused.
 
 ## Organization types
 

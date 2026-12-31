@@ -12,6 +12,7 @@ export * from './api/account_schemas';
 export * from './api/consent_record_schemas';
 export * from './api/bulk_schemas';
 export * from './api/match_score_schemas';
+export * from './api/voice_schemas';
 export * from './consent_config';
 export * from './feature_config';
 export * from './show_if';

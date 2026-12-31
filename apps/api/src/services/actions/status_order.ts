@@ -22,12 +22,20 @@ function definedStatuses(interaction: Interaction): Set<unknown> | null {
   return new Set<unknown>([...listed, ...Object.values(interaction.metric_categories ?? {}).flat()]);
 }
 
+export function isStatusDefined(interaction: Interaction, status: string): boolean {
+  return definedStatuses(interaction)?.has(status) ?? true;
+}
+
 /** Refuses a status the network does not define for the interaction. */
 export function assertStatusDefined(interaction: Interaction, status: string): void {
-  const defined = definedStatuses(interaction);
-  if (defined && !defined.has(status)) {
+  if (!isStatusDefined(interaction, status)) {
     throw new BulkItemFailure('ACTION_STATUS_UNKNOWN', 'The network does not define this status for this kind of request.');
   }
+}
+
+/** The statuses a request does not move on from. */
+export function finalStatusesOf(interaction: Interaction): readonly string[] {
+  return ['completed', ...(interaction.metric_categories?.reject ?? ['rejected']), ...cancelStatusesOf(interaction)];
 }
 
 type Stage = 'waiting' | 'accepted' | 'final';
@@ -38,11 +46,11 @@ type Stage = 'waiting' | 'accepted' | 'final';
  * the request can still be answered.
  */
 function stageOf(interaction: Interaction, status: string): Stage {
-  const { accept = ['accepted'], reject = ['rejected'] } = interaction.metric_categories ?? {};
+  const { accept = ['accepted'] } = interaction.metric_categories ?? {};
   // First, because a network may count `completed` as an accept.
   if (status === 'completed') return 'final';
   if (accept.includes(status)) return 'accepted';
-  return reject.includes(status) || cancelStatusesOf(interaction).includes(status) ? 'final' : 'waiting';
+  return finalStatusesOf(interaction).includes(status) ? 'final' : 'waiting';
 }
 
 /**
