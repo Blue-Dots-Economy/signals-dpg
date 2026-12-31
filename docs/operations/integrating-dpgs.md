@@ -267,16 +267,17 @@ to the caller on the line. It is **off by default** and ships for `log` first.
 
 | Variable | Meaning |
 |---|---|
-| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through. `enforce` refuses. |
+| `VOICE_FENCE_MODE` | `off` (default) skips the fence. `log` logs every refusal it would make (`voice_fence_would_refuse`, with the code and principal, never the number) and lets the request through, except past the per-minute limit, which it refuses. `enforce` refuses. |
 | `VOICE_CLIENT_IDS` | Comma-separated service principals that are voice bots: a Keycloak service client id, or for an `x-api-key` the slug of the key owner's service org (today `raya-voice-bot`). Empty by default = no voice callers. |
-| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). Fails open on a Redis error. |
+| `VOICE_RATE_LIMIT_PER_MINUTE` | Requests a minute for each voice principal (default 120). One value for the whole instance. Fails open when Redis errors, is not connected or takes longer than 300 ms. |
 | `VOICE_NUMBERS_ALERT_PER_HOUR` | Distinct caller numbers a principal may use in an hour before each new number logs `voice_many_numbers` (default 500). |
 
 For a voice caller:
 
-- **Routes.** Only `GET /admin/participant`, `POST /admin/participant` and
-  `POST /action/perform` answer it. Any other route is
-  `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
+- **Routes.** Only `GET /admin/participant`, `POST /admin/participant`,
+  `POST /action/perform` and the calls
+  [kept until 28 March 2027](#kept-until-28-march-2027) answer it. Any other
+  route is `403 VOICE_ROUTE_NOT_ALLOWED`. Request and response shapes are unchanged.
 - **Caller number.** Today it is the number the request already names, read
   from exactly the field the route's handler reads: the phone of the body's
   `acting_as_user_id` account on `POST /action/perform`, the body's
@@ -292,10 +293,22 @@ For a voice caller:
   `403 VOICE_PROFILE_NOT_CALLERS`; `GET /admin/participant` drops such
   profiles from `items`. An email that lands on another person's account is
   `403 VOICE_CONTACT_CHANGE_BLOCKED`.
-- **Rate limit.** Past the limit it is `429 RATE_LIMITED`.
+- **Rate limit.** Past `VOICE_RATE_LIMIT_PER_MINUTE` it is `429 RATE_LIMITED`
+  with `Retry-After: 60`, in `log` as well as `enforce`, on every route open to a
+  voice caller. The count is per principal: with an `x-api-key` that is the key
+  owner's service organisation, so all its bots and keys share one count. The
+  limit is one value for the instance: before switching to `log`, set it above
+  the highest combined peak of any one principal.
 
-Turn on `enforce` only after a release in `log` shows no unexpected refusals,
-the caller-number source is decided, and the voice clients exist in Keycloak
+`GET /action/fetch`, `POST /action/update-status` and `POST /item/lifecycle` do
+not name the caller's number. In `log` each call logs
+`VOICE_CALLER_NUMBER_MISSING` and goes through; in `enforce` each is refused with
+that code. A bot must move to the new voice calls before its instance switches
+to `enforce`.
+
+Turn on `enforce` only after a release in `log` shows no unexpected refusals
+(leave out the `voice_fence_would_refuse` lines of the three routes above: each
+call to them logs one until the bot moves), the caller-number source is decided, and the voice clients exist in Keycloak
 (bluedots-automation#419).
 
 ## Organization types
@@ -307,8 +320,10 @@ two values in this model:
   Raya voice bot). Their service users are members of these orgs. Created by
   the seed script locally, and by `provision_service_users.sql` in production.
 - `aggregator` — rows copied from aggregator-dpg before signals-dpg#1264. They
-  are no longer written or read, and an acting-org id naming one is refused with
-  `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
+  are no longer written. Until 28 March 2027 a service call may still send the id
+  of one that was matched to its new ids: it is translated, and reaches only the
+  coordinator it stood for, whatever `x-acting-coordinator-id` says. Any other
+  caller, and a row with no match, gets `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
 An aggregator has no row in Signals. Its acting-org id is aggregator-dpg's
 `organisations.id`, and Signals does not check that the id exists: an unknown one
@@ -909,7 +924,7 @@ every `/api/v1/admin/*` route. Its checks (in order):
 | `x-acting-org-id` header missing or blank | 400 | `MISSING_ACTING_ORG` | header not sent or empty after trim |
 | `request.user` not set | 401 | `UNAUTHENTICATED` | apikey auth did not run (no `x-api-key`) |
 | `acting_org_id` is neither an `organization` row nor a uuid | 404 | `ACTING_ORG_NOT_FOUND` | unknown org id. A uuid with no row is taken as an aggregator's |
-| Row exists but its type is not `network_service` | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | an old copied `aggregator` row (send aggregator-dpg's own id instead), or a null or retired type |
+| Row exists but its type is not `network_service` | 403 | `ACTING_ORG_TYPE_NOT_ALLOWED` | an old copied `aggregator` row, unless a service call sends one matched to its new ids (see [Organization types](#organization-types)), or a null or retired type |
 | Caller's service user is not a member of any org | 403 | `SERVICE_USER_NOT_REGISTERED` | no `member` row for `request.user.id` |
 
 On success the preHandler attaches:
@@ -978,7 +993,9 @@ type retired by #518 — is rejected with `403 ACTING_ORG_TYPE_NOT_ALLOWED`.
 
 Status changes go to `PATCH /api/v1/actions/{action_id}` (see
 [Status changes](#status-changes)). They take no `acting_as_user_id`: an org
-changes the status of an action on a profile in its custody.
+changes the status of an action on a profile in its custody. The old
+`POST /api/v1/action/update-status` still takes it, for voice bots only (see
+[Kept until 28 March 2027](#kept-until-28-march-2027)).
 
 ### Required headers + body (perform)
 
@@ -1026,6 +1043,10 @@ caller:
 - `aggregator` org_id → counsellor / aggregator-DPG-driven action.
 - `NULL` → self-acted (UI session or apikey-as-self).
 
+`item_actions.performed_by_coordinator_id` is the coordinator an `aggregator`
+call was made for. It is `NULL` for an organisation-wide call, a
+`network_service` call and a self-acted one, and no route returns it.
+
 These columns identify the **tier**, not the service: every integrating DPG
 holds a `network_service` org, so `performed_by_org_id` cannot by itself tell
 the voice bot from aggregator-dpg. On the client-credentials path that
@@ -1056,6 +1077,132 @@ custody holds that party's profile.
 `POST /api/v1/actions/{action_id}/status` and `POST /api/v1/actions/status-changes`
 (with `action_status` in place of `status`) still work until their sunset and
 answer `Deprecation` and `Sunset` headers. Move to the `PATCH` routes (#1178).
+
+## Kept until 28 March 2027
+
+These calls keep the shape of the last release for the voice bots that use them.
+Do not build anything new on them.
+
+| Call | What it does |
+|---|---|
+| `GET /api/v1/admin/participant?include_actions=true` | The lookup, with each profile's requests |
+| `GET /api/v1/action/fetch` | One participant's requests, as a list |
+| `POST /api/v1/action/update-status` | Accept, reject or withdraw requests for a participant |
+| `POST /api/v1/item/lifecycle` | Pause or unpause a listing |
+
+- They are for service callers only. A browser session gets
+  `403 SERVICE_CALLER_REQUIRED`, except on the lookup, where the acting-org check
+  refuses it first (`400 MISSING_ACTING_ORG` or `403 SERVICE_USER_NOT_REGISTERED`).
+- They answer `Deprecation`, `Sunset` and `Link` headers. The `/api/v1/voice/*`
+  calls that `Link` names are not available yet.
+- Each use logs `rollover_call` with the calling service, method and route. A
+  call refused earlier (bad key, unknown organisation, invalid request) writes
+  no such line.
+- The per-minute limit of the [voice fence](#voice-fence-1050) applies.
+
+### Requests in the lookup (`include_actions=true`)
+
+Each profile in `items` gains `actions`. Without the flag the response is
+unchanged and is not deprecated.
+
+```json
+"actions": [
+  {
+    "action_id": "...",
+    "action_type": "apply",
+    "action_status": "accepted",
+    "direction": "sent",
+    "counterparty_item": {
+      "item_network": "blue_dot",
+      "item_domain": "provider",
+      "item_type": "profile_1.0",
+      "item_id": "...",
+      "item_instance_url": "..."
+    },
+    "remarks": null,
+    "created_at": "...",
+    "updated_at": "..."
+  }
+],
+"actions_truncated": true
+```
+
+- Every status, both directions, newest `updated_at` first, at most 100 per
+  profile. `actions_truncated` is present only when there are more.
+- `direction` is `sent` when the profile started the request, else `received`.
+- No name or contact details of the other side.
+- `actions` is `[]` for a minor's profile, and for a profile in a guardian domain
+  whose owner has no age on file.
+- **Who can use it:** a `network_service` org, or an old aggregator organisation
+  id, when the service account is a member of the organisation it sends. A new
+  aggregator id always gets `403 ACTING_ORG_NOT_MEMBER`, so a bot that changes
+  ids must move to the new voice call.
+- **Role in the old organisation:** any role except `service`. An `x-api-key`
+  owner must have the role `service` in one organisation only. With two, Signals
+  cannot tell which service it is, so the voice settings, the per-minute limit
+  included, do not apply to it, and it cannot record platform consent again.
+
+### Listing and answering requests
+
+Both need `x-acting-org-id` naming a `network_service` org the service account is
+a member of, and `acting_as_user_id` naming the participant.
+
+**List:** `GET /api/v1/action/fetch?acting_as_user_id=<user id>&ownership_role=all`,
+with the old filters, `limit` and `offset`.
+
+- The other side's private name shows once the request is accepted, as before, if
+  their profile is live. A minor's private name always stays masked.
+- Requests of the participant's own deleted profiles, and of a minor's profile
+  they hold, are not listed. Those of a retired profile still are.
+
+**Answer:** `POST /api/v1/action/update-status`, one object or a list. Entries
+are checked one by one: a failing entry does not fail the others.
+
+```json
+{
+  "action_id": "...",
+  "action_status": "accepted",
+  "acting_as_user_id": "<user id>",
+  "consent": { "acknowledged": true, "version": 1 }
+}
+```
+
+- `action_status` is the new status: `accepted` or `rejected` by the receiver,
+  `cancelled` by the sender before the receiver answers.
+- Repeating a change that finished succeeds and changes nothing. A repeat sent
+  while the first call is still running gives `ACTION_CONFLICT`.
+- `CONSENT_REQUIRED` means one of two things, and the message says which: the
+  accept carried no `consent`, or the participant withdrew the platform terms or
+  privacy consent and must give it again before accepting or rejecting.
+
+| Case | `fetch` | `update-status` (per entry) |
+|---|---|---|
+| No `acting_as_user_id` | `400 ACTING_AS_REQUIRED` | `ACTING_AS_REQUIRED` |
+| No `x-acting-org-id` | `400 CANNOT_OVERRIDE_SELF` | `CANNOT_OVERRIDE_SELF` |
+| Acting org is an aggregator | `403 ACTING_ORG_TYPE_NOT_ALLOWED` | `ACTING_ORG_TYPE_NOT_ALLOWED` |
+| Service account not a member of the acting org | `403 ACTING_ORG_NOT_MEMBER` | `ACTING_ORG_NOT_MEMBER` |
+| Participant not found | `404 USER_NOT_FOUND` | `USER_NOT_FOUND` |
+| Participant aged 18 or younger | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| No age on file, guardian domain | `400 U18_NOT_ALLOWED` | `MINOR_ACTION_CHANNEL_BLOCKED` |
+| `item_id` not the participant's | `403 FORBIDDEN_ITEM` | n/a |
+| Not the receiver, or not the sender | n/a | `NOT_TARGET_ITEM_OWNER`, `NOT_SOURCE_ITEM_OWNER` |
+| Withdrawing after the receiver answered | n/a | `RECEIVER_ALREADY_ACTED` |
+
+### Pausing a listing
+
+`POST /api/v1/item/lifecycle` with `{ "item_id": "...", "action": "pause" }` or
+`"unpause"`, for a `network_service` acting org. It answers `item_id` and
+`lifecycle_status`.
+
+- The service account must be a member of the acting org, as for listing and
+  answering requests. If not, it is `403 ACTING_ORG_NOT_MEMBER`. The last release
+  did not check this here.
+- `retire` was accepted in the last release and is now a 400. A person can still
+  retire their own listing in the app.
+- Unpausing is `422 CONSENT_REQUIRED` while consent is withdrawn: this profile's,
+  or the platform terms or privacy of the account that owns it. The message says
+  which. It must be given again first. That leaves the profile paused, so unpause
+  it afterwards. Pausing is not affected.
 
 ## Moving a profile to another custodian (`POST /api/v1/items/{item_id}/custodian`)
 

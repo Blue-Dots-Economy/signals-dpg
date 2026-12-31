@@ -22,7 +22,8 @@ export const defaultAggregatorFor = (network: string, domain: string): DefaultAg
   apiConfig.default_aggregators.get(bindingKey(network, domain)) ?? null;
 
 /**
- * Fill `users.onboarded_by_org_id` from the default aggregator, only if unset.
+ * Fill `users.onboarded_by_org_id` and its coordinator from the default
+ * aggregator, only if the org is unset.
  *
  * `IS NULL` makes the tag write-once at the database level, so moving someone
  * between aggregators stays an explicit operation.
@@ -59,6 +60,7 @@ export async function tagUserWithDefaultAggregator(
     WITH tagged AS (
     UPDATE users
        SET onboarded_by_org_id = ${fallback.org_id},
+           onboarded_by_coordinator_id = ${fallback.coordinator_id}::uuid,
            onboarded_by_default = true,
            onboarded_via = coalesce(onboarded_via, 'self'),
            onboarded_at  = coalesce(onboarded_at, now()),

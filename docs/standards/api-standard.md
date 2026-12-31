@@ -160,21 +160,23 @@ Every PR in each repo runs two checks on the committed `openapi.json`:
 
 The check is `.github/scripts/api-standard-check.sh`; it runs in the `API standard` workflow on every PR. The files `.spectral.yaml`, `.github/spectral-functions/` and `.github/scripts/api-standard-check.*` are copied identically into each repo.
 
+Operations marked `deprecated: true` skip `bd-error-problem-json` and `bd-no-offset-paging`, because they keep an old shape for old clients until they are removed. A new call must not be marked deprecated to skip them.
+
 What the lint checks:
 
-| Rule                    | Checks                                                                       |
-| ----------------------- | ---------------------------------------------------------------------------- |
-| `bd-error-problem-json` | 4xx and 5xx responses use `application/problem+json`                         |
-| `bd-error-schema`       | The problem schema has `type`, `title`, `status`, `code`                     |
-| `bd-path-version`       | Paths contain the `/v1` segment (health paths excepted)                      |
-| `bd-path-kebab`         | Path segments are kebab-case                                                 |
-| `bd-path-param-snake`   | Path parameters are snake_case                                               |
-| `bd-field-snake`        | Property names are snake_case                                                |
-| `bd-no-offset-paging`   | No `page`, `offset`, `page_size` or `per_page` parameters                    |
-| `bd-limit-max`          | A `limit` parameter has `maximum` ≤ 100                                      |
-| `bd-create-idempotency` | A `POST` answering `201` or `202` accepts `Idempotency-Key`                  |
-| `bd-patch-merge`        | `PATCH` bodies are `application/merge-patch+json`                            |
-| `bd-security-declared`  | Every operation has `security` (or `[]` for public)                          |
-| `bd-operation-id`       | Every operation has an `operationId`                                         |
-| `bd-time-format`        | `*_at` fields are `format: date-time`; `*_on` fields are `format: date`      |
-| `bd-id-format`          | `*_id` fields are `format: uuid`, unless the field documents another id kind |
+| Rule                    | Checks                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| `bd-error-problem-json` | 4xx and 5xx responses use `application/problem+json`; skips deprecated operations      |
+| `bd-error-schema`       | The problem schema has `type`, `title`, `status`, `code`                               |
+| `bd-path-version`       | Paths contain the `/v1` segment (health paths excepted)                                |
+| `bd-path-kebab`         | Path segments are kebab-case                                                           |
+| `bd-path-param-snake`   | Path parameters are snake_case                                                         |
+| `bd-field-snake`        | Property names are snake_case                                                          |
+| `bd-no-offset-paging`   | No `page`, `offset`, `page_size` or `per_page` parameters; skips deprecated operations |
+| `bd-limit-max`          | A `limit` parameter has `maximum` ≤ 100                                                |
+| `bd-create-idempotency` | A `POST` answering `201` or `202` accepts `Idempotency-Key`                            |
+| `bd-patch-merge`        | `PATCH` bodies are `application/merge-patch+json`                                      |
+| `bd-security-declared`  | Every operation has `security` (or `[]` for public)                                    |
+| `bd-operation-id`       | Every operation has an `operationId`                                                   |
+| `bd-time-format`        | `*_at` fields are `format: date-time`; `*_on` fields are `format: date`                |
+| `bd-id-format`          | `*_id` fields are `format: uuid`, unless the field documents another id kind           |

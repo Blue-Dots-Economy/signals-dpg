@@ -1,7 +1,9 @@
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { auth_middleware_if_enabled } from '@api/plugins/auth/auth_middleware';
 import { acting_org_preHandler_optional } from '@/middleware/acting_org_optional';
+import { fetch_actions } from '@/routes/v1/action/fetch_actions';
 import { perform_action } from '@/routes/v1/action/perform_action';
+import { update_action_status } from '@/routes/v1/action/update_action_status';
 import { export_actions } from '@/routes/v1/action/export_actions';
 
 const action_routes: FastifyPluginAsyncZod = (fastify) => {
@@ -14,7 +16,9 @@ const action_routes: FastifyPluginAsyncZod = (fastify) => {
   // pass only repeats the same resolution.
   fastify.addHook('preHandler', auth_middleware_if_enabled);
   fastify.addHook('preHandler', acting_org_preHandler_optional);
+  fastify.register(fetch_actions);
   fastify.register(perform_action);
+  fastify.register(update_action_status);
   fastify.register(export_actions, { legacy: true });
   // Plugins return a promise; nothing here awaits (routes register synchronously).
   return Promise.resolve();

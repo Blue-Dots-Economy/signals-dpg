@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS item_actions (
   target_item_owner UUID,
 
   performed_by_org_id TEXT,
+  performed_by_coordinator_id UUID,
   performed_by_service_user_id UUID
     CONSTRAINT item_actions_performed_by_service_user_id_users_id_fk REFERENCES users (id),
 
@@ -48,6 +49,7 @@ PARTITION BY LIST (partition_network);
 
 -- Plan A: audit trail for on-behalf-of action filing.
 ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_org_id TEXT;
+ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_coordinator_id UUID;
 ALTER TABLE item_actions ADD COLUMN IF NOT EXISTS performed_by_service_user_id UUID
   CONSTRAINT item_actions_performed_by_service_user_id_users_id_fk REFERENCES users (id);
 

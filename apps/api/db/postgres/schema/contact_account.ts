@@ -66,6 +66,8 @@ export const users = pgTable(
     tags: jsonb('tags').notNull().default({}),
     // aggregator-dpg's organisation that brought the person in (#1264).
     onboardedByOrgId: text('onboarded_by_org_id'),
+    // aggregator-dpg's coordinator (users.id) in that organisation, written with it.
+    onboardedByCoordinatorId: uuid('onboarded_by_coordinator_id'),
     onboardedByDefault: boolean('onboarded_by_default').notNull().default(false),
     onboardedVia: text('onboarded_via'),
     onboardedSourceId: text('onboarded_source_id'),

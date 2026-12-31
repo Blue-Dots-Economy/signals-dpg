@@ -65,6 +65,14 @@ export type StatusChangeOptions = {
   strictEntries?: boolean;
   /** `status`: entries name the new status `status` (`PATCH /actions`), always strict; default `action_status`. */
   entryShape?: 'action_status' | 'status';
+  /**
+   * A change to the status the action already has succeeds unchanged, with no
+   * write and no event, when the side is the caller's. For a caller that
+   * repeats a call it got no answer to (#1266).
+   */
+  repeatSucceeds?: boolean;
+  /** Place of `items[0]` in the caller's own list, for the logs, when it sends its entries one at a time. */
+  firstIndex?: number;
   /** `request.guardian_approved`: the guardian already approved this request. */
   guardianApproved?: boolean;
   /** Runs inside the status write's transaction after the change, e.g. to store an idempotent response. */
@@ -144,7 +152,7 @@ export async function changeActionStatuses(
   items: unknown[],
   options: StatusChangeOptions,
 ): Promise<BulkOutcome<ChangedActionStatus>> {
-  const { log } = options;
+  const { log, firstIndex = 0 } = options;
 
   // Only a genuine batch (>1 row) within the bulk limit uses the one-OTP-per-
   // batch gate; an over-limit batch is left for runBulk to reject. If the
@@ -180,6 +188,15 @@ export async function changeActionStatuses(
       // liveness. Every other transition is a receiver response.
       const cancelStatuses = interaction.metric_categories?.cancel ?? [];
       const isCancellation = cancelStatuses.includes(body.action_status);
+      const partySide: PartySide = isCancellation ? 'source' : 'target';
+
+      if (options.repeatSucceeds && existingAction.action_status === body.action_status) {
+        const own = await options.resolveParty(existingAction, partySide);
+        if (own.ok) {
+          if (options.channel === 'external') await assertExternalSideAllowed(existingAction, partySide, options.log);
+          return changedOf(existingAction);
+        }
+      }
 
       // Cancellation is terminal for both parties, so the receiver cannot
       // "accept" an application the applicant already withdrew.
@@ -190,7 +207,6 @@ export async function changeActionStatuses(
         );
       }
 
-      const partySide: PartySide = isCancellation ? 'source' : 'target';
       const party = await options.resolveParty(existingAction, partySide);
       if (!party.ok) throw party.failure;
       const partyUserId = party.userId;
@@ -199,10 +215,7 @@ export async function changeActionStatuses(
       // gate on the side the org acts for (a minor's profile, or an owner of
       // unknown age, as on create). The other side may be a minor's profile:
       // an org holding a job posting still answers a minor's application.
-      if (options.channel === 'external') {
-        const blocked = await externalSideBlocked(existingAction, partySide, options.log);
-        if (blocked) throw blocked;
-      }
+      if (options.channel === 'external') await assertExternalSideAllowed(existingAction, partySide, options.log);
 
       if (isCancellation) assertCancellable(existingAction);
       else await assertMayRespond(existingAction, partyUserId);
@@ -250,7 +263,7 @@ export async function changeActionStatuses(
         );
       } catch (err) {
         log.error(
-          { err, index, action_id: existingAction.action_id, action_type: existingAction.action_type },
+          { err, index: firstIndex + index, action_id: existingAction.action_id, action_type: existingAction.action_type },
           'Failed to ensure action event partition',
         );
         throw new BulkItemFailure('PARTITION_SETUP_FAILED', 'Failed to prepare storage for action event');
@@ -271,7 +284,7 @@ export async function changeActionStatuses(
       okStatus: 200,
       maxItems: apiConfig.bulk_max_items,
       onUnexpectedError: (err, index) =>
-        log.error({ err, index }, 'bulk update-status unexpected error'),
+        log.error({ err, index: firstIndex + index }, 'bulk update-status unexpected error'),
     },
   );
 }
@@ -772,6 +785,15 @@ const changedOf = (row: ChangedActionStatus): ChangedActionStatus => ({
   update_count: row.update_count,
   version: row.version,
 });
+
+async function assertExternalSideAllowed(
+  action: ActionRow,
+  partySide: PartySide,
+  log: StatusChangeOptions['log'],
+): Promise<void> {
+  const blocked = await externalSideBlocked(action, partySide, log);
+  if (blocked) throw blocked;
+}
 
 async function externalSideBlocked(
   action: ActionRow,

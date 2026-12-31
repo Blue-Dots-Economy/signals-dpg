@@ -27,6 +27,9 @@ const retired_voice = {
   service_user_id: 'svc_voice',
 };
 
+const COORDINATOR = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01';
+const COORDINATOR_SCOPE = { kind: 'coordinator' as const, coordinator_id: COORDINATOR };
+
 const SOURCE = { item_network: 'net', item_domain: 'dom', item_id: 'item_1' };
 
 const custody = (custodian_org_id: string | null): ProfileCustody => ({ custodian_org_id, custodian_coordinator_id: null });
@@ -49,12 +52,13 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: undefined,
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
         ok: true,
         effective_user_id: 'usr_self',
-        audit: { performed_by_org_id: null, performed_by_service_user_id: null },
+        audit: { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
       });
     });
 
@@ -65,6 +69,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_other',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
@@ -89,6 +94,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_target',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_target: custody('org_someone_else'),
         }),
@@ -111,6 +117,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_target',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_target: custody(null),
         }),
@@ -129,6 +136,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: undefined,
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
@@ -145,6 +153,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: undefined,
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
@@ -163,6 +172,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_missing',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
@@ -179,6 +189,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_missing',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({}),
       });
       expect(result).toEqual({
@@ -197,6 +208,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_a',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_a: custody('org_agg_a'),
         }),
@@ -206,8 +218,27 @@ describe('resolve_acting_actor', () => {
         effective_user_id: 'usr_a',
         audit: {
           performed_by_org_id: 'org_agg_a',
+          performed_by_coordinator_id: COORDINATOR,
           performed_by_service_user_id: 'svc_agg',
         },
+      });
+    });
+
+    it('records no coordinator for an organisation-wide call', async () => {
+      const result = await resolve_acting_actor({
+        acting_org: aggregator,
+        request_user_id: 'svc',
+        acting_as_user_id: 'usr_a',
+        source_item: SOURCE,
+        check_custody,
+        scope: { kind: 'org' },
+        lookup_target: lookup_target_factory({
+          usr_a: custody('org_agg_a'),
+        }),
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        audit: { performed_by_org_id: 'org_agg_a', performed_by_coordinator_id: null },
       });
     });
 
@@ -218,6 +249,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_other_agg',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_other_agg: custody('org_agg_b'),
         }),
@@ -236,6 +268,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_self_reg',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_self_reg: custody(null),
         }),
@@ -256,6 +289,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_a',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_a: custody('org_agg_a'),
         }),
@@ -265,6 +299,7 @@ describe('resolve_acting_actor', () => {
         effective_user_id: 'usr_a',
         audit: {
           performed_by_org_id: 'org_signals',
+          performed_by_coordinator_id: null,
           performed_by_service_user_id: 'svc_ns',
         },
       });
@@ -277,6 +312,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_other_agg',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_other_agg: custody('org_agg_b'),
         }),
@@ -295,6 +331,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_self_reg',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({
           usr_self_reg: custody(null),
         }),
@@ -315,6 +352,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_a',
         source_item: SOURCE,
         check_custody: async () => 'unavailable',
+        scope: COORDINATOR_SCOPE,
         lookup_target: lookup_target_factory({ usr_a: custody('org_agg_a') }),
       });
       expect(result).toEqual({ ok: false, status: 503, error: 'PERMISSIONS_UNAVAILABLE' });
@@ -328,6 +366,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: undefined,
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: spy,
       });
       expect(spy).not.toHaveBeenCalled();
@@ -343,6 +382,7 @@ describe('resolve_acting_actor', () => {
         acting_as_user_id: 'usr_a',
         source_item: SOURCE,
         check_custody,
+        scope: COORDINATOR_SCOPE,
         lookup_target: spy,
       });
       expect(spy).toHaveBeenCalledWith('usr_a', SOURCE);

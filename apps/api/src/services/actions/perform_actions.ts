@@ -32,6 +32,7 @@ import { buildPeerHeaders } from '@/utils/instance_token';
 
 export type PerformAudit = {
   performed_by_org_id: string | null;
+  performed_by_coordinator_id: string | null;
   performed_by_service_user_id: string | null;
 };
 
@@ -205,6 +206,7 @@ export async function performActions<B extends CreateActionBody>(
           source_item_owner: actor.effective_user_id,
           requirements_snapshot: requirementsSnapshot,
           performed_by_org_id: actor.audit.performed_by_org_id,
+          performed_by_coordinator_id: actor.audit.performed_by_coordinator_id,
           performed_by_service_user_id: actor.audit.performed_by_service_user_id,
           created_by: options.actor,
           consent: body.consent,

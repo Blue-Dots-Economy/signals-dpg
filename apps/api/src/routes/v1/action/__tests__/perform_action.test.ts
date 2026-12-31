@@ -281,7 +281,8 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
     const res = await app.inject({ method: 'POST', url: '/perform', payload: VALID_BODY });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: 'service_caller_required', error: 'SERVICE_CALLER_REQUIRED' });
-    expect(res.headers.deprecation).toMatch(/^@\d+$/);
+    expect(res.headers.deprecation).toBe(`@${Date.UTC(2026, 11, 28) / 1000}`);
+    expect(res.headers.sunset).toBe('Sun, 28 Mar 2027 00:00:00 GMT');
     expect(fetchCalls).toHaveLength(0);
   });
 
@@ -311,6 +312,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
     expect(fetchCalls[0].body).toMatchObject({
       source_item_owner: 'usr_agg_owned',
       performed_by_org_id: null,
+      performed_by_coordinator_id: null,
       performed_by_service_user_id: null,
       created_by: 'service:svc-voice',
     });
@@ -463,6 +465,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
     expect(fetchCalls[0].body).toMatchObject({
       source_item_owner: 'usr_agg_owned',
       performed_by_org_id: 'org_agg_1',
+      performed_by_coordinator_id: COORDINATOR,
       performed_by_service_user_id: 'svc_agg_1',
     });
   });
@@ -640,6 +643,7 @@ describe('POST /api/v1/action/perform — on-behalf-of', () => {
       expect(fetchCalls[0].body).toMatchObject({
         source_item_owner: 'usr_voice_owned',
         performed_by_org_id: 'org_signals',
+        performed_by_coordinator_id: null,
         performed_by_service_user_id: 'svc_ns',
       });
     });

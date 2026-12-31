@@ -340,6 +340,7 @@ export const perform_network_action_handler = async (
           requirements_snapshot: body.requirements_snapshot,
           remarks: null,
           performed_by_org_id: body.performed_by_org_id ?? null,
+          performed_by_coordinator_id: body.performed_by_org_id ? (body.performed_by_coordinator_id ?? null) : null,
           performed_by_service_user_id: body.performed_by_service_user_id ?? null,
           created_by: body.created_by ?? PEER_ACTOR,
           updated_by: body.created_by ?? PEER_ACTOR,
