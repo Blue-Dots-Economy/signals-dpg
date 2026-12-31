@@ -581,12 +581,19 @@ export function SchemaForm({
     () => resolveVisibleSchema(baseSchema, formData ?? {}).formData,
   );
 
+  // Read through a ref: a translated schema is a new object, and re-seeding on
+  // it would wipe what the user typed when the language changes.
+  const baseSchemaRef = React.useRef(baseSchema);
+  React.useEffect(() => {
+    baseSchemaRef.current = baseSchema;
+  });
+
   // Re-seed when the formData identity changes (async edit-mode load).
   React.useEffect(() => {
-    setData(resolveVisibleSchema(baseSchema, formData ?? {}).formData);
-  }, [baseSchema, formData]);
+    setData(resolveVisibleSchema(baseSchemaRef.current, formData ?? {}).formData);
+  }, [formData]);
 
-  // After the re-seed above, so a schema or formData change is filled again.
+  // After the re-seed above, so a formData change is filled again.
   const appliedPrefillRef = React.useRef<Record<string, string>>({});
   React.useEffect(() => {
     const applied = appliedPrefillRef.current;
@@ -597,9 +604,9 @@ export function SchemaForm({
       const kept = Object.entries(prev).filter(
         ([field, value]) => value !== undefined && !(field in applied && applied[field] === value),
       );
-      return resolveVisibleSchema(baseSchema, { ...suggested, ...Object.fromEntries(kept) }).formData;
+      return resolveVisibleSchema(baseSchemaRef.current, { ...suggested, ...Object.fromEntries(kept) }).formData;
     });
-  }, [baseSchema, formData, prefill]);
+  }, [formData, prefill]);
 
   const resolved = resolveVisibleSchema(baseSchema, data);
   // The schema and uiSchema are memoized on the visible set; a new identity
