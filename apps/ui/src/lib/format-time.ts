@@ -6,7 +6,8 @@ import { normalizeCountry } from '@/lib/geo/provider';
 function locale(language: string): string {
   const raw = getRuntimeEnv('VITE_GEO_COUNTRY');
   const country = normalizeCountry(typeof raw === 'string' ? raw : undefined);
-  return `${country ? `${language}-${country}` : language}-u-nu-latn`;
+  const tag = country ? `${language}-${country}` : language;
+  return `${tag}-u-nu-latn`;
 }
 
 /** "5:36 PM" / "5:36 pm" / "17:36", as the language writes a clock time. */
