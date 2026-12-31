@@ -1640,6 +1640,26 @@ describe('ProfileCardModal', () => {
     expect(terms).not.toContain('Name');
   });
 
+  it("titles the dialog with the card's name once the copy carries the contact", async () => {
+    // The action row still holds the masked copy name.
+    mocks.getActionContactDetails.mockResolvedValue(
+      contactDetails({ exchange: 'exchange-a.local' }, { name: 'Asha Kumari' }),
+    );
+
+    renderWithClient(
+      <ProfileCardModal
+        open
+        onOpenChange={() => {}}
+        actionId="act-1"
+        actionStatus="accepted"
+        counterparty={{ ...counterparty, name: 'A***', exchange: 'exchange-a.local' }}
+      />,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Asha Kumari' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'A***' })).not.toBeInTheDocument();
+  });
+
   it("shows the other party's shared profile from the copy while the request is pending", async () => {
     mocks.getActionContactDetails.mockResolvedValue(
       contactDetails({ revealed: false, exchange: 'exchange-a.local' }, { name: 'Bob Builder' }),

@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/dialog';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { DomainCard } from '@/components/cards/domain-card';
+import { resolveCardFields } from '@/components/cards/resolve-card-fields';
 import { useNetworkConfig } from '@/hooks/use-network-config';
 import { useAuthConfig } from '@/hooks/use-auth-config';
 import { getActionContactDetails, type ExchangeContact } from '@/lib/action-api';
@@ -242,6 +243,16 @@ export function ProfileCardModal({
     return (domain?.card as DotCardConfig | undefined) ?? null;
   }, [item, networkConfig]);
 
+  // The card's own title when the card shows: the action row holds the copy's
+  // masked name, while the card carries the contact once it is revealed.
+  const showsCard = state.status === 'success' && state.mode !== 'reveal_retired' && !!item && !!schema;
+  const title = React.useMemo(() => {
+    if (!showsCard || !item) return name;
+    const cardTitle = resolveCardFields(schema, item.item_state, cardConfig).title;
+    // 'Untitled' is the resolver's placeholder for a record with no title field.
+    return cardTitle === 'Untitled' ? name : cardTitle;
+  }, [showsCard, item, schema, cardConfig, name]);
+
   // The contact the card does not already show: the API places each value in
   // the copy's own field when the network names one, as a local reveal does.
   const extraContact = React.useMemo(() => {
@@ -275,14 +286,14 @@ export function ProfileCardModal({
         : 'profile.card_desc_masked';
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={name} contentClassName="max-w-xl">
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={title} contentClassName="max-w-xl">
       {/* A block, not a flex column: `DomainCard`'s root has
           `overflow-hidden`, so as a flex item its minimum size is 0 and it
           would shrink and clip itself instead of this region scrolling.
           `ResponsiveDialog` bounds the height (90dvh dialog, 80dvh drawer). */}
       <div className="space-y-4 overflow-y-auto p-6">
         <DialogHeader>
-          <DialogTitle>{name}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{t(descKey)}</DialogDescription>
         </DialogHeader>
 
