@@ -493,7 +493,7 @@ describeIf(`POST /api/v1/admin/participant (integration)${
       app.inject({
         method: 'POST',
         url: '/api/v1/admin/participant',
-        headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'content-type': 'application/json' },
+        headers: { 'x-api-key': agg_a.raw_key, 'x-acting-org-id': agg_a.org_id, 'x-acting-coordinator-id': COORDINATOR, 'content-type': 'application/json' },
         payload: {
           ...contact,
           name: 'Int Identity',
