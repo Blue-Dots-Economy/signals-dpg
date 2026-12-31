@@ -26,6 +26,7 @@ import {
 } from '@/services/guardian_action_gate';
 import { guardianActionConsentRow, actionConsentRow } from '@/services/guardian_consent_rows';
 import type { DbOrTx } from '@/services/db_types';
+import { assertStatusDefined, cancelStatusesOf, mayAnswerWith } from './status_order';
 
 export type ActionRow = typeof item_actions.$inferSelect;
 
@@ -113,6 +114,8 @@ async function buildBulkGuardianAcceptGate(
     // A lookup error is left for the per-item handler's INVALID_ACTION_EVENT.
     const interaction = await actionInteraction(existingAction).catch(() => null);
     if (!interaction || !revealsReceiverPii(interaction, body.action_status)) continue;
+    // Refused below, so it must not cause a guardian code.
+    if (!mayAnswerWith(interaction, existingAction.action_status, body.action_status)) continue;
 
     // Only the accepting party (the target side) is gated here.
     const party = await options.resolveParty(existingAction, 'target');
@@ -144,9 +147,9 @@ async function buildBulkGuardianAcceptGate(
  * who may act for a party.
  *
  * For receiver responses (accept/reject/…) the caller must act for the target
- * item. The exception is a cancellation (a status bucketed under
- * metric_categories.cancel): the source party withdrawing their own request,
- * allowed only while the receiver has not yet acted.
+ * item. The exception is a cancellation (`cancelStatusesOf`): the source party
+ * withdrawing their own request, allowed only while the receiver has not yet
+ * acted. The order of the receiver's answers is `mayAnswerWith`.
  */
 export async function changeActionStatuses(
   items: unknown[],
@@ -182,11 +185,10 @@ export async function changeActionStatuses(
       }
       const interaction = await actionInteractionOrFail(existingAction);
 
-      // A cancellation (any status under metric_categories.cancel) is driven
-      // by the source party and allowed only while update_count === 0.
+      // A cancellation is driven by the source party and allowed only while update_count === 0.
       // Withdrawal is de-escalation, so it is not gated on either side's
       // liveness. Every other transition is a receiver response.
-      const cancelStatuses = interaction.metric_categories?.cancel ?? [];
+      const cancelStatuses = cancelStatusesOf(interaction);
       const isCancellation = cancelStatuses.includes(body.action_status);
       const partySide: PartySide = isCancellation ? 'source' : 'target';
 
@@ -197,6 +199,8 @@ export async function changeActionStatuses(
           return changedOf(existingAction);
         }
       }
+
+      assertStatusDefined(interaction, body.action_status);
 
       // Cancellation is terminal for both parties, so the receiver cannot
       // "accept" an application the applicant already withdrew.
@@ -217,8 +221,17 @@ export async function changeActionStatuses(
       // an org holding a job posting still answers a minor's application.
       if (options.channel === 'external') await assertExternalSideAllowed(existingAction, partySide, options.log);
 
-      if (isCancellation) assertCancellable(existingAction);
-      else await assertMayRespond(existingAction, partyUserId);
+      if (isCancellation) {
+        assertCancellable(existingAction);
+      } else {
+        if (!mayAnswerWith(interaction, existingAction.action_status, body.action_status)) {
+          throw new BulkItemFailure(
+            'INVALID_STATUS_TRANSITION',
+            'This request cannot move to that status from the one it has. Please refresh to see the latest status.',
+          );
+        }
+        await assertMayRespond(existingAction, partyUserId);
+      }
 
       const requiresReceiverConsent = revealsReceiverPii(interaction, body.action_status);
 
@@ -295,8 +308,7 @@ export async function changeActionStatuses(
  * in reveals_pii_on_status.
  */
 function revealsReceiverPii(interaction: ActionInteraction, status: string): boolean {
-  const cancelStatuses = interaction.metric_categories?.cancel ?? [];
-  return !cancelStatuses.includes(status) && interaction.reveals_pii_on_status.includes(status);
+  return !cancelStatusesOf(interaction).includes(status) && interaction.reveals_pii_on_status.includes(status);
 }
 
 type StatusBody = ReturnType<typeof UpdateActionStatusBodySchema.parse>;

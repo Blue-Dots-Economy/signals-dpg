@@ -655,6 +655,22 @@ describe('changeActionStatuses — uncovered branches', () => {
       ]);
     });
 
+    it('sends no guardian code for an accept the order of statuses refuses (#1304)', async () => {
+      interactionMock.mockReturnValue({ ...GATED_INTERACTION });
+      const rejected = { ...EXISTING_ACTION, action_status: 'rejected' };
+      dbState.rowQueue = [rejected, rejected, rejected, rejected];
+
+      const res = await post([ACCEPT_BODY, ACCEPT_BODY]);
+
+      expect(res.json().results.map((r: { error?: string }) => r.error)).toEqual([
+        'INVALID_STATUS_TRANSITION',
+        'INVALID_STATUS_TRANSITION',
+      ]);
+      expect(vi.mocked(guardianBulkActionGate)).not.toHaveBeenCalled();
+      expect(vi.mocked(guardianActionGate)).not.toHaveBeenCalled();
+      expect(dbState.updates).toHaveLength(0);
+    });
+
     it('does not call the batch gate at all when no row is consent-gated', async () => {
       const res = await post([
         { action_id: KNOWN_ACTION_ID, action_status: 'shortlisted' },

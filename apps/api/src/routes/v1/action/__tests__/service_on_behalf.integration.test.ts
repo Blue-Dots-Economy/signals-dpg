@@ -268,6 +268,22 @@ describeIf('service caller acting for a participant on /action/update-status (in
       expect(res.json().results[0].error).toBe('RECEIVER_ALREADY_ACTED');
     });
 
+    it.each([
+      { from: 'created', to: 'banana', error: 'ACTION_STATUS_UNKNOWN' },
+      { from: 'accepted', to: 'created', error: 'INVALID_STATUS_TRANSITION' },
+      { from: 'rejected', to: 'accepted', error: 'INVALID_STATUS_TRANSITION' },
+    ])('$error for $from to $to (#1304)', async ({ from, to, error }) => {
+      const action_id = await seedAction({
+        type: 'connect', from: providerRef, to: seekerOf(adult), status: from, update_count: from === 'created' ? 0 : 1,
+      });
+      const res = await update([
+        { action_id, action_status: to, acting_as_user_id: adult.user_id, consent: { acknowledged: true, version: 1 } },
+      ]);
+      expect(res.statusCode).toBe(422);
+      expect(res.json().results[0]).toMatchObject({ error });
+      expect(await statusOf(action_id)).toBe(from);
+    });
+
     it('NOT_TARGET_ITEM_OWNER when the participant is not the receiver', async () => {
       const action_id = await seedAction({ type: 'apply', from: seekerOf(adult), to: providerRef });
       const res = await update([{ action_id, action_status: 'rejected', acting_as_user_id: adult.user_id }]);
