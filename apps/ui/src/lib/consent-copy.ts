@@ -8,15 +8,19 @@
 
 export const CONSENT_COUNTERPARTY_PLACEHOLDER = '__COUNTERPARTY__';
 
+/** Translated counterparty noun per domain id, from the labels' `consent.roles`. */
+export type ConsentRoleNouns = Readonly<Record<string, string>>;
+
 /**
- * Noun for a counterparty: its domain id with underscores as spaces, lowercase
- * to read mid-sentence. Falls back to 'party' when no domain is known.
+ * Noun for a counterparty: its translated role noun when known, else its domain
+ * id with underscores as spaces. Falls back to 'party' when no domain is known.
  */
 export function formatCounterpartyNoun(
   domainId: string | null | undefined,
+  roles?: ConsentRoleNouns,
 ): string {
   if (!domainId) return 'party';
-  return domainId.replaceAll('_', ' ');
+  return roles?.[domainId] ?? domainId.replaceAll('_', ' ');
 }
 
 /**
@@ -35,10 +39,11 @@ export function renderConsentStatementWithNoun(
 export function renderConsentStatement(
   statement: string,
   counterpartyDomainId: string | null | undefined,
+  roles?: ConsentRoleNouns,
 ): string {
   return renderConsentStatementWithNoun(
     statement,
-    formatCounterpartyNoun(counterpartyDomainId),
+    formatCounterpartyNoun(counterpartyDomainId, roles),
   );
 }
 
@@ -49,9 +54,10 @@ export function renderConsentStatement(
  */
 export function formatBatchCounterpartyNoun(
   domainIds: ReadonlyArray<string | null | undefined>,
+  roles?: ConsentRoleNouns,
 ): string {
   const nouns = [
     ...new Set(domainIds.filter((d): d is string => Boolean(d))),
-  ].map(formatCounterpartyNoun);
+  ].map((d) => formatCounterpartyNoun(d, roles));
   return nouns.length > 0 ? nouns.join(' / ') : formatCounterpartyNoun(null);
 }

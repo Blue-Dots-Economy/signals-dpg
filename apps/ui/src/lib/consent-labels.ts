@@ -1,6 +1,7 @@
 import type { ConsentConfigDocument } from '@dpg/schemas';
 import type { LabelTree } from '@dpg/schemas/network_labels';
 import { group, withText } from '@/lib/network-labels';
+import type { ConsentRoleNouns } from '@/lib/consent-copy';
 
 // Consent text in the user's language (signals-dpg#1277), translated per document version; an untranslated
 // version stays English. Versions, dates and what gets recorded never change.
@@ -38,6 +39,13 @@ function adultTranslation(
     const match = adult?.versions.find((a) => sameText(a, version));
     return match ? group(adultLabels?.[String(match.version)]) : undefined;
   };
+}
+
+/** The labels' `consent.roles` (domain id → translated noun); empty for a language without it. */
+export function consentRoleNouns(labels: LabelTree | null | undefined): ConsentRoleNouns {
+  const roles = group(group(labels?.consent)?.roles);
+  if (!roles) return {};
+  return Object.fromEntries(Object.entries(roles).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 
 export function localizeConsentConfig(

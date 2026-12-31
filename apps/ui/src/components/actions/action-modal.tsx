@@ -73,7 +73,7 @@ export function ActionModal({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [resolvedSchema, setResolvedSchema] = React.useState<RJSFSchema | null>(null);
-  const { config } = useConsentConfig();
+  const { config, roles } = useConsentConfig();
   const { brand } = useNetworkTheme();
   const actionType = actionSchema.action_type;
   const initDoc = config?.actions?.[actionType]?.initiate;
@@ -83,6 +83,7 @@ export function ActionModal({
   const consentText = renderConsentStatement(
     initVersion?.statement ?? '',
     actionSchema.to_domain,
+    roles,
   );
   const consentRequired = (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
   const [consentChecked, setConsentChecked] = useState(false);

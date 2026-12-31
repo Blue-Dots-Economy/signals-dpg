@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseConsentConfigDocument } from '@dpg/schemas';
 import { mergeConsentConfig } from '@/hooks/use-consent-config';
-import { localizeConsentConfig } from '@/lib/consent-labels';
+import { consentRoleNouns, localizeConsentConfig } from '@/lib/consent-labels';
 
 const statement = (s: string, version = 1) => ({
   current_version: version,
@@ -70,5 +70,16 @@ describe('localizeConsentConfig', () => {
     });
     const merged = mergeConsentConfig(localizeConsentConfig(config, kn), brand);
     expect(current(merged.documents.terms)?.content).toBe('Brand body');
+  });
+});
+
+describe('consentRoleNouns', () => {
+  it('reads the string nouns under consent.roles', () => {
+    expect(consentRoleNouns({ consent: { roles: { seeker: 'ಅರ್ಜಿದಾರ', odd: { x: 'y' } } } })).toEqual({ seeker: 'ಅರ್ಜಿದಾರ' });
+  });
+
+  it('is empty when the language has no roles or there are no labels', () => {
+    expect(consentRoleNouns({ consent: { documents: {} } })).toEqual({});
+    expect(consentRoleNouns(null)).toEqual({});
   });
 });

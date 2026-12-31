@@ -101,7 +101,7 @@ export function BulkStatusDialog({
     );
   }, [networkConfig, first]);
 
-  const { config } = useConsentConfig();
+  const { config, roles } = useConsentConfig();
   const { brand } = useNetworkTheme();
 
   const revealStatuses = interaction?.reveals_pii_on_status ?? [];
@@ -112,7 +112,7 @@ export function BulkStatusDialog({
   // name every distinct source domain.
   const consentText = renderConsentStatementWithNoun(
     acceptVersion?.statement ?? '',
-    formatBatchCounterpartyNoun(actions.map((a) => a.source_item_domain)),
+    formatBatchCounterpartyNoun(actions.map((a) => a.source_item_domain), roles),
   );
 
   const titleKey =

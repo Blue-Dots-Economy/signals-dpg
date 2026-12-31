@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConsentConfigDocument } from '@dpg/schemas';
 import type { LabelTree } from '@dpg/schemas/network_labels';
 import { consentConfigsIn, type ConsentConfigEntry } from '@/lib/consent-api';
-import { localizeConsentConfig } from '@/lib/consent-labels';
+import { consentRoleNouns, localizeConsentConfig } from '@/lib/consent-labels';
+import type { ConsentRoleNouns } from '@/lib/consent-copy';
 import { group } from '@/lib/network-labels';
 import { fetchSharedSchemaEntries, useNetworkLabels } from './use-network-config';
 import { useNetworkTheme } from '@/theme/theme-provider';
@@ -63,6 +64,8 @@ export function resolveConsentConfig(
 interface UseConsentConfigResult {
   config: ConsentConfigDocument | null;
   isLoading: boolean;
+  /** Counterparty nouns for action consent statements, in the current language. */
+  roles: ConsentRoleNouns;
 }
 
 export function useConsentConfig(): UseConsentConfigResult {
@@ -82,5 +85,7 @@ export function useConsentConfig(): UseConsentConfigResult {
     [entries, brand, labels],
   );
 
-  return { config, isLoading };
+  const roles = React.useMemo(() => consentRoleNouns(labels), [labels]);
+
+  return { config, isLoading, roles };
 }

@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   networkConfig: { value: null as DotNetworkSchema | null },
   networkConfigFailed: { value: false },
   consentConfig: { value: null as ConsentConfigDocument | null },
+  consentRoles: { value: {} as Record<string, string> },
   statusPending: { value: false },
   bulkPending: { value: false },
   toast: {
@@ -100,7 +101,7 @@ vi.mock('@/hooks/use-network-config', () => ({
 }));
 
 vi.mock('@/hooks/use-consent-config', () => ({
-  useConsentConfig: () => ({ config: mocks.consentConfig.value, isLoading: false }),
+  useConsentConfig: () => ({ config: mocks.consentConfig.value, isLoading: false, roles: mocks.consentRoles.value }),
 }));
 
 vi.mock('@/hooks/use-actions', () => ({
@@ -293,6 +294,7 @@ beforeEach(() => {
   mocks.networkConfig.value = makeNetworkConfig();
   mocks.networkConfigFailed.value = false;
   mocks.consentConfig.value = consentConfig;
+  mocks.consentRoles.value = {};
   mocks.statusPending.value = false;
   mocks.bulkPending.value = false;
   mocks.bulkMutateAsync.mockResolvedValue(emptyEnvelope);
@@ -928,6 +930,12 @@ describe('ActionStatusUpdater', () => {
 
     expect(statusMutateCall()[0]).toEqual({ action_id: 'act-1', action_status: 'cancelled' });
     expect(mocks.toast.success).toHaveBeenCalledWith('Request cancelled', expect.anything());
+  });
+
+  it('accept flow: names the requester with the translated role noun when the labels carry one', () => {
+    mocks.consentRoles.value = { seeker: 'ಅರ್ಜಿದಾರ' };
+    renderWithClient(<UpdaterHarness action={makeAction()} suggestedStatus="accepted" />);
+    expect(screen.getByText('I share my contact with this ಅರ್ಜಿದಾರ.')).toBeInTheDocument();
   });
 
   it('accept flow: gates submit behind the consent tick and sends the consent block instead of remarks', async () => {
