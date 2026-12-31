@@ -411,6 +411,7 @@
   "profile.toast_created": "Profile created!",
   "profile.toast_created_desc": "You're now visible on the network. Others can discover and connect with you.",
   "profile.toast_saved_as_draft": "Saved as draft",
+  "profile.live_limit_draft_desc": "You have reached the limit of live profiles, so this one stays a draft. Pause or retire a live profile to publish it.",
   "profile.toast_check_contact": "Check this phone and email",
   "profile.toast_check_contact_desc": "The contact person's phone and email don't match one person, so they can't open this profile yet. Check both and save again.",
   "profile.toast_load_error": "Couldn't load profile",

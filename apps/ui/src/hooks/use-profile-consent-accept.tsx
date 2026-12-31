@@ -54,15 +54,20 @@ export function useProfileConsentAccept(): UseProfileConsentAcceptResult {
   // Seeds the profile-consent set directly (not invalidate) so the accepted
   // profile shows in the same render the caller closes the prompt, and
   // refreshes my-items (draft → live leaves the list stale).
-  const recordAndFinish = (args: ProfileConsentAcceptArgs, forChild: boolean, liveLimitMessage?: string) => {
+  const recordAndFinish = (args: ProfileConsentAcceptArgs, forChild: boolean, serverMessage?: string) => {
     queryClient.setQueryData<ProfileConsentDecisions>(
       queryKeys.profileConsent(args.network),
       (prev) => withProfileDecision(prev, args.item.item_id, 'given'),
     );
     void queryClient.invalidateQueries({ queryKey: queryKeys.myItems(args.network) });
-    // The live profile limit kept it in draft: never claim it is live.
-    if (liveLimitMessage) {
-      toast.warning(t('profile.toast_saved_as_draft'), { description: liveLimitMessage });
+    // A message comes only when the live profile limit kept it in draft; its English is not shown.
+    if (serverMessage) {
+      toast.warning(t('profile.toast_saved_as_draft', 'Saved as draft'), {
+        description: t(
+          'profile.live_limit_draft_desc',
+          'You have reached the limit of live profiles, so this one stays a draft. Pause or retire a live profile to publish it.',
+        ),
+      });
     } else {
       toast.success(
         forChild

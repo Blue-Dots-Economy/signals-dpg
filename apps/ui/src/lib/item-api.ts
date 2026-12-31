@@ -187,7 +187,8 @@ export const FETCH_ALL_MAX_PAGES = 50;
 /**
  * Every item matching `query`, following `next_cursor` until the last page.
  * A cursor seen before, or the page cap, also ends it, so a server that keeps
- * handing back a cursor cannot loop the caller forever.
+ * handing back a cursor cannot loop the caller forever. A failed first page
+ * throws; a later one ends the list with the pages already read.
  */
 export async function fetchAllItems(
   query: Omit<ListItemsQuery, 'limit' | 'cursor'>,
@@ -197,7 +198,13 @@ export async function fetchAllItems(
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < FETCH_ALL_MAX_PAGES; page++) {
-    const res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal);
+    let res: ListItemsResponse;
+    try {
+      res = await fetchItems({ ...query, limit: FETCH_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal);
+    } catch (err) {
+      if (page === 0 || signal?.aborted) throw err;
+      return all;
+    }
     all.push(...res.data);
     if (!res.next_cursor || res.data.length === 0 || seen.has(res.next_cursor)) return all;
     seen.add(res.next_cursor);

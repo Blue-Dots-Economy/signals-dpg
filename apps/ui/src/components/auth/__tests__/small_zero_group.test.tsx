@@ -30,9 +30,6 @@ vi.mock('@/lib/network-api', () => ({
 const mockFetchItems = vi.fn();
 vi.mock('@/lib/item-api', () => ({
   fetchItems: (query: ListItemsQuery) => mockFetchItems(query),
-  // login-profiles pages through everything; one mocked page stands in for all.
-  fetchAllItems: (query: ListItemsQuery) =>
-    mockFetchItems(query).then((r: ListItemsResponse) => r.data),
 }));
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
@@ -281,15 +278,13 @@ describe('fetchMyProfilesLite', () => {
 
   it('fetches own profiles per domain, deriving item_type from the domain schema', async () => {
     mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema, domainWithoutSchema]));
-    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
-      Promise.resolve(
-        itemsResponse(
-          query.item_domain === 'student'
-            ? [makeItem('s-1', 'student', 'live')]
-            : [makeItem('p-1', 'provider', 'draft')],
-        ),
-      ),
-    );
+    mockFetchItems.mockImplementation((query: ListItemsQuery) => {
+      const drafts = query.lifecycle_status?.includes('draft') === true;
+      if (query.item_domain === 'student') {
+        return Promise.resolve(itemsResponse(drafts ? [] : [makeItem('s-1', 'student', 'live')]));
+      }
+      return Promise.resolve(itemsResponse(drafts ? [makeItem('p-1', 'provider', 'draft')] : []));
+    });
     const { fetchMyProfilesLite } = await import('@/lib/login-profiles');
 
     const profiles = await fetchMyProfilesLite('blue_dot');
@@ -304,8 +299,16 @@ describe('fetchMyProfilesLite', () => {
       item_network: 'blue_dot',
       item_domain: 'student',
       item_type: 'profile_1.0',
-      // Every status, retired too: a retired-only user is set up, not new.
-      lifecycle_status: ['draft', 'live', 'paused', 'retired'],
+      // Retired too: a retired-only user is set up, not new.
+      lifecycle_status: ['live', 'paused', 'retired'],
+      limit: 1,
+    });
+    expect(mockFetchItems).toHaveBeenCalledWith({
+      item_network: 'blue_dot',
+      item_domain: 'student',
+      item_type: 'profile_1.0',
+      lifecycle_status: ['draft'],
+      limit: 100,
     });
     expect(mockFetchItems).toHaveBeenCalledWith(
       expect.objectContaining({ item_domain: 'provider', item_type: 'profile' }),
@@ -316,7 +319,9 @@ describe('fetchMyProfilesLite', () => {
     mockFetchNetworkConfig.mockResolvedValue(
       network([{ id: 'student', description: 'Students', item_schemas: {} }]),
     );
-    mockFetchItems.mockResolvedValue(itemsResponse([makeItem('s-1', 'student')]));
+    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
+      Promise.resolve(itemsResponse(query.limit === 1 ? [makeItem('s-1', 'student')] : [])),
+    );
     const { fetchMyProfilesLite } = await import('@/lib/login-profiles');
 
     const profiles = await fetchMyProfilesLite('blue_dot');
@@ -334,7 +339,7 @@ describe('fetchMyProfilesLite', () => {
     mockFetchItems.mockImplementation((query: ListItemsQuery) =>
       query.item_domain === 'student'
         ? Promise.reject(new Error('domain fetch blew up'))
-        : Promise.resolve(itemsResponse([makeItem('p-1', 'provider', 'paused')])),
+        : Promise.resolve(itemsResponse(query.limit === 1 ? [makeItem('p-1', 'provider', 'paused')] : [])),
     );
     const { fetchMyProfilesLite } = await import('@/lib/login-profiles');
 
@@ -343,6 +348,41 @@ describe('fetchMyProfilesLite', () => {
     expect(profiles).toEqual([
       { item_id: 'p-1', item_domain: 'provider', lifecycle_status: 'paused' },
     ]);
+  });
+
+  it('keeps a completed profile when only the drafts request fails, so a returning user is not treated as new', async () => {
+    mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema]));
+    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
+      query.lifecycle_status?.includes('draft') === true
+        ? Promise.reject(new Error('drafts request failed'))
+        : Promise.resolve(itemsResponse([makeItem('s-1', 'student', 'live')])),
+    );
+    const { fetchMyProfilesLite } = await import('@/lib/login-profiles');
+
+    await expect(fetchMyProfilesLite('blue_dot')).resolves.toEqual([
+      { item_id: 's-1', item_domain: 'student', lifecycle_status: 'live' },
+    ]);
+  });
+
+  it('reads one page per status group and finds an older live profile behind a page of newer drafts', async () => {
+    mockFetchNetworkConfig.mockResolvedValue(network([domainWithSchema]));
+    const drafts = Array.from({ length: 100 }, (_, i) => makeItem(`d-${i}`, 'student', 'draft'));
+    mockFetchItems.mockImplementation((query: ListItemsQuery) =>
+      Promise.resolve(
+        query.lifecycle_status?.includes('draft') === true
+          ? { data: drafts, next_cursor: 'more' }
+          : { data: [makeItem('old-live', 'student', 'live')], next_cursor: 'more' },
+      ),
+    );
+    const { fetchMyProfilesLite } = await import('@/lib/login-profiles');
+    const { resolvePostLoginRedirect } = await import('@/lib/post-login-route');
+
+    const profiles = await fetchMyProfilesLite('blue_dot');
+
+    // No further pages are followed: sign-in waits for two requests, not every page.
+    expect(mockFetchItems).toHaveBeenCalledTimes(2);
+    expect(profiles).toContainEqual({ item_id: 'old-live', item_domain: 'student', lifecycle_status: 'live' });
+    expect(resolvePostLoginRedirect(profiles, null)).toBeNull();
   });
 
   it('returns an empty list and fetches nothing when the network config has no domains', async () => {
