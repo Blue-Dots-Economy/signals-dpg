@@ -271,6 +271,23 @@ describe('POST /api/v1/network/action/perform — match_score compute (#439)', (
     });
   });
 
+  it('records the coordinator only together with its org, and accepts a body without one', async () => {
+    const coordinator = '0c6f7f43-90c1-4c6c-9d2c-3c0d5d3a8c01';
+    const stored = async (extra: Record<string, unknown>) => {
+      insertValuesSpy.mockClear();
+      const res = await buildApp().inject({ method: 'POST', url: '/action/perform', payload: { ...VALID_BODY, ...extra } });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).not.toHaveProperty('performed_by_coordinator_id');
+      return insertValuesSpy.mock.calls[0]?.[0];
+    };
+    expect(await stored({ performed_by_org_id: 'org_a', performed_by_coordinator_id: coordinator })).toMatchObject({
+      performed_by_org_id: 'org_a',
+      performed_by_coordinator_id: coordinator,
+    });
+    expect(await stored({ performed_by_org_id: 'org_a' })).toMatchObject({ performed_by_coordinator_id: null });
+    expect(await stored({ performed_by_coordinator_id: coordinator })).toMatchObject({ performed_by_coordinator_id: null });
+  });
+
   it('records the actor the signed peer names as created_by/updated_by', async () => {
     const res = await buildApp().inject({
       method: 'POST',

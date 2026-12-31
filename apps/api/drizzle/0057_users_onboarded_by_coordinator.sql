@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "onboarded_by_coordinator_id" uuid;

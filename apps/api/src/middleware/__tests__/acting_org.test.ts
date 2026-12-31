@@ -4,7 +4,7 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 // vi.mock factory — hoisted so it runs before the import below.
 // Adjust the shape if necessary based on Task 4's actual DB call pattern.
 const selectResults: {
-  organization: Array<{ id: string; type: string }>;
+  organization: Array<{ id: string; type: string; metadata?: string | null }>;
   member: Array<{ id: string }>;
   nextTable: 'organization' | 'member';
 } = { organization: [], member: [], nextTable: 'organization' };
@@ -33,6 +33,9 @@ vi.mock('@/config', async (importOriginal) => {
     authConfig: { ...actual.authConfig, service_narrowed_client_ids: ['qr-form'] },
   };
 });
+
+const logOldOrgId = vi.hoisted(() => vi.fn());
+vi.mock('../rollover_call', () => ({ logOldOrgId }));
 
 // Import after mock so the mocked db is what acting_org_preHandler picks up.
 // (This import will FAIL today — that's the point of Task 3: failing tests.)
@@ -256,5 +259,72 @@ describe('acting_org preHandler: narrowed service client', () => {
     await acting_org_preHandler(req, reply);
     expect(reply.code).not.toHaveBeenCalled();
     expect(req.acting_org?.org_type).toBe('network_service');
+  });
+});
+
+describe('acting_org preHandler: an old organisation id', () => {
+  const COORD = '5d0c6c0e-7f0b-4b8e-8a53-6f1f2f0f7b02';
+  const NEW_IDS = JSON.stringify({ aggregator_org_id: AGGREGATOR_ORG, aggregator_coordinator_id: COORD });
+
+  beforeEach(() => {
+    selectResults.organization = [{ id: 'org_old', type: 'aggregator', metadata: NEW_IDS }];
+    selectResults.member = [{ id: 'mem_1' }];
+    selectResults.nextTable = 'organization';
+    logOldOrgId.mockClear();
+  });
+
+  const oldIdRequest = (fields: Record<string, unknown> = { api_key_user_id: 'svc_voice' }) =>
+    ({
+      headers: { 'x-acting-org-id': 'org_old' },
+      user: { id: 'svc_voice' },
+      log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+      ...fields,
+    }) as unknown as FastifyRequest;
+
+  const expectRefused = async (req: FastifyRequest) => {
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(reply.code).toHaveBeenCalledWith(403);
+    expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ error: 'ACTING_ORG_TYPE_NOT_ALLOWED' }));
+    expect(req.acting_org).toBeUndefined();
+    expect(logOldOrgId).not.toHaveBeenCalled();
+  };
+
+  it('acts for the new organisation and the one coordinator the old id stood for', async () => {
+    const req = oldIdRequest();
+    const reply = makeReply();
+    await acting_org_preHandler(req, reply);
+    expect(reply.code).not.toHaveBeenCalled();
+    expect(req.acting_org).toEqual({
+      org_id: AGGREGATOR_ORG,
+      org_type: 'aggregator',
+      service_user_id: 'svc_voice',
+      old_org: { id: 'org_old', coordinator_id: COORD },
+    });
+    expect(logOldOrgId).toHaveBeenCalledExactlyOnceWith(req);
+  });
+
+  it.each([null, '{}'])('refuses an old id with no new ids (metadata %s)', async (metadata) => {
+    selectResults.organization = [{ id: 'org_old', type: 'aggregator', metadata }];
+    await expectRefused(oldIdRequest());
+  });
+
+  it('refuses a row of another type that carries the ids', async () => {
+    selectResults.organization = [{ id: 'org_old', type: 'voice', metadata: NEW_IDS }];
+    await expectRefused(oldIdRequest());
+  });
+
+  it('refuses it from a narrowed service client', async () => {
+    await expectRefused(oldIdRequest({ service_client_id: 'qr-form' }));
+  });
+
+  it('refuses it from a forwarded coordinator token', async () => {
+    await expectRefused(
+      oldIdRequest({
+        service_client_id: 'aggregator-dpg',
+        forwarded_user: { sub: 'kc-1', user_id: COORD, azp: 'aggregator-portal', roles: [] },
+        acting_org_grant: ['org_old'],
+      }),
+    );
   });
 });

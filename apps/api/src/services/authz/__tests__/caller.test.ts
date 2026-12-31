@@ -95,6 +95,17 @@ describe('resolveCaller', () => {
     });
   });
 
+  it('carries the old organisation id a service sent', () => {
+    const old_org = { id: 'org_old', coordinator_id: COORDINATOR };
+    const request = requestWith({
+      user: { id: 'usr_svc' },
+      acting_org: { ...AGGREGATOR, old_org },
+      headers: {},
+      api_key_user_id: 'usr_svc',
+    });
+    expect(resolveCaller(request)).toMatchObject({ org_id: ORG, scope: SCOPE, old_org });
+  });
+
   it('carries the subject scope of a child session', () => {
     const request = requestWith({ user: { id: 'usr_1' }, subject_scope: { identity_id: 'idn_child' } });
     expect(resolveCaller(request)).toEqual({ kind: 'owner', account_id: 'usr_1', subject_identity_id: 'idn_child' });

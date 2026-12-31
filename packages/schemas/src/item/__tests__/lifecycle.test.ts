@@ -63,15 +63,15 @@ describe('ItemLifecycleBody', () => {
 });
 
 describe('ItemLifecycleResponse', () => {
-  it.each(['draft', 'live', 'paused', 'retired'])('accepts lifecycle_status %s', (status) => {
+  it.each(['draft', 'live', 'paused'])('accepts lifecycle_status %s', (status) => {
     expect(
       ItemLifecycleResponse.safeParse({ item_id: ITEM_ID, lifecycle_status: status }).success,
     ).toBe(true);
   });
 
-  it('rejects a status outside the draft/live/paused/retired ladder', () => {
+  it('rejects a status a pause or unpause cannot leave', () => {
     expect(
-      ItemLifecycleResponse.safeParse({ item_id: ITEM_ID, lifecycle_status: 'archived' }).success,
+      ItemLifecycleResponse.safeParse({ item_id: ITEM_ID, lifecycle_status: 'retired' }).success,
     ).toBe(false);
   });
 

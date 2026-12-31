@@ -250,6 +250,7 @@ const EXISTING_ACTION = {
   target_item_owner: 'usr_agg_owned',
   requirements_snapshot: {},
   performed_by_org_id: null,
+  performed_by_coordinator_id: null,
   performed_by_service_user_id: null,
 };
 
@@ -782,5 +783,98 @@ describe('changeActionStatuses (PATCH /actions entries, #1178)', () => {
     ]);
     expect(outcome.results?.map((r) => r.status === 'error' && r.error)).toEqual(['INVALID_PAYLOAD', 'INVALID_PAYLOAD']);
     expect(dbState.updates).toHaveLength(0);
+  });
+});
+
+// signals-dpg#1266: a voice bot that lost the answer sends the same change again.
+describe('changeActionStatuses with repeatSucceeds', () => {
+  const log = { info() {}, warn() {}, error() {}, debug() {} } as unknown as FastifyBaseLogger;
+
+  const repeat = async (
+    current: string,
+    options: { repeatSucceeds?: boolean; party?: 'theirs' | 'not theirs'; blocked?: boolean } = {},
+  ) => {
+    const { getActionInteraction } = await import('@dpg/schemas');
+    const { changeActionStatuses } = await import('../change_action_status');
+    vi.mocked(getActionInteraction).mockReturnValueOnce({
+      event_schema: {},
+      reveals_pii_on_status: ['accepted'],
+      metric_categories: { cancel: ['cancelled'] },
+    } as unknown as ReturnType<typeof getActionInteraction>);
+    if (options.blocked) {
+      vi.mocked(guardianActionGate).mockResolvedValueOnce({ status: 'external_minor_blocked', reason: 'minor' });
+      vi.mocked(guardianGateFailure).mockReturnValueOnce(new BulkItemFailure('MINOR_ACTION_CHANNEL_BLOCKED', 'minor'));
+    }
+    dbState.existingAction = { ...EXISTING_ACTION, action_status: current, update_count: 1, version: 3 };
+    dbState.updates = [];
+    dbState.actionIdQueue = undefined;
+    const sides: string[] = [];
+    const outcome = await changeActionStatuses([{ action_id: KNOWN_ACTION_ID, action_status: current }], {
+      resolveParty: async (_action, side) => {
+        sides.push(side);
+        return options.party === 'not theirs'
+          ? { ok: false, failure: new BulkItemFailure('NOT_THEIRS', 'not theirs') }
+          : { ok: true, userId: 'usr_x' };
+      },
+      channel: 'external',
+      actor: 'service:bot',
+      log,
+      repeatSucceeds: options.repeatSucceeds,
+    });
+    return { result: outcome.results?.[0], sides };
+  };
+
+  it.each([
+    ['cancelled', 'source'],
+    ['accepted', 'target'],
+  ])('answers a repeated %s unchanged, checked for the %s side, without a write or an event', async (status, side) => {
+    const { insertActionEvent } = await import('@/utils/action_event_runtime');
+    vi.mocked(insertActionEvent).mockClear();
+    const { result, sides } = await repeat(status, { repeatSucceeds: true });
+    expect(result).toMatchObject({ status: 'success', action_status: status, update_count: 1 });
+    expect(sides).toEqual([side]);
+    expect(dbState.updates).toHaveLength(0);
+    expect(insertActionEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses a repeat by someone whose side it is not', async () => {
+    const { result } = await repeat('accepted', { repeatSucceeds: true, party: 'not theirs' });
+    expect(result).toMatchObject({ status: 'error', error: 'NOT_THEIRS' });
+  });
+
+  it.each(['cancelled', 'accepted'])("refuses a repeated %s for a minor's profile", async (status) => {
+    const { result } = await repeat(status, { repeatSucceeds: true, blocked: true });
+    expect(result).toMatchObject({ status: 'error', error: 'MINOR_ACTION_CHANNEL_BLOCKED' });
+  });
+
+  it('is off unless asked for: a repeated withdraw is refused', async () => {
+    const { result } = await repeat('cancelled');
+    expect(result).toMatchObject({ status: 'error', error: 'ACTION_CANCELLED' });
+  });
+});
+
+// signals-dpg#1266: a caller that sends its list one entry at a time.
+describe('changeActionStatuses unexpected-error log', () => {
+  it.each([
+    { firstIndex: undefined, logged: 0 },
+    { firstIndex: 4, logged: 4 },
+  ])('gives index $logged for the first entry when firstIndex is $firstIndex', async ({ firstIndex, logged }) => {
+    const { changeActionStatuses } = await import('../change_action_status');
+    const error = vi.fn();
+    const log = { info() {}, warn() {}, error, debug() {} } as unknown as FastifyBaseLogger;
+    dbState.existingAction = { ...EXISTING_ACTION };
+    dbState.actionIdQueue = undefined;
+    const outcome = await changeActionStatuses([{ action_id: KNOWN_ACTION_ID, action_status: 'accepted' }], {
+      resolveParty: async () => ({ ok: true, userId: 'usr_x' }),
+      hiddenFrom: async () => {
+        throw new Error('down');
+      },
+      channel: 'external',
+      actor: 'service:bot',
+      log,
+      firstIndex,
+    });
+    expect(outcome.results?.[0]).toMatchObject({ index: 0, error: 'INTERNAL_SERVER_ERROR' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ index: logged }), 'bulk update-status unexpected error');
   });
 });

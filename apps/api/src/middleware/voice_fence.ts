@@ -6,6 +6,7 @@ import { findAccountByContact } from '@/services/accounts/onboard_account';
 import { resolveVoiceCallerNumber } from '@/services/authz/voice_caller_number';
 import { refuseVoice } from '@/services/authz/voice_fence';
 import { isVoiceProfile, voiceContactId } from '@/services/authz/voice_scope';
+import { sendProblem } from '@/utils/problem';
 
 /**
  * The per-request half of the voice fence (#1050), attached by
@@ -13,12 +14,15 @@ import { isVoiceProfile, voiceContactId } from '@/services/authz/voice_scope';
  * `voice_allowed` route. A no-op for any caller that is not a voice bot.
  *
  * In order: the per-key rate limit, the caller's number, the many-numbers
- * alert, then the route's own check against the caller set. Every refusal
- * goes through `refuseVoice`, so `VOICE_FENCE_MODE=log` only logs it.
+ * alert, then the route's own check against the caller set. The rate limit
+ * refuses in `log` mode too; every other refusal goes through `refuseVoice`,
+ * so `VOICE_FENCE_MODE=log` only logs it.
  */
 
 const RATE_WINDOW_SEC = 60;
 const NUMBERS_WINDOW_SEC = 3600;
+/** Longest a counter may hold a call up when a connected Redis does not answer. */
+const COUNTER_TIME_LIMIT_MS = 300;
 
 const ParticipantBody = z.object({
   email: z.string().optional(),
@@ -40,12 +44,9 @@ export async function voice_fence_preHandler(
   if (principal === undefined) return undefined;
 
   if (await overRateLimit(principal, request)) {
-    const refused = refuseVoice(request, reply, {
-      status: 429,
-      code: 'RATE_LIMITED',
-      message: 'Too many requests; please try again later.',
-    });
-    if (refused) return refused;
+    // The longest wait: a window lasts a minute.
+    reply.header('retry-after', String(RATE_WINDOW_SEC));
+    return sendProblem(request, reply, 429, 'RATE_LIMITED', 'Too many requests; please try again later.');
   }
 
   const number = await resolveVoiceCallerNumber(request);
@@ -152,14 +153,43 @@ export async function voice_fence_onSend(
   return JSON.stringify({ ...body.data, items: kept });
 }
 
+/** Fails when `work` takes longer than the time limit. A later failure of `work` is ignored. */
+async function withinTimeLimit<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${COUNTER_TIME_LIMIT_MS} ms`)), COUNTER_TIME_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The shared client, once connected. While it is not, it queues every command
+ * and sends them all on reconnect: calls that passed long ago would fill one
+ * new window, and the next call would be refused.
+ */
+async function readyRedis() {
+  const { redis } = await import('@api/db/secondary/redis');
+  if (redis.status !== 'ready') throw new Error(`redis is not ready (${redis.status})`);
+  return redis;
+}
+
+/** A Redis error also holds the command's arguments, the password among them. Never log it whole. */
+const nameAndMessage = (err: unknown) =>
+  err instanceof Error ? { name: err.name, message: err.message } : { name: 'unknown', message: '' };
+
 /** Counts the request against the principal's minute. Fails open. */
 async function overRateLimit(principal: string, request: FastifyRequest): Promise<boolean> {
   try {
+    await readyRedis();
     const { incrWithinWindowAtomic } = await import('@/utils/rate_window');
-    const count = await incrWithinWindowAtomic(`voice:rl:${principal}`, RATE_WINDOW_SEC);
+    const count = await withinTimeLimit(incrWithinWindowAtomic(`voice:rl:${principal}`, RATE_WINDOW_SEC));
     return count > authConfig.voice_rate_limit_per_minute;
   } catch (err) {
-    request.log.warn({ err, principal }, 'voice_rate_limit_unavailable');
+    request.log.warn({ err: nameAndMessage(err), principal }, 'voice_rate_limit_unavailable');
     return false;
   }
 }
@@ -172,19 +202,23 @@ async function overRateLimit(principal: string, request: FastifyRequest): Promis
  */
 async function countNumber(principal: string, phone: string, request: FastifyRequest): Promise<void> {
   try {
-    const { redis } = await import('@api/db/secondary/redis');
-    const hour = Math.floor(Date.now() / (NUMBERS_WINDOW_SEC * 1000));
-    const key = `voice:nums:${principal}:${hour}`;
-    // Keyed with AUTH_SECRET: a plain hash of a phone number is reversible by trying every number.
-    const digest = createHmac('sha256', authConfig.secret).update(phone).digest('base64url');
-    const added = await redis.pfadd(key, digest);
-    if (added !== 1) return; // a number already counted this hour: no new alert
-    await redis.expire(key, NUMBERS_WINDOW_SEC * 2);
-    const count = await redis.pfcount(key);
-    if (count > authConfig.voice_numbers_alert_per_hour) {
-      request.log.warn({ principal, count, metric: 'voice_numbers_per_hour' }, 'voice_many_numbers');
-    }
+    await withinTimeLimit(addNumber(principal, phone, request));
   } catch (err) {
-    request.log.warn({ err, principal }, 'voice_numbers_count_unavailable');
+    request.log.warn({ err: nameAndMessage(err), principal }, 'voice_numbers_count_unavailable');
+  }
+}
+
+async function addNumber(principal: string, phone: string, request: FastifyRequest): Promise<void> {
+  const redis = await readyRedis();
+  const hour = Math.floor(Date.now() / (NUMBERS_WINDOW_SEC * 1000));
+  const key = `voice:nums:${principal}:${hour}`;
+  // Keyed with AUTH_SECRET: a plain hash of a phone number is reversible by trying every number.
+  const digest = createHmac('sha256', authConfig.secret).update(phone).digest('base64url');
+  const added = await redis.pfadd(key, digest);
+  if (added !== 1) return; // a number already counted this hour: no new alert
+  await redis.expire(key, NUMBERS_WINDOW_SEC * 2);
+  const count = await redis.pfcount(key);
+  if (count > authConfig.voice_numbers_alert_per_hour) {
+    request.log.warn({ principal, count, metric: 'voice_numbers_per_hour' }, 'voice_many_numbers');
   }
 }

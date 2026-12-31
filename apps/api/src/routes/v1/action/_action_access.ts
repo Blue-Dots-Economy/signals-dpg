@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { items } from '@dpg/database';
 import { db } from '@api/db/postgres/drizzle_config';
 import { assertCustody, type Caller } from '@/services/authz/caller';
+import { performingCoordinator } from '@/services/authz/profile_reach';
 import { BulkItemFailure } from '@/utils/bulk_runner';
 import type { PerformActor } from '@/services/actions/perform_actions';
 import type { ActionRow, PartyCheck, PartySide } from '@/services/actions/change_action_status';
@@ -48,8 +49,12 @@ export function actorFromSource(caller: Caller, acting_org: { service_user_id: s
       effective_user_id: row.created_by,
       audit:
         caller.kind === 'org'
-          ? { performed_by_org_id: caller.org_id, performed_by_service_user_id: acting_org?.service_user_id ?? null }
-          : { performed_by_org_id: null, performed_by_service_user_id: null },
+          ? {
+              performed_by_org_id: caller.org_id,
+              performed_by_coordinator_id: performingCoordinator(caller),
+              performed_by_service_user_id: acting_org?.service_user_id ?? null,
+            }
+          : { performed_by_org_id: null, performed_by_coordinator_id: null, performed_by_service_user_id: null },
     };
   };
 }

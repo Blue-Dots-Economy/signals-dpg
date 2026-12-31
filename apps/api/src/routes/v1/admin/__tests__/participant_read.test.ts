@@ -28,6 +28,7 @@ vi.mock('@/config', () => ({
     middleware_enabled: false,
     url: 'http://source.local/api/auth',
     create_test_otp: false,
+    service_narrowed_client_ids: [],
   },
   databasesConfig: {
     pg_url: 'postgres://localhost/test',
@@ -66,6 +67,7 @@ describe('GET /api/v1/admin/participant (unit)', () => {
         org_type: 'network_service' as const,
         service_user_id: 'usr_test',
       };
+      request.service_client_id = 'voice-dpg';
     });
 
     const { participant_read } = await import('../participant_read');
@@ -113,6 +115,37 @@ describe('GET /api/v1/admin/participant (unit)', () => {
     const res = await app.inject({
       method: 'GET',
       url: `/participant?email=test@example.com&lifecycle_status=${value}`,
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it.each(['true', 'false'])('accepts include_actions=%s', async (value) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/participant?email=test@example.com&include_actions=${value}`,
+    });
+    expect(res.statusCode).toBe(500);
+  });
+
+  it('refuses include_actions=true, and not a plain lookup, for a caller that is not a service', async () => {
+    const person = Fastify().withTypeProvider<ZodTypeProvider>();
+    person.setValidatorCompiler(validatorCompiler);
+    person.setSerializerCompiler(serializerCompiler);
+    const { participant_read } = await import('../participant_read');
+    await person.register(participant_read);
+
+    const withActions = await person.inject({ method: 'GET', url: '/participant?email=test@example.com&include_actions=true' });
+    expect(withActions.statusCode).toBe(403);
+    expect(withActions.json().error).toBe('SERVICE_CALLER_REQUIRED');
+
+    const plain = await person.inject({ method: 'GET', url: '/participant?email=test@example.com' });
+    expect(plain.json().error).toBe('INVALID_ACTING_ORG');
+  });
+
+  it.each(['yes', '1', ''])('rejects include_actions=%s with 400', async (value) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/participant?email=test@example.com&include_actions=${value}`,
     });
     expect(res.statusCode).toBe(400);
   });

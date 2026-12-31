@@ -29,11 +29,16 @@ declare module 'fastify' {
      * - `service_user_id`  — the user that owns the apikey that authenticated
      *                        the request (i.e. the integrating DPG's service
      *                        account in Signals).
+     * - `old_org`          — set only when the call sent an aggregator's old
+     *                        organisation id: that id, and the one coordinator
+     *                        it stood for, which is all the call may reach.
+     *                        `org_id` then holds the new id. Until #1270.
      */
     acting_org?: {
       org_id: string;
       org_type: 'aggregator' | 'network_service';
       service_user_id: string;
+      old_org?: { id: string; coordinator_id: string };
     };
     /**
      * The acting-org grant carried by a verified Keycloak token — the set of

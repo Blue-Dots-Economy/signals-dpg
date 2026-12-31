@@ -94,6 +94,7 @@ const { isolateSchemaCache } = await import('@/routes/v1/__tests__/isolated_sche
 const { default: consent_records_routes } = await import('../consent_records_routes');
 const { default: accounts_routes } = await import('../../accounts/accounts_routes');
 const { default: items_routes } = await import('../../item/items_routes');
+const { default: legacy_item_routes } = await import('../../item/legacy_item_routes');
 const { registerRouteAccess } = await import('@/plugins/route_access');
 
 const orgIds: string[] = [];
@@ -307,6 +308,7 @@ describeIf('consent-records resource (integration, #1061)', () => {
     await app.register(consent_records_routes, { prefix: '/api/v1/consent-records' });
     await app.register(accounts_routes, { prefix: '/api/v1/users' });
     await app.register(items_routes, { prefix: '/api/v1/items' });
+    await app.register(legacy_item_routes, { prefix: '/api/v1/item' });
     await app.ready();
   });
 
@@ -501,6 +503,29 @@ describeIf('consent-records resource (integration, #1061)', () => {
         await send('POST', '', headers, record());
         expect((await changeLifecycle(headers, itemId, 'unpause')).statusCode).toBe(200);
         expect(await lifecycleOf(itemId)).toBe('live');
+      });
+
+      it('the old POST /item/lifecycle: a bot pauses after a withdrawal, and unpauses once consent is given again', async () => {
+        const { headers, itemId } = await consentedProfile();
+        const bot = await asService(serviceOrg);
+        const change = (action: string) => send('POST', '/lifecycle', bot, { item_id: itemId, action }, '/api/v1/item');
+        const expectOldRefusal = (res: Awaited<ReturnType<typeof change>>, message: RegExp) => {
+          expect(res.statusCode, res.body).toBe(422);
+          expect(res.json()).toEqual({ error: 'CONSENT_REQUIRED', message: expect.stringMatching(message) });
+        };
+
+        await send('POST', '', headers, terms(WITHDRAWN));
+        expect((await change('pause')).statusCode).toBe(200);
+        expectOldRefusal(await change('unpause'), /terms or privacy/);
+        await send('POST', '', headers, terms());
+        await send('POST', '', headers, profileConsent(itemId, WITHDRAWN));
+        expectOldRefusal(await change('unpause'), /this profile/);
+        expect(await lifecycleOf(itemId)).toBe('paused');
+
+        await send('POST', '', headers, profileConsent(itemId));
+        const resumed = await change('unpause');
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(resumed.json()).toEqual({ item_id: itemId, lifecycle_status: 'live' });
       });
 
       it("a child's profile: the guardian's withdrawal counts, for the profile and for the account", async () => {

@@ -43,7 +43,9 @@ const scopeOf = (id: unknown): CoordinatorScope => {
 /**
  * The coordinator scope of an org call. A forwarded token is limited to the
  * coordinator it names; one that names none is the owner's login, and reaches
- * the whole org only with an owner role. A service must name the coordinator.
+ * the whole org only with an owner role. A service must name the coordinator,
+ * except with an old org id, which is limited to the coordinator it stood for
+ * (until #1270).
  * Anything else is `missing`, never the whole org.
  */
 export function coordinatorScope(request: FastifyRequest): CoordinatorScope {
@@ -54,7 +56,7 @@ export function coordinatorScope(request: FastifyRequest): CoordinatorScope {
   }
   const channel = callerChannel(request);
   if (channel !== 'service' && channel !== 'narrowed') return { kind: 'missing' };
-  return scopeOf(request.headers[COORDINATOR_HEADER]);
+  return scopeOf(request.acting_org?.old_org?.coordinator_id ?? request.headers[COORDINATOR_HEADER]);
 }
 
 /**
@@ -134,4 +136,12 @@ export function custodianOfNewProfile(caller: {
 }): Custodian | null {
   if (caller.scope.kind === 'coordinator') return { org_id: caller.org_id, coordinator_id: caller.scope.coordinator_id };
   return caller.org_type === 'network_service' ? { org_id: caller.org_id, coordinator_id: null } : null;
+}
+
+/** The coordinator recorded on a request an org call makes; null for an organisation-wide call or a network service. */
+export function performingCoordinator(caller: {
+  org_type: 'aggregator' | 'network_service';
+  scope: CoordinatorScope;
+}): string | null {
+  return caller.org_type === 'aggregator' && caller.scope.kind === 'coordinator' ? caller.scope.coordinator_id : null;
 }

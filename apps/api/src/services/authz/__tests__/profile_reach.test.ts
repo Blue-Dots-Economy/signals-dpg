@@ -68,6 +68,23 @@ describe('coordinatorScope', () => {
     },
   );
 
+  it.each([{}, { [COORDINATOR_HEADER]: RAVI }])(
+    "limits an old organisation id to its own coordinator, whatever the header names: %j",
+    (headers) => {
+      const request = requestWith({
+        api_key_user_id: 'svc',
+        headers,
+        acting_org: {
+          org_id: ORG,
+          org_type: 'aggregator',
+          service_user_id: 'svc',
+          old_org: { id: 'org_old', coordinator_id: ASHA },
+        },
+      });
+      expect(coordinatorScope(request)).toEqual({ kind: 'coordinator', coordinator_id: ASHA });
+    },
+  );
+
   it('refuses a signed-in person: they act for no org', () => {
     expect(coordinatorScope(requestWith({ headers: { [COORDINATOR_HEADER]: ASHA } }))).toEqual({ kind: 'missing' });
   });

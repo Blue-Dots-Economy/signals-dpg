@@ -724,6 +724,7 @@ async function ensureRecordUser(
       actor: ACTOR,
       extra: {
         onboardedByOrgId: OWNER.org_id,
+        onboardedByCoordinatorId: OWNER.coordinator_id,
         onboardedVia: 'seed',
         onboardedSourceId: identity.phone,
         onboardedAt: new Date(),
@@ -790,6 +791,7 @@ async function seedConnectActions(
       target_item_id: provider.id,
       target_item_instance_url: INSTANCE_URL,
       performed_by_org_id: OWNER.org_id,
+      performed_by_coordinator_id: OWNER.coordinator_id,
       requirements_snapshot: {},
       created_by: ACTOR,
       updated_by: ACTOR,

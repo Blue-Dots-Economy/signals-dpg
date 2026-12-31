@@ -53,15 +53,21 @@ GET /api/v1/item/fetch API path removed without deprecation
 PATCH /api/v1/item/{itemId} API path removed without deprecation
 # Replaced by DELETE /api/v1/items/{item_id}.
 DELETE /api/v1/item/{itemId} API path removed without deprecation
-# Replaced by POST /api/v1/items/{item_id}/lifecycle.
-POST /api/v1/item/lifecycle API path removed without deprecation
-# Replaced by GET /api/v1/actions.
-GET /api/v1/action/fetch API path removed without deprecation
+# Replaced by POST /api/v1/items/{item_id}/lifecycle; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+POST /api/v1/item/lifecycle the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
+# A voice bot may only pause and unpause a listing; its owner retires it in the app.
+POST /api/v1/item/lifecycle removed the enum value `retire` of the request property `action`
+# Replaced by GET /api/v1/actions; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+GET /api/v1/action/fetch the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Replaced by GET /api/v1/actions/{action_id}?reveal=contact.
 GET /api/v1/action/{action_id}/contact-details API path removed without deprecation
-# POST /api/v1/action/perform/bulk is replaced by POST /api/v1/actions with an array; POST /api/v1/action/update-status by POST /api/v1/actions/{action_id}/status and POST /api/v1/actions/status-changes. They are marked deprecated earlier in this stack, but not on feature, so the check against feature reports them.
+# POST /api/v1/action/perform/bulk is replaced by POST /api/v1/actions with an array. It is marked deprecated earlier in this stack, but not on feature, so the check against feature reports it.
 POST /api/v1/action/perform/bulk API path removed without deprecation
-POST /api/v1/action/update-status API path removed without deprecation
+# Replaced by PATCH /api/v1/actions; kept for voice bots until the rollover ends (signals-dpg#1266), so a browser session is refused.
+POST /api/v1/action/update-status the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
+# Its 400 keeps `error` and `message` and may also carry the standard problem fields, as the middleware sends them.
+POST /api/v1/action/update-status widened 'additionalProperties' of the response body from `false` to `true` for the status `400`
+POST /api/v1/action/update-status added the optional property `code` to the response with the `400` status
 # The alias is for service callers only (decision 11): a browser session is refused 403 service_caller_required and uses POST /api/v1/actions.
 POST /api/v1/action/perform the endpoint scheme security `csrfToken & sessionAuth` was removed from the API
 # Retired endpoint (signals-dpg#1062): the peer event write. Its only caller was match-engine, which is not deployed; events come from the event platform.
@@ -139,3 +145,6 @@ POST /api/v1/admin/aggregator/upsert API path removed without deprecation
 POST /api/v1/items/{item_id}/custodian added the new required request property `coordinator_id`
 POST /api/v1/items/{item_id}/custodian added the pattern `^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$` to the request property `org_id`
 POST /api/v1/items/{item_id}/custodian the `org_id` request property `format` changed from `none` to `uuid`
+# A participant's requests in the lookup, for voice bots until the rollover ends (signals-dpg#1266). Additive only: both fields appear only when the caller sends include_actions=true.
+GET /api/v1/admin/participant added the optional property `items/items/actions` to the response with the `200` status
+GET /api/v1/admin/participant added the optional property `items/items/actions_truncated` to the response with the `200` status
