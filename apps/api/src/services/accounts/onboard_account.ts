@@ -345,6 +345,37 @@ export async function findAccountByContact(
   return phone_norm ? findAccountByPhone(phone_norm) : null;
 }
 
+/** The participant matched by email and phone, or a mismatch when they name two different accounts. */
+export type ContactMatch = { kind: 'found'; account: AccountRow | null } | { kind: 'mismatch' };
+
+/**
+ * Resolve the participant by both identifiers (#1038). An email and a phone
+ * that belong to two different accounts are a mismatch, never a match for
+ * either, so an onboarding caller cannot attach data to the wrong person.
+ *
+ * @param email_norm - Normalised email, or null.
+ * @param phone_norm - Normalised phone, or null.
+ * @returns The account (null when neither identifier is known), or a mismatch.
+ */
+export async function matchAccountByContact(
+  email_norm: string | null,
+  phone_norm: string | null,
+): Promise<ContactMatch> {
+  const [byEmail, byPhone] = await Promise.all([
+    email_norm ? findAccountByEmail(email_norm) : null,
+    phone_norm ? findAccountByPhone(phone_norm) : null,
+  ]);
+  if (byEmail && byPhone && byEmail.id !== byPhone.id) return { kind: 'mismatch' };
+  return { kind: 'found', account: byEmail ?? byPhone };
+}
+
+/** The 409 every onboarding route answers for a {@link ContactMatch} mismatch. */
+export const IDENTITY_MISMATCH = {
+  status: 409,
+  error: 'IDENTITY_MISMATCH',
+  message: 'The email and phone number belong to two different users',
+} as const;
+
 /** The account changed since the caller read it (`If-Match` no longer matches). */
 export class StaleAccountVersionError extends Error {
   constructor() {

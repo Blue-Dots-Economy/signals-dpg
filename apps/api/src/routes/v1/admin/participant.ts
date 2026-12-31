@@ -15,6 +15,7 @@ import {
 } from '@/utils/publish_item_event';
 import { requestLedgerContext } from '@/services/consent/request_ledger';
 import { requestActor } from '@/utils/audit_actor';
+import { sendProblem } from '@/utils/problem';
 import { invalidateItemFetchCache } from '@/utils/item_fetch_cache_invalidate';
 import {
   ProblemOrLegacyResponse,
@@ -46,7 +47,8 @@ import { isMinorProfile } from '@/services/minor_profile';
 import { updateAccount, type AccountRow } from '@/services/accounts/account_store';
 import {
   DOMAIN_REQUIRED_FOR_DEFAULT,
-  findAccountByContact,
+  IDENTITY_MISMATCH,
+  matchAccountByContact,
   notifyAggregatorInit,
   resolveOnboardingOwner,
   signUpAndOnboardUser,
@@ -103,7 +105,7 @@ const PERMISSIONS_UNAVAILABLE = {
   message: 'Permissions could not be checked; try again shortly.',
 };
 
-/** The matched participant account, as found by {@link findAccountByContact}. */
+/** The matched participant account, as found by {@link matchAccountByContact}. */
 type ExistingUser = AccountRow;
 
 /** Everything the verdict branches below share; resolved once by the handler. */
@@ -846,7 +848,11 @@ export const participant_handler = async (
 
   const ctx: ParticipantCtx = { request, reply, body, email_norm, phone_norm };
 
-  const existing = await findAccountByContact(email_norm, phone_norm);
+  const match = await matchAccountByContact(email_norm, phone_norm);
+  if (match.kind === 'mismatch') {
+    return sendProblem(request, reply, IDENTITY_MISMATCH.status, IDENTITY_MISMATCH.error, IDENTITY_MISMATCH.message);
+  }
+  const existing = match.account;
 
   // An aggregator reaches an existing person it onboarded, or, to update one
   // profile, the person whose named profile it is the custodian of. A new
