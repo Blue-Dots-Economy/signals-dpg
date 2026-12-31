@@ -201,7 +201,7 @@ export const auth_session: FastifyPluginAsyncZod = async (fastify) => {
         /** The UI's own `window.location.origin`; allowlisted, never trusted. */
         appOrigin: z.string().optional(),
         /** The app's language (e.g. `kn`), passed to Keycloak; an unusable value is ignored. */
-        ui_locales: z.string().max(35).optional(),
+        ui_locales: z.string().optional(),
       }),
       response: { 302: RedirectResponse, 404: ErrorResponseSchema },
     },

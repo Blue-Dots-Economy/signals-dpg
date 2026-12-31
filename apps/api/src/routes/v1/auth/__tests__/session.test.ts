@@ -176,6 +176,10 @@ describe('GET /auth/session/login', () => {
     expect(odd.statusCode).toBe(302);
     expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
 
+    const long = await inject({ method: 'GET', url: `/api/v1/auth/session/login?ui_locales=${'k'.repeat(40)}` });
+    expect(long.statusCode).toBe(302);
+    expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
+
     await inject({ method: 'GET', url: '/api/v1/auth/session/login' });
     expect(buildAuthorizeUrl).toHaveBeenLastCalledWith(expect.objectContaining({ uiLocales: undefined }));
   });
