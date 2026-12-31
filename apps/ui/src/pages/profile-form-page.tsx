@@ -942,7 +942,7 @@ export function ProfileFormPage() {
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50">
                 {heroCopy.portalLabel}
               </p>
-              <h1 className="text-xl font-bold text-white leading-tight truncate">
+              <h1 className="text-xl font-bold text-white leading-tight break-words">
                 {isEdit ? t('profile.edit_role_heading', { role: roleLabel }) : t('profile.create_role_heading', { role: roleLabel })}
               </h1>
               <p className="mt-0.5 text-xs text-white/70 leading-snug">
