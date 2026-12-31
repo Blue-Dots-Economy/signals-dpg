@@ -44,7 +44,7 @@ export const refetch_schema: FastifyPluginAsyncZod =
         }
 
         try {
-          const schemas = await refreshConsumedSchemas();
+          const schemas = await refreshConsumedSchemas(request.log);
 
           return reply.send({
             refreshed: true,

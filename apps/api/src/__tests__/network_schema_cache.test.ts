@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import type { FastifyBaseLogger } from 'fastify';
 
 // --- mocks (hoisted) -------------------------------------------------------
 // The module under test is a *disk-backed* cache rooted at
@@ -167,6 +169,15 @@ import {
   hasCachedSchemaUrl,
   refreshConsumedSchemas,
 } from '@/network_schema_cache';
+
+const log = { warn: vi.fn() } as unknown as FastifyBaseLogger & {
+  warn: ReturnType<typeof vi.fn>;
+};
+
+/** Same key the module writes: sha256 of the non-empty provenance parts. */
+function cacheKeyFor(parts: Array<string | undefined>) {
+  return createHash('sha256').update(parts.filter(Boolean).join('::')).digest('hex');
+}
 
 const CACHE_ROOT = join(tmpdir(), 'dpg-network-schema-cache');
 const SCHEMA_DIR = join(CACHE_ROOT, 'schemas');
@@ -385,7 +396,11 @@ describe('getCachedSchemas', () => {
 describe('getOrFetchSchemaByUrl', () => {
   it('serves a cached schema without refetching', async () => {
     seedCacheEntry(
-      { cache_key: 'cached', kind: 'item_schema_url', schema_url: 'https://s/profile.json' },
+      {
+        cache_key: cacheKeyFor(['item_schema_url', 'https://s/profile.json']),
+        kind: 'item_schema_url',
+        schema_url: 'https://s/profile.json',
+      },
       { cached: true }
     );
 
@@ -393,6 +408,36 @@ describe('getOrFetchSchemaByUrl', () => {
       getOrFetchSchemaByUrl({ schemaUrl: 'https://s/profile.json' })
     ).resolves.toEqual({ cached: true });
     expect(fetchedUrls).toEqual([]);
+  });
+
+  it('does not serve a schema cached for one network to a caller from another', async () => {
+    seedCacheEntry(
+      {
+        cache_key: cacheKeyFor([
+          'instance_custom_item_schema',
+          'yellow_dot',
+          undefined,
+          undefined,
+          'https://yellow.example.com',
+          'https://s/shared.json',
+        ]),
+        kind: 'instance_custom_item_schema',
+        network: 'yellow_dot',
+        instance_url: 'https://yellow.example.com',
+        schema_url: 'https://s/shared.json',
+      },
+      { owner: 'yellow_dot' }
+    );
+
+    const forBlue = await getOrFetchSchemaByUrl({
+      schemaUrl: 'https://s/shared.json',
+      kind: 'instance_custom_item_schema',
+      network: 'blue_dot',
+      instanceUrl: 'https://blue.example.com',
+    });
+
+    expect(forBlue).toEqual({ fetched_from: 'https://s/shared.json' });
+    expect(fetchedUrls).toEqual(['https://s/shared.json']);
   });
 
   it('fetches, caches as item_schema_url/remote, and serves the second call from disk', async () => {
@@ -720,7 +765,7 @@ describe('refreshConsumedSchemas', () => {
       { item_schema_url: null },
     ];
 
-    const result = await refreshConsumedSchemas();
+    const result = await refreshConsumedSchemas(log);
 
     expect(refreshNetworkConfigs).toHaveBeenCalledTimes(1);
     expect(getNetworkConfigs).not.toHaveBeenCalled();
@@ -747,17 +792,169 @@ describe('refreshConsumedSchemas', () => {
         : { fetched_from: url }
     );
 
-    const result = await refreshConsumedSchemas();
+    const result = await refreshConsumedSchemas(log);
 
     expect(result.map((entry) => entry.schema_url)).toEqual(['https://s/ok.json']);
   });
 
-  it('rethrows a non-SchemaFetchError raised while warming referenced schemas', async () => {
-    dbState.rows = [{ item_schema_url: 'https://s/boom.json' }];
-    getSchemaMock.mockImplementation(() =>
-      Promise.reject(new TypeError('unexpected'))
+  it('skips and logs any other error, and still warms the remaining schemas', async () => {
+    dbState.rows = [
+      { item_schema_url: 'https://s/first.json' },
+      { item_schema_url: 'https://s/boom.json' },
+      { item_schema_url: 'https://s/last.json' },
+    ];
+    getSchemaMock.mockImplementation((url: string) =>
+      url === 'https://s/boom.json'
+        ? Promise.reject(new SyntaxError('Unexpected token < in JSON'))
+        : { fetched_from: url }
     );
 
-    await expect(refreshConsumedSchemas()).rejects.toThrow('unexpected');
+    const result = await refreshConsumedSchemas(log);
+
+    expect(result.map((entry) => entry.schema_url)).toEqual([
+      'https://s/first.json',
+      'https://s/last.json',
+    ]);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ schema_url: 'https://s/boom.json' }),
+      expect.any(String)
+    );
+  });
+
+  it('warms under the provenance the item read paths look up, so they hit the cache', async () => {
+    dbState.rows = [
+      {
+        item_schema_url: 'https://s/profile.json',
+        item_network: 'yellow_dot',
+        item_domain: 'student',
+        item_type: 'profile_1.0',
+      },
+    ];
+
+    await refreshConsumedSchemas(log);
+    fetchedUrls.length = 0;
+
+    await getOrFetchSchemaByUrl({
+      schemaUrl: 'https://s/profile.json',
+      network: 'yellow_dot',
+      domain: 'student',
+      itemType: 'profile_1.0',
+    });
+
+    expect(fetchedUrls).toEqual([]);
+  });
+
+  describe('a refresh reaches the copies lookups read (v1 -> v2)', () => {
+    const domainSchemas = (cfg: NetworkConfigDocument, domain: string, itemType: string) =>
+      (cfg as unknown as { domains: Array<{ id: string; item_schemas: Record<string, unknown> }> })
+        .domains.find((d) => d.id === domain)?.item_schemas[itemType] as Record<string, unknown>;
+
+    beforeEach(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      getDomainItemSchemaMock.mockImplementation((cfg: any, domain: string, itemType: string) =>
+        domainSchemas(cfg, domain, itemType)
+      );
+    });
+
+    it('serves the new network schema after a refresh', async () => {
+      const v1 = makeNetworkConfig({
+        domains: [{ id: 'student', item_schemas: { 'profile_1.0': { version: 'v1' } } }],
+      });
+      const v2 = makeNetworkConfig({
+        domains: [{ id: 'student', item_schemas: { 'profile_1.0': { version: 'v2' } } }],
+      });
+      const schemaUrl = buildNetworkItemSchemaUrl({
+        networkConfig: v1,
+        domain: 'student',
+        itemType: 'profile_1.0',
+      }) as string;
+      const lookup = () =>
+        getOrFetchSchemaByUrl({ schemaUrl, network: 'yellow_dot', domain: 'student', itemType: 'profile_1.0' });
+
+      refreshNetworkConfigs.mockResolvedValue([v1]);
+      getNetworkConfigs.mockResolvedValue([v1]);
+      await refreshConsumedSchemas(log);
+      expect(await lookup()).toEqual({ version: 'v1' });
+
+      refreshNetworkConfigs.mockResolvedValue([v2]);
+      getNetworkConfigs.mockResolvedValue([v2]);
+      await refreshConsumedSchemas(log);
+      expect(await lookup()).toEqual({ version: 'v2' });
+    });
+
+    it('serves the new instance custom schema after a refresh, by kind and by URL alone', async () => {
+      let version = 'v1';
+      getSchemaMock.mockImplementation(() => ({ version }));
+      refreshNetworkConfigs.mockResolvedValue([
+        makeNetworkConfig({
+          instances: [
+            {
+              domain_id: 'student',
+              instance_url: 'https://yellow.example.com',
+              custom_item_schema_urls: { 'profile_1.0': 'https://s/custom.json' },
+            },
+          ],
+        }),
+      ]);
+      const byKind = () =>
+        getOrFetchSchemaByUrl({
+          schemaUrl: 'https://s/custom.json',
+          network: 'yellow_dot',
+          domain: 'student',
+          itemType: 'profile_1.0',
+          instanceUrl: 'https://yellow.example.com',
+          kind: 'instance_custom_item_schema',
+        });
+      // How the item read/update/lifecycle paths look it up: the stored URL and provenance only.
+      const byUrl = () =>
+        getOrFetchSchemaByUrl({
+          schemaUrl: 'https://s/custom.json',
+          network: 'yellow_dot',
+          domain: 'student',
+          itemType: 'profile_1.0',
+        });
+
+      await refreshConsumedSchemas(log);
+      fetchedUrls.length = 0;
+      expect(await byKind()).toEqual({ version: 'v1' });
+      expect(fetchedUrls).toEqual([]);
+      expect(await byUrl()).toEqual({ version: 'v1' });
+
+      version = 'v2';
+      await refreshConsumedSchemas(log);
+      expect(await byKind()).toEqual({ version: 'v2' });
+      expect(await byUrl()).toEqual({ version: 'v2' });
+    });
+  });
+
+  it('skips and logs a broken instance custom schema, and still caches the others', async () => {
+    getSchemaMock.mockImplementation((url: string) =>
+      url === 'https://s/broken.json'
+        ? Promise.reject(new SyntaxError('Unexpected token < in JSON'))
+        : { fetched_from: url }
+    );
+    refreshNetworkConfigs.mockResolvedValue([
+      makeNetworkConfig({
+        instances: [
+          {
+            domain_id: 'student',
+            instance_url: 'https://yellow.example.com',
+            custom_item_schema_urls: {
+              'profile_1.0': 'https://s/broken.json',
+              'profile_2.0': 'https://s/good.json',
+            },
+          },
+        ],
+      }),
+    ]);
+
+    const result = await refreshConsumedSchemas(log);
+
+    expect(result.some((entry) => entry.schema_url === 'https://s/good.json')).toBe(true);
+    expect(result.some((entry) => entry.schema_url === 'https://s/broken.json')).toBe(false);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ schema_url: 'https://s/broken.json' }),
+      expect.any(String)
+    );
   });
 });
