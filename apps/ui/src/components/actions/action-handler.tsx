@@ -60,6 +60,8 @@ interface ActionHandlerProps {
    * the guardian OTP is not sent until the ward opts in.
    */
   guardianConfirmRequired?: boolean;
+  /** The network's domains, so the dialog names both sides in the user's language. */
+  domains?: ReadonlyArray<{ id: string; label?: string }> | null;
 }
 
 /** State for a pending action that's mid guardian-OTP challenge/response. */
@@ -70,7 +72,7 @@ interface GuardianChallenge {
   formData: Record<string, unknown>;
 }
 
-export function ActionHandler({ children, onActionSubmit, guardianConfirmRequired }: ActionHandlerProps) {
+export function ActionHandler({ children, onActionSubmit, guardianConfirmRequired, domains }: Readonly<ActionHandlerProps>) {
   const { t } = useTranslation();
   const { signOut } = useAuth();
   const [activeAction, setActiveAction] = React.useState<{
@@ -207,6 +209,7 @@ export function ActionHandler({ children, onActionSubmit, guardianConfirmRequire
           onSubmit={handleModalSubmit}
           loading={loading}
           minor={guardianConfirmRequired}
+          domains={domains}
           {...(serverErrors ? { serverErrors } : {})}
         />
       )}

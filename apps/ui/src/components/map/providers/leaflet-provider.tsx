@@ -6,6 +6,7 @@ import {
   Popup,
   useMap,
   useMapEvents,
+  ZoomControl,
 } from 'react-leaflet';
 import L from 'leaflet';
 import type { LucideIcon } from 'lucide-react';
@@ -545,7 +546,9 @@ export function LeafletMapProvider({
       zoom={zoom}
       className="h-full w-full rounded-lg"
       scrollWheelZoom
+      zoomControl={false}
     >
+      <ZoomControl position="topleft" zoomInTitle={t('map.zoom_in')} zoomOutTitle={t('map.zoom_out')} />
       {/*
        * Light OSM in every theme. CARTO `dark_all` is API-key-gated and serves
        * a watermarked tile with HTTP 200 when keyless, so it fails silently.

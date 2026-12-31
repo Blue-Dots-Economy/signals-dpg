@@ -10,11 +10,11 @@ export interface LegalSection {
   level: 2 | 3;
 }
 
-/** Converts a heading to a lowercase, hyphenated, URL-safe anchor id. */
+/** Converts a heading to a lowercase, hyphenated anchor id; keeps any script's letters and marks. */
 function slugify(heading: string): string {
   return heading
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}\p{M}]+/u)
     .filter(Boolean)
     .join('-');
 }

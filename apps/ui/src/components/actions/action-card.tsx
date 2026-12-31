@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { formatDistanceToNow } from 'date-fns';
+import { currentLanguage } from '@/i18n';
+import { formatTimeAgo } from '@/lib/format-time';
 import {
   ChevronDown,
   Check,
@@ -173,7 +174,7 @@ export function ActionCard({ action, ownershipRole, onStatusUpdate, selectionMod
             )}
           </div>
           <span className="whitespace-nowrap text-xs font-medium text-muted-foreground">
-            {formatDistanceToNow(new Date(action.created_at), { addSuffix: true })}
+            {formatTimeAgo(new Date(action.created_at), currentLanguage())}
           </span>
         </div>
 

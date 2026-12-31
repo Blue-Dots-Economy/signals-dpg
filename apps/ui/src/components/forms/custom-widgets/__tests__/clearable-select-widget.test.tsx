@@ -145,3 +145,15 @@ describe('clearable enum fields', () => {
     expect(submitted.gender).toBeDefined();
   });
 });
+
+describe('multi-select placeholder', () => {
+  it('shows the app text, not the library English "Select ..."', async () => {
+    const { default: i18n } = await import('@/i18n');
+    await i18n.changeLanguage('hi');
+    render(<SchemaForm schema={schema} onSubmit={vi.fn()} />);
+    const placeholders = Array.from(document.querySelectorAll('input')).map((i) => i.placeholder);
+    expect(placeholders).toContain(i18n.t('form.select_placeholder'));
+    expect(placeholders).not.toContain('Select ...');
+    await i18n.changeLanguage('en');
+  });
+});

@@ -293,6 +293,11 @@ export function MyActionsPage() {
       }))
       .filter((g) => g.fields.length > 0);
   }, [domains, myDomain]);
+  const optionLabel = React.useCallback(
+    (domain: string, field: string, value: string) =>
+      facetGroups.find((g) => g.domain === domain)?.fields.find((f) => f.key === field)?.optionLabels?.[value] ?? value,
+    [facetGroups],
+  );
   const fieldLabel = React.useCallback(
     (domain: string, field: string) => {
       const schema = domains.find((d) => d.id === domain)?.item_schemas;
@@ -629,6 +634,7 @@ export function MyActionsPage() {
           statusLabel={statusLabel}
           profileLabel={profileLabel}
           fieldLabel={fieldLabel}
+          optionLabel={optionLabel}
         />
 
         <ActionsTable
@@ -701,6 +707,7 @@ function ActiveChips({
   statusLabel,
   profileLabel,
   fieldLabel,
+  optionLabel,
 }: Readonly<{
   filter: MyActionsFilter;
   onChange: (f: MyActionsFilter) => void;
@@ -708,6 +715,7 @@ function ActiveChips({
   statusLabel: (s: string) => string;
   profileLabel: (id: string) => string;
   fieldLabel: (domain: string, field: string) => string;
+  optionLabel: (domain: string, field: string, value: string) => string;
 }>) {
   const { t } = useTranslation();
   const chips: Array<{ key: string; group: string; label: string; remove: () => MyActionsFilter }> = [
@@ -747,7 +755,7 @@ function ActiveChips({
       f.values.map((v) => ({
         key: `f:${f.domain}.${f.field}:${v}`,
         group: fieldLabel(f.domain, f.field),
-        label: v,
+        label: optionLabel(f.domain, f.field, v),
         remove: () => withoutFacetValue(filter, f.domain, f.field, v),
       })),
     ),

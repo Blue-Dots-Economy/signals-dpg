@@ -21,6 +21,16 @@ describe('extractSections', () => {
     expect(extractSections(md).map((s) => s.id)).toEqual(['grievances', 'grievances-2']);
   });
 
+  it('keeps Kannada and Odia headings, vowel signs included, as non-empty ids', () => {
+    const md = '## ಗೌಪ್ಯತಾ ನೀತಿ\na\n### ଗୋପନୀୟତା ନୀତି (୨୦୨୬)\nb';
+    expect(extractSections(md).map((s) => s.id)).toEqual(['ಗೌಪ್ಯತಾ-ನೀತಿ', 'ଗୋପନୀୟତା-ନୀତି-୨୦୨୬']);
+  });
+
+  it('keeps English ids unchanged', () => {
+    const md = "## 1. Who we are & what's covered\n### Data (PII) retention";
+    expect(extractSections(md).map((s) => s.id)).toEqual(['1-who-we-are-what-s-covered', 'data-pii-retention']);
+  });
+
   it('returns an empty list for content with no headings', () => {
     expect(extractSections('Just a sentence.')).toEqual([]);
   });

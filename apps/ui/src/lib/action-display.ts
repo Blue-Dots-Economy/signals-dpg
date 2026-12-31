@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import {
   Handshake,
   CheckCircle2,
@@ -109,8 +110,26 @@ const FALLBACK: ActionDisplay = {
   themed: true,
 };
 
+// Translation key per action type / status; the `label` above is its English fallback.
+const LABEL_KEYS: Record<string, string> = {
+  connect: 'actions.type_connect',
+  accept: 'actions.status_label_accepted',
+  accepted: 'actions.status_label_accepted',
+  reject: 'actions.status_label_rejected',
+  rejected: 'actions.status_label_rejected',
+  cancel: 'actions.status_label_cancelled',
+  cancelled: 'actions.status_label_cancelled',
+  complete: 'actions.status_label_completed',
+  completed: 'actions.status_label_completed',
+  pending: 'actions.status_pill_pending',
+};
+
+/** Display for an action type or status, its label in the app's current language. */
 export function getActionDisplay(actionKey: string | null | undefined): ActionDisplay {
-  if (!actionKey) return FALLBACK;
+  if (!actionKey) return { ...FALLBACK, label: i18n.t('actions.fallback_label', { defaultValue: FALLBACK.label }) };
   const key = actionKey.toLowerCase();
-  return ACTION_DISPLAY[key] ?? { ...FALLBACK, label: actionKey.charAt(0).toUpperCase() + actionKey.slice(1) };
+  const base = ACTION_DISPLAY[key] ?? { ...FALLBACK, label: actionKey.charAt(0).toUpperCase() + actionKey.slice(1) };
+  // A network's own action (e.g. `apply`) is named by `actions.type_<key>` when the app has it.
+  const labelKey = LABEL_KEYS[key] ?? `actions.type_${key}`;
+  return { ...base, label: i18n.t(labelKey, { defaultValue: base.label }) };
 }

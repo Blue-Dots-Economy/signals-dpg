@@ -39,6 +39,9 @@
       "@dpg/schemas/uri_fields": [
         "../../packages/schemas/src/uri_fields"
       ],
+      "@dpg/schemas/network_labels": [
+        "../../packages/schemas/src/network_labels"
+      ],
       "@dpg/schemas/export_eligibility": [
         "../../packages/schemas/src/export_eligibility"
       ],

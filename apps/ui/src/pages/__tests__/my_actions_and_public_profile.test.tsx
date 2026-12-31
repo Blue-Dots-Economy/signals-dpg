@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { Item } from '@/lib/item-api';
 import type { DotNetworkSchema } from '@/engine/types';
+import type { LabelTree } from '@dpg/schemas/network_labels';
 
 // ── Module mocks ────────────────────────────────────────────────────────────
 // Every factory below only *references* an outer binding from inside the
@@ -96,7 +97,9 @@ vi.mock('@/hooks/use-item-detail', () => ({
 }));
 const useResolvedNetwork = vi.fn();
 const useNetworkConfigs = vi.fn();
+const useNetworkLabels = vi.fn((_networkId: unknown): LabelTree | null => null);
 vi.mock('@/hooks/use-network-config', () => ({
+  useNetworkLabels: (networkId: unknown) => useNetworkLabels(networkId),
   useResolvedNetwork: (...a: unknown[]) => useResolvedNetwork(...a),
   // my-actions-page discovers which networks the deployment serves before it
   // can resolve one (#439).
@@ -147,14 +150,17 @@ vi.mock('@/hooks/use-geolocation-permission', () => ({
 vi.mock('@/tourist/tourist-map', () => ({
   TouristMap: ({
     items,
+    schema,
     center,
     focusPoint,
   }: {
     items: Array<{ id: string; data: Record<string, unknown> }>;
+    schema: { properties?: Record<string, { title?: string }> };
     center: [number, number];
     focusPoint: { lat: number; lng: number } | null;
   }) => (
     <div data-testid="tourist-map">
+      <span data-testid="map-category-title">{schema.properties?.category?.title}</span>
       <span data-testid="map-center">{center.join(',')}</span>
       <span data-testid="map-focus">{focusPoint ? `${focusPoint.lat},${focusPoint.lng}` : 'none'}</span>
       <ul>
@@ -456,6 +462,7 @@ describe('TouristApp', () => {
     browserLocationState.isSupported = true;
     geoPermission.value = 'prompt';
     fetchNetworkConfig.mockResolvedValue(touristNetwork);
+    useNetworkLabels.mockReturnValue(null);
     fetchNetworkItems.mockResolvedValue({
       items: [STAY, ARTIST],
       meta: { total: 2, limit: 100, offset: 0 },
@@ -464,6 +471,15 @@ describe('TouristApp', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('shows the network in the visitor\'s language when the labels carry it', async () => {
+    useNetworkLabels.mockReturnValue({
+      schemas: { 'practitioner/profile_1.0': { properties: { category: { title: 'ವರ್ಗ' } } } },
+    });
+    renderTourist();
+    expect(await screen.findByTestId('map-category-title')).toHaveTextContent('ವರ್ಗ');
+    expect(useNetworkLabels).toHaveBeenCalledWith(TOURIST_NETWORK_ID);
   });
 
   it('auto-requests the visitor location once and centres the map on the region default until it resolves', async () => {

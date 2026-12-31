@@ -16,6 +16,8 @@ export interface UseAppliedFilterChipsInput {
   setFieldFilters: (next: Record<string, string[]>) => void;
   /** Human labels for facet keys (`field.key` → `field.label`). */
   fieldLabels: Record<string, string>;
+  /** Display names for option values (`field.key` → value → translated `enumNames`). */
+  optionLabels?: Record<string, Record<string, string>>;
   area: BrowseArea;
   setArea: (next: BrowseArea) => void;
   /** The list's "Verified only" filter; omitted when it can't apply. */
@@ -50,6 +52,7 @@ export function useAppliedFilterChips(
     activeFieldFilters,
     setFieldFilters,
     fieldLabels,
+    optionLabels,
     area,
     setArea,
     verifiedOnly,
@@ -66,7 +69,7 @@ export function useAppliedFilterChips(
       out.push({
         kind: 'facet',
         id: `facet:${field}`,
-        label: `${fieldLabels[field] ?? field}: ${values.join(', ')}`,
+        label: `${fieldLabels[field] ?? field}: ${values.map((v) => optionLabels?.[field]?.[v] ?? v).join(', ')}`,
         removable: true,
       });
     }
@@ -74,7 +77,7 @@ export function useAppliedFilterChips(
     if (verifiedOnly?.selected) out.push({ kind: 'facet', id: 'verified', label: verifiedOnly.label, removable: true });
 
     return out;
-  }, [search, activeFieldFilters, fieldLabels, verifiedOnly]);
+  }, [search, activeFieldFilters, fieldLabels, optionLabels, verifiedOnly]);
 
   const onRemove = React.useCallback(
     (chip: AppliedChip) => {

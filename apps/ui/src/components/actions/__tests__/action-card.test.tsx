@@ -17,7 +17,7 @@ function mockT(key: string, defaultValue?: string | Record<string, unknown>): st
 }
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: mockT }),
+  useTranslation: () => ({ t: mockT, i18n: { resolvedLanguage: 'en', language: 'en' } }),
 }));
 
 function Providers({ children }: { children: React.ReactNode }) {

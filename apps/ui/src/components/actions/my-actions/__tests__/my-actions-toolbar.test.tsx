@@ -37,7 +37,7 @@ function renderToolbar(filter: Partial<MyActionsFilter> = {}) {
       ]}
       types={['apply', 'connect']}
       facetGroups={[
-        { domain: 'seeker', domainLabel: 'Seekers', fields: [{ key: 'gender', label: 'Gender', options: ['Male', 'Female'], isArray: false }] },
+        { domain: 'seeker', domainLabel: 'Seekers', fields: [{ key: 'gender', label: 'Gender', options: ['Male', 'Female'], optionLabels: { Female: 'महिला' }, isArray: false }] },
       ]}
       columns={allColumns}
       onToggleColumn={onToggleColumn}
@@ -87,8 +87,16 @@ describe('MyActionsToolbar', () => {
     expect(last().statuses).toEqual(['created', 'invited']);
     await userEvent.click(screen.getByLabelText('Connect'));
     expect(last().types).toEqual(['connect']);
-    await userEvent.click(screen.getByLabelText('Female'));
+    await userEvent.click(screen.getByLabelText('Male'));
+    expect(last().facets).toEqual([{ domain: 'seeker', field: 'gender', values: ['Male'] }]);
+  });
+
+  it('shows a facet option by its translated name and filters by the stored value', async () => {
+    renderToolbar();
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    await userEvent.click(await screen.findByLabelText('महिला'));
     expect(last().facets).toEqual([{ domain: 'seeker', field: 'gender', values: ['Female'] }]);
+    expect(screen.getByLabelText('Male')).toBeInTheDocument();
   });
 
   it('shows grouped pending statuses as one option, ticked only when all are on', async () => {
@@ -111,7 +119,7 @@ describe('MyActionsToolbar', () => {
   it('removes a schema field value when unticked, and clears every filter', async () => {
     renderToolbar({ facets: [{ domain: 'seeker', field: 'gender', values: ['Female'] }], statuses: ['accepted'] });
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }));
-    await userEvent.click(await screen.findByLabelText('Female'));
+    await userEvent.click(await screen.findByLabelText('महिला'));
     expect(last().facets).toEqual([]);
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(last()).toMatchObject({ statuses: [], types: [], direction: 'all', facets: [] });

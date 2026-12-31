@@ -136,7 +136,7 @@ export function ActionStatusUpdater({
     setRemarks('');
   }, [interaction]);
 
-  const { config } = useConsentConfig();
+  const { config, roles } = useConsentConfig();
   const { brand } = useNetworkTheme();
 
   if (!action) return null;
@@ -150,6 +150,7 @@ export function ActionStatusUpdater({
   const consentText = renderConsentStatement(
     acceptVersion?.statement ?? '',
     action.source_item_domain,
+    roles,
   );
 
   const handleSubmit = () => {

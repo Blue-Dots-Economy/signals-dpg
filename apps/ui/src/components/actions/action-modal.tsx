@@ -42,6 +42,8 @@ interface ActionModalProps {
   minor?: boolean;
   /** The server's per-field messages from the last failed submit. */
   serverErrors?: Record<string, string>;
+  /** The network's domains, for the header's role names. */
+  domains?: ReadonlyArray<{ id: string; label?: string }> | null;
 }
 
 const ACTION_FORM_ID = 'action-requirement-form';
@@ -66,11 +68,12 @@ export function ActionModal({
   initialData,
   minor = false,
   serverErrors,
+  domains,
 }: ActionModalProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [resolvedSchema, setResolvedSchema] = React.useState<RJSFSchema | null>(null);
-  const { config } = useConsentConfig();
+  const { config, roles } = useConsentConfig();
   const { brand } = useNetworkTheme();
   const actionType = actionSchema.action_type;
   const initDoc = config?.actions?.[actionType]?.initiate;
@@ -80,6 +83,7 @@ export function ActionModal({
   const consentText = renderConsentStatement(
     initVersion?.statement ?? '',
     actionSchema.to_domain,
+    roles,
   );
   const consentRequired = (actionSchema.reveals_pii_on_status?.length ?? 0) > 0;
   const [consentChecked, setConsentChecked] = useState(false);
@@ -197,6 +201,7 @@ export function ActionModal({
       description={subtitle}
       fromDomain={actionSchema.from_domain}
       toDomain={actionSchema.to_domain}
+      domains={domains}
     />
   );
 

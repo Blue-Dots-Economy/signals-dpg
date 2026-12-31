@@ -1,8 +1,10 @@
 import { useNetworkTheme } from '@/theme/theme-provider';
+import { useHeroCopy } from '@/theme/use-hero-copy';
 import { NetworkConstellation } from './network-constellation';
 
 export function BrandHero() {
   const { theme } = useNetworkTheme();
+  const copy = useHeroCopy();
 
   return (
     <div className="bg-brand-hero relative hidden overflow-hidden lg:flex lg:flex-col lg:justify-between lg:p-12">
@@ -13,11 +15,11 @@ export function BrandHero() {
       <div className="relative z-10 flex-1 flex flex-col justify-center py-12">
         <div className="max-w-md">
           <h1 className="mb-4 text-4xl font-bold leading-tight text-white xl:text-5xl">
-            {theme.tagline.lead}{' '}
-            <span className="text-brand-hero-highlight">{theme.tagline.highlight}</span>{' '}
-            {theme.tagline.tail}
+            {copy.taglineLead}{' '}
+            <span className="text-brand-hero-highlight">{copy.taglineHighlight}</span>{' '}
+            {copy.taglineTail}
           </h1>
-          <p className="text-base leading-relaxed text-white/70">{theme.subline}</p>
+          <p className="text-base leading-relaxed text-white/70">{copy.subline}</p>
         </div>
       </div>
 

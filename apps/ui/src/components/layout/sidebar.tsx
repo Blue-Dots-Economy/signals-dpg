@@ -158,7 +158,7 @@ export function AppSidebar({
         <PortalHeader />
       </SidebarHeader>
       <SidebarContent>
-        <nav aria-label="Primary" className="flex min-h-0 flex-1 flex-col gap-2">
+        <nav aria-label={t('nav.primary_label')} className="flex min-h-0 flex-1 flex-col gap-2">
         {showNetworkSelector && (
           <SidebarGroup>
             <SidebarGroupLabel>{t('nav.networks_group')}</SidebarGroupLabel>
