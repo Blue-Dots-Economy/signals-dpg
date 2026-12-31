@@ -375,6 +375,7 @@ one allows.
 | Query | Meaning |
 |---|---|
 | `include=requests` | Adds the requests on the caller's profiles, open ones first. |
+| `include=matches` | Adds `matches`: the top listings, as `POST /search` returns them, for the caller's newest profile that can start a request. One entry for each kind of listing. Empty when no profile can start one, null when the search failed. Both: `include=requests,matches`. |
 | `fields=role,positions` | Keeps only these profile fields in `details`. |
 | `limit` | How many profiles, and how many requests: 5 by default, 10 at most. `more_profiles` and `more_requests` say when there are others. |
 
@@ -392,6 +393,22 @@ one allows.
 - `allowed_statuses` on a request is what the caller can change it to now.
 - A limit on open requests or live profiles is checked when the change is made,
   so a listed action can still be refused.
+
+### `POST /api/v1/voice/search` (#1272)
+
+The top public listings, by words (`q`), for one of the caller's profiles
+(`item_id`), or both. The bot needs no separate signals-search key.
+
+- Left out: listings that already have an open request with that profile (with
+  any of the caller's profiles when no `item_id` is sent), and the caller's own.
+- `domain`, `network` and `item_type` pick the kind of listing, and are needed
+  only when there is more than one. The refusal lists the choices.
+- 5 results by default, 10 at most (`limit`). `details` is the short summary the
+  network shows on its cards; `"fields": "role,salaryMin"` asks for others.
+  Private and contact fields are never returned.
+- `matched_to_profile` is false when the order does not come from the profile: no
+  `item_id` was sent, search could not use the profile, or signals-search was
+  unavailable and the newest are returned instead. Do not call those matches.
 
 ## Organization types
 

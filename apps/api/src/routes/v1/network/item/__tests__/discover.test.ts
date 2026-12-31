@@ -82,7 +82,8 @@ vi.mock('@/utils/inter_instance_fetch', () => ({
 }));
 
 // Imported after mocks.
-import { discover, resolveDiscoverSort } from '../discover.js';
+import { discover } from '../discover.js';
+import { resolveDiscoverSort } from '@/services/discover_items';
 import { SignalsSearchError } from '@/services/signals_search_client';
 import { signalsSearchConfig } from '@/config';
 

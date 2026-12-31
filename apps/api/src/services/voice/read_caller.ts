@@ -13,6 +13,7 @@ import { memoizeNetworkConfigs } from '@/utils/network_config_memo';
 import { describeRequests, readRequestRows } from './caller_requests';
 import { withoutContactFields } from './profile_details';
 import { profileAbilities, requestNeeds, startableActions, type VoiceStanding } from './profile_rules';
+import { matchesFor } from './search_listings';
 import { listVoiceProfiles, type VoiceCaller, type VoiceProfile } from './voice_caller';
 
 /** Everything a bot needs at the start of a call, and what the caller may do next. */
@@ -27,8 +28,9 @@ export async function readVoiceCaller(
   const [person, all] = await Promise.all([readPerson(caller.account_id), listVoiceProfiles(caller)]);
   const byId = new Map(all.map((profile) => [profile.item_id, profile]));
   const listed = all.slice(0, query.limit);
+  const include = new Set(query.include?.split(','));
   const requests =
-    query.include === 'requests' ? await readRequestRows([...byId.keys()], query.limit, configOf) : undefined;
+    include.has('requests') ? await readRequestRows([...byId.keys()], query.limit, configOf) : undefined;
 
   const involved = [
     ...new Set([
@@ -39,6 +41,7 @@ export async function readVoiceCaller(
   const standingOf = await readStandings(involved, person);
 
   const profiles = await describeProfiles(listed, standingOf, configOf, query.fields, log);
+  const matchFor = listed.find((_, i) => profiles[i]?.can.includes('start_request'));
   return {
     caller: { has_account: caller.account_id !== null, name: person.name, has_age: person.has_age, consents: person.consents },
     profiles,
@@ -46,6 +49,9 @@ export async function readVoiceCaller(
     ...(requests && {
       requests: await describeRequests(requests.rows, byId, standingOf, configOf, log),
       more_requests: requests.more,
+    }),
+    ...(include.has('matches') && {
+      matches: matchFor ? await matchesFor(caller, matchFor, query.limit, configOf, log) : [],
     }),
   };
 }
